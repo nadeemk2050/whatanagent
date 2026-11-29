@@ -8,5 +8,6 @@
     // tool list is injected near the start of every request; letting it change
     // between turns silently destroys the cache for the whole session.
     // ---------------------------------------------------------------------
-    "deepseek-copilot.experimental.stabilizeToolList": true
+    "deepseek-copilot.experimental.stabilizeToolList": true,
+    "python.terminal.useEnvFile": true
 }
