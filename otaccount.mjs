@@ -347,7 +347,9 @@ export function registerOtAccountRoutes(app) {
     res.json({ ok: true });
   });
 
-  // ---- backup / restore (the app's own Backup button) -------------------
+  // ---- backup / restore (the app's own Backup + Restore buttons) --------
+  // An export is a complete picture of the shop, not only the documents: without the
+  // binding a restore leaves the page unable to say which website the stock belongs to.
   app.get(base + '/export', (req, res) => {
     const ctx = requireSession(req, res);
     if (!ctx) return;
@@ -360,24 +362,69 @@ export function registerOtAccountRoutes(app) {
     const rows = Object.entries(state.docs).map(([k, v]) => ({
       path: k.split('\u0000')[0], id: v.id, data: v.data, updatedAt: v.updatedAt,
     }));
-    res.send(JSON.stringify({ site: ctx.site, exportedAt: new Date().toISOString(), docs: rows }, null, 1));
+    res.send(JSON.stringify({
+      format: 'otaccount-backup',
+      version: 2,
+      app: 'OTACCOUNT',
+      site: ctx.site,
+      exportedAt: new Date().toISOString(),
+      account: { uid: ctx.sess.uid, email: ctx.sess.email || null },
+      binding: state.binding || null,
+      docs: rows,
+    }, null, 1));
   });
 
+  // A restore is exact, not additive: `replace` clears the collections that appear in
+  // the file, so anything created after the backup was taken disappears with it.
+  // Collections the file never mentions are left alone, so a partial backup cannot
+  // wipe a ledger it said nothing about.
   app.post(base + '/import', async (req, res) => {
     const ctx = requireSession(req, res);
     if (!ctx) return;
     try {
       const body = await readJsonBody(req);
       const docs = Array.isArray(body.docs) ? body.docs : [];
+      const replace = !!body.replace;
       const state = load(ctx.site);
+      const wanted = new Map();
       let n = 0;
       for (const d of docs) {
         if (!d || !d.path || !d.id) continue;
-        state.docs[docKey(String(d.path), String(d.id))] = { id: String(d.id), data: d.data || {}, updatedAt: new Date().toISOString() };
+        const p = String(d.path);
+        const id = String(d.id);
+        if (!wanted.has(p)) wanted.set(p, new Set());
+        wanted.get(p).add(id);
+        state.docs[docKey(p, id)] = { id, data: d.data || {}, updatedAt: new Date().toISOString() };
         n++;
       }
+      let removed = 0;
+      if (replace) {
+        for (const [p, ids] of wanted) {
+          const prefix = p + '\u0000';
+          for (const k of Object.keys(state.docs)) {
+            if (!k.startsWith(prefix) || ids.has(state.docs[k].id)) continue;
+            delete state.docs[k];
+            removed++;
+          }
+        }
+      }
+      // A backup may name the shop and its address, but it can never mark the stock as
+      // wired to the live store - that switch belongs to the accounts software, later.
+      if (body.binding && typeof body.binding === 'object') {
+        const prev = state.binding || {};
+        const name = String(body.binding.name || '').slice(0, 120);
+        const url = String(body.binding.url || '').slice(0, 200);
+        state.binding = {
+          key: ctx.site,
+          name: name || prev.name || ctx.site,
+          url: url || prev.url || ('https://' + ctx.site),
+          connected: !!prev.connected,
+          createdAt: prev.createdAt || new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+      }
       touch(ctx.site);
-      res.json({ ok: true, imported: n });
+      res.json({ ok: true, imported: n, removed, binding: !!(body.binding && typeof body.binding === 'object') });
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
   });
 

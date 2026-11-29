@@ -8,7 +8,7 @@
 //   HTML        network first, cache as the fallback
 //   static      cache first (icons, fonts, the vendored libraries)
 // ============================================================================
-const CACHE = 'otaccount-v1';
+const CACHE = 'otaccount-v2';
 const SHELL = [
   './',
   './index.html',

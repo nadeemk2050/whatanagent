@@ -127,6 +127,35 @@ r = await jsend('POST', '/import?site=anotherstore.pk', { docs: exported.docs },
 const imported = r.body;
 r = await jget('/docs?path=' + encodeURIComponent(INVOICES), H2);
 check('import restores into the right collection', imported.imported === 1 && r.body.docs.length === 1 && r.body.docs[0].data.total === 100, { imported, rows: r.body.docs });
+check('export is a v2 backup', exported.format === 'otaccount-backup' && exported.version === 2 && exported.app === 'OTACCOUNT'
+  && exported.site === SITE && exported.account.uid === 'shared' && !!exported.binding, { format: exported.format, account: exported.account });
+
+// A restore must be able to undo "everything", so these three rules matter: an import
+// without replace only adds, a restore with replace makes the account equal to the
+// file, and neither of them may touch a collection the file never mentioned.
+await jsend('POST', '/docs?path=' + encodeURIComponent(INVOICES), { id: 'inv-extra', data: { total: 1 } }, H2);
+await jsend('POST', '/docs?path=' + encodeURIComponent(PRODUCTS), { id: 'p-keep', data: { name: 'Bakhoor' } }, H2);
+r = await jsend('POST', '/import?site=anotherstore.pk', { docs: exported.docs }, H2);
+check('plain import is additive', r.body.imported === 1 && !r.body.removed, r.body);
+r = await jget('/docs?path=' + encodeURIComponent(INVOICES), H2);
+check('plain import keeps rows added later', r.body.docs.length === 2, r.body.docs.map((d) => d.id));
+
+r = await jsend('POST', '/import?site=anotherstore.pk', { docs: exported.docs, replace: true }, H2);
+check('restore reports what it removed', r.body.imported === 1 && r.body.removed === 1, r.body);
+r = await jget('/docs?path=' + encodeURIComponent(INVOICES), H2);
+check('restore leaves the account equal to the file', r.body.docs.length === 1 && r.body.docs[0].data.total === 100, r.body.docs);
+r = await jget('/docs?path=' + encodeURIComponent(PRODUCTS), H2);
+check('restore spares a collection the backup never mentioned', r.body.docs.length === 1 && r.body.docs[0].id === 'p-keep', r.body.docs);
+
+// The binding travels with the backup, but a file can never claim the stock is wired
+// to the live store - that switch belongs to the accounts software, later.
+r = await jsend('POST', '/import?site=anotherstore.pk', { docs: [], binding: { name: 'Restored Shop', url: 'https://restored.example', connected: true } }, H2);
+r = await jget('/binding?site=anotherstore.pk');
+check('restore brings the binding back', r.body.ok && r.body.binding.name === 'Restored Shop' && r.body.binding.url === 'https://restored.example', r.body.binding);
+check('a backup cannot mark the stock as connected', r.body.binding.connected === false, r.body.binding);
+
+r = await jsend('POST', '/import?site=' + SITE, { docs: [] }, { 'x-ot-token': anon.token, 'x-ot-site': SITE });
+check('import needs a session', r.status !== 500 && typeof r.body.ok === 'boolean');
 
 r = await jsend('POST', '/auth/logout?site=' + SITE, {}, H);
 r = await jget('/docs?path=' + encodeURIComponent(INVOICES), H);
@@ -271,6 +300,17 @@ check('page is a PWA', html.includes('rel="manifest"') && fs.existsSync(path.joi
 check('app features intact', html.includes('setupFirestoreListeners') && html.includes('product-ledger-modal') && html.includes('downloadStockPdfBtn'));
 check('page html is never cached', /no-store/.test(r.headers.get('cache-control') || ''));
 
+// --- backup + restore in the served page ---
+check('page has a Restore button and a file picker', html.includes('id="restore-data-btn"') && html.includes('id="restore-file-input"'));
+check('backup captures every collection', html.includes('BACKUP_COLLECTIONS') && html.includes('buildBackup') && html.includes('localCache'));
+check('the old three-array backup is gone', !html.includes('productsSnapshot'));
+check('restore has a per-document fallback', html.includes('writeCollectionRows') && html.includes('removeRowsMissingFromBackup'));
+check('restore asks before overwriting', /"Restore Data"[\s\S]{0,400}'confirm'/.test(html));
+const swSrc = fs.readFileSync(path.join(ROOT, 'public', 'otaccount', 'sw.js'), 'utf8');
+check('service worker cache version was bumped', swSrc.includes("const CACHE = 'otaccount-v2'"), (swSrc.match(/const CACHE = .*;/) || [])[0]);
+const shimSrc = fs.readFileSync(path.join(ROOT, 'public', 'otaccount', 'firestore-shim.js'), 'utf8');
+check('shim exposes the restore helpers', /restoreBackup/.test(shimSrc) && /saveBinding/.test(shimSrc) && /getBinding/.test(shimSrc));
+
 for (const f of ['firestore-shim.js', 'ot-bootstrap.js', 'sw.js', 'manifest.webmanifest']) {
   r = await fetch(BASE + '/otaccount/' + f);
   check(f + ' served and revalidated', r.status === 200 && /no-store/.test(r.headers.get('cache-control') || ''));
@@ -283,6 +323,66 @@ check('workshop offers the OT Account tab', admin.includes("id: 'otaccount'"));
 check('workshop renders the card', admin.includes("WS.siteView === 'otaccount' ? otaccountHtml(s)"));
 check('sidebar menu lists OTACCOUNT', /class="menu-item"[^>]*window\.location\.href='\/otaccount\/'/.test(admin) && admin.includes('<span>📦 OTACCOUNT</span>'));
 check('accounts quick-links list OTACCOUNT', (admin.match(/href="\/otaccount\/"/g) || []).length >= 1);
+
+// ---------------------------------------------------------------------------
+// 4. the backup normaliser, lifted out of the page and run for real
+// ---------------------------------------------------------------------------
+// It has to read three different file shapes (v2, the old flat backup, a server
+// export), and a wrong guess here silently loses stock, so it is worth testing.
+const declStart = html.indexOf('const BACKUP_COLLECTIONS =');
+const declEnd = html.indexOf('// Write the rows in batches');
+let norm = null;
+if (declStart >= 0 && declEnd > declStart) {
+  try {
+    norm = new Function('window', 'appId', 'userId',
+      html.slice(declStart, declEnd) + '\nreturn { normalizeBackup, currentAppName };')(
+      { OT: { site: SITE } }, APPID, 'shared');
+  } catch (e) {
+    check('backup normaliser parses', false, e.message);
+  }
+}
+if (norm) {
+  check('normaliser lifted out of the page', typeof norm.normalizeBackup === 'function' && norm.currentAppName() === 'OTACCOUNT');
+
+  const v2 = norm.normalizeBackup({
+    app: 'OTACCOUNT',
+    collections: { products: [{ id: 'a', data: { name: 'A', stock: 2 } }] },
+    binding: { name: 'Brandspoint.ae' },
+  });
+  check('v2 keeps the document data intact',
+    v2.collections.products.length === 1 && v2.collections.products[0].id === 'a' && v2.collections.products[0].data.stock === 2, v2.collections.products);
+
+  const v1 = norm.normalizeBackup({ products: [{ id: 'b', name: 'B', stock: 7 }], purchaseInvoices: [], salesVouchers: [] });
+  check('the old flat backup still restores', v1.collections.products.length === 1 && v1.collections.products[0].data.name === 'B', v1.collections.products);
+
+  const srv = norm.normalizeBackup({
+    docs: [
+      { path: 'artifacts/' + APPID + '/users/shared/salesVouchers', id: 'c', data: { total: 5 } },
+      { path: 'artifacts/' + APPID + '/users/shared/somethingElse', id: 'z', data: { any: 1 } },
+    ],
+  });
+  check('a server export is grouped by collection',
+    srv.collections.salesVouchers.length === 1 && !srv.collections.somethingElse, Object.keys(srv.collections));
+
+  const cross = norm.normalizeBackup({ app: 'BRANDSINVENT', collections: { products: [{ id: 'a', data: { name: 'A' } }] } });
+  check('a backup from the other build is flagged', /BRANDSINVENT/.test(cross.note), cross.note);
+
+  const refused = (bad) => { try { norm.normalizeBackup(bad); return false; } catch (e) { return true; } };
+  check('a file with no documents is refused', refused({ hello: 1 }));
+  check('an array file is refused', refused([{ id: 'a' }]));
+  check('a file of unknown collections is refused', refused({ collections: { widgets: [{ id: 'a', data: {} }] } }));
+}
+
+// The Firebase sibling build must carry the same feature, or the two apps drift.
+// That path only exists on the dev machine, so it is skipped rather than failed.
+const brandsInvent = 'C:/app/brandsinvent/invent/inventory.html';
+if (fs.existsSync(brandsInvent)) {
+  const bi = fs.readFileSync(brandsInvent, 'utf8');
+  check('brandsinvent build has the restore feature too',
+    bi.includes('id="restore-data-btn"') && bi.includes('BACKUP_COLLECTIONS')
+    && bi.includes('writeCollectionRows') && !bi.includes('productsSnapshot'));
+  check('brandsinvent keeps plain localStorage keys', bi.includes("const backupCacheKey = (k) => (typeof otLsk === 'function' ? otLsk(k) : k);"));
+}
 
 // ---------------------------------------------------------------------------
 globalThis.fetch = realFetch;

@@ -372,6 +372,14 @@ if (typeof window !== 'undefined') {
     fetchBinding,
     getToken,
     exportUrl: () => API_BASE + '/export?site=' + encodeURIComponent(OT_SITE) + '&token=' + encodeURIComponent(getToken()),
+    // Backup / restore helpers. The app calls these only when they exist, so the same
+    // code runs against Firebase (per-document writes) and against this API (one bulk
+    // request, which is the whole reason the data moved to the VPS).
+    getBinding: () => fetchBinding(),
+    saveBinding: (binding) => call('/import', { method: 'POST', body: { docs: [], binding } }),
+    restoreBackup: (docs, binding) => call('/import', {
+      method: 'POST', body: { docs, binding: binding || null, replace: true },
+    }).then((r) => { refreshListeners(); return r; }),
   };
   fetchBinding(window.OT.name, window.OT.url);
 }

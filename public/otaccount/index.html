@@ -1113,9 +1113,11 @@
             <div class="dropdown-menu" id="header-dropdown-menu">
 			
                 <button id="backup-data-btn">Backup Data (Download JSON)</button>
+                <button id="restore-data-btn">Restore Data (From a Backup File)</button>
 				<button id="open-manage-products-modal-btn">Manage Products</button>
 				<button id="open-edit-purchase-modal-btn">Edit Purchase Invoice</button>
                 <button id="open-product-ledger-modal-btn">Product Ledgers</button>
+                <input type="file" id="restore-file-input" accept="application/json,.json" style="display: none;">
                 </div>
         </div>
 		<button class="btn btn-secondary" id="home-btn" style="margin-right: auto; margin-left: 20px;">Home</button>
@@ -3705,7 +3707,238 @@ document.getElementById('invoiceSortSelect').addEventListener('change', (event) 
             }
         });
 
-        // --- Backup Data Functionality ---
+        // --- Backup & Restore Data Functionality ---
+        //
+        // A backup has to be able to bring the whole account back on its own. That
+        // means every document of every collection (read from the database, not from
+        // whatever the screen happens to show), the account it belongs to, the local
+        // cache of this device and - on OTACCOUNT - the shop binding. Restore is the
+        // exact inverse: the account ends up equal to the file, so documents created
+        // after the backup was taken are removed too.
+        const BACKUP_COLLECTIONS = ['products', 'purchaseInvoices', 'salesVouchers'];
+        const BACKUP_FORMAT = 'otaccount-backup';
+        const BACKUP_VERSION = 2;
+        let restoreBusy = false;
+
+        // OTACCOUNT namespaces its cache keys per shop (otLsk); the Firebase build
+        // uses plain keys. One body of code resolves that at runtime.
+        const backupCacheKey = (k) => (typeof otLsk === 'function' ? otLsk(k) : k);
+        const collectionPathOf = (name) => `artifacts/${appId}/users/${userId}/${name}`;
+        const currentAppName = () => (typeof window !== 'undefined' && window.OT && window.OT.site ? 'OTACCOUNT' : 'BRANDSINVENT');
+
+        function backupTimestamp() {
+            const d = new Date();
+            const p = (n) => String(n).padStart(2, '0');
+            return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+        }
+
+        function downloadJson(data, filename) {
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        async function buildBackup() {
+            const backup = {
+                format: BACKUP_FORMAT,
+                version: BACKUP_VERSION,
+                app: currentAppName(),
+                site: (typeof window !== 'undefined' && window.OT && window.OT.site) || null,
+                appId: appId,
+                exportedAt: new Date().toISOString(),
+                account: { uid: userId, email: userEmail || null },
+                collections: {},
+                localCache: {},
+                binding: null,
+                stats: {}
+            };
+
+            // Every collection, taken from the database so nothing on screen can be
+            // missing from the file.
+            for (const name of BACKUP_COLLECTIONS) {
+                const snapshot = await getDocs(collection(db, collectionPathOf(name)));
+                const rows = [];
+                snapshot.forEach((s) => { rows.push({ id: s.id, data: s.data() || {} }); });
+                backup.collections[name] = rows;
+                backup.stats[name] = rows.length;
+            }
+
+            // The device cache belongs to the account too.
+            for (const name of BACKUP_COLLECTIONS) {
+                try {
+                    const raw = localStorage.getItem(backupCacheKey(name));
+                    if (raw) backup.localCache[name] = JSON.parse(raw);
+                } catch (e) { /* one broken cache entry must not fail a backup */ }
+            }
+
+            if (typeof window !== 'undefined' && window.OT && typeof window.OT.getBinding === 'function') {
+                try { backup.binding = await window.OT.getBinding(); } catch (e) { /* offline: the documents matter more */ }
+            }
+
+            backup.stats.total = BACKUP_COLLECTIONS.reduce((n, k) => n + backup.collections[k].length, 0);
+            return backup;
+        }
+
+        // Three file shapes are accepted: our own v2 (collections of {id,data}), the
+        // old v1 backup (three flat arrays) and a server export (docs with paths),
+        // so any file the user already has can be restored.
+        function normalizeBackup(parsed) {
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                throw new Error('This file is not a backup - a JSON object was expected.');
+            }
+            const collections = {};
+            const push = (name, row) => {
+                if (!BACKUP_COLLECTIONS.includes(name) || !row || typeof row !== 'object') return;
+                if (row.id === null || row.id === undefined || row.id === '') return;
+                const id = String(row.id);
+                const data = (row.data && typeof row.data === 'object' && !Array.isArray(row.data))
+                    ? row.data
+                    : Object.keys(row).reduce((acc, k) => { acc[k] = row[k]; return acc; }, {});
+                if (!collections[name]) collections[name] = [];
+                collections[name].push({ id, data });
+            };
+
+            if (parsed.collections && typeof parsed.collections === 'object' && !Array.isArray(parsed.collections)) {
+                Object.keys(parsed.collections).forEach((name) => {
+                    const rows = parsed.collections[name];
+                    if (Array.isArray(rows)) rows.forEach((row) => push(name, row));
+                });
+            } else if (Array.isArray(parsed.docs)) {
+                parsed.docs.forEach((row) => {
+                    if (row && row.path) push(String(row.path).split('/').pop(), row);
+                });
+            } else {
+                BACKUP_COLLECTIONS.forEach((name) => { if (Array.isArray(parsed[name])) parsed[name].forEach((row) => push(name, row)); });
+            }
+
+            Object.keys(collections).forEach((name) => { if (!collections[name].length) delete collections[name]; });
+            if (!Object.keys(collections).length) throw new Error('No products, purchase invoices or sales vouchers were found in this file.');
+
+            const source = parsed.app || (parsed.site ? 'OTACCOUNT' : 'an older backup');
+            const note = source !== currentAppName()
+                ? ` Note: this backup came from ${source}${parsed.site ? ' (' + parsed.site + ')' : ''}.`
+                : '';
+            return { collections, binding: parsed.binding || null, localCache: parsed.localCache || null, when: parsed.exportedAt || null, note, source };
+        }
+
+        // Write the rows in batches: sequential per-document writes would take
+        // minutes on a full shop, and one request per document is not what the
+        // browser should be doing.
+        async function writeCollectionRows(pathName, rows) {
+            let written = 0;
+            for (let i = 0; i < rows.length; i += 25) {
+                const chunk = rows.slice(i, i + 25);
+                await Promise.all(chunk.map((r) => setDoc(doc(db, pathName, r.id), r.data)));
+                written += chunk.length;
+            }
+            return written;
+        }
+
+        async function removeRowsMissingFromBackup(pathName, rows) {
+            const keep = new Set(rows.map((r) => r.id));
+            const current = await getDocs(collection(db, pathName));
+            const doomed = [];
+            current.forEach((s) => { if (!keep.has(String(s.id))) doomed.push(deleteDoc(doc(db, pathName, s.id))); });
+            await Promise.all(doomed);
+            return doomed.length;
+        }
+
+        async function applyRestore(collections, binding) {
+            const docs = [];
+            Object.keys(collections).forEach((name) => {
+                const pathName = collectionPathOf(name);
+                collections[name].forEach((r) => docs.push({ path: pathName, id: r.id, data: r.data }));
+            });
+
+            // OTACCOUNT restores in one request - the server replaces the collections
+            // and the binding in the same write. If that is not available (older
+            // server, file too large) the same result is reached one document at a
+            // time, which is also the only option for the Firebase build.
+            if (typeof window !== 'undefined' && window.OT && typeof window.OT.restoreBackup === 'function') {
+                try {
+                    const res = await window.OT.restoreBackup(docs, binding);
+                    if (res && res.ok) return { written: res.imported || 0, removed: res.removed || 0, bulk: true };
+                } catch (e) {
+                    console.warn("Bulk restore unavailable, falling back to per-document writes:", e);
+                }
+            }
+
+            let written = 0;
+            let removed = 0;
+            for (const name of Object.keys(collections)) {
+                const pathName = collectionPathOf(name);
+                removed += await removeRowsMissingFromBackup(pathName, collections[name]);
+                written += await writeCollectionRows(pathName, collections[name]);
+            }
+            if (binding && typeof window !== 'undefined' && window.OT && typeof window.OT.saveBinding === 'function') {
+                try { await window.OT.saveBinding(binding); } catch (e) { console.warn("Binding not restored:", e); }
+            }
+            return { written, removed, bulk: false };
+        }
+
+        async function runRestoreFile(file) {
+            if (restoreBusy) return;
+            let parsed = null;
+            try {
+                parsed = JSON.parse(await file.text());
+            } catch (e) {
+                showMessageBox("Restore Failed", "That file could not be read as JSON: " + e.message);
+                return;
+            }
+
+            let backup = null;
+            try {
+                backup = normalizeBackup(parsed);
+            } catch (e) {
+                showMessageBox("Restore Failed", e.message);
+                return;
+            }
+
+            const names = Object.keys(backup.collections);
+            const total = names.reduce((n, k) => n + backup.collections[k].length, 0);
+            const counts = names.map((k) => `${k}: ${backup.collections[k].length}`).join(', ');
+            const warning = 'Everything in this account will be replaced by the backup'
+                + (backup.when ? ` taken ${backup.when}` : '')
+                + ', and anything added since then will be deleted.';
+
+            showMessageBox(
+                "Restore Data",
+                `This backup holds ${counts} (${total} documents). ${warning}${backup.note} Continue?`,
+                'confirm',
+                async () => {
+                    restoreBusy = true;
+                    try {
+                        const res = await applyRestore(backup.collections, backup.binding);
+                        if (backup.localCache && typeof backup.localCache === 'object') {
+                            BACKUP_COLLECTIONS.forEach((name) => {
+                                if (!backup.localCache[name]) return;
+                                try { localStorage.setItem(backupCacheKey(name), JSON.stringify(backup.localCache[name])); } catch (e) { /* cache is a bonus */ }
+                            });
+                        }
+                        console.log("Backup restored:", res);
+                        showMessageBox(
+                            "Restore Complete",
+                            `${res.written} documents written` + (res.removed ? ` and ${res.removed} removed` : '') + '. The screen will now reload.',
+                            'alert',
+                            () => window.location.reload()
+                        );
+                    } catch (error) {
+                        console.error("Error restoring backup:", error);
+                        showMessageBox("Restore Failed", "Failed to restore the backup: " + error.message);
+                    } finally {
+                        restoreBusy = false;
+                    }
+                },
+                () => headerDropdownMenu.classList.remove('show')
+            );
+        }
+
         document.getElementById('backup-data-btn').addEventListener('click', async () => {
             if (!userId) {
                 showMessageBox("Authentication Required", "Please log in to backup your data.");
@@ -3714,48 +3947,16 @@ document.getElementById('invoiceSortSelect').addEventListener('change', (event) 
             }
 
             showMessageBox("Creating Backup", "Preparing your data for download...", 'alert');
-            
+
             try {
-                const backupData = {
-                    products: [],
-                    purchaseInvoices: [],
-                    salesVouchers: []
-                };
-
-                // Fetch products
-                const productsSnapshot = await getDocs(collection(db, `artifacts/${appId}/users/${userId}/products`));
-                productsSnapshot.forEach(doc => {
-                    backupData.products.push({ id: doc.id, ...doc.data() });
-                });
-
-                // Fetch purchase invoices
-                const purchaseSnapshot = await getDocs(collection(db, `artifacts/${appId}/users/${userId}/purchaseInvoices`));
-                purchaseSnapshot.forEach(doc => {
-                    backupData.purchaseInvoices.push({ id: doc.id, ...doc.data() });
-                });
-
-                // Fetch sales vouchers
-                const salesSnapshot = await getDocs(collection(db, `artifacts/${appId}/users/${userId}/salesVouchers`));
-                salesSnapshot.forEach(doc => {
-                    backupData.salesVouchers.push({ id: doc.id, ...doc.data() });
-                });
-
-                const jsonString = JSON.stringify(backupData, null, 2); // Pretty print JSON
-
-                const blob = new Blob([jsonString], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-
-                const a = document.createElement('a');
-                a.href = url;
-                const date = new Date();
-                const filename = `inventory_backup_${date.getFullYear()}${(date.getMonth() + 1).toString().padStart(2, '0')}${date.getDate().toString().padStart(2, '0')}_${date.getHours().toString().padStart(2, '0')}${date.getMinutes().toString().padStart(2, '0')}${date.getSeconds().toString().padStart(2, '0')}.json`;
-                a.download = filename;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                URL.revokeObjectURL(url);
-
-                showMessageBox("Backup Complete", `Your data has been downloaded as "${filename}".`);
+                const backupData = await buildBackup();
+                if (!backupData.stats.total) {
+                    showMessageBox("Nothing To Backup", "This account has no products, purchase invoices or sales vouchers yet.");
+                    return;
+                }
+                const filename = `inventory_backup_${backupTimestamp()}.json`;
+                downloadJson(backupData, filename);
+                showMessageBox("Backup Complete", `${filename} holds ${backupData.stats.total} documents (products: ${backupData.stats.products}, purchase invoices: ${backupData.stats.purchaseInvoices}, sales vouchers: ${backupData.stats.salesVouchers}).`);
             } catch (error) {
                 console.error("Error creating backup:", error);
                 showMessageBox("Backup Failed", "Failed to create backup: " + error.message);
@@ -3763,6 +3964,24 @@ document.getElementById('invoiceSortSelect').addEventListener('change', (event) 
                 headerDropdownMenu.classList.remove('show'); // Always close dropdown after action
             }
         });
+
+        const restoreDataBtn = document.getElementById('restore-data-btn');
+        const restoreFileInput = document.getElementById('restore-file-input');
+        if (restoreDataBtn && restoreFileInput) {
+            restoreDataBtn.addEventListener('click', () => {
+                headerDropdownMenu.classList.remove('show');
+                if (!userId) {
+                    showMessageBox("Authentication Required", "Please log in to restore your data.");
+                    return;
+                }
+                restoreFileInput.value = '';
+                restoreFileInput.click();
+            });
+            restoreFileInput.addEventListener('change', () => {
+                const file = restoreFileInput.files && restoreFileInput.files[0];
+                if (file) runRestoreFile(file);
+            });
+        }
 
 
         // --- New: Edit Purchase Invoice Functionality ---
