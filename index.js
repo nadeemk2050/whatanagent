@@ -41,6 +41,7 @@ import { attachPersonaDb, registerPersonaRoutes, getGlobalPersonaText } from './
 import { cachedTokensFrom } from './promptCache.mjs';
 import { resolveDeepSeek, deepseekOpenAIOptions, hasDeepSeek, GEMINI_TEXT_MODEL, GEMINI_TEXT_CHAIN, normaliseModelId, ZAI_COMPAT_BASE, GLM_PAID_MODELS, GLM_REASONING_EFFORT, OPENROUTER_BASE, OPENAI_BASE, LUNA_TEXT_MODEL } from './aiProviders.mjs';
 import { makeAdminGuard } from './adminGuard.mjs';
+import { registerCatalogRoutes } from './cosmeticsCatalog.mjs';
 import { 
   initWaWeb, 
   getWaWebStatus, 
@@ -224,6 +225,8 @@ registerPricesRoutes(app, db);
 // Ã°Å¸â€œâ€“ Rule Book (app-wide rules for every AI, starting with the Roman Hindi/Urdu rule)
 registerRuleBookRoutes(app, db);
 registerBusinessRoutes(app, db);
+// 🗄️ Databases for Websites — cosmetics catalog + reusable image links for all our sites
+registerCatalogRoutes(app);
 // Ã°Å¸Å½Â¯ AlignTasks: name-based staff login, team unlock gate, stamped task writes
 registerAlignRoutes(app);
 app.use(express.static('public', {
@@ -282,6 +285,13 @@ app.get(['/commission', '/commission-accounts', '/commission-account'], (req, re
   res.sendFile(commissionPage);
 });
 
+
+// 🗄️ Databases for Websites — catalogue page (cosmetics now, scrap sources next).
+const databasesPage = path.join(__dirname, 'public', 'databases.html');
+app.get(['/databases', '/databases/'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(databasesPage);
+});
 // Health probe (Railway / uptime monitors) - also reports node role + scheduler isolation state
 app.get('/healthz', (req, res) => {
   res.json({ ok: true, service: 'whatanagent', role: NODE_ROLE, staging: STAGING_MODE, dryRun: DRY_RUN, schedulers: schedulerState, uptimeSec: Math.round(process.uptime()) });

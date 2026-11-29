@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Databases for Websites</title>
+<style>
+  :root{
+    --bg:#f4f7f9; --card:#fff; --border:#e3e8ee; --text:#111827; --muted:#6b7280;
+    --primary:#047857; --primary-soft:rgba(4,120,87,.08); --accent:#0d9488;
+    --green:#25d366; --amber:#b45309; --red:#dc2626; --blue:#2563eb;
+    --shadow:0 1px 3px rgba(16,24,40,.06),0 1px 2px rgba(16,24,40,.04);
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    font-size:14px; line-height:1.45; -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--primary);text-decoration:none}
+  header.top{
+    position:sticky;top:0;z-index:40;background:rgba(255,255,255,.92);
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--border);
+  }
+  .top-inner{max-width:1440px;margin:0 auto;padding:12px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .back{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid var(--border);border-radius:999px;background:#fff;color:var(--text);font-size:12px;font-weight:600;box-shadow:var(--shadow)}
+  .back:hover{background:#f8fafc}
+  h1{font-size:19px;margin:0;letter-spacing:-.2px}
+  .sub{font-size:12px;color:var(--muted)}
+  .spacer{flex:1}
+  .pill{font-size:10px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;padding:3px 9px;border-radius:999px;background:var(--primary-soft);color:var(--primary);white-space:nowrap}
+  .pill.gray{background:#f1f5f9;color:#475569}
+  .pill.en{background:rgba(37,99,235,.09);color:var(--blue)}
+  main{max-width:1440px;margin:0 auto;padding:22px 20px 70px}
+
+  /* ---------- home cards ---------- */
+  .section-title{font-size:12px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);margin:6px 0 12px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+  .db-card{
+    position:relative;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+    padding:20px;box-shadow:var(--shadow);cursor:pointer;transition:transform .15s ease,box-shadow .15s ease,border-color .15s;
+    display:flex;flex-direction:column;gap:10px;min-height:158px;
+  }
+  .db-card:hover{transform:translateY(-2px);box-shadow:0 8px 22px rgba(16,24,40,.09);border-color:#cbd5e1}
+  .db-card.disabled{cursor:not-allowed;opacity:.72;background:repeating-linear-gradient(135deg,#fff,#fff 10px,#fbfcfd 10px,#fbfcfd 20px)}
+  .db-card.disabled:hover{transform:none;box-shadow:var(--shadow);border-color:var(--border)}
+  .db-icon{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:21px;background:var(--primary-soft)}
+  .db-card h3{margin:0;font-size:16px;letter-spacing:-.2px}
+  .db-card p{margin:0;font-size:12.5px;color:var(--muted)}
+  .card-foot{display:flex;align-items:center;gap:10px;margin-top:auto;padding-top:8px;flex-wrap:wrap}
+  .meta-line{font-size:11.5px;color:var(--muted)}
+  .btn{
+    appearance:none;border:1px solid var(--border);background:#fff;color:var(--text);
+    font:inherit;font-size:12.5px;font-weight:650;padding:8px 13px;border-radius:10px;cursor:pointer;
+    display:inline-flex;align-items:center;gap:7px;transition:.15s;white-space:nowrap;
+  }
+  .btn:hover{background:#f8fafc;border-color:#cbd5e1}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+  .btn.primary:hover{filter:brightness(1.06)}
+  .btn.ghost{background:transparent}
+  .btn:disabled{opacity:.55;cursor:not-allowed}
+  .btn.sm{padding:5px 10px;font-size:11.5px;border-radius:8px}
+
+  /* ---------- toolbar ---------- */
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+  .field{display:flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--border);border-radius:10px;padding:0 10px;height:38px;box-shadow:var(--shadow)}
+  .field input,.field select{border:0;outline:0;background:transparent;font:inherit;font-size:13px;color:var(--text);min-width:0}
+  .field input{width:250px}
+  .field select{cursor:pointer;max-width:190px}
+  .toggle{display:inline-flex;align-items:center;gap:7px;background:#fff;border:1px solid var(--border);border-radius:10px;height:38px;padding:0 12px;font-size:12.5px;font-weight:600;cursor:pointer;box-shadow:var(--shadow);user-select:none}
+  .toggle input{accent-color:var(--primary)}
+
+  /* ---------- table ---------- */
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
+  .table-wrap{overflow:auto;max-height:calc(100vh - 240px)}
+  table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;min-width:1080px}
+  thead th{
+    position:sticky;top:0;z-index:2;background:#f8fafc;text-align:left;font-size:10.5px;letter-spacing:.5px;
+    text-transform:uppercase;color:#64748b;padding:10px 12px;border-bottom:1px solid var(--border);white-space:nowrap
+  }
+  tbody td{padding:9px 12px;border-bottom:1px solid #f1f5f9;vertical-align:middle}
+  tbody tr{cursor:pointer}
+  tbody tr:hover td{background:#f8fcfb}
+  tbody tr:last-child td{border-bottom:0}
+  .thumb{width:40px;height:40px;border-radius:8px;object-fit:cover;background:#f1f5f9;border:1px solid var(--border);display:block}
+  .p-name{font-weight:650;line-height:1.3;max-width:330px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .p-brand{font-size:11.5px;color:var(--muted);margin-top:2px}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px}
+  .skus{display:flex;flex-wrap:wrap;gap:4px;max-width:190px}
+  .chip{display:inline-block;font-size:10.5px;font-weight:650;padding:2px 7px;border-radius:6px;background:#f1f5f9;color:#334155;white-space:nowrap}
+  .chip.shade{background:rgba(13,148,136,.09);color:#0f766e}
+  .chip.more{background:transparent;color:var(--muted)}
+  .price{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
+  .stock-ok{color:var(--primary);font-weight:700}
+  .stock-out{color:var(--red);font-weight:700}
+  .stock-na{color:var(--muted)}
+  .fade{color:var(--muted);font-size:11.5px}
+  .empty{padding:44px 20px;text-align:center;color:var(--muted)}
+  .empty .big{font-size:34px;margin-bottom:8px}
+  .pager{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid var(--border);background:#fbfcfd;flex-wrap:wrap}
+  .pager .spacer{flex:1}
+
+  /* ---------- detail ---------- */
+  .overlay{position:fixed;inset:0;background:rgba(15,23,42,.42);z-index:60;display:none}
+  .overlay.open{display:block}
+  .drawer{
+    position:fixed;top:0;right:0;height:100%;width:min(920px,100%);background:var(--bg);z-index:61;
+    transform:translateX(100%);transition:transform .22s ease;display:flex;flex-direction:column;
+    box-shadow:-12px 0 40px rgba(15,23,42,.18);
+  }
+  .drawer.open{transform:translateX(0)}
+  .drawer-head{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--border);padding:14px 18px;display:flex;gap:12px;align-items:flex-start;z-index:2}
+  .drawer-head h2{margin:0;font-size:17px;letter-spacing:-.2px;line-height:1.3}
+  .drawer-body{overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:16px}
+  .card{background:#fff;border:1px solid var(--border);border-radius:var(--radius);padding:16px;box-shadow:var(--shadow)}
+  .card h4{margin:0 0 12px;font-size:11px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted)}
+  .img-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+  .img-cell{position:relative;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:#f8fafc;cursor:pointer}
+  .img-cell img{width:100%;height:150px;object-fit:contain;display:block;background:#fff}
+  .img-cell .tag{position:absolute;left:6px;top:6px;font-size:9.5px;font-weight:800;background:rgba(17,24,39,.72);color:#fff;padding:2px 6px;border-radius:5px}
+  .img-cell .copy{position:absolute;right:6px;bottom:6px;font-size:10px;font-weight:700;background:#fff;border:1px solid var(--border);border-radius:6px;padding:3px 7px;opacity:0;transition:.15s}
+  .img-cell:hover .copy{opacity:1}
+  .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .fact .k{font-size:10.5px;letter-spacing:.5px;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+  .fact .v{font-weight:650;font-size:13.5px;word-break:break-word}
+  .desc{white-space:pre-wrap;font-size:13px;line-height:1.6;max-height:220px;overflow:auto;color:#1f2937}
+  .desc.clamped{max-height:88px;overflow:hidden;mask-image:linear-gradient(#000 60%,transparent)}
+  .vtable{width:100%;min-width:0;font-size:12.5px}
+  .vtable th{position:static;background:#f8fafc;font-size:10px}
+  .vtable td{padding:7px 9px}
+  .vtable tbody tr{cursor:default}
+  .vtable tbody tr:hover td{background:#fff}
+  .actions{display:flex;gap:8px;flex-wrap:wrap}
+  .copybox{display:flex;gap:8px;align-items:center;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:10px;padding:8px 10px;font-size:12px}
+  .copybox span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;color:#334155}
+  .toast{
+    position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);z-index:90;
+    background:#111827;color:#fff;font-size:12.5px;font-weight:600;padding:10px 16px;border-radius:999px;
+    opacity:0;pointer-events:none;transition:.2s;box-shadow:0 8px 24px rgba(0,0,0,.25)
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .banner{display:flex;gap:10px;align-items:flex-start;background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:12px;padding:11px 14px;font-size:12.5px;margin-bottom:16px}
+  .banner.info{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}
+  .progress{height:5px;background:#e2e8f0;border-radius:99px;overflow:hidden;margin-top:8px}
+  .progress i{display:block;height:100%;width:0;background:var(--primary);transition:width .4s;animation:pulse 1.2s infinite}
+  @keyframes pulse{50%{opacity:.55}}
+  .hidden{display:none!important}
+  @media(max-width:720px){
+    .top-inner{padding:10px 14px;gap:10px}
+    main{padding:16px 12px 60px}
+    h1{font-size:16px}
+    .field input{width:100%}
+    .field{flex:1 1 100%}
+    .table-wrap{max-height:none}
+    .drawer-body{padding:12px}
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-inner">
+    <a class="back" href="/admin.html">← Dashboard</a>
+    <div>
+      <h1 id="pageTitle">Databases for Websites</h1>
+      <div class="sub" id="pageSub">Product data and images our websites can reuse at any time</div>
+    </div>
+    <div class="spacer"></div>
+    <span class="pill en" title="Arabic text is stripped before saving">ENGLISH ONLY</span>
+    <span class="pill gray" id="syncPill">Not synced</span>
+  </div>
+</header>
+
+<main>
+  <!-- ================= HOME ================= -->
+  <section id="viewHome">
+    <div class="banner">
+      <strong>One source of truth.</strong>
+      Fetch a product from <em>brandspoint.ae</em>, and every other website can pull its English title,
+      SKU, GTIN, shades, stock and images from here — no re-typing, no re-uploading.
+    </div>
+
+    <div class="section-title">Available databases</div>
+    <div class="cards">
+      <div class="db-card" id="cardCosmetics" role="button" tabindex="0">
+        <div class="db-icon">🧴</div>
+        <h3>Cosmetics Databases</h3>
+        <p>Skincare, makeup, haircare &amp; fragrance — brands, shades, SKUs, GTINs, prices, stock and images.</p>
+        <div class="card-foot">
+          <button class="btn primary" onclick="event.stopPropagation();openCosmetics()">Open database →</button>
+          <button class="btn" id="btnSyncHome" onclick="event.stopPropagation();startSync()">⟳ Fetch products</button>
+          <button class="btn" id="btnImagesHome" onclick="event.stopPropagation();startImageSync()">⬇ Download images</button>
+        </div>
+        <div class="meta-line" id="homeMeta">Loading…</div>
+        <div class="meta-line" id="homeMedia"></div>
+        <div class="progress hidden" id="homeProgress"><i></i></div>
+      </div>
+
+      <div class="db-card disabled" aria-disabled="true">
+        <div class="db-icon" style="background:#f1f5f9">🕸️</div>
+        <h3>Scrap Databases <span class="pill gray" style="margin-left:6px">Coming soon</span></h3>
+        <p>Scraped catalogues from other suppliers and marketplaces, normalised the same way so they can be reused anywhere.</p>
+        <div class="card-foot">
+          <button class="btn" disabled>Not available yet</button>
+        </div>
+        <div class="meta-line">Planned: supplier sheets, marketplace exports, competitor catalogues.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= LIST ================= -->
+  <section id="viewList" class="hidden">
+    <div class="toolbar">
+      <div class="field">🔎 <input id="q" type="search" placeholder="Search name, SKU, GTIN, shade, brand…" autocomplete="off"></div>
+      <div class="field">🏷️ <select id="brand"><option value="">All brands</option></select></div>
+      <div class="field">📦 <select id="type"><option value="">All types</option></select></div>
+      <div class="field">🗂️ <select id="collection"><option value="">All collections</option></select></div>
+      <label class="toggle"><input type="checkbox" id="inStock"> In stock only</label>
+      <div class="field">↕️ <select id="sort">
+        <option value="title">Name A→Z</option>
+        <option value="updated">Recently updated</option>
+        <option value="price_asc">Price low→high</option>
+        <option value="price_desc">Price high→low</option>
+        <option value="stock">Most stock</option>
+      </select></div>
+      <div class="spacer" style="flex:1"></div>
+      <button class="btn" onclick="startSync()" id="btnSyncList">⟳ Sync</button>
+      <button class="btn" onclick="startImageSync()" id="btnImagesList">⬇ Images</button>
+      <button class="btn" onclick="exportDb('sku')">⬇ SKU index</button>
+      <button class="btn" onclick="exportDb('csv')">⬇ CSV</button>
+      <button class="btn" onclick="exportDb('json')">⬇ JSON</button>
+    </div>
+
+    <div class="banner info">
+      <span>🔗</span>
+      <div>
+        Images are stored on this server (WebP, 1200px + 400px thumb):
+      <span class="mono" id="imgBase">/catalog-media/{handle}/{index}.webp</span>
+        <button class="btn sm ghost" onclick="copyText(ORIGIN + '/catalog-media/{handle}/0.webp')">Copy pattern</button>
+        <div class="fade" style="margin-top:4px">Click any row for full details, all images and a copy-ready enquiry.</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:54px">Image</th>
+              <th>Product</th>
+              <th>Type</th>
+              <th>SKU</th>
+              <th>GTIN / Barcode</th>
+              <th>Shades / Options</th>
+              <th style="text-align:right">Price (AED)</th>
+              <th style="text-align:right">Stock</th>
+              <th style="text-align:right">Photos</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span class="meta-line" id="pageInfo">—</span>
+        <div class="spacer"></div>
+        <button class="btn sm" id="prevPage" onclick="gotoPage(-1)">← Prev</button>
+        <button class="btn sm" id="nextPage" onclick="gotoPage(1)">Next →</button>
+        <select id="pageSize" class="btn sm" onchange="setLimit(this.value)">
+          <option value="25">25 / page</option>
+          <option value="50">50 / page</option>
+          <option value="100">100 / page</option>
+        </select>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="overlay" id="overlay" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <div style="flex:1">
+      <h2 id="dTitle">Product</h2>
+      <div class="sub" id="dSub"></div>
+    </div>
+    <button class="btn sm" onclick="closeDrawer()">✕ Close</button>
+  </div>
+  <div class="drawer-body" id="dBody"></div>
+</aside>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+// Firebase Hosting serves the dashboard, but the API + images live on the VPS.
+// Same rule admin.html uses for its fetch shim, applied to this standalone page.
+const IS_FIREBASE_HOST = /\.(web\.app|firebaseapp\.com)$/i.test(location.hostname);
+const API_ORIGIN = IS_FIREBASE_HOST ? 'https://whatanagent.duckdns.org' : '';
+const ORIGIN = API_ORIGIN || location.origin;
+const mediaUrl = (p) => (p ? (ORIGIN + p) : null);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = (n) => (n == null || n === '') ? '—' : Number(n).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const state = { q: '', brand: '', type: '', collection: '', inStock: false, sort: 'title', page: 1, limit: 25, meta: null, syncing: false, mirroring: false };
+let pollTimer = null;
+let imgPollTimer = null;
+const fmtBytes = (n) => {
+  const b = Number(n) || 0;
+  if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';
+  if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+  if (b >= 1024) return (b / 1024).toFixed(0) + ' KB';
+  return b + ' B';
+};
+
+/* ---------------- toast ---------------- */
+let toastTimer = null;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 1900);
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast('Copied to clipboard'); }
+  catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast('Copied'); } catch (_) { toast('Copy failed — long-press to copy'); }
+    ta.remove();
+  }
+}
+
+/* ---------------- api ---------------- */
+async function api(path, opts) {
+  const res = await fetch(API_ORIGIN + path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+/* ---------------- status ---------------- */
+function mediaLine(st) {
+  const m = (st && st.media) || {};
+  const mir = (st && st.mirror) || {};
+  if (mir.running) {
+    return `Downloading images… ${(mir.done || 0).toLocaleString()} / ${(mir.total || 0).toLocaleString()}` + (mir.failed ? ` · ${mir.failed} failed` : '');
+  }
+  if (!m.files) return 'Images: not downloaded yet';
+  const when = m.updatedAt ? new Date(m.updatedAt).toLocaleString('en-GB') : '';
+  return `Images stored: ${Number(m.files).toLocaleString()} files · ${fmtBytes(m.bytes)} · ${Number(m.handles).toLocaleString()} products` + (when ? ` · ${when}` : '');
+}
+
+function paintStatus(st) {
+  const p = $('syncPill');
+  const media = $('homeMedia');
+  if (media) media.textContent = mediaLine(st);
+  if (st && st.mirror) state.mirroring = Boolean(st.mirror.running);
+  if (!st) return;
+  if (st.syncing) { p.textContent = 'Syncing…'; p.className = 'pill'; }
+  else if (!st.meta || !st.meta.fetchedAt) { p.textContent = 'Not synced'; p.className = 'pill gray'; }
+  else {
+    const when = new Date(st.meta.fetchedAt);
+    p.textContent = 'Synced ' + when.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+    p.className = 'pill';
+    $('homeMeta').textContent =
+      `${(st.meta.productCount || 0).toLocaleString()} products · ${(st.meta.variantCount || 0).toLocaleString()} variants · ${(st.meta.imageCount || 0).toLocaleString()} images · ${(st.meta.collectionCount || 0).toLocaleString()} collections · updated ${when.toLocaleString('en-GB')}`;
+  }
+  const prog = $('homeProgress');
+  if (prog) prog.classList.toggle('hidden', !(st.syncing || state.mirroring));
+}
+async function refreshStatus() {
+  try {
+    const st = await api('/api/catalog/status');
+    state.meta = st.meta;
+    state.syncing = st.syncing;
+    paintStatus(st);
+    const bar = $('homeProgress');
+    if (bar) bar.classList.toggle('hidden', !(st.syncing || (st.mirror && st.mirror.running)));
+    if (st.syncing && st.progress && st.progress.products) {
+      $('homeMeta').textContent = 'Fetching products… ' + st.progress.products;
+    }
+    return st;
+  } catch (e) {
+    $('homeMeta').textContent = 'API not reachable: ' + e.message;
+  }
+}
+function showProgress(progress) {
+  ['homeProgress'].forEach((id) => $(id).classList.remove('hidden'));
+  const label = progress && progress.products ? `fetching… ${progress.products} products` : 'starting…';
+  $('homeMeta').textContent = label;
+  $('syncPill').textContent = 'Syncing…';
+}
+function hideProgress() { $('homeProgress').classList.add('hidden'); }
+
+/* ---------------- sync ---------------- */
+async function startSync() {
+  if (state.syncing) { toast('A sync is already running'); return; }
+  const btns = [$('btnSyncHome'), $('btnSyncList')];
+  btns.forEach((b) => { if (b) b.disabled = true; });
+  try {
+    await api('/api/catalog/sync', { method: 'POST' });
+    state.syncing = true;
+    showProgress({});
+    toast('Fetching products from brandspoint.ae…');
+    clearInterval(pollTimer);
+    pollTimer = setInterval(async () => {
+      const st = await refreshStatus();
+      if (st && !st.syncing) {
+        clearInterval(pollTimer); pollTimer = null;
+        state.syncing = false;
+        btns.forEach((b) => { if (b) b.disabled = false; });
+        if (st.lastError) toast('Sync failed: ' + st.lastError);
+        else toast('Database updated');
+        await loadFacets();
+        if (!location.hash.includes('/cosmetics/')) loadList();
+      }
+    }, 1500);
+  } catch (e) {
+    toast(e.message);
+    state.syncing = false;
+    btns.forEach((b) => { if (b) b.disabled = false; });
+  }
+}
+
+async function startImageSync() {
+  if (state.mirroring) { toast('Images are already downloading'); return; }
+  const btns = [$('btnImagesHome'), $('btnImagesList')];
+  btns.forEach((b) => { if (b) b.disabled = true; });
+  try {
+    await api('/api/catalog/images/sync', { method: 'POST' });
+    state.mirroring = true;
+    toast('Downloading every image as WebP…');
+    clearInterval(imgPollTimer);
+    imgPollTimer = setInterval(async () => {
+      const st = await refreshStatus();
+      if (!st) return;
+      if (!(st.mirror && st.mirror.running)) {
+        clearInterval(imgPollTimer); imgPollTimer = null;
+        state.mirroring = false;
+        btns.forEach((b) => { if (b) b.disabled = false; });
+        toast(st.media && st.media.files ? 'Images stored: ' + Number(st.media.files).toLocaleString() + ' files · ' + fmtBytes(st.media.bytes) : 'Image download finished');
+        if (!location.hash.includes('/cosmetics/')) loadList();
+      }
+    }, 2000);
+  } catch (e) {
+    toast(e.message);
+    state.mirroring = false;
+    btns.forEach((b) => { if (b) b.disabled = false; });
+  }
+}
+
+/* ---------------- facets ---------------- */
+async function loadFacets() {
+  try {
+    const f = await api('/api/catalog/facets');
+    fillSelect($('brand'), 'All brands', f.brands);
+    fillSelect($('type'), 'All types', f.types);
+    const col = $('collection');
+    if (col) {
+      const cur = col.value;
+      col.innerHTML = '<option value="">All collections</option>' +
+        (f.collections || []).map((c) => `<option value="${esc(c.name)}">${esc(c.label || c.name)} (${c.count})</option>`).join('');
+      col.value = cur;
+    }
+  } catch (e) { /* catalog may be empty */ }
+}
+function fillSelect(sel, allLabel, items) {
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">${esc(allLabel)}</option>` +
+    (items || []).map((i) => `<option value="${esc(i.name)}">${esc(i.name)} (${i.count})</option>`).join('');
+  sel.value = cur;
+}
+
+/* ---------------- list ---------------- */
+async function loadList() {
+  const params = new URLSearchParams({
+    q: state.q, brand: state.brand, type: state.type, collection: state.collection, sort: state.sort,
+    page: String(state.page), limit: String(state.limit),
+  });
+  if (state.inStock) params.set('inStock', '1');
+  const tbody = $('rows');
+  tbody.innerHTML = `<tr><td colspan="9"><div class="empty">Loading…</div></td></tr>`;
+  try {
+    const data = await api('/api/catalog/cosmetics?' + params.toString());
+    paintStatus({ meta: data.meta, syncing: false });
+    if (!data.total) {
+      tbody.innerHTML = `<tr><td colspan="9"><div class="empty"><div class="big">🧴</div>
+        ${data.meta && data.meta.fetchedAt ? 'No products match this filter.' : 'No data yet — run “Fetch from brandspoint.ae”.'}
+        </div></td></tr>`;
+    } else {
+      tbody.innerHTML = data.products.map(rowHtml).join('');
+    }
+    state.page = data.page;
+    $('pageInfo').textContent = data.total
+      ? `${((data.page - 1) * data.limit + 1).toLocaleString()}–${Math.min(data.page * data.limit, data.total).toLocaleString()} of ${data.total.toLocaleString()} products`
+      : '0 products';
+    $('prevPage').disabled = data.page <= 1;
+    $('nextPage').disabled = data.page >= data.pages;
+    $('imgBase').textContent = ORIGIN + '/catalog-media/{handle}/{index}.webp';
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="9"><div class="empty">Could not load: ${esc(e.message)}</div></td></tr>`;
+  }
+}
+
+function rowHtml(p) {
+  const thumbSrc = p.thumb ? mediaUrl(p.thumb) : (p.image ? mediaUrl(p.image) + '?w=120' : null);
+  const img = thumbSrc
+    ? `<img class="thumb" loading="lazy" src="${esc(thumbSrc)}" alt="${esc(p.title)}">`
+    : `<div class="thumb"></div>`;
+  const sku = p.sku ? `<span class="mono">${esc(p.sku)}</span>` : '<span class="fade">—</span>';
+  const gtin = p.barcodes.length
+    ? `<span class="mono">${esc(p.barcodes[0])}</span>${p.barcodes.length > 1 ? ` <span class="chip more">+${p.barcodes.length - 1}</span>` : ''}`
+    : '<span class="fade">—</span>';
+  const shades = p.shades.length
+    ? p.shades.slice(0, 2).map((s) => `<span class="chip shade">${esc(s)}</span>`).join(' ') +
+      (p.shadeCount > 2 ? ` <span class="chip more">+${p.shadeCount - 2}</span>` : '')
+    : (p.variantCount > 1 ? `<span class="chip">${p.variantCount} variants</span>` : '<span class="fade">—</span>');
+  const price = p.priceFrom == null ? '<span class="fade">—</span>'
+    : `<span class="price">${money(p.priceFrom)}${p.priceTo != null && p.priceTo !== p.priceFrom ? '–' + money(p.priceTo) : ''}</span>`;
+  const stock = p.inStock
+    ? (p.inventory == null ? '<span class="stock-ok">In stock</span>' : `<span class="stock-ok">${p.inventory}</span>`)
+    : '<span class="stock-out">Out</span>';
+
+  return `<tr onclick="openProduct('${esc(p.handle)}')">
+    <td>${img}</td>
+    <td><div class="p-name">${esc(p.title || '(untitled)')}</div><div class="p-brand">${esc(p.vendor || '—')}</div></td>
+    <td><span class="fade">${esc(p.productType || '—')}</span></td>
+    <td>${sku}</td>
+    <td>${gtin}</td>
+    <td>${shades}</td>
+    <td style="text-align:right">${price}</td>
+    <td style="text-align:right">${stock}</td>
+    <td style="text-align:right" class="fade">${p.imageCount}</td>
+  </tr>`;
+}
+
+function gotoPage(delta) { state.page = Math.max(1, state.page + delta); loadList(); }
+function setLimit(v) { state.limit = Number(v) || 25; state.page = 1; loadList(); }
+function exportDb(format) {
+  if (!state.meta || !state.meta.fetchedAt) { toast('Sync the database first'); return; }
+  window.location.href = API_ORIGIN + '/api/catalog/export?format=' + format;
+}
+
+/* ---------------- detail ---------------- */
+async function openProduct(handle) {
+  if (location.hash !== '#/cosmetics/' + handle) {
+    history.pushState(null, '', '#/cosmetics/' + handle);
+  }
+  $('overlay').classList.add('open');
+  $('drawer').classList.add('open');
+  $('drawer').setAttribute('aria-hidden', 'false');
+  $('dTitle').textContent = 'Loading…';
+  $('dSub').textContent = '';
+  $('dBody').innerHTML = '<div class="empty">Loading product…</div>';
+
+  try {
+    const { product: p, meta } = await api('/api/catalog/cosmetics/' + encodeURIComponent(handle));
+    document.title = p.title + ' — Databases';
+    $('dTitle').textContent = p.title || '(untitled)';
+    $('dSub').innerHTML = [p.vendor, p.productType, p.skus[0]].filter(Boolean).map(esc).join(' · ');
+    $('dBody').innerHTML = detailHtml(p);
+  } catch (e) {
+    $('dBody').innerHTML = `<div class="empty">Could not load product: ${esc(e.message)}</div>`;
+  }
+}
+
+function detailHtml(p) {
+  const imageBase = ORIGIN;
+  const storedCount = p.images.filter((i) => i.stored).length;
+  const mainImage = p.images[0];
+  const mainUrl = mainImage && mainImage.master
+    ? imageBase + mainImage.master
+    : imageBase + '/catalog-img/' + p.handle + '/0?w=1200';
+  const imgs = p.images.length ? p.images.map((img) => {
+    const stable = img.master ? imageBase + img.master : `${imageBase}/catalog-img/${p.handle}/${img.position}?w=1200`;
+    return `<div class="img-cell" title="Click to copy image link">
+      <img loading="lazy" src="${esc(img.master ? mediaUrl(img.master) : img.src)}" alt="${esc(img.alt)}" data-copy="${esc(stable)}">
+      <span class="tag">${img.position + 1}${img.stored ? ' · LOCAL' : ''}${img.width ? ` · ${img.width}×${img.height}` : ''}</span>
+      <span class="copy">Copy link</span>
+    </div>`;
+  }).join('') : '<div class="empty">No images saved</div>';
+
+  const variantRows = p.variants.map((v) => `
+    <tr>
+      <td>${esc(v.shade || v.title || '—')}</td>
+      <td class="mono">${esc(v.sku || '—')}</td>
+      <td class="mono">${esc(v.barcode || '—')}</td>
+      <td style="text-align:right" class="price">${money(v.price)}</td>
+      <td style="text-align:right">${v.compareAtPrice != null ? '<s class="fade">' + money(v.compareAtPrice) + '</s>' : '—'}</td>
+      <td style="text-align:right">${v.inventoryQuantity == null ? '<span class="stock-na">—</span>' : (v.available ? `<span class="stock-ok">${v.inventoryQuantity}</span>` : `<span class="stock-out">0</span>`)}</td>
+      <td style="text-align:right" class="fade">${v.weight ? esc(v.weight + ' ' + v.weightUnit) : '—'}</td>
+    </tr>`).join('');
+
+  const optionLine = p.options.length
+    ? p.options.map((o) => `<span class="chip">${esc(o.name)}: ${esc(o.values.join(', '))}</span>`).join(' ')
+    : '<span class="fade">No options</span>';
+
+  const tags = p.tags.length ? p.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join(' ') : '<span class="fade">No tags</span>';
+  const enquiryBody = encodeURIComponent(
+    `Hello,\n\nI would like to enquire about:\n\nProduct: ${p.title}\nBrand: ${p.vendor}\nSKU: ${p.skus.join(', ') || '—'}\nGTIN: ${p.barcodes.join(', ') || '—'}\nPrice: AED ${money(p.priceFrom)}\n\nImage: ${p.images[0] ? imageBase + '/catalog-img/' + p.handle + '/0?w=1200' : '—'}\nStore page: ${p.productUrl}\n\nThank you.`
+  );
+
+  return `
+  <div class="card">
+    <h4>Quick facts</h4>
+    <div class="facts">
+      <div class="fact"><div class="k">Brand</div><div class="v">${esc(p.vendor || '—')}</div></div>
+      <div class="fact"><div class="k">Type</div><div class="v">${esc(p.productType || '—')}</div></div>
+      <div class="fact"><div class="k">Primary SKU</div><div class="v mono">${esc(p.skus[0] || '—')}</div></div>
+      <div class="fact"><div class="k">GTIN / Barcode</div><div class="v mono">${esc(p.barcodes.join(', ') || '—')}</div></div>
+      <div class="fact"><div class="k">Price (AED)</div><div class="v">${p.priceFrom == null ? '—' : money(p.priceFrom) + (p.priceTo !== p.priceFrom ? ' – ' + money(p.priceTo) : '')}</div></div>
+      <div class="fact"><div class="k">Stock</div><div class="v">${p.inventory == null ? 'Not tracked' : p.inventory} units</div></div>
+      <div class="fact"><div class="k">Variants</div><div class="v">${p.variantCount}</div></div>
+      <div class="fact"><div class="k">Photos</div><div class="v">${p.imageCount}</div></div>
+      <div class="fact"><div class="k">Status</div><div class="v">${esc(p.status || '—')}</div></div>
+      <div class="fact"><div class="k">Updated</div><div class="v">${p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('en-GB') : '—'}</div></div>
+    </div>
+    <div style="margin-top:12px;display:flex;gap:6px;flex-wrap:wrap">${optionLine}</div>
+  </div>
+
+  <div class="card">
+    <h4>Images — click to copy a link for any website (${storedCount}/${p.imageCount} stored on this server)</h4>
+    <div class="img-grid" id="imgGrid">${imgs}</div>
+    <div class="copybox" style="margin-top:10px">
+      <span class="mono">${esc(mainUrl)}</span>
+      <button class="btn sm" onclick="copyText('${esc(mainUrl)}')">Copy main image</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h4>Description (English)</h4>
+    ${p.description
+      ? `<div class="desc clamped" id="descBox">${esc(p.description)}</div>
+         <button class="btn sm ghost" style="margin-top:8px" onclick="toggleDesc(this)">Show more</button>`
+      : '<div class="fade">No English description saved for this product.</div>'}
+  </div>
+
+  <div class="card">
+    <h4>Variants, SKUs &amp; shades (${p.variants.length})</h4>
+    <div style="overflow:auto">
+      <table class="vtable">
+        <thead><tr>
+          <th>Shade / Variant</th><th>SKU</th><th>GTIN</th>
+          <th style="text-align:right">Price</th><th style="text-align:right">Compare at</th>
+          <th style="text-align:right">Stock</th><th style="text-align:right">Weight</th>
+        </tr></thead>
+        <tbody>${variantRows}</tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h4>Tags</h4>
+    <div style="display:flex;gap:5px;flex-wrap:wrap">${tags}</div>
+  </div>
+
+  ${(p.collectionsDetail && p.collectionsDetail.length) ? `<div class="card">
+    <h4>Collections</h4>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${p.collectionsDetail.map((c) => `<a class="chip" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a>`).join(' ')}</div>
+  </div>` : ''}
+
+  <div class="card">
+    <h4>Use it</h4>
+    <div class="actions">
+      <button class="btn primary" onclick="window.open('${esc(p.productUrl)}','_blank')">🌐 Open store page</button>
+      <a class="btn" href="mailto:?subject=${encodeURIComponent('Enquiry: ' + p.title)}&body=${enquiryBody}">✉️ Send enquiry</a>
+      <a class="btn" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Enquiry: ' + p.title + ' — ' + p.productUrl)}">💬 WhatsApp enquiry</a>
+      <button class="btn" onclick="copyText(${esc(JSON.stringify(JSON.stringify(p)))})">📋 Copy product JSON</button>
+      <button class="btn" onclick="copyText(${esc(JSON.stringify(p.images.map((i) => i.master ? imageBase + i.master : imageBase + '/catalog-img/' + p.handle + '/' + i.position + '?w=1200').join(String.fromCharCode(10))))})">🔗 Copy all image links</button>
+      <button class="btn" onclick="copyText(${esc(JSON.stringify(p.skus.join(', ')))})">🔢 Copy SKUs</button>
+    </div>
+  </div>`;
+}
+
+function toggleDesc(btn) {
+  const box = $('descBox');
+  if (!box) return;
+  box.classList.toggle('clamped');
+  btn.textContent = box.classList.contains('clamped') ? 'Show more' : 'Show less';
+}
+
+document.addEventListener('click', (e) => {
+  const cell = e.target.closest('.img-cell');
+  if (!cell) return;
+  const img = cell.querySelector('img');
+  if (img && img.dataset.copy) copyText(img.dataset.copy);
+});
+
+function closeDrawer() {
+  $('overlay').classList.remove('open');
+  $('drawer').classList.remove('open');
+  $('drawer').setAttribute('aria-hidden', 'true');
+  if (location.hash.startsWith('#/cosmetics/')) history.pushState(null, '', '#/cosmetics');
+  document.title = 'Databases for Websites';
+}
+
+/* ---------------- routing ---------------- */
+function openCosmetics() {
+  if (location.hash !== '#/cosmetics') history.pushState(null, '', '#/cosmetics');
+  route();
+}
+
+function route() {
+  const hash = location.hash.replace(/^#/, '');
+  const home = $('viewHome'), list = $('viewList');
+  if (hash.startsWith('/cosmetics/')) {
+    home.classList.add('hidden'); list.classList.add('hidden');
+    openProduct(decodeURIComponent(hash.replace('/cosmetics/', '')));
+    return;
+  }
+  if (hash.startsWith('/cosmetics')) {
+    home.classList.add('hidden'); list.classList.remove('hidden');
+    $('pageTitle').textContent = 'Cosmetics Databases';
+    $('pageSub').textContent = 'English-only product data and reusable image links';
+    loadFacets();
+    loadList();
+    return;
+  }
+  // home
+  closeDrawerIfOpen();
+  home.classList.remove('hidden'); list.classList.add('hidden');
+  $('pageTitle').textContent = 'Databases for Websites';
+  $('pageSub').textContent = 'Product data and images our websites can reuse at any time';
+  refreshStatus();
+}
+function closeDrawerIfOpen() {
+  if ($('drawer').classList.contains('open')) {
+    $('overlay').classList.remove('open');
+    $('drawer').classList.remove('open');
+    $('drawer').setAttribute('aria-hidden', 'true');
+  }
+}
+
+/* ---------------- wiring ---------------- */
+$('cardCosmetics').addEventListener('click', openCosmetics);
+$('cardCosmetics').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCosmetics(); } });
+
+let debounce = null;
+$('q').addEventListener('input', (e) => {
+  clearTimeout(debounce);
+  const v = e.target.value;
+  debounce = setTimeout(() => { state.q = v; state.page = 1; loadList(); }, 220);
+});
+$('brand').addEventListener('change', (e) => { state.brand = e.target.value; state.page = 1; loadList(); });
+$('type').addEventListener('change', (e) => { state.type = e.target.value; state.page = 1; loadList(); });
+$('sort').addEventListener('change', (e) => { state.sort = e.target.value; state.page = 1; loadList(); });
+$('inStock').addEventListener('change', (e) => { state.inStock = e.target.checked; state.page = 1; loadList(); });
+const colSel = $('collection');
+if (colSel) colSel.addEventListener('change', (e) => { state.collection = e.target.value; state.page = 1; loadList(); });
+
+window.addEventListener('hashchange', route);
+window.addEventListener('popstate', route);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+
+// boot
+refreshStatus();
+route();
+</script>
+</body>
+</html>

@@ -15,7 +15,9 @@
     "rewrites": [
       { "source": "/commission", "destination": "/commission.html" },
       { "source": "/commission-accounts", "destination": "/commission.html" },
-      { "source": "/commission-account", "destination": "/commission.html" }
+      { "source": "/commission-account", "destination": "/commission.html" },
+      { "source": "/databases", "destination": "/databases.html" },
+      { "source": "/databases/", "destination": "/databases.html" }
     ],
     "redirects": [
       {
@@ -30,6 +32,18 @@
       }
     ],
     "headers": [
+      {
+        "source": "/admin.html",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, must-revalidate" }]
+      },
+      {
+        "source": "/databases",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, must-revalidate" }]
+      },
+      {
+        "source": "/databases.html",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, must-revalidate" }]
+      },
       {
         "source": "/proforma/assets/bl-whatsapp.js",
         "headers": [{ "key": "Cache-Control", "value": "no-cache, must-revalidate" }]
