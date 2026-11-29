@@ -52,22 +52,35 @@ if [ "$DEPS_CHANGED" -eq 1 ]; then
   else
     npm install --omit=dev || { echo "FATAL: npm install failed"; exit 1; }
   fi
-
-  # BrandsPoint e-commerce agent (mounted at /ecommerce). Its frontend build is committed
-  # under public/ecommerce, so only the runtime dependencies are needed here.
-  if [ -d "$APP_DIR/brandspoint-agent" ]; then
-    log "installing BrandsPoint agent dependencies"
-    if [ -f "$APP_DIR/brandspoint-agent/package-lock.json" ]; then
-      ( cd "$APP_DIR/brandspoint-agent" && npm ci --omit=dev ) \
-        || ( cd "$APP_DIR/brandspoint-agent" && npm install --omit=dev ) \
-        || echo "  WARNING: agent dependencies failed - /ecommerce will not start"
-    else
-      ( cd "$APP_DIR/brandspoint-agent" && npm install --omit=dev ) \
-        || echo "  WARNING: agent dependencies failed - /ecommerce will not start"
-    fi
-  fi
 else
   log "dependencies unchanged — skipping npm install (no mid-deploy module gaps)"
+fi
+
+# BrandsPoint e-commerce agent (mounted at /ecommerce). Its frontend build is committed
+# under public/ecommerce, so only the runtime dependencies are needed. This is checked
+# separately: a new sub-project must install on its own first deploy, even when the root
+# package.json did not change.
+if [ -d "$APP_DIR/brandspoint-agent" ]; then
+  AGENT_DIR="$APP_DIR/brandspoint-agent"
+  AGENT_NEEDS_INSTALL=0
+  if [ ! -d "$AGENT_DIR/node_modules" ]; then
+    AGENT_NEEDS_INSTALL=1
+  elif [ "$PREV_SHA" != "$NEW_SHA" ] && ! git diff --quiet "$PREV_SHA" "$NEW_SHA" -- brandspoint-agent/package.json brandspoint-agent/package-lock.json 2>/dev/null; then
+    AGENT_NEEDS_INSTALL=1
+  fi
+  if [ "$AGENT_NEEDS_INSTALL" -eq 1 ]; then
+    log "installing BrandsPoint agent dependencies"
+    if [ -f "$AGENT_DIR/package-lock.json" ]; then
+      ( cd "$AGENT_DIR" && npm ci --omit=dev ) \
+        || ( cd "$AGENT_DIR" && npm install --omit=dev ) \
+        || echo "  WARNING: agent dependencies failed - /ecommerce will stay unavailable"
+    else
+      ( cd "$AGENT_DIR" && npm install --omit=dev ) \
+        || echo "  WARNING: agent dependencies failed - /ecommerce will stay unavailable"
+    fi
+  else
+    log "agent dependencies unchanged — skipping"
+  fi
 fi
 
 log "restarting $SERVICE"

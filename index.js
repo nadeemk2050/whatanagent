@@ -41,7 +41,15 @@ import { attachPersonaDb, registerPersonaRoutes, getGlobalPersonaText } from './
 import { cachedTokensFrom } from './promptCache.mjs';
 import { resolveDeepSeek, deepseekOpenAIOptions, hasDeepSeek, GEMINI_TEXT_MODEL, GEMINI_TEXT_CHAIN, normaliseModelId, ZAI_COMPAT_BASE, GLM_PAID_MODELS, GLM_REASONING_EFFORT, OPENROUTER_BASE, OPENAI_BASE, LUNA_TEXT_MODEL } from './aiProviders.mjs';
 import { makeAdminGuard } from './adminGuard.mjs';
-import brandspointAgent from './brandspoint-agent/server.js';
+// The BrandsPoint e-commerce agent is optional: if its own node_modules is missing or it
+// fails to load, WhatAnAgent must still boot. A crash here would take the WhatsApp bot down.
+let brandspointAgent = null;
+try {
+  ({ default: brandspointAgent } = await import('./brandspoint-agent/server.js'));
+  console.log('[ECOM] BrandsPoint agent loaded — available at /ecommerce');
+} catch (e) {
+  console.warn('[ECOM] BrandsPoint agent unavailable:', e.message);
+}
 import { registerCatalogRoutes } from './cosmeticsCatalog.mjs';
 import { 
   initWaWeb, 
@@ -243,7 +251,9 @@ app.get(['/ecommerce', '/ecommerce/'], (req, res) => {
 app.use('/ecommerce', (req, res, next) => {
   if (!req.path.startsWith('/api')) return next();
   return ecomGuard(req, res, next);
-}, brandspointAgent);
+}, brandspointAgent || ((req, res) => {
+  res.status(503).json({ ok: false, error: 'The e-commerce agent is not installed on this server yet.' });
+}));
 // Deep links inside the SPA. Real files (assets, favicon) fall through to express.static.
 app.get('/ecommerce/*', (req, res, next) => {
   if (/\.[a-z0-9]+$/i.test(req.path)) return next();
