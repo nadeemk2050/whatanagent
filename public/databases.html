@@ -254,7 +254,7 @@
               <th>SKU</th>
               <th>GTIN / Barcode</th>
               <th>Shades / Options</th>
-              <th style="text-align:right">Price (AED)</th>
+              <th style="text-align:right">Price</th>
               <th style="text-align:right">Stock</th>
               <th style="text-align:right">Photos</th>
             </tr>
@@ -301,6 +301,9 @@ const ORIGIN = API_ORIGIN || location.origin;
 const mediaUrl = (p) => (p ? (ORIGIN + p) : null);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = (n) => (n == null || n === '') ? '—' : Number(n).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// The catalogue holds more than one currency now (brandspoint AED, highfy.pk PKR).
+const curOf = (p) => (p && p.currency) || 'AED';
+const withCur = (n, p) => (n == null || n === '') ? '—' : money(n) + ' ' + curOf(p);
 
 const state = { q: '', brand: '', type: '', collection: '', inStock: false, sort: 'title', page: 1, limit: 25, meta: null, syncing: false, mirroring: false };
 let pollTimer = null;
@@ -518,7 +521,7 @@ function rowHtml(p) {
       (p.shadeCount > 2 ? ` <span class="chip more">+${p.shadeCount - 2}</span>` : '')
     : (p.variantCount > 1 ? `<span class="chip">${p.variantCount} variants</span>` : '<span class="fade">—</span>');
   const price = p.priceFrom == null ? '<span class="fade">—</span>'
-    : `<span class="price">${money(p.priceFrom)}${p.priceTo != null && p.priceTo !== p.priceFrom ? '–' + money(p.priceTo) : ''}</span>`;
+    : `<span class="price">${withCur(p.priceFrom, p)}${p.priceTo != null && p.priceTo !== p.priceFrom ? '–' + withCur(p.priceTo, p) : ''}</span>`;
   const stock = p.inStock
     ? (p.inventory == null ? '<span class="stock-ok">In stock</span>' : `<span class="stock-ok">${p.inventory}</span>`)
     : '<span class="stock-out">Out</span>';
@@ -587,8 +590,8 @@ function detailHtml(p) {
       <td>${esc(v.shade || v.title || '—')}</td>
       <td class="mono">${esc(v.sku || '—')}</td>
       <td class="mono">${esc(v.barcode || '—')}</td>
-      <td style="text-align:right" class="price">${money(v.price)}</td>
-      <td style="text-align:right">${v.compareAtPrice != null ? '<s class="fade">' + money(v.compareAtPrice) + '</s>' : '—'}</td>
+      <td style="text-align:right" class="price">${withCur(v.price, p)}</td>
+      <td style="text-align:right">${v.compareAtPrice != null ? '<s class="fade">' + withCur(v.compareAtPrice, p) + '</s>' : '—'}</td>
       <td style="text-align:right">${v.inventoryQuantity == null ? '<span class="stock-na">—</span>' : (v.available ? `<span class="stock-ok">${v.inventoryQuantity}</span>` : `<span class="stock-out">0</span>`)}</td>
       <td style="text-align:right" class="fade">${v.weight ? esc(v.weight + ' ' + v.weightUnit) : '—'}</td>
     </tr>`).join('');
@@ -599,7 +602,7 @@ function detailHtml(p) {
 
   const tags = p.tags.length ? p.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join(' ') : '<span class="fade">No tags</span>';
   const enquiryBody = encodeURIComponent(
-    `Hello,\n\nI would like to enquire about:\n\nProduct: ${p.title}\nBrand: ${p.vendor}\nSKU: ${p.skus.join(', ') || '—'}\nGTIN: ${p.barcodes.join(', ') || '—'}\nPrice: AED ${money(p.priceFrom)}\n\nImage: ${p.images[0] ? imageBase + '/catalog-img/' + p.handle + '/0?w=1200' : '—'}\nStore page: ${p.productUrl}\n\nThank you.`
+    `Hello,\n\nI would like to enquire about:\n\nProduct: ${p.title}\nBrand: ${p.vendor}\nSKU: ${p.skus.join(', ') || '—'}\nGTIN: ${p.barcodes.join(', ') || '—'}\nPrice: ${withCur(p.priceFrom, p)}\n\nImage: ${p.images[0] ? imageBase + '/catalog-img/' + p.handle + '/0?w=1200' : '—'}\nStore page: ${p.productUrl}\n\nThank you.`
   );
 
   return `
@@ -610,7 +613,7 @@ function detailHtml(p) {
       <div class="fact"><div class="k">Type</div><div class="v">${esc(p.productType || '—')}</div></div>
       <div class="fact"><div class="k">Primary SKU</div><div class="v mono">${esc(p.skus[0] || '—')}</div></div>
       <div class="fact"><div class="k">GTIN / Barcode</div><div class="v mono">${esc(p.barcodes.join(', ') || '—')}</div></div>
-      <div class="fact"><div class="k">Price (AED)</div><div class="v">${p.priceFrom == null ? '—' : money(p.priceFrom) + (p.priceTo !== p.priceFrom ? ' – ' + money(p.priceTo) : '')}</div></div>
+      <div class="fact"><div class="k">Price</div><div class="v">${p.priceFrom == null ? '—' : withCur(p.priceFrom, p) + (p.priceTo !== p.priceFrom ? ' – ' + withCur(p.priceTo, p) : '')}</div></div>
       <div class="fact"><div class="k">Stock</div><div class="v">${p.inventory == null ? 'Not tracked' : p.inventory} units</div></div>
       <div class="fact"><div class="k">Variants</div><div class="v">${p.variantCount}</div></div>
       <div class="fact"><div class="k">Photos</div><div class="v">${p.imageCount}</div></div>

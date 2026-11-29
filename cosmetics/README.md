@@ -101,3 +101,38 @@ Env (never committed): `DATABASE_URL`, `SYNC_SECRET`, `SESSION_SECRET`, `R2_*` i
 4. Build `/api/internal/sync` so the accounts app becomes the source of truth.
 5. Build catalogue → product page → cart → order capture.
 6. Then: sitemap, schema.org, reviews, intent pages.
+
+## Reference catalogue: highfy.pk (imported 29 Nov 2026)
+
+The `/databases` page now carries two sources in one file (`data/catalog/cosmetics.json`):
+
+| Source | Products | Currency | Images |
+| --- | --- | --- | --- |
+| brandspoint.ae (Admin API) | 695 | AED | mirrored WebP |
+| highfy.pk (public `products.json`) | 9,197 | PKR | mirrored WebP |
+
+Why: Highfy is the reference for what actually sells in Pakistan — brands, SKUs, sizes,
+shades and price points. It is a *reference* catalogue, never stock we own: every
+imported product carries `source: "highfy.pk"`, `sourceUrl` and a `license` string, and the
+storefront publish gate ignores anything whose source is not `own`.
+
+Import pipeline (both run on the VPS, where the catalogue lives):
+
+```bash
+node cosmetics/tools/highfy-crawl.mjs          # pages -> data/catalog/highfy-raw/
+node cosmetics/tools/highfy-import.mjs --plan   # dedupe report, writes nothing
+node cosmetics/tools/highfy-import.mjs --merge  # appends + writes a backup
+node cosmetics/tools/highfy-import.mjs --images # mirror WebP 1200 + 400 thumb
+```
+
+Duplicate rule (a product is dropped when any of these is already known):
+
+1. handle — same URL slug;
+2. SKU — case/space-insensitive, any variant;
+3. GTIN/barcode — digits only;
+4. brand + normalised title — catches the same product listed twice with different SKUs.
+
+Images carrying the store name are skipped (`looksBranded`); a 40-image sample review found no
+watermarks, only manufacturer "official partner" badges. `sharp` converts to WebP 1200px master
+plus a 400px thumb under `data/catalog/images/<handle>/`, which the existing
+`/catalog-media/<handle>/<n>.webp` route serves.
