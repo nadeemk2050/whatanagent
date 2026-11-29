@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, setDoc, addDoc, collection, updateDoc, deleteDoc, getDoc } from "firebase/firestore";
 import { db } from "../../firebase";
+import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 
 export default function ManageProductsModal({ isOpen, onClose, isOverlay = false, autoCloseOnAdd = false }) {
     const { products, appId, dataScopeId, ownerId, purchaseInvoices, salesVouchers } = useData();
@@ -13,6 +14,9 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
     const [newProductName, setNewProductName] = useState("");
     const [newProductId, setNewProductId] = useState("");
     const [searchTerm, setSearchTerm] = useState("");
+    const [editingProduct, setEditingProduct] = useState(null);
+    const [editName, setEditName] = useState("");
+    const [editPrice, setEditPrice] = useState("");
 
     const targetScope = dataScopeId || ownerId || currentUser?.uid;
 
@@ -62,20 +66,39 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
 
     function handleEditProduct(product) {
         if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
+        setEditingProduct(product);
+        setEditName(product.name || "");
+        setEditPrice(product.price === undefined || product.price === null ? "" : String(product.price));
+    }
 
-        showMessageBox("Confirm Edit", `Are you sure you want to edit "${product.name}"?`, 'confirm', () => {
-            const newName = prompt(`Enter new name for "${product.name}":`, product.name);
-            if (newName && newName.trim() !== "") {
-                const trimmedName = newName.trim();
-                if (products.some(p => p.id !== product.id && p.name.toLowerCase() === trimmedName.toLowerCase())) {
-                    return showMessageBox("Duplicate Product", "A product with this name already exists.");
-                }
-                const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, product.id);
-                updateDoc(docRef, { name: trimmedName })
-                    .then(() => showMessageBox("Success", "Product name updated!"))
-                    .catch(err => showMessageBox("Error", err.message));
-            }
-        }, null, true);
+    async function saveProductEdit() {
+        if (!editingProduct) return;
+        const name = editName.trim();
+        if (!name) return showMessageBox("Input Error", "Product name cannot be empty.");
+        if (products.some(p => p.id !== editingProduct.id && p.name.toLowerCase() === name.toLowerCase())) {
+            return showMessageBox("Duplicate Product", "A product with this name already exists.");
+        }
+        const rawPrice = editPrice.trim();
+        const price = rawPrice === "" ? undefined : Number(rawPrice);
+        if (price !== undefined && (!Number.isFinite(price) || price < 0)) {
+            return showMessageBox("Input Error", "Enter a valid non-negative price.");
+        }
+        try {
+            const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, editingProduct.id);
+            const patch = { name };
+            if (price !== undefined) patch.price = price;
+            await updateDoc(docRef, patch);
+            const sync = await pushLocalProducts({
+                appId,
+                scope: targetScope,
+                productIds: [editingProduct.id],
+                fields: price !== undefined ? ["name", "price"] : ["name"],
+            });
+            setEditingProduct(null);
+            showMessageBox("Success", `Product updated!${syncNote(sync)}`);
+        } catch (error) {
+            showMessageBox("Error", error.message);
+        }
     }
 
     function handleDeleteProduct(productId) {
@@ -176,6 +199,33 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                             ))}
                         </div>
                     </>
+                )}
+
+                {editingProduct && (
+                    <div className="message-box-overlay" style={{ display: "flex", zIndex: 100002 }}>
+                        <div className="message-box" style={{ width: "min(420px, 94vw)" }}>
+                            <h3>Edit Product</h3>
+                            <label>Name</label>
+                            <input className="form-input" value={editName} onChange={(e) => setEditName(e.target.value)} />
+                            <label style={{ marginTop: 10, display: "block" }}>Price (AED)</label>
+                            <input
+                                className="form-input"
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={editPrice}
+                                onChange={(e) => setEditPrice(e.target.value)}
+                                placeholder="Leave empty to keep current"
+                            />
+                            <p style={{ fontSize: ".8rem", color: "#607d8b" }}>
+                                Name and price are also written to the linked website product.
+                            </p>
+                            <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+                                <button className="btn btn-success" onClick={saveProductEdit}>Save</button>
+                                <button className="btn btn-secondary" onClick={() => setEditingProduct(null)}>Cancel</button>
+                            </div>
+                        </div>
+                    </div>
                 )}
             </div>
         </div>

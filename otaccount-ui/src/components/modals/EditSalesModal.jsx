@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, runTransaction } from "firebase/firestore";
 import { db } from "../../firebase";
+import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import SearchableSelect from "../SearchableSelect";
 
 function ordinalSuffix(i) {
@@ -117,7 +118,15 @@ export default function EditSalesModal({ isOpen, onClose, voucherToEdit, onAddNe
                 });
             });
 
-            showMessageBox("Success", "Sales Voucher updated successfully!");
+            const affected = [...new Set([
+                ...voucherToEdit.items.map(item => item.productId),
+                ...items.map(item => item.productId),
+            ])];
+            const sync = await pushLocalProducts({
+                appId, scope: targetScope, productIds: affected, fields: ["stock"],
+            });
+
+            showMessageBox("Success", `Sales Voucher updated successfully!${syncNote(sync)}`);
             onClose();
         } catch (error) {
             showMessageBox("Error", "Failed to update voucher: " + error.message);

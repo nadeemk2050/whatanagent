@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { collection, doc, runTransaction } from "firebase/firestore";
 import { db } from "../../firebase";
+import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import SearchableSelect from "../SearchableSelect";
 
 export default function TransactionModal({ isOpen, onClose, type, onAddNewProduct }) {
@@ -120,7 +121,14 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                 transaction.set(newInvoiceRef, invoiceData);
             });
 
-            showMessageBox("Success", `${title} saved successfully!`);
+            const sync = await pushLocalProducts({
+                appId,
+                scope: targetScope,
+                productIds: items.map(item => item.productId),
+                fields: ["stock"],
+            });
+
+            showMessageBox("Success", `${title} saved successfully!${syncNote(sync)}`);
             onClose();
             // Reset form
             setDate(new Date().toISOString().split('T')[0]);

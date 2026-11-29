@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import {
   FaFileCsv, FaListUl, FaThLarge, FaShareAlt, FaPlus, FaTrashAlt,
-  FaSave, FaMinusCircle, FaTimes,
+  FaSave, FaMinusCircle, FaTimes, FaSyncAlt,
 } from "react-icons/fa";
 import { useMessageBox } from "../../context/MessageBoxContext";
+import { useData } from "../../context/DataContext";
+import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import {
   FILTER_FIELDS, OPERATOR_LABELS, activeFilterCount, buildCsv, buildInteractiveHtml,
   buildTextList, describeFilters, downloadText, fieldById, newFilter, shareFileSupported,
@@ -69,6 +71,8 @@ function IconButton({ title, onClick, disabled, children, tone = "plain" }) {
  */
 export default function InventoryFilterBar({ filtered = [], filters = { mode: "and", rows: [] }, onChange, totalQty = 0 }) {
   const { showMessageBox } = useMessageBox();
+  const { appId, dataScopeId } = useData();
+  const [syncing, setSyncing] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [layout, setLayout] = useState("list");
   const [includeImages, setIncludeImages] = useState(true);
@@ -165,6 +169,26 @@ export default function InventoryFilterBar({ filtered = [], filters = { mode: "a
     }
   }
 
+  async function pushStockToWebsite() {
+    if (!filtered.length) return;
+    setSyncing(true);
+    try {
+      const results = await pushLocalProducts({
+        appId, scope: dataScopeId, productIds: filtered.map((product) => product.id), fields: ["stock"],
+      });
+      showMessageBox(
+        "Website stock update",
+        results.updated.length
+          ? `${results.updated.length} product(s) now match OTACCOUNT on the website.${syncNote(results)}`
+          : `No linked products were updated.${syncNote(results)}`,
+      );
+    } catch (error) {
+      showMessageBox("Website update failed", error.message);
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   async function shareHtml() {
     const html = htmlFor(layout);
     const filename = `${fileBase}-${layout}.html`;
@@ -198,6 +222,7 @@ export default function InventoryFilterBar({ filtered = [], filters = { mode: "a
           {active > 0 && summary ? <span style={{ color: "#607d8b" }}> · {summary}</span> : null}
         </span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
+          <IconButton title="Push the filtered stock quantities to the website" onClick={pushStockToWebsite} disabled={!filtered.length || syncing}><FaSyncAlt size={14} /></IconButton>
           <IconButton title="Download CSV" onClick={downloadCsv} disabled={!filtered.length}><FaFileCsv size={14} /></IconButton>
           <IconButton title="Download interactive HTML list" onClick={() => downloadHtml("list")} disabled={!filtered.length}><FaListUl size={14} /></IconButton>
           <IconButton title="Download thumbnail cards with quantities" onClick={() => downloadHtml("cards")} disabled={!filtered.length}><FaThLarge size={14} /></IconButton>

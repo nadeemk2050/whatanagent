@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, runTransaction } from "firebase/firestore";
 import { db } from "../../firebase";
+import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import SearchableSelect from "../SearchableSelect";
 
 function ordinalSuffix(i) {
@@ -110,7 +111,15 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                 });
             });
 
-            showMessageBox("Success", "Purchase Invoice updated successfully!");
+            const affected = [...new Set([
+                ...invoiceToEdit.items.map(item => item.productId),
+                ...items.map(item => item.productId),
+            ])];
+            const sync = await pushLocalProducts({
+                appId, scope: targetScope, productIds: affected, fields: ["stock"],
+            });
+
+            showMessageBox("Success", `Purchase Invoice updated successfully!${syncNote(sync)}`);
             onClose();
         } catch (error) {
             showMessageBox("Error", "Failed to update invoice: " + error.message);
@@ -138,7 +147,13 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                     const invoiceRef = doc(db, `artifacts/${appId}/users/${targetScope}/purchaseInvoices`, invoiceToEdit.id);
                     transaction.delete(invoiceRef);
                 });
-                showMessageBox("Success", "Invoice deleted.");
+                const sync = await pushLocalProducts({
+                    appId,
+                    scope: targetScope,
+                    productIds: invoiceToEdit.items.map(item => item.productId),
+                    fields: ["stock"],
+                });
+                showMessageBox("Success", `Invoice deleted.${syncNote(sync)}`);
                 onClose();
             } catch (error) {
                 showMessageBox("Error", error.message);

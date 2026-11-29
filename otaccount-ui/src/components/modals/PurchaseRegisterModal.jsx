@@ -5,6 +5,7 @@ import { useMessageBox } from "../../context/MessageBoxContext";
 import { FaEdit, FaTrash, FaSearch, FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight, FaCalendarAlt } from "react-icons/fa";
 import { doc, runTransaction } from "firebase/firestore";
 import { db } from "../../firebase";
+import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 
 export default function PurchaseRegisterModal({ isOpen, onClose, onEditInvoice, onViewInvoice }) {
     const { purchaseInvoices, products, appId, dataScopeId, ownerId } = useData();
@@ -142,7 +143,13 @@ export default function PurchaseRegisterModal({ isOpen, onClose, onEditInvoice, 
                         // 4. Delete the invoice
                         transaction.delete(invoiceRef);
                     });
-                    showMessageBox("Success", "Invoice deleted and stock updated.");
+                    const sync = await pushLocalProducts({
+                        appId,
+                        scope: targetScope,
+                        productIds: invoice.items.map(item => item.productId),
+                        fields: ["stock"],
+                    });
+                    showMessageBox("Success", `Invoice deleted and stock updated.${syncNote(sync)}`);
                 } catch (err) {
                     console.error(err);
                     showMessageBox("Error", "Failed to delete: " + err.message);

@@ -5,6 +5,7 @@ import { useMessageBox } from "../../context/MessageBoxContext";
 import { FaEdit, FaTrash, FaSearch, FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight, FaCalendarAlt } from "react-icons/fa";
 import { doc, runTransaction } from "firebase/firestore";
 import { db } from "../../firebase";
+import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import DateFilterModal from "./DateFilterModal";
 
 export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onViewVoucher }) {
@@ -143,7 +144,13 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
                         // 4. Delete the voucher
                         transaction.delete(voucherRef);
                     });
-                    showMessageBox("Success", "Voucher deleted and stock updated.");
+                    const sync = await pushLocalProducts({
+                        appId,
+                        scope: targetScope,
+                        productIds: voucher.items.map(item => item.productId),
+                        fields: ["stock"],
+                    });
+                    showMessageBox("Success", `Voucher deleted and stock updated.${syncNote(sync)}`);
                 } catch (err) {
                     console.error(err);
                     showMessageBox("Error", "Failed to delete: " + err.message);
