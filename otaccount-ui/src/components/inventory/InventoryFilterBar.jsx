@@ -1,4 +1,8 @@
 import { useMemo, useState } from "react";
+import {
+  FaFileCsv, FaListUl, FaThLarge, FaShareAlt, FaPlus, FaTrashAlt,
+  FaSave, FaMinusCircle, FaTimes,
+} from "react-icons/fa";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import {
   FILTER_FIELDS, OPERATOR_LABELS, activeFilterCount, buildCsv, buildInteractiveHtml,
@@ -29,14 +33,42 @@ function siteBase() {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+const compact = { padding: "4px 7px", fontSize: ".82rem", height: 32 };
+
+/** Small square icon button used for every action in the panel. */
+function IconButton({ title, onClick, disabled, children, tone = "plain" }) {
+  const palette = tone === "primary"
+    ? { background: "#1b8a5a", border: "1px solid #177a4f", color: "#fff" }
+    : tone === "danger"
+      ? { background: "#fff", border: "1px solid #e0b4b4", color: "#b3261e" }
+      : { background: "#fff", border: "1px solid #cfd8dc", color: "#455a64" };
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={title}
+      style={{
+        display: "inline-flex", alignItems: "center", justifyContent: "center",
+        width: 32, height: 32, borderRadius: 6, cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.45 : 1, ...palette,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
 /**
- * Unlimited multi-filter builder with saved sets, plus the export/share menu.
- * It never owns the product list: `onChange` hands the filter object back to
- * App.jsx, which applies it next to the header search.
+ * Compact filter + export toolbox.
+ *
+ * Mounted only while the header search icon is open, so the dashboard stays
+ * clean. Actions are icon-only (title tooltips) because the old wide buttons
+ * pushed the stock table too far down.
  */
-export default function InventoryFilterBar({ filtered = [], filters = { mode: "and", rows: [] }, onChange }) {
+export default function InventoryFilterBar({ filtered = [], filters = { mode: "and", rows: [] }, onChange, totalQty = 0 }) {
   const { showMessageBox } = useMessageBox();
-  const [open, setOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [layout, setLayout] = useState("list");
   const [includeImages, setIncludeImages] = useState(true);
@@ -142,7 +174,7 @@ export default function InventoryFilterBar({ filtered = [], filters = { mode: "a
         await navigator.share({
           files: [file],
           title: `Stock list — ${(typeof window !== "undefined" && window.OT?.name) || ""}`.trim(),
-          text: `${filtered.length} product(s) · total quantity ${filtered.reduce((sum, product) => sum + (Number(product.stock) || 0), 0)}`,
+          text: `${filtered.length} product(s) · total quantity ${totalQty}`,
         });
         setExported("Shared.");
         return;
@@ -158,101 +190,96 @@ export default function InventoryFilterBar({ filtered = [], filters = { mode: "a
   }
 
   return (
-    <div className="inventory-filter-bar" style={{ marginBottom: 14 }}>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <button className="btn btn-secondary" onClick={() => setOpen((value) => !value)}>
-          🔎 Filters {active > 0 ? `(${active})` : ""}
-        </button>
-        <span style={{ fontSize: ".85rem", color: "#607d8b" }}>
-          {filtered.length} product(s) shown{active > 0 && summary ? ` · ${summary}` : ""}
+    <div className="inventory-filter-bar" style={{ marginBottom: 12 }}>
+      {/* summary + actions, kept to one compact row */}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <span style={{ fontSize: ".84rem", color: "#455a64" }}>
+          <strong>{filtered.length}</strong> product(s) · total qty <strong>{totalQty}</strong>
+          {active > 0 && summary ? <span style={{ color: "#607d8b" }}> · {summary}</span> : null}
         </span>
-        <div style={{ marginLeft: "auto", display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button className="btn btn-secondary" onClick={downloadCsv} disabled={!filtered.length}>CSV</button>
-          <button className="btn btn-secondary" onClick={() => downloadHtml("list")} disabled={!filtered.length}>HTML list</button>
-          <button className="btn btn-secondary" onClick={() => downloadHtml("cards")} disabled={!filtered.length}>HTML cards</button>
-          <button className="btn btn-success" onClick={() => { setExported(""); setShareOpen(true); }} disabled={!filtered.length}>Share…</button>
+        <div style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
+          <IconButton title="Download CSV" onClick={downloadCsv} disabled={!filtered.length}><FaFileCsv size={14} /></IconButton>
+          <IconButton title="Download interactive HTML list" onClick={() => downloadHtml("list")} disabled={!filtered.length}><FaListUl size={14} /></IconButton>
+          <IconButton title="Download thumbnail cards with quantities" onClick={() => downloadHtml("cards")} disabled={!filtered.length}><FaThLarge size={14} /></IconButton>
+          <IconButton title="Share list or thumbnail cards" onClick={() => { setExported(""); setShareOpen(true); }} disabled={!filtered.length} tone="primary"><FaShareAlt size={14} /></IconButton>
         </div>
       </div>
 
-      {open && (
-        <div style={{ marginTop: 10, border: "1px solid #dfe7e3", borderRadius: 10, padding: 12, background: "#fff" }}>
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
-            <label style={{ fontSize: ".82rem" }}>
-              Match&nbsp;
-              <select className="form-input" value={filters.mode || "and"} onChange={(event) => update({ ...filters, mode: event.target.value })} style={{ width: 120 }}>
-                <option value="and">all conditions</option>
-                <option value="or">any condition</option>
+      {/* filter builder, compact controls */}
+      <div style={{ marginTop: 8, border: "1px solid #dfe7e3", borderRadius: 10, padding: 10, background: "#fff" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: rows.length ? 8 : 0 }}>
+          <span style={{ fontSize: ".82rem", color: "#607d8b" }}>Match</span>
+          <select className="form-input" value={filters.mode || "and"} onChange={(event) => update({ ...filters, mode: event.target.value })} style={{ ...compact, width: 130 }}>
+            <option value="and">all conditions</option>
+            <option value="or">any condition</option>
+          </select>
+          <span style={{ fontSize: ".78rem", color: "#90a4ae" }}>{active} active · unlimited conditions</span>
+        </div>
+
+        {rows.map((row) => {
+          const definition = fieldById(row.field);
+          return (
+            <div key={row.id} style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 6 }}>
+              <select className="form-input" value={row.field} onChange={(event) => changeField(row, event.target.value)} style={{ ...compact, maxWidth: 160 }}>
+                {FILTER_FIELDS.map((field) => <option key={field.id} value={field.id}>{field.label}</option>)}
               </select>
-            </label>
-            <span style={{ fontSize: ".82rem", color: "#607d8b" }}>Unlimited conditions — add as many as you need.</span>
-          </div>
+              <select className="form-input" value={row.op} onChange={(event) => patchRow(row.id, { op: event.target.value })} style={{ ...compact, maxWidth: 150 }}>
+                {definition.ops.map((op) => <option key={op} value={op}>{OPERATOR_LABELS[op] || op}</option>)}
+              </select>
 
-          {rows.map((row) => {
-            const definition = fieldById(row.field);
-            return (
-              <div key={row.id} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
-                <select className="form-input" value={row.field} onChange={(event) => changeField(row, event.target.value)} style={{ maxWidth: 170 }}>
-                  {FILTER_FIELDS.map((field) => <option key={field.id} value={field.id}>{field.label}</option>)}
+              {definition.type === "choice" || row.op === "has" || row.op === "missing" ? null : definition.id === "source" ? (
+                <select className="form-input" value={row.value} onChange={(event) => patchRow(row.id, { value: event.target.value })} style={{ ...compact, maxWidth: 170 }}>
+                  <option value="">Choose source…</option>
+                  {(definition.options || []).map((option) => <option key={option} value={option}>{option}</option>)}
                 </select>
-                <select className="form-input" value={row.op} onChange={(event) => patchRow(row.id, { op: event.target.value })} style={{ maxWidth: 150 }}>
-                  {definition.ops.map((op) => <option key={op} value={op}>{OPERATOR_LABELS[op] || op}</option>)}
-                </select>
-
-                {definition.type === "choice" || row.op === "has" || row.op === "missing" ? null : definition.id === "source" ? (
-                  <select className="form-input" value={row.value} onChange={(event) => patchRow(row.id, { value: event.target.value })} style={{ maxWidth: 170 }}>
-                    <option value="">Choose source…</option>
-                    {(definition.options || []).map((option) => <option key={option} value={option}>{option}</option>)}
-                  </select>
-                ) : (
-                  <>
+              ) : (
+                <>
+                  <input
+                    className="form-input"
+                    type={definition.type === "number" ? "number" : "text"}
+                    step={definition.type === "number" ? "any" : undefined}
+                    placeholder={definition.type === "number" ? "Value" : "Text"}
+                    value={row.value ?? ""}
+                    onChange={(event) => patchRow(row.id, { value: event.target.value })}
+                    style={{ ...compact, maxWidth: 140 }}
+                  />
+                  {row.op === "between" && (
                     <input
                       className="form-input"
-                      type={definition.type === "number" ? "number" : "text"}
-                      step={definition.type === "number" ? "any" : undefined}
-                      placeholder={definition.type === "number" ? "Value" : "Text"}
-                      value={row.value ?? ""}
-                      onChange={(event) => patchRow(row.id, { value: event.target.value })}
-                      style={{ maxWidth: 150 }}
+                      type="number"
+                      step="any"
+                      placeholder="and"
+                      value={row.value2 ?? ""}
+                      onChange={(event) => patchRow(row.id, { value2: event.target.value })}
+                      style={{ ...compact, maxWidth: 110 }}
                     />
-                    {row.op === "between" && (
-                      <input
-                        className="form-input"
-                        type="number"
-                        step="any"
-                        placeholder="and"
-                        value={row.value2 ?? ""}
-                        onChange={(event) => patchRow(row.id, { value2: event.target.value })}
-                        style={{ maxWidth: 110 }}
-                      />
-                    )}
-                  </>
-                )}
+                  )}
+                </>
+              )}
 
-                <button className="btn btn-secondary" onClick={() => removeRow(row.id)} title="Remove this filter">✕</button>
-              </div>
-            );
-          })}
+              <IconButton title="Remove this filter" onClick={() => removeRow(row.id)} tone="danger"><FaTimes size={12} /></IconButton>
+            </div>
+          );
+        })}
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
-            <button className="btn btn-secondary" onClick={() => addRow("name")}>＋ Add filter</button>
-            <button className="btn btn-secondary" onClick={clearAll} disabled={!rows.length}>Clear filters</button>
-            <span style={{ width: 8 }} />
-            <button className="btn btn-secondary" onClick={saveCurrentSet} disabled={active === 0}>Save filter set</button>
-            <select className="form-input" value={selectedSet} onChange={(event) => loadSet(event.target.value)} style={{ maxWidth: 220 }}>
-              <option value="">Saved filter sets…</option>
-              {sets.map((set) => <option key={set.name} value={set.name}>{set.name}</option>)}
-            </select>
-            <button className="btn btn-secondary" onClick={deleteSet} disabled={!selectedSet}>Delete saved</button>
-          </div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 4 }}>
+          <IconButton title="Add another filter" onClick={() => addRow("name")} tone="primary"><FaPlus size={13} /></IconButton>
+          <IconButton title="Clear all filters" onClick={clearAll} disabled={!rows.length}><FaTrashAlt size={13} /></IconButton>
+          <IconButton title="Save this filter set" onClick={saveCurrentSet} disabled={active === 0}><FaSave size={13} /></IconButton>
+          <select className="form-input" value={selectedSet} onChange={(event) => loadSet(event.target.value)} style={{ ...compact, maxWidth: 200, marginLeft: 4 }}>
+            <option value="">Saved filter sets…</option>
+            {sets.map((set) => <option key={set.name} value={set.name}>{set.name}</option>)}
+          </select>
+          <IconButton title="Delete the selected saved filter" onClick={deleteSet} disabled={!selectedSet} tone="danger"><FaMinusCircle size={13} /></IconButton>
         </div>
-      )}
+      </div>
 
       {shareOpen && (
         <div className="message-box-overlay" style={{ display: "flex", zIndex: 12000 }}>
           <div className="message-box" style={{ width: "min(560px, 96vw)" }}>
             <h3>Share stock list</h3>
             <p style={{ fontSize: ".85rem", color: "#607d8b", marginTop: 0 }}>
-              {filtered.length} product(s) · total quantity {filtered.reduce((sum, product) => sum + (Number(product.stock) || 0), 0)}.
+              {filtered.length} product(s) · total quantity {totalQty}.
               The file is self-contained and every item opens its product page.
             </p>
 

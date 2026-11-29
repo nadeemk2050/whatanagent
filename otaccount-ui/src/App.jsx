@@ -68,7 +68,7 @@ export default function App() {
     return [...applyFilters(searched, inventoryFilters)].sort((a, b) => (Number(b.stock) || 0) - (Number(a.stock) || 0));
   }, [products, searchTerm, inventoryFilters]);
 
-  const totalStock = products ? products.reduce((sum, p) => sum + p.stock, 0) : 0;
+  const totalStock = filteredProducts.reduce((sum, p) => sum + (Number(p.stock) || 0), 0);
 
   function handleOpenModal(modalName) {
     if (modalName !== 'auth' && !currentUser) {
@@ -85,8 +85,12 @@ export default function App() {
   }
 
   function toggleSearch() {
-    setIsSearchOpen(!isSearchOpen);
-    if (isSearchOpen) setSearchTerm("");
+    const next = !isSearchOpen;
+    setIsSearchOpen(next);
+    if (!next) {
+      setSearchTerm("");
+      setInventoryFilters({ mode: "and", rows: [] });
+    }
   }
 
   function toggleInvoiceSearch() {
@@ -244,12 +248,14 @@ export default function App() {
       <div className="container">
         {activeView === 'inventory' && (
           <div id="inventory-overview">
-            <InventoryFilterBar
-              products={products}
-              filtered={filteredProducts}
-              filters={inventoryFilters}
-              onChange={setInventoryFilters}
-            />
+            {isSearchOpen && (
+              <InventoryFilterBar
+                filtered={filteredProducts}
+                filters={inventoryFilters}
+                onChange={setInventoryFilters}
+                totalQty={totalStock}
+              />
+            )}
             <InventoryView
               isActive={true}
               data={filteredProducts}
