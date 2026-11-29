@@ -53,6 +53,11 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
   const scope = dataScopeId;
   const productsPath = `artifacts/${appId}/users/${scope}/products`;
   const solutionPath = `artifacts/${appId}/users/${scope}/solutionCentre`;
+  const siteBase = (typeof window !== "undefined" && (
+    window.OT_BINDING?.url
+    || window.OT?.url
+    || (window.OT?.site ? "https://" + window.OT.site : "")
+  )) || "";
 
   const [busy, setBusy] = useState(false);
   const [showFetch, setShowFetch] = useState(false);
@@ -115,6 +120,7 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
         date: openDate,
         createInvoices: makeInvoices,
         actor: "OTACCOUNT",
+        siteBase,
       });
       if (docs.length === 0) {
         showMessageBox("Nothing to add", `All ${skipped} website products are already in OTACCOUNT.`);
@@ -163,7 +169,7 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
     try {
       const usable = rows.filter((row) => ["matched", "fuzzy", "missing"].includes(row.status));
       const { docs, created, updated } = buildImportDocs({
-        rows: usable, localProducts: products, appId, scope, date: today(), createInvoices: false, actor: "OTACCOUNT",
+        rows: usable, localProducts: products, appId, scope, date: today(), createInvoices: false, actor: "OTACCOUNT", siteBase,
       });
       await importDocs(docs);
 
@@ -265,6 +271,8 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
             ...(item.price !== null && item.price !== undefined ? { price: Number(item.price) } : {}),
             websiteProductId: String(product.id),
             ...(variantId ? { websiteVariantId: String(variantId) } : {}),
+            ...(product.handle ? { websiteHandle: product.handle } : {}),
+            ...(product.handle && siteBase ? { websiteUrl: `${siteBase.replace(/\/+$/, "")}/products/${encodeURIComponent(product.handle)}` } : {}),
             source: "solution",
             importedAt: new Date().toISOString(),
           },

@@ -275,6 +275,23 @@ export function slugId(value, fallback = "item") {
   return slug || fallback;
 }
 
+/** Normalise the shop address used to build product links. */
+export function normaliseSiteBase(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const withProtocol = /^https?:\/\//i.test(text) ? text : "https://" + text;
+  return withProtocol.replace(/\/+$/, "");
+}
+
+/** Public product URL from a handle (or a previously stored URL). */
+export function websiteUrlFor(siteBase, product = {}) {
+  if (product.websiteUrl) return product.websiteUrl;
+  const base = normaliseSiteBase(siteBase);
+  const handle = product.websiteHandle || product.handle || "";
+  if (!base || !handle) return "";
+  return `${base}/products/${encodeURIComponent(handle)}`;
+}
+
 function localIndex(localProducts = []) {
   const bySku = new Map();
   const byName = new Map();
@@ -305,7 +322,7 @@ export function openingInvoice({ date, productId, quantity, actor }) {
  * Docs for the uploaded rows. Existing OTACCOUNT products (SKU, then name) keep
  * their id and get their stock set; newcomers get a stable `imp-…` id.
  */
-export function buildImportDocs({ rows, localProducts = [], appId, scope, date, createInvoices = false, actor }) {
+export function buildImportDocs({ rows, localProducts = [], appId, scope, date, createInvoices = false, actor, siteBase = "" }) {
   const { bySku, byName } = localIndex(localProducts);
   const docs = [];
   const used = new Set();
@@ -322,14 +339,17 @@ export function buildImportDocs({ rows, localProducts = [], appId, scope, date, 
     if (used.has(id)) continue;
     used.add(id);
 
+    const match = row.websiteMatch || null;
     const data = {
       name: row.name,
       stock: Number(row.qty) || 0,
       ...(row.sku ? { sku: row.sku } : {}),
       ...(row.barcode ? { barcode: row.barcode } : {}),
       ...(row.priceNum !== null && row.priceNum !== undefined ? { price: row.priceNum } : {}),
-      ...(row.websiteMatch?.id ? { websiteProductId: String(row.websiteMatch.id) } : {}),
-      ...(row.websiteMatch?.variantId ? { websiteVariantId: String(row.websiteMatch.variantId) } : {}),
+      ...(match?.id ? { websiteProductId: String(match.id) } : {}),
+      ...(match?.variantId ? { websiteVariantId: String(match.variantId) } : {}),
+      ...(match?.handle ? { websiteHandle: match.handle } : {}),
+      ...(websiteUrlFor(siteBase, match || {}) ? { websiteUrl: websiteUrlFor(siteBase, match || {}) } : {}),
       source: "import",
       importedAt: new Date().toISOString(),
     };
@@ -355,7 +375,7 @@ export function buildImportDocs({ rows, localProducts = [], appId, scope, date, 
  * already present are left alone (their ledgers are not reset), and in-stock
  * newcomers get one opening purchase voucher each, all dated `date`.
  */
-export function buildWebsiteSeedDocs({ websiteProducts = [], localProducts = [], appId, scope, date, createInvoices = true, actor }) {
+export function buildWebsiteSeedDocs({ websiteProducts = [], localProducts = [], appId, scope, date, createInvoices = true, actor, siteBase = "" }) {
   const { bySku, byName } = localIndex(localProducts);
   const docs = [];
   let created = 0;
@@ -382,6 +402,8 @@ export function buildWebsiteSeedDocs({ websiteProducts = [], localProducts = [],
         ...(product.barcode ? { barcode: product.barcode } : {}),
         websiteProductId: String(product.id),
         ...(product.variantId ? { websiteVariantId: String(product.variantId) } : {}),
+        ...(product.handle ? { websiteHandle: product.handle } : {}),
+        ...(websiteUrlFor(siteBase, product) ? { websiteUrl: websiteUrlFor(siteBase, product) } : {}),
         source: "website",
         importedAt: new Date().toISOString(),
       },

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useData } from "../../context/DataContext";
 import { FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight } from 'react-icons/fa';
+import WebsiteLinkButton from "../ui/WebsiteLinkButton";
 
 export default function InventoryView({ isActive, data, totalStock, onRowClick }) {
     const { loading } = useData();
@@ -53,7 +54,10 @@ export default function InventoryView({ isActive, data, totalStock, onRowClick }
                         ) : (
                             itemsToShow.map(p => (
                                 <tr key={p.id} onClick={() => onRowClick && onRowClick(p.id)} style={{ cursor: 'pointer' }}>
-                                    <td>{p.name}</td>
+                                    <td>
+                                        <WebsiteLinkButton product={p} />
+                                        {p.name}
+                                    </td>
                                     <td style={{ textAlign: 'right', fontWeight: 'bold', color: p.stock < 10 ? 'red' : 'inherit' }}>{p.stock}</td>
                                 </tr>
                             ))

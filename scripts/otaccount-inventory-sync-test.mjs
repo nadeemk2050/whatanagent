@@ -8,7 +8,7 @@
 // ============================================================================
 import {
   analyseRows, buildImportDocs, buildWebsiteSeedDocs, cleanName, cleanSku,
-  openingInvoice, parseDelimited, rowsFromMatrix, solutionRecord, toNumber,
+  normaliseSiteBase, openingInvoice, parseDelimited, rowsFromMatrix, solutionRecord, toNumber, websiteUrlFor,
 } from '../otaccount-ui/src/connectivity/inventorySync.js';
 
 const results = [];
@@ -43,8 +43,8 @@ check('tab files are detected', parseDelimited('name\tqty\nProduct\t3')[1][1] ==
 // 2. matching
 // ---------------------------------------------------------------------------
 const website = [
-  { id: '501', variantId: '9001', title: 'ABH Cool Brown Lip Velvet - Velvety Matte Liquid Lipstick', sku: 'ABH-CLB-LV', quantity: 3, price: '100.00' },
-  { id: '502', variantId: '9002', title: 'Amika Perk Up Dry Shampoo', sku: 'AMK-1', quantity: 1, price: '80.00' },
+  { id: '501', variantId: '9001', title: 'ABH Cool Brown Lip Velvet - Velvety Matte Liquid Lipstick', sku: 'ABH-CLB-LV', handle: 'abh-lip', quantity: 3, price: '100.00' },
+  { id: '502', variantId: '9002', title: 'Amika Perk Up Dry Shampoo', sku: 'AMK-1', handle: 'amika-perk-up', quantity: 1, price: '80.00' },
 ];
 const analysed = analyseRows([
   { name: 'Whatever the file calls it', sku: 'abh-clb-lv', qty: 9, price: 100 },
@@ -68,13 +68,14 @@ check('bad quantity becomes invalid', analysed[5].status === 'invalid', analysed
 const existingLocal = [{ id: 'local-1', name: 'Amika Perk Up Dry Shampoo', sku: 'AMK-1', stock: 40 }];
 const seed = buildWebsiteSeedDocs({
   websiteProducts: [
-    { id: '501', variantId: '9001', title: 'ABH Lip', sku: 'ABH-CLB-LV', quantity: 3, price: '100.00' },
-    { id: '502', variantId: '9002', title: 'Amika Perk Up Dry Shampoo', sku: 'AMK-1', quantity: 1, price: '80.00' },
-    { id: '503', variantId: '9003', title: 'Zero Stock Item', sku: 'Z-1', quantity: 0, price: '10.00' },
-    { id: '504', variantId: '9004', title: 'Second In Stock', sku: 'S-2', quantity: 2, price: '20.00' },
+    { id: '501', variantId: '9001', title: 'ABH Lip', sku: 'ABH-CLB-LV', handle: 'abh-lip', quantity: 3, price: '100.00' },
+    { id: '502', variantId: '9002', title: 'Amika Perk Up Dry Shampoo', sku: 'AMK-1', handle: 'amika-perk-up', quantity: 1, price: '80.00' },
+    { id: '503', variantId: '9003', title: 'Zero Stock Item', sku: 'Z-1', handle: 'zero-stock', quantity: 0, price: '10.00' },
+    { id: '504', variantId: '9004', title: 'Second In Stock', sku: 'S-2', handle: 'second-in-stock', quantity: 2, price: '20.00' },
   ],
   localProducts: existingLocal,
   appId: APPID, scope: SCOPE, date: '2026-01-15', createInvoices: true, actor: 'owner@example.com',
+  siteBase: 'https://brandspoint.ae',
 });
 
 const seedProducts = seed.docs.filter((d) => d.path === PRODUCTS);
@@ -87,6 +88,8 @@ check('every opening voucher uses the selected date', seedInvoices.every((d) => 
 check('voucher line points at the new product id and quantity', seedInvoices.find((d) => d.id.includes('web-501'))
   ?.data.items[0].productId === 'web-501' && seedInvoices.find((d) => d.id.includes('web-501')).data.items[0].quantity === 3);
 check('website ids are stored for later syncs', seedProducts.find((d) => d.id === 'web-501').data.websiteVariantId === '9001');
+check('website product link is stored for the dashboard button', seedProducts.find((d) => d.id === 'web-501').data.websiteUrl === 'https://brandspoint.ae/products/abh-lip'
+  && seedProducts.find((d) => d.id === 'web-501').data.websiteHandle === 'abh-lip');
 
 const invoice = openingInvoice({ date: '2026-01-15', productId: 'p1', quantity: 2, actor: 'owner' });
 check('invoice matches the app shape', invoice.status === 'Created' && invoice.editCount === 0
@@ -103,7 +106,7 @@ const importable = analyseRows([
 ], website);
 const built = buildImportDocs({
   rows: importable, localProducts: [{ id: 'local-abh', name: 'ABH Cool Brown', sku: 'ABH-CLB-LV', stock: 1 }],
-  appId: APPID, scope: SCOPE, date: '2026-01-15', createInvoices: true, actor: 'owner',
+  appId: APPID, scope: SCOPE, date: '2026-01-15', createInvoices: true, actor: 'owner', siteBase: 'https://brandspoint.ae',
 });
 const builtProducts = built.docs.filter((d) => d.path === PRODUCTS);
 const builtInvoices = built.docs.filter((d) => d.path === INVOICES);
@@ -112,6 +115,9 @@ check('upload creates a new item for unmatched rows', builtProducts.some((d) => 
 check('duplicate and invalid rows are not imported', builtProducts.length === 2, builtProducts.map((d) => d.id));
 check('only new in-stock rows get an opening voucher', builtInvoices.length === 1 && builtInvoices[0].id.startsWith('open-imp-new-1'), builtInvoices.map((d) => d.id));
 check('uploaded doc links the website product', builtProducts.find((d) => d.id === 'local-abh').data.websiteProductId === '501');
+check('uploaded doc stores the link for the dashboard button', builtProducts.find((d) => d.id === 'local-abh').data.websiteUrl === 'https://brandspoint.ae/products/abh-lip');
+check('link helper tolerates bare domains', normaliseSiteBase('brandspoint.ae') === 'https://brandspoint.ae'
+  && websiteUrlFor('https://brandspoint.ae/', { handle: 'a b' }) === 'https://brandspoint.ae/products/a%20b');
 
 const solution = solutionRecord(analysed[3], 'missing');
 check('solution record keeps everything needed to decide', solution.reason === 'missing'
