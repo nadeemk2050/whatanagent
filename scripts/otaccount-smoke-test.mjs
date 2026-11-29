@@ -281,6 +281,8 @@ check('icons present', r.status === 200 && (r.headers.get('content-type') || '')
 const admin = fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8');
 check('workshop offers the OT Account tab', admin.includes("id: 'otaccount'"));
 check('workshop renders the card', admin.includes("WS.siteView === 'otaccount' ? otaccountHtml(s)"));
+check('sidebar menu lists OTACCOUNT', /class="menu-item"[^>]*window\.location\.href='\/otaccount\/'/.test(admin) && admin.includes('<span>📦 OTACCOUNT</span>'));
+check('accounts quick-links list OTACCOUNT', (admin.match(/href="\/otaccount\/"/g) || []).length >= 1);
 
 // ---------------------------------------------------------------------------
 globalThis.fetch = realFetch;
