@@ -22,6 +22,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { STORE_PROVIDERS, storeApiCatalogFor, storeApiPathAllowed } from './storeApiCatalog.mjs';
+import { buildManifest, normaliseSite, pwaIconSvg, pwaProfile } from './pwaProfile.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.OT_DATA_DIR || path.join(__dirname, 'data', 'otaccount');
@@ -38,6 +39,22 @@ function siteFile(site) {
 
 function emptyState() {
   return { v: 1, users: {}, sessions: {}, docs: {}, binding: null, updatedAt: null };
+}
+
+/**
+ * The PWA profile for a site, including a name saved on its binding.
+ * Shared by the manifest/icon routes and by index.js, which injects the same
+ * profile into the shell HTML.
+ */
+export function sitePwaProfile({ site, name, url } = {}) {
+  const key = normaliseSite(site);
+  const binding = load(key).binding || {};
+  return pwaProfile({
+    site: key,
+    name: name || binding.name,
+    url: url || binding.url,
+    shortName: binding.pwaName,
+  });
 }
 
 function load(site) {
@@ -176,6 +193,25 @@ export function registerOtAccountRoutes(app) {
 
   app.get(base + '/health', (req, res) => {
     res.json({ ok: true, app: 'otaccount', storage: 'vps-local', dataDir: DATA_DIR });
+  });
+
+  // ---- per-website PWA identity (public: a manifest holds no secrets) -----
+  // One phone can install several shops; each gets its own id, name and icon.
+  app.get(base + '/manifest', (req, res) => {
+    const site = siteOf(req);
+    if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+    const profile = sitePwaProfile({ site, name: req.query.name, url: req.query.url });
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.type('application/manifest+json').send(JSON.stringify(buildManifest(profile)));
+  });
+
+  app.get(base + '/icon', (req, res) => {
+    const site = siteOf(req);
+    if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+    const size = Math.min(1024, Math.max(48, Number(req.query.size) || 512));
+    const profile = sitePwaProfile({ site });
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.type('image/svg+xml').send(pwaIconSvg(profile, size));
   });
 
   // The website this stock will be linked to later. Created on first look so the
@@ -493,6 +529,34 @@ export function registerOtAccountRoutes(app) {
         },
       });
     } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
+  });
+
+  // The home-screen name for this shop. Stored on the binding so the manifest,
+  // the icon and the shell title agree on every request.
+  app.post(base + '/connectivity/pwa-name', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx || !requireBrandspoint(ctx, res) || !requireConnectivityOwner(ctx, res)) return;
+    try {
+      const body = await readJsonBody(req);
+      const name = String(body.name || '').trim();
+      if (!/^[A-Za-z0-9 .&_-]{2,16}$/.test(name)) {
+        return res.status(400).json({ ok: false, error: 'Use 2–16 letters, numbers, spaces or . & _ -' });
+      }
+      const state = load(ctx.site);
+      const prev = state.binding || {
+        key: ctx.site, name: ctx.site, url: 'https://' + ctx.site, connected: false,
+        createdAt: new Date().toISOString(),
+      };
+      state.binding = { ...prev, key: ctx.site, pwaName: name, updatedAt: new Date().toISOString() };
+      touch(ctx.site);
+      const profile = sitePwaProfile({ site: ctx.site });
+      res.json({
+        ok: true,
+        pwaName: profile.shortName,
+        manifestUrl: profile.manifestUrl,
+        iconUrl: profile.iconUrl(512),
+      });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
   });
 
   // Everything OTACCOUNT is allowed to ask the store for. This list is the contract:

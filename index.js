@@ -53,7 +53,8 @@ try {
 }
 import { registerCatalogRoutes } from './cosmeticsCatalog.mjs';
 // 📦 OTACCOUNT — inventory/accounts workspace per website, stored on this VPS
-import { registerOtAccountRoutes } from './otaccount.mjs';
+import { registerOtAccountRoutes, sitePwaProfile } from './otaccount.mjs';
+import { injectOtaccountShell } from './otaccountShell.mjs';
 import { 
   initWaWeb, 
   getWaWebStatus, 
@@ -278,6 +279,32 @@ app.get('/ecommerce/*', (req, res, next) => {
   if (/\.[a-z0-9]+$/i.test(req.path)) return next();
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.sendFile(ecomShell);
+});
+// 📱 OTACCOUNT shell: the same build serves every shop, but the manifest link,
+// title and home-screen name are injected per ?site= so a phone can hold several
+// OTACCOUNT apps (BRANDSACC, …). Registered before express.static so it wins
+// over the generic public/otaccount/index.html.
+const otaccountShell = path.join(__dirname, 'public', 'otaccount', 'index.html');
+app.get(['/otaccount', '/otaccount/'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  let html = '';
+  try {
+    html = fs.readFileSync(otaccountShell, 'utf8');
+  } catch (e) {
+    return res.status(404).type('html').send('OTACCOUNT has not been built yet.');
+  }
+  const site = String(req.query.site || '').trim();
+  if (!/^[a-z0-9.-]{3,80}$/i.test(site)) return res.type('html').send(html);
+  try {
+    return res.type('html').send(injectOtaccountShell(html, sitePwaProfile({
+      site,
+      name: req.query.name,
+      url: req.query.url,
+    })));
+  } catch (e) {
+    console.warn('[OTACCOUNT] PWA shell injection failed:', e.message);
+    return res.type('html').send(html);
+  }
 });
 app.use(express.static('public', {
   setHeaders: (res, filePath) => {

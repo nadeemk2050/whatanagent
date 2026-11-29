@@ -13,6 +13,8 @@ import StatisticsModal from "./components/modals/StatisticsModal";
 import ManageTeamModal from "./components/modals/ManageTeamModal";
 import LogHistoryModal from "./components/modals/LogHistoryModal";
 import ConnectivitySettingsModal from "./components/modals/ConnectivitySettingsModal";
+import InventoryFilterBar from "./components/inventory/InventoryFilterBar";
+import { applyFilters } from "./connectivity/inventoryFilters";
 
 import EditPurchaseModal from "./components/modals/EditPurchaseModal";
 import PurchaseRegisterModal from "./components/modals/PurchaseRegisterModal";
@@ -43,6 +45,8 @@ export default function App() {
   // Inventory Search State
   const [searchTerm, setSearchTerm] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  // Unlimited multi-filter state: { mode: 'and'|'or', rows: [...] }
+  const [inventoryFilters, setInventoryFilters] = useState({ mode: "and", rows: [] });
 
   // Invoices Search & Sort State
   const [invoiceSearchTerm, setInvoiceSearchTerm] = useState("");
@@ -52,14 +56,17 @@ export default function App() {
   // Ledger Product State
   const [ledgerProductId, setLedgerProductId] = useState(null);
 
-  // Derived filtered products
+  // Derived filtered products: header search first, then the multi-filter set
   const filteredProducts = useMemo(() => {
     if (!products) return [];
-    return products.filter(p =>
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (p.id && p.id.toLowerCase().includes(searchTerm.toLowerCase()))
-    ).sort((a, b) => b.stock - a.stock);
-  }, [products, searchTerm]);
+    const term = String(searchTerm || "").trim().toLowerCase();
+    const searched = term
+      ? products.filter(p => String(p.name || "").toLowerCase().includes(term)
+        || String(p.sku || "").toLowerCase().includes(term)
+        || String(p.id || "").toLowerCase().includes(term))
+      : products;
+    return [...applyFilters(searched, inventoryFilters)].sort((a, b) => (Number(b.stock) || 0) - (Number(a.stock) || 0));
+  }, [products, searchTerm, inventoryFilters]);
 
   const totalStock = products ? products.reduce((sum, p) => sum + p.stock, 0) : 0;
 
@@ -100,15 +107,15 @@ export default function App() {
 
     autoTable(doc, {
       startY: 38,
-      head: [["Name", "Stock"]],
-      body: filteredProducts.map(p => [p.name, p.stock]),
+      head: [["Name", "SKU", "Stock", "Price"]],
+      body: filteredProducts.map(p => [p.name, p.sku || "", p.stock, p.price ?? ""]),
     });
 
     doc.save("inventory_report.pdf");
   }
 
   function handleDownloadExcel() {
-    const ws = XLSX.utils.json_to_sheet(filteredProducts.map(p => ({ Name: p.name, Stock: p.stock })));
+    const ws = XLSX.utils.json_to_sheet(filteredProducts.map(p => ({ Name: p.name, SKU: p.sku || "", Stock: p.stock, Price: p.price ?? "" })));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Inventory");
     XLSX.writeFile(wb, "inventory_report.xlsx");
@@ -237,6 +244,12 @@ export default function App() {
       <div className="container">
         {activeView === 'inventory' && (
           <div id="inventory-overview">
+            <InventoryFilterBar
+              products={products}
+              filtered={filteredProducts}
+              filters={inventoryFilters}
+              onChange={setInventoryFilters}
+            />
             <InventoryView
               isActive={true}
               data={filteredProducts}

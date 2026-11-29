@@ -17,6 +17,7 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const [tab, setTab] = useState("agent");
   const [status, setStatus] = useState(null);
   const [apiInfo, setApiInfo] = useState(null);
+  const [pwaName, setPwaName] = useState("");
   const [websiteProducts, setWebsiteProducts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [inventoryChecked, setInventoryChecked] = useState(false);
@@ -61,6 +62,10 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
     if (isOpen) loadStatus();
   }, [isOpen, loadStatus]);
 
+  useEffect(() => {
+    if (status?.binding) setPwaName(status.binding.pwaName || "");
+  }, [status]);
+
   // The catalogue is what the server will actually forward. Showing it here means an
   // operator can see every store operation before using one, instead of guessing.
   useEffect(() => {
@@ -71,6 +76,24 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
       .catch(() => { if (live) setApiInfo(null); });
     return () => { live = false; };
   }, [isOpen]);
+
+  async function savePwaName() {
+    const name = pwaName.trim();
+    if (!/^[A-Za-z0-9 .&_-]{2,16}$/.test(name)) {
+      showMessageBox("Invalid app name", "Use 2–16 letters, numbers, spaces or . & _ -");
+      return;
+    }
+    setLoading(true);
+    try {
+      await window.OT.connectivity.setPwaName(name);
+      await loadStatus();
+      showMessageBox("App name saved", `"${name}" will appear under the home-screen icon. Reload this page, then update or reinstall the app if it is already installed.`);
+    } catch (error) {
+      showMessageBox("Could not save", error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function connectAgent() {
     setLoading(true);
@@ -187,6 +210,29 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
             <button className="btn btn-success" onClick={connectAgent} disabled={loading || connected || !status?.ownership?.canManage}>
               {loading ? "Verifying live Shopify access..." : connected ? "Connected" : "Connect & Verify Agent"}
             </button>
+
+            <div style={{ marginTop: 18, borderTop: "1px solid #dfe7e3", paddingTop: 16 }}>
+              <h4 style={{ margin: 0 }}>📱 Home-screen app name</h4>
+              <p style={{ margin: "4px 0 10px", fontSize: ".85rem", color: "#607d8b" }}>
+                One phone can keep several OTACCOUNT apps. Give each shop its own name — for example <strong>BRANDSACC</strong> for brandspoint.ae.
+              </p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <input
+                  className="form-input"
+                  value={pwaName}
+                  onChange={(event) => setPwaName(event.target.value)}
+                  placeholder="e.g. BRANDSACC"
+                  maxLength={16}
+                  style={{ maxWidth: 220 }}
+                />
+                <button className="btn btn-secondary" onClick={savePwaName} disabled={loading || !status?.ownership?.canManage}>
+                  Save app name
+                </button>
+                <span style={{ fontSize: ".78rem", color: "#607d8b" }}>
+                  {status?.binding?.pwaName ? `Current: ${status.binding.pwaName}` : "Not set — derived from the website name"}
+                </span>
+              </div>
+            </div>
 
             {apiInfo && (
               <div style={{ marginTop: 20, borderTop: "1px solid #dfe7e3", paddingTop: 16 }}>

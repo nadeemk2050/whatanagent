@@ -272,6 +272,7 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
             websiteProductId: String(product.id),
             ...(variantId ? { websiteVariantId: String(variantId) } : {}),
             ...(product.handle ? { websiteHandle: product.handle } : {}),
+            ...(product.image ? { image: product.image } : {}),
             ...(product.handle && siteBase ? { websiteUrl: `${siteBase.replace(/\/+$/, "")}/products/${encodeURIComponent(product.handle)}` } : {}),
             source: "solution",
             importedAt: new Date().toISOString(),

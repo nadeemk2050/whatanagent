@@ -501,6 +501,7 @@ if (typeof window !== 'undefined') {
       setStock: ({ variantId, available }) => call('/connectivity/store/inventory/set', {
         method: 'POST', body: { variantId, available },
       }),
+      setPwaName: (name) => call('/connectivity/pwa-name', { method: 'POST', body: { name } }),
     },
   };
   fetchBinding(window.OT.name, window.OT.url);

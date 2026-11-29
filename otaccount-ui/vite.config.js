@@ -18,6 +18,12 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      // The served shell is rewritten per ?site= so each shop installs under its own
+      // name and icon. Never let the service worker keep a generic index.html that
+      // would undo that on the next launch.
+      workbox: {
+        globIgnores: ['**/index.html'],
+      },
       devOptions: {
         enabled: true
       },
