@@ -27,7 +27,7 @@ android-kotlin/keystore/
 
 
 # AlignTasks staff credentials + session secret (server-only, never commit)
-data/
+/data/
 
 # Scratch scripts
 tmp-*
