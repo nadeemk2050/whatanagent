@@ -7,6 +7,7 @@ import OpenAI from 'openai';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import * as cheerio from 'cheerio';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, setDoc, getDoc, deleteDoc, collection, addDoc, query, orderBy, getDocs, limit, where, writeBatch, deleteField } from "firebase/firestore";
@@ -244,6 +245,17 @@ registerAlignRoutes(app);
 // public because no credential is baked into it any more; the server owns every key.
 const ecomGuard = makeAdminGuard({ adminToken: process.env.ADMIN_TOKEN, label: 'ecommerce' });
 const ecomShell = path.join(__dirname, 'public', 'ecommerce', 'index.html');
+// Unguarded on purpose: a one-line health probe so the workshop (and any uptime check) can
+// tell "agent mounted" from "agent missing". It exposes no configuration.
+app.get('/ecommerce/healthz', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    agentMounted: !!brandspointAgent,
+    shellPresent: fs.existsSync(ecomShell),
+    service: 'whatanagent-ecommerce'
+  });
+});
 app.get(['/ecommerce', '/ecommerce/'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.sendFile(ecomShell);
