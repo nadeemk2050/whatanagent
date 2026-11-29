@@ -13894,6 +13894,7 @@
         { id: 'doc', label: '\ud83d\udcda Website handbook' },
         { id: 'google', label: '\ud83d\udd0e Google Index' },
         { id: 'workspace', label: '\ud83d\uddc2 Workspace' },
+        { id: 'ecommerce', label: '\ud83d\uded2 E-commerce AI' },
         { id: 'soon', label: '\u23f3 Coming soon' }
     ];
 
@@ -13969,11 +13970,43 @@
             : WS.siteView === 'prices' ? pricesWorkshopHtml(s.key)
             : WS.siteView === 'doc' ? docHtml(s.key)
                 : WS.siteView === 'google' ? googleHtml(s.key)
+                    : WS.siteView === 'ecommerce' ? ecommerceHtml(s)
                     : WS.siteView === 'soon' ? soonHtml(s)
                         : processHtml(s.key);
         if (WS.siteView === 'google' || WS.siteView === 'workspace') ensureGoogle(s.key);
         if (WS.siteView === 'prices') ensurePricesData();
         if (WS.siteView === 'doc') ensureDoc(s.key);
+    }
+
+    /* ---------------- 🛒 E-commerce AI (BrandsPoint agent) ---------------- */
+    // The agent is the shopifybrandsai app, now running on this VPS at /ecommerce.
+    // It is admin-guarded, so the page reuses the ADMIN_TOKEN already saved in this browser.
+    var ECOM_SITES = ['brandspoint.ae', 'www.brandspoint.ae', 'brandspointai.com'];
+
+    function ecommerceHtml(s) {
+        var isEcom = ECOM_SITES.indexOf(String(s.key || '').toLowerCase()) >= 0;
+        var head = '<div class="ws-card"><h3 class="ws-h3">\ud83d\uded2 E-commerce AI \u2014 BrandsPoint</h3>' +
+            '<p class="ws-muted">The full store agent (products, customers, abandoned checkouts, SEO, Google Ads, Merchant Center, Facebook and Instagram) now runs on this server at <code>/ecommerce</code>. No Render hop, no cold start.</p>';
+        if (!isEcom) {
+            return head +
+                '<div class="ws-note" style="margin-top:12px;">\ud83d\udca1 No e-commerce agent is attached to <b>' + esc(s.key) + '</b>. This tab is only wired to <b>brandspoint.ae</b>.</div></div>';
+        }
+        return head +
+            '<div style="margin:18px 0; padding:18px; border-radius:12px; background:linear-gradient(135deg,#0284c7,#0f766e); color:#fff;">' +
+            '<div style="font-size:13px; opacity:.9; letter-spacing:.04em; text-transform:uppercase;">BrandsPoint.ae</div>' +
+            '<div style="font-size:20px; font-weight:700; margin:6px 0 14px;">Manage e-commerce directly with AI</div>' +
+            '<a href="/ecommerce" target="_blank" rel="noopener" style="display:inline-block; padding:12px 22px; border-radius:10px; background:#fff; color:#0f766e; font-weight:700; text-decoration:none;">' +
+            '\u26a1 Open the agent</a>' +
+            '</div>' +
+            '<ul class="ws-muted" style="margin:10px 0 0 18px; line-height:1.9;">' +
+            '<li><b>Products &amp; customers</b> \u2014 read, create, update, replace images.</li>' +
+            '<li><b>Abandoned checkouts &amp; orders</b> \u2014 the recovery list the store already generates.</li>' +
+            '<li><b>AI</b> \u2014 Gemini and DeepSeek for SEO titles, blogs, FAQs, keyword clusters, trends.</li>' +
+            '<li><b>Ads &amp; feeds</b> \u2014 Google Ads campaigns, Merchant Center, Search Console indexing, PageSpeed.</li>' +
+            '<li><b>Social</b> \u2014 Facebook and Instagram posting (video generation was removed on purpose).</li>' +
+            '</ul>' +
+            '<div class="ws-note" style="margin-top:14px;">\ud83d\udd10 API keys live in the server <code>.env</code> and never reach the browser. The page uses the same ADMIN_TOKEN this dashboard already stores, so it opens without a second login.</div>' +
+            '</div>';
     }
 
     /* ---------------- prices data intelligence (Shirazi) ---------------- */

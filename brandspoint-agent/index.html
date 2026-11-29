@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/ecommerce/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BrandsPoint — E-commerce Agent</title>
+    <script>
+      // ── Hosted inside WhatAnAgent at /ecommerce ──────────────────────────────
+      // Two jobs, both must run before the app bundle:
+      //   1. Every absolute /api/… call is remapped to /ecommerce/api/… so the
+      //      agent's routes can be mounted on a path without touching 80 call sites.
+      //   2. The x-admin-token header is attached, because the mount is guarded by
+      //      WhatAnAgent's admin middleware. The token is the same one admin.html
+      //      already stores, so signing in there signs you in here.
+      (function () {
+        var PREFIX = '/ecommerce';
+        var TOKEN_KEY = 'wat_admin_token';
+
+        function getToken() {
+          try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+        }
+
+        function remap(url) {
+          if (typeof url !== 'string') return url;
+          if (url.indexOf(PREFIX + '/') === 0) return url;
+          if (url.charAt(0) === '/' && url.indexOf('/api/') === 0) return PREFIX + url;
+          return url;
+        }
+
+        var nativeFetch = window.fetch;
+        window.fetch = function (input, init) {
+          var isRequest = typeof Request !== 'undefined' && input instanceof Request;
+          var url = isRequest ? input.url : input;
+          var nextUrl = remap(url);
+
+          if (nextUrl !== url) {
+            input = isRequest ? new Request(nextUrl, input) : nextUrl;
+          }
+
+          init = init || {};
+          var headers = new Headers(init.headers);
+          var token = getToken();
+          if (token && !headers.has('x-admin-token')) headers.set('x-admin-token', token);
+          init.headers = headers;
+
+          return nativeFetch.call(this, input, init).then(function (res) {
+            if (res.status === 401 && nextUrl.indexOf(PREFIX + '/api/') === 0) {
+              var typed = window.prompt(
+                'This page is protected.\n\nPaste your ADMIN TOKEN (the same one used in the WhatAnAgent admin page):'
+              );
+              if (typed) {
+                try { localStorage.setItem(TOKEN_KEY, typed.trim()); } catch (e) {}
+                location.reload();
+              }
+            }
+            return res;
+          });
+        };
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

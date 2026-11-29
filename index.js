@@ -41,6 +41,7 @@ import { attachPersonaDb, registerPersonaRoutes, getGlobalPersonaText } from './
 import { cachedTokensFrom } from './promptCache.mjs';
 import { resolveDeepSeek, deepseekOpenAIOptions, hasDeepSeek, GEMINI_TEXT_MODEL, GEMINI_TEXT_CHAIN, normaliseModelId, ZAI_COMPAT_BASE, GLM_PAID_MODELS, GLM_REASONING_EFFORT, OPENROUTER_BASE, OPENAI_BASE, LUNA_TEXT_MODEL } from './aiProviders.mjs';
 import { makeAdminGuard } from './adminGuard.mjs';
+import brandspointAgent from './brandspoint-agent/server.js';
 import { registerCatalogRoutes } from './cosmeticsCatalog.mjs';
 import { 
   initWaWeb, 
@@ -229,6 +230,26 @@ registerBusinessRoutes(app, db);
 registerCatalogRoutes(app);
 // Ã°Å¸Å½Â¯ AlignTasks: name-based staff login, team unlock gate, stamped task writes
 registerAlignRoutes(app);
+
+// 🛒 BrandsPoint e-commerce agent — the full shopifybrandsai app, mounted at /ecommerce.
+// Its API requires the admin token (same x-admin-token as admin.html). The SPA bundle is
+// public because no credential is baked into it any more; the server owns every key.
+const ecomGuard = makeAdminGuard({ adminToken: process.env.ADMIN_TOKEN, label: 'ecommerce' });
+const ecomShell = path.join(__dirname, 'public', 'ecommerce', 'index.html');
+app.get(['/ecommerce', '/ecommerce/'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(ecomShell);
+});
+app.use('/ecommerce', (req, res, next) => {
+  if (!req.path.startsWith('/api')) return next();
+  return ecomGuard(req, res, next);
+}, brandspointAgent);
+// Deep links inside the SPA. Real files (assets, favicon) fall through to express.static.
+app.get('/ecommerce/*', (req, res, next) => {
+  if (/\.[a-z0-9]+$/i.test(req.path)) return next();
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(ecomShell);
+});
 app.use(express.static('public', {
   setHeaders: (res, filePath) => {
     // Commission Accounts is a money app: never let a browser run a stale bundle.

@@ -52,6 +52,20 @@ if [ "$DEPS_CHANGED" -eq 1 ]; then
   else
     npm install --omit=dev || { echo "FATAL: npm install failed"; exit 1; }
   fi
+
+  # BrandsPoint e-commerce agent (mounted at /ecommerce). Its frontend build is committed
+  # under public/ecommerce, so only the runtime dependencies are needed here.
+  if [ -d "$APP_DIR/brandspoint-agent" ]; then
+    log "installing BrandsPoint agent dependencies"
+    if [ -f "$APP_DIR/brandspoint-agent/package-lock.json" ]; then
+      ( cd "$APP_DIR/brandspoint-agent" && npm ci --omit=dev ) \
+        || ( cd "$APP_DIR/brandspoint-agent" && npm install --omit=dev ) \
+        || echo "  WARNING: agent dependencies failed - /ecommerce will not start"
+    else
+      ( cd "$APP_DIR/brandspoint-agent" && npm install --omit=dev ) \
+        || echo "  WARNING: agent dependencies failed - /ecommerce will not start"
+    fi
+  fi
 else
   log "dependencies unchanged — skipping npm install (no mid-deploy module gaps)"
 fi

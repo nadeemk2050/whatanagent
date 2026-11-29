@@ -1,0 +1,8 @@
+{
+  "name": "Shopify Brands AI Agent",
+  "short_name": "Brands AI",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#0a0a1a",
+  "background_color": "#0a0a1a"
+}
