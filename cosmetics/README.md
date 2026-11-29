@@ -136,3 +136,4 @@ Images carrying the store name are skipped (`looksBranded`); a 40-image sample r
 watermarks, only manufacturer "official partner" badges. `sharp` converts to WebP 1200px master
 plus a 400px thumb under `data/catalog/images/<handle>/`, which the existing
 `/catalog-media/<handle>/<n>.webp` route serves.
+node cosmetics/tools/highfy-enrich-sku.mjs --apply # copy SKUs from duplicate listings
