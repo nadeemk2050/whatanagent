@@ -251,7 +251,9 @@ app.get(['/ecommerce', '/ecommerce/'], (req, res) => {
 app.use('/ecommerce', (req, res, next) => {
   if (!req.path.startsWith('/api')) return next();
   return ecomGuard(req, res, next);
-}, brandspointAgent || ((req, res) => {
+}, brandspointAgent || ((req, res, next) => {
+  // Only API calls fall through to here; static assets are served by express.static later.
+  if (!req.path.startsWith('/api')) return next();
   res.status(503).json({ ok: false, error: 'The e-commerce agent is not installed on this server yet.' });
 }));
 // Deep links inside the SPA. Real files (assets, favicon) fall through to express.static.
