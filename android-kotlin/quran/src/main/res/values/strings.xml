@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Quran Juzz</string>
+
+    <string name="sc_continue">Continue</string>
+    <string name="sc_continue_long">Continue reading</string>
+    <string name="sc_juzz">Juzz 5</string>
+    <string name="sc_juzz_long">Open Juzz 5</string>
+    <string name="sc_bookmarks">Bookmarks</string>
+    <string name="sc_bookmarks_long">My bookmarks</string>
+</resources>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutId="continue"
+        android:shortcutLongLabel="@string/sc_continue_long"
+        android:shortcutShortLabel="@string/sc_continue">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quran://continue"
+            android:targetClass="com.emarkaz.quran.MainActivity"
+            android:targetPackage="com.emarkaz.quran" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutId="juzz5"
+        android:shortcutLongLabel="@string/sc_juzz_long"
+        android:shortcutShortLabel="@string/sc_juzz">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quran://juzz/5"
+            android:targetClass="com.emarkaz.quran.MainActivity"
+            android:targetPackage="com.emarkaz.quran" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutId="bookmarks"
+        android:shortcutLongLabel="@string/sc_bookmarks_long"
+        android:shortcutShortLabel="@string/sc_bookmarks">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="quran://bookmarks"
+            android:targetClass="com.emarkaz.quran.MainActivity"
+            android:targetPackage="com.emarkaz.quran" />
+    </shortcut>
+
+</shortcuts>

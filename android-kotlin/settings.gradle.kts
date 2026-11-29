@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "AssignTaskAndroid"
 include(":app")
+include(":quran")

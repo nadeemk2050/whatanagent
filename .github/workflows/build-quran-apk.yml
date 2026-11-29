@@ -1,0 +1,56 @@
+name: Build Quran APK
+
+on:
+  push:
+    branches: ["master", "main"]
+    paths:
+      - "android-kotlin/quran/**"
+      - "android-kotlin/settings.gradle.kts"
+      - ".github/workflows/build-quran-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
+
+    defaults:
+      run:
+        working-directory: android-kotlin
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure Android SDK location
+        run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Unit tests
+        run: ./gradlew :quran:testDebugUnitTest --console=plain
+
+      - name: Assemble debug APK
+        run: ./gradlew :quran:assembleDebug --console=plain
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: quran-debug-apk
+          path: android-kotlin/quran/build/outputs/apk/debug/quran-debug.apk
+          if-no-files-found: error

@@ -20,6 +20,7 @@ public/*.apk
 
 # Android signing - NEVER commit (public repo)
 android-kotlin/keystore.properties
+android-kotlin/quran-keystore.properties
 android-kotlin/keystore/
 *.jks
 *.keystore
@@ -43,3 +44,16 @@ candl-gdrive-token.json
 service-account.json
 
 .pp-site-repo/
+
+# Quran module build output (Gradle) and local APKs
+android-kotlin/quran/build/
+android-kotlin/quran/.gradle/
+
+# Session scratch: WhatsApp uploads, thumbnails, screenshots, editor backups
+_pp_in/
+_pp_thumbs/
+_final.png
+shot_*.png
+android-kotlin/_f*.png
+*.bak
+.zed/
