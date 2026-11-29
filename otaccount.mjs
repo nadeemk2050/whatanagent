@@ -435,12 +435,24 @@ export function registerOtAccountRoutes(app) {
     return false;
   };
 
-  const connectivityOwners = new Set(String(process.env.OT_CONNECTIVITY_OWNER_EMAILS || 'nadeemalsaham@gmail.com')
-    .split(',').map((email) => email.trim().toLowerCase()).filter(Boolean));
+  // The Workshop registers the website, and the first real account registered inside that
+  // site's OTACCOUNT owns its live connection. This avoids a hardcoded email while preventing
+  // anonymous/shared sessions or later self-registered accounts from taking over Shopify.
+  const connectivityOwner = (site) => {
+    const state = load(site);
+    if (state.connectivityOwnerUid && state.users[state.connectivityOwnerUid]) return state.users[state.connectivityOwnerUid];
+    const first = Object.values(state.users)
+      .filter((user) => !user.shared && user.uid !== 'shared')
+      .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))[0] || null;
+    if (first) { state.connectivityOwnerUid = first.uid; touch(site); }
+    return first;
+  };
   const requireConnectivityOwner = (ctx, res) => {
-    const email = String(ctx.sess.email || '').trim().toLowerCase();
-    if (!ctx.sess.shared && connectivityOwners.has(email)) return true;
-    res.status(403).json({ ok: false, error: 'Only an approved OTACCOUNT owner can connect or change the live Shopify website.' });
+    const owner = connectivityOwner(ctx.site);
+    if (owner && !ctx.sess.shared && owner.uid === ctx.sess.uid) return true;
+    res.status(403).json({ ok: false, error: owner
+      ? "Only this website's OTACCOUNT owner (" + owner.email + ") can connect or change the live Shopify website."
+      : 'Create the first owner account for this Workshop website before connecting Shopify.' });
     return false;
   };
 
@@ -450,6 +462,7 @@ export function registerOtAccountRoutes(app) {
     try {
       const capabilities = await ecommerceCall('/credentials');
       const binding = load(ctx.site).binding || null;
+      const owner = connectivityOwner(ctx.site);
       res.json({
         ok: true,
         agent: {
@@ -460,6 +473,7 @@ export function registerOtAccountRoutes(app) {
           features: ['products', 'inventory', 'orders', 'customers', 'seo', 'ads', 'merchant', 'social'],
         },
         binding,
+        ownership: { ownerEmail: owner?.email || null, canManage: !!owner && !ctx.sess.shared && owner.uid === ctx.sess.uid },
       });
     } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
   });
