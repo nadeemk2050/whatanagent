@@ -133,6 +133,11 @@ function sessionOf(req, site) {
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
+    // In production index.js mounts express.json() globally before these routes, so the
+    // raw stream is already consumed by the time we get here. Listening for 'end' on an
+    // ended stream waits forever - use the parsed body when there is one.
+    if (req.body && typeof req.body === 'object') return resolve(req.body);
+    if (req.readableEnded) return resolve(req.body || {});
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {

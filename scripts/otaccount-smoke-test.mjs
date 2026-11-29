@@ -162,6 +162,44 @@ r = await jget('/docs?path=' + encodeURIComponent(INVOICES), H);
 check('logout revokes the token', r.status === 401);
 
 // ---------------------------------------------------------------------------
+// 1b. the production mount. index.js runs a global express.json() BEFORE these
+// routes, so by the time a handler reads the body the raw stream is already
+// consumed. A readJsonBody that waits on 'end' hangs the request forever - the
+// whole app silently stops saving. Mount a second server exactly like index.js
+// does and prove every body-reading route answers quickly.
+// ---------------------------------------------------------------------------
+{
+  const PARSER_SITE = 'bodyparser.test';      // its own site so no later count shifts
+  const app2 = express();
+  app2.use(express.json({ limit: '30mb' }));
+  registerOtAccountRoutes(app2);
+  const BASE2 = await new Promise((resolve) => {
+    globalThis.__otSrv2 = app2.listen(0, () => resolve('http://127.0.0.1:' + globalThis.__otSrv2.address().port));
+  });
+  const j2 = async (method, u, body, token) => {
+    const res = await fetch(BASE2 + '/api/ot' + u, {
+      method,
+      headers: { 'content-type': 'application/json', ...(token ? { 'x-ot-token': token } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(4000),        // a hang must fail the test, not stall it
+    }).catch((e) => ({ status: 0, json: async () => ({ error: String(e) }) }));
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+  let x = await j2('POST', '/auth/anon?site=' + PARSER_SITE, {});
+  check('anon login answers behind the global body parser', x.status === 200 && !!x.body.token, x.body);
+  const tok2 = x.body.token;
+  x = await j2('POST', '/docs?site=' + PARSER_SITE + '&path=' + encodeURIComponent(PRODUCTS), { id: 'p-parser', data: { name: 'x' } }, tok2);
+  check('POST /docs answers behind the global body parser', x.status === 200 && x.body.ok, x.body);
+  x = await j2('GET', '/docs?site=' + PARSER_SITE + '&path=' + encodeURIComponent(PRODUCTS) + '&token=' + tok2);
+  check('the doc written behind the parser is really stored', (x.body.docs || []).some((d) => d.id === 'p-parser'), x.body.docs);
+  x = await j2('POST', '/import?site=' + PARSER_SITE, { docs: [] }, tok2);
+  check('POST /import answers behind the global body parser', x.status === 200 && x.body.ok, x.body);
+  x = await j2('POST', '/auth/register?site=' + PARSER_SITE, { email: 'parser@example.com', password: 'secret1' }, tok2);
+  check('POST /auth/register answers behind the global body parser', x.status === 200 && !!x.body.token, x.body);
+  await new Promise((res) => globalThis.__otSrv2.close(res));
+}
+
+// ---------------------------------------------------------------------------
 // 2. the Firestore-shaped data layer the app actually calls
 // ---------------------------------------------------------------------------
 const ls = new Map();
