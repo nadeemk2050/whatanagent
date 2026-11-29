@@ -105,6 +105,25 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
     return list;
   }
 
+  async function backfillMedia() {
+    setBusy(true);
+    try {
+      const result = await window.OT.connectivity.backfillMedia();
+      showMessageBox(
+        "Images & links updated",
+        result.scanned === 0
+          ? (result.message || "Nothing to backfill.")
+          : `${result.updated} product(s) updated · ${result.images} image(s) · ${result.links} link(s)`
+            + (result.missing ? ` · ${result.missing} not found on the website` : "")
+            + ". Re-open Share and download the cards again to see the thumbnails.",
+      );
+    } catch (error) {
+      showMessageBox("Backfill failed", error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   // ---- 1. Fetch & Save ---------------------------------------------------
   async function runFetchSave() {
     if (!scope) return showMessageBox("Not signed in", "Sign in to OTACCOUNT first.");
@@ -372,6 +391,9 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
             📤 Upload Import Data
             <input type="file" accept=".csv,.tsv,.txt,.json,.xlsx,.xls" onChange={onFilePicked} disabled={busy} style={{ display: "none" }} />
           </label>
+          <button className="btn btn-secondary" onClick={backfillMedia} disabled={busy} title="Fetch missing product images and website links from Shopify">
+            🖼 Backfill images
+          </button>
           <button className="btn btn-secondary" onClick={() => setShowSolution((open) => !open)}>
             🧩 Solution Centre ({solution.length})
           </button>

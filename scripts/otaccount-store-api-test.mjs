@@ -73,7 +73,11 @@ const stub = http.createServer((req, res) => {
       return send(200, { ok: true, provider: 'shopify', apiVersion: '2024-04', locations: [{ id: '1', name: 'Main', active: true }] });
     }
     if (req.method === 'GET' && url.pathname === '/ecommerce/api/store/products') {
-      return send(200, { ok: true, products: [{ id: '501', title: 'ABH Cool Brown Lip Velvet', price: '100.00' }] });
+      return send(200, { ok: true, products: [{
+        id: '501', title: 'ABH Cool Brown Lip Velvet', price: '100.00',
+        handle: 'abh-lip', image: 'https://cdn.example.com/abh.jpg',
+        variants: [{ id: '9001', sku: 'ABH-CLB-LV' }],
+      }] });
     }
     if (req.method === 'PUT' && url.pathname === '/ecommerce/api/store/variants/9001') {
       return send(200, { ok: true, variant: { id: '9001', price: body?.price || '100.00' } });
@@ -161,7 +165,32 @@ r = await request('DELETE', '/connectivity/store/shop?site=' + SITE, undefined, 
 check('undocumented delete is refused', r.status === 404, r.body);
 
 // ---------------------------------------------------------------------------
-// 4. the combo the UI uses: title + price + quantity in one save
+// 4b. backfill images + links for products synced before those fields existed
+// ---------------------------------------------------------------------------
+const BACKFILL_PATH = 'artifacts/brandsinvent-599bb/users/shared/products';
+await request('POST', '/docs?path=' + encodeURIComponent(BACKFILL_PATH), {
+  id: 'backfill-1', data: { name: 'ABH', stock: 3, websiteProductId: '501' },
+}, owner);
+
+r = await request('POST', '/connectivity/backfill-media?site=' + SITE, {}, shared);
+check('backfill is owner-gated', r.status === 403, r.body);
+
+r = await request('POST', '/connectivity/backfill-media?site=' + SITE, {}, owner);
+check('backfill reports what it filled in', r.status === 200 && r.body.updated === 1
+  && r.body.images === 1 && r.body.links === 1, r.body);
+
+r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
+const backfilled = r.body.doc.data;
+check('backfill stores the thumbnail in the VPS document', backfilled.image === 'https://cdn.example.com/abh.jpg', backfilled);
+check('backfill stores the website link for the dashboard and shared HTML',
+  backfilled.websiteUrl === 'https://brandspoint.ae/products/abh-lip' && backfilled.websiteHandle === 'abh-lip', backfilled);
+check('backfill stores the variant id for later stock writes', backfilled.websiteVariantId === '9001', backfilled);
+
+r = await request('POST', '/connectivity/backfill-media?site=' + SITE, {}, owner);
+check('a second backfill is a no-op', r.body.scanned === 0 && r.body.updated === 0, r.body);
+
+// ---------------------------------------------------------------------------
+// 5. the combo the UI uses: title + price + quantity in one save
 // ---------------------------------------------------------------------------
 const beforeCombo = calls.length;
 r = await request('POST', '/connectivity/product?site=' + SITE, {

@@ -502,6 +502,8 @@ if (typeof window !== 'undefined') {
         method: 'POST', body: { variantId, available },
       }),
       setPwaName: (name) => call('/connectivity/pwa-name', { method: 'POST', body: { name } }),
+      backfillMedia: () => call('/connectivity/backfill-media', { method: 'POST', body: {} })
+        .then((result) => { refreshListeners(); return result; }),
     },
   };
   fetchBinding(window.OT.name, window.OT.url);

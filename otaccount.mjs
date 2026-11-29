@@ -559,6 +559,76 @@ export function registerOtAccountRoutes(app) {
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
   });
 
+  // Products synced before images/links were saved only carry websiteProductId.
+  // This fills them in from the live store in a couple of batched calls and writes
+  // the result into the VPS documents, so shared HTML cards get real thumbnails.
+  app.post(base + '/connectivity/backfill-media', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx || !requireBrandspoint(ctx, res) || !requireConnectivityOwner(ctx, res)) return;
+    if (!load(ctx.site).binding?.connected) {
+      return res.status(409).json({ ok: false, error: 'Connect the Shopify AI Brands Agent first.' });
+    }
+    try {
+      const state = load(ctx.site);
+      const candidates = [];
+      for (const [key, entry] of Object.entries(state.docs)) {
+        const split = key.indexOf('\u0000');
+        const path = split === -1 ? key : key.slice(0, split);
+        if (!path.endsWith('/products')) continue;
+        const data = entry.data || {};
+        if (!data.websiteProductId) continue;
+        if (data.image && data.websiteUrl) continue;
+        candidates.push({ entry, data, websiteId: String(data.websiteProductId) });
+      }
+
+      if (candidates.length === 0) {
+        return res.json({
+          ok: true, scanned: 0, updated: 0, images: 0, links: 0, missing: 0,
+          message: 'Every linked product already has a thumbnail and a website link.',
+        });
+      }
+
+      const ids = [...new Set(candidates.map((row) => row.websiteId).filter((id) => /^\d{1,20}$/.test(id)))];
+      const byId = new Map();
+      let batches = 0;
+      for (let index = 0; index < ids.length; index += 250) {
+        const batch = ids.slice(index, index + 250);
+        const result = await ecommerceCall('/store/products?limit=250&ids=' + batch.join(','), { timeout: 60000 });
+        batches += 1;
+        for (const product of result.products || []) byId.set(String(product.id), product);
+      }
+
+      const siteUrl = String(state.binding?.url || ('https://' + ctx.site)).replace(/\/+$/, '');
+      let updated = 0;
+      let images = 0;
+      let links = 0;
+      let missing = 0;
+
+      for (const row of candidates) {
+        const product = byId.get(row.websiteId);
+        if (!product) { missing += 1; continue; }
+        const patch = {};
+        const remoteImage = product.image || product.images?.[0]?.src || '';
+        if (remoteImage && !row.data.image) { patch.image = remoteImage; images += 1; }
+        if (product.handle && !row.data.websiteHandle) patch.websiteHandle = product.handle;
+        if (product.handle && !row.data.websiteUrl) {
+          patch.websiteUrl = `${siteUrl}/products/${encodeURIComponent(product.handle)}`;
+          links += 1;
+        }
+        const variantId = product.variants?.[0]?.id;
+        if (variantId && !row.data.websiteVariantId) patch.websiteVariantId = String(variantId);
+        if (Object.keys(patch).length === 0) continue;
+        row.entry.data = { ...row.data, ...patch, mediaSyncedAt: new Date().toISOString() };
+        updated += 1;
+      }
+
+      if (updated > 0) touch(ctx.site);
+      res.json({ ok: true, scanned: candidates.length, updated, images, links, missing, batches });
+    } catch (e) {
+      res.status(502).json({ ok: false, error: e.message });
+    }
+  });
+
   // Everything OTACCOUNT is allowed to ask the store for. This list is the contract:
   // the proxy below refuses any method/path pair that is not in it, so a typo or a
   // tampered request cannot reach an undocumented Admin API route.
@@ -655,7 +725,7 @@ export function registerOtAccountRoutes(app) {
         handle: p.handle || '',
         status: p.status || '',
         vendor: p.vendor || '',
-        image: p.images?.[0]?.src || '',
+        image: p.image || p.images?.[0]?.src || '',
         variantId: p.variants?.[0]?.id ? String(p.variants[0].id) : null,
         sku: p.variants?.[0]?.sku || '',
         quantity: Number(p.variants?.[0]?.inventory_quantity || 0),

@@ -231,18 +231,22 @@ export function buildInteractiveHtml({
   const generated = new Date().toLocaleString();
   const searchable = (row) => escapeHtml(`${row.name} ${row.sku}`.toLowerCase());
 
-  const thumb = (row, size) => {
+  const thumb = (row, size, isCard = false) => {
+    const sizeStyle = isCard
+      ? "width:100%;height:100%;border-radius:0"
+      : `width:${size}px;height:${size}px`;
+    const placeholder = `<span class="thumb ph" style="display:${includeImages && row.image ? "none" : "inline-flex"};${sizeStyle}">${escapeHtml(initials(row.name))}</span>`;
     if (includeImages && row.image) {
-      return `<img class="thumb" src="${escapeHtml(row.image)}" alt="${escapeHtml(row.name)}" loading="lazy">`;
+      return `<img class="thumb" src="${escapeHtml(row.image)}" alt="${escapeHtml(row.name)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'">${placeholder}`;
     }
-    return `<span class="thumb ph" style="width:${size}px;height:${size}px">${escapeHtml(initials(row.name))}</span>`;
+    return placeholder;
   };
 
   const items = layout === "cards"
     ? rows.map((row) => {
       const inner = `
         <div class="card-thumb">
-          ${thumb(row, 156)}
+          ${thumb(row, 156, true)}
           <span class="badge">Qty ${row.stock}</span>
         </div>
         <div class="card-body">
@@ -318,7 +322,7 @@ export function buildInteractiveHtml({
     ${items || '<div class="empty">No products in this list.</div>'}
   </div>
 </main>
-<footer>Tap any item to open it on the website.</footer>
+<footer>Tap any item to open it on the website. If the shop is in password/maintenance mode, the link opens the shop's password page.</footer>
 <script>
 (function () {
   var input = document.getElementById('q');

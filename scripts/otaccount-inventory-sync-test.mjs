@@ -68,7 +68,7 @@ check('bad quantity becomes invalid', analysed[5].status === 'invalid', analysed
 const existingLocal = [{ id: 'local-1', name: 'Amika Perk Up Dry Shampoo', sku: 'AMK-1', stock: 40 }];
 const seed = buildWebsiteSeedDocs({
   websiteProducts: [
-    { id: '501', variantId: '9001', title: 'ABH Lip', sku: 'ABH-CLB-LV', handle: 'abh-lip', quantity: 3, price: '100.00' },
+    { id: '501', variantId: '9001', title: 'ABH Lip', sku: 'ABH-CLB-LV', handle: 'abh-lip', image: 'https://cdn.example.com/abh.jpg', quantity: 3, price: '100.00' },
     { id: '502', variantId: '9002', title: 'Amika Perk Up Dry Shampoo', sku: 'AMK-1', handle: 'amika-perk-up', quantity: 1, price: '80.00' },
     { id: '503', variantId: '9003', title: 'Zero Stock Item', sku: 'Z-1', handle: 'zero-stock', quantity: 0, price: '10.00' },
     { id: '504', variantId: '9004', title: 'Second In Stock', sku: 'S-2', handle: 'second-in-stock', quantity: 2, price: '20.00' },
@@ -90,6 +90,7 @@ check('voucher line points at the new product id and quantity', seedInvoices.fin
 check('website ids are stored for later syncs', seedProducts.find((d) => d.id === 'web-501').data.websiteVariantId === '9001');
 check('website product link is stored for the dashboard button', seedProducts.find((d) => d.id === 'web-501').data.websiteUrl === 'https://brandspoint.ae/products/abh-lip'
   && seedProducts.find((d) => d.id === 'web-501').data.websiteHandle === 'abh-lip');
+check('website thumbnail is stored for the shared cards', seedProducts.find((d) => d.id === 'web-501').data.image === 'https://cdn.example.com/abh.jpg');
 
 const invoice = openingInvoice({ date: '2026-01-15', productId: 'p1', quantity: 2, actor: 'owner' });
 check('invoice matches the app shape', invoice.status === 'Created' && invoice.editCount === 0
