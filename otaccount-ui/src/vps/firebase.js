@@ -474,11 +474,33 @@ if (typeof window !== 'undefined') {
     restoreBackup: (docs, binding, replacePaths) => call('/import', {
       method: 'POST', body: { docs, binding: binding || null, replace: true, replacePaths: replacePaths || [] },
     }).then((r) => { refreshListeners(); return r; }),
+    // Additive import used by the inventory sync flow: products + opening vouchers.
+    // One request per chunk keeps the 12 MB body cap safe on a large catalogue.
+    importDocs: (docs) => call('/import', { method: 'POST', body: { docs } })
+      .then((r) => { refreshListeners(); return r; }),
     connectivity: {
       status: () => call('/connectivity/status'),
       connect: () => call('/connectivity/connect', { method: 'POST', body: {} }),
       products: (refresh = false) => call('/connectivity/products', { query: refresh ? '?refresh=true' : '' }),
       updateProduct: (product) => call('/connectivity/product', { method: 'POST', body: product }),
+      // The full store catalogue and an allow-listed passthrough. Every call below is
+      // answered by the server, which holds the Shopify credentials; this browser never
+      // sees a token. Paths must exist in storeApiCatalog.mjs or the proxy answers 404.
+      apis: () => call('/connectivity/apis'),
+      locations: () => call('/connectivity/store/locations'),
+      store: (path, { method = 'GET', body, query = '' } = {}) => call(
+        '/connectivity/store/' + String(path || '').replace(/^\/+/, ''),
+        { method, body, query },
+      ),
+      setVariantPrice: ({ variantId, price, compareAtPrice }) => {
+        const body = {};
+        if (price !== undefined) body.price = price;
+        if (compareAtPrice !== undefined) body.compare_at_price = compareAtPrice;
+        return call('/connectivity/store/variants/' + encodeURIComponent(variantId), { method: 'PUT', body });
+      },
+      setStock: ({ variantId, available }) => call('/connectivity/store/inventory/set', {
+        method: 'POST', body: { variantId, available },
+      }),
     },
   };
   fetchBinding(window.OT.name, window.OT.url);

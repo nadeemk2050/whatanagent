@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import fetch from 'node-fetch';
 import sharp from 'sharp';
+import { createStoreApi } from './storeApi.mjs';
 
 dotenv.config();
 
@@ -131,6 +132,10 @@ const getEnvConfig = () => {
     SERPAPI_KEY: process.env.SERPAPI_KEY || ''
   };
 };
+
+// 🛒 Store API — the single write path from OTACCOUNT to a live shop. Every route is
+// listed in storeApiCatalog.mjs; nothing outside that catalogue is reachable.
+app.use('/api/store', createStoreApi({ getConfig: getRequestConfig }));
 
 // Test Shopify connection
 const testShopifyConnection = async (storeUrl, accessToken) => {
@@ -4398,11 +4403,8 @@ app.post('/api/update-product', async (req, res) => {
     vendor,
     template_suffix,
     variantId,
-    price,
-    compare_at_price,
     sku,
     barcode,
-    inventory_quantity,
     metafields,
     googleMetafields,
     optimizeImages,
@@ -4416,6 +4418,12 @@ app.post('/api/update-product', async (req, res) => {
     arabicTranslations,
     arabicUploadMode
   } = req.body;
+
+  // Price, compare-at price and inventory quantity are deliberately never read from the
+  // request body: Shopify (and OTACCOUNT) own them, so optimization must not change them.
+  if (req.body.price !== undefined || req.body.compare_at_price !== undefined || req.body.inventory_quantity !== undefined) {
+    console.warn('[Update Product] Ignored price/compare_at_price/inventory_quantity in optimizer payload');
+  }
 
   let finalTitle = title;
   let finalDescription = description;
@@ -4519,13 +4527,12 @@ app.post('/api/update-product', async (req, res) => {
       if (template_suffix !== undefined) logChange('Theme Template', original?.template_suffix, template_suffix, coreSuccess ? 'success' : 'failed', coreError);
     }
 
-    // 2. Update variant properties on first variant (price, compare_at_price, sku, barcode)
-    if (variantId && (price !== undefined || compare_at_price !== undefined || sku !== undefined || barcode !== undefined)) {
+    // 2. Update variant identifiers (SKU, barcode). Price and inventory are never
+    // written here - Shopify keeps those authoritative.
+    if (variantId && (sku !== undefined || barcode !== undefined)) {
       let variantSuccess = true;
       let variantError = null;
       const variantPayload = {};
-      if (price !== undefined) variantPayload.price = price;
-      if (compare_at_price !== undefined) variantPayload.compare_at_price = compare_at_price;
       if (sku !== undefined) variantPayload.sku = sku;
       if (barcode !== undefined) variantPayload.barcode = barcode;
 
@@ -4545,144 +4552,8 @@ app.post('/api/update-product', async (req, res) => {
       }
 
       const originalVariant = original?.variants?.[0] || {};
-      if (price !== undefined) logChange('Price', originalVariant.price, price, variantSuccess ? 'success' : 'failed', variantError);
-      if (compare_at_price !== undefined) logChange('Compare-at Price', originalVariant.compare_at_price, compare_at_price, variantSuccess ? 'success' : 'failed', variantError);
       if (sku !== undefined) logChange('SKU', originalVariant.sku, sku, variantSuccess ? 'success' : 'failed', variantError);
       if (barcode !== undefined) logChange('Barcode', originalVariant.barcode, barcode, variantSuccess ? 'success' : 'failed', variantError);
-    }
-
-    // 2b. Update inventory quantity via Inventory Level API (inventory_quantity is read-only on variant when inventory_management='shopify')
-    if (variantId && inventory_quantity !== undefined) {
-      let invSuccess = true;
-      let invError = null;
-      const newQty = parseInt(inventory_quantity);
-      console.log(`[Inventory Update] Starting inventory update: variantId=${variantId}, newQty=${newQty}`);
-      try {
-        // Step 1: Get the variant to find inventory_item_id
-        const getVarRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/variants/${variantId}.json`, {
-          headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN }
-        });
-        const varData = await getVarRes.json();
-        const inventoryItemId = varData.variant?.inventory_item_id;
-        console.log(`[Inventory Update] Variant data: inventory_item_id=${inventoryItemId}, variant=${JSON.stringify(varData.variant?.id)}`);
-
-        if (!inventoryItemId) {
-          console.error(`[Inventory Update] No inventory_item_id found on variant ${variantId}`);
-          invSuccess = false;
-          invError = 'No inventory_item_id found on variant';
-        } else {
-          // Step 2: Get location ID - try inventory_levels first (direct query for this item)
-          let locationId = null;
-          try {
-            const invLevelRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/inventory_levels.json?inventory_item_ids=${inventoryItemId}`, {
-              headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN }
-            });
-            const invLevelData = await invLevelRes.json();
-            if (invLevelRes.ok && invLevelData.inventory_levels?.length > 0) {
-              locationId = invLevelData.inventory_levels[0].location_id;
-              console.log(`[Inventory Update] Found location via inventory_levels: ${locationId}`);
-            }
-          } catch (e) {
-            console.log(`[Inventory Update] inventory_levels query failed: ${e.message}`);
-          }
-
-          // Fallback: try /locations.json
-          if (!locationId) {
-            console.log(`[Inventory Update] Trying /locations.json fallback`);
-            const locRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/locations.json`, {
-              headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN }
-            });
-            const locData = await locRes.json();
-            if (locData.locations?.length > 0) {
-              locationId = locData.locations[0].id;
-              console.log(`[Inventory Update] Found location via /locations.json: ${locationId}`);
-            }
-          }
-
-          // Log what we found
-          console.log(`[Inventory Update] Location resolution: locationId=${locationId}`);
-
-          if (!locationId) {
-            console.error(`[Inventory Update] No location found via any method`);
-            // Final fallback: directly set inventory_quantity on variant
-            console.log(`[Inventory Update] Trying final fallback: direct variant PUT`);
-            try {
-              const fallbackRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/variants/${variantId}.json`, {
-                method: 'PUT',
-                headers: {
-                  'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
-                  'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ variant: { inventory_quantity: newQty } })
-              });
-              if (fallbackRes.ok) {
-                console.log(`[Inventory Update] Fallback variant update SUCCEEDED`);
-                invSuccess = true;
-                invError = null;
-              } else {
-                const fbErr = await fallbackRes.text();
-                console.error(`[Inventory Update] Fallback variant update FAILED: ${fbErr}`);
-                invError = `Could not find a location. Variant PUT fallback: ${fbErr}`;
-              }
-            } catch (fallbackErr) {
-              invError = `Could not find a location. Fallback error: ${fallbackErr.message}`;
-            }
-          } else {
-            // Step 3: Set inventory level at the location
-            console.log(`[Inventory Update] Setting inventory: location_id=${locationId}, inventory_item_id=${inventoryItemId}, available=${newQty}`);
-            const setRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/inventory_levels/set.json`, {
-              method: 'POST',
-              headers: {
-                'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({
-                location_id: locationId,
-                inventory_item_id: inventoryItemId,
-                available: newQty
-              })
-            });
-
-            if (!setRes.ok) {
-              const setErr = await setRes.text();
-              console.error(`[Inventory Update] Inventory level API failed: ${setRes.status} ${setErr}`);
-              invSuccess = false;
-              // Try alternative: some stores allow direct variant inventory_quantity update
-              try {
-                console.log(`[Inventory Update] Trying fallback: direct variant PUT`);
-                const fallbackRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/variants/${variantId}.json`, {
-                  method: 'PUT',
-                  headers: {
-                    'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
-                    'Content-Type': 'application/json'
-                  },
-                  body: JSON.stringify({ variant: { inventory_quantity: newQty } })
-                });
-                if (fallbackRes.ok) {
-                  console.log(`[Inventory Update] Fallback variant update succeeded`);
-                  invSuccess = true;
-                  invError = null;
-                } else {
-                  const fbErr = await fallbackRes.text();
-                  console.error(`[Inventory Update] Fallback also failed: ${fallbackRes.status} ${fbErr}`);
-                  invError = `Inventory level API: ${setErr}. Fallback: ${fbErr}`;
-                }
-              } catch (fallbackErr) {
-                invError = `Inventory level API: ${setErr}. Fallback error: ${fallbackErr.message}`;
-              }
-            } else {
-              console.log(`[Inventory Update] Inventory level API succeeded`);
-            }
-          }
-        }
-      } catch (err) {
-        invSuccess = false;
-        invError = err.message;
-        console.error(`[Inventory Update] Exception:`, err);
-      }
-
-      const originalVariant = original?.variants?.[0] || {};
-      logChange('Inventory Quantity', originalVariant.inventory_quantity, inventory_quantity, invSuccess ? 'success' : 'failed', invError);
     }
 
     // 3. Update SEO Metafields
@@ -7623,25 +7494,10 @@ app.post('/api/google/ads/apply-optimization', async (req, res) => {
       }
     }
 
-    // 2. Update variant (compare-at price, price, SKU)
-    if (variantId && (updates.compareAtPrice !== undefined || updates.price !== undefined)) {
-      const variantPayload = { id: variantId };
-      if (updates.compareAtPrice !== undefined) variantPayload.compare_at_price = String(updates.compareAtPrice);
-      if (updates.price !== undefined) variantPayload.price = String(updates.price);
-      
-      const varRes = await fetch(`${baseUrl}/variants/${variantId}.json`, {
-        method: 'PUT',
-        headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ variant: variantPayload })
-      });
-      if (varRes.ok) {
-        const changes = [];
-        if (updates.compareAtPrice !== undefined) changes.push('compare-at price');
-        if (updates.price !== undefined) changes.push('price');
-        results.applied.push(`✅ Variant ${changes.join(' & ')} updated`);
-      } else {
-        results.errors.push('Variant update failed');
-      }
+    // 2. Price and inventory are owned by Shopify/OTACCOUNT. Even if a caller sends
+    // compareAtPrice or price here, it is ignored so optimization never changes them.
+    if (updates.compareAtPrice !== undefined || updates.price !== undefined) {
+      results.errors.push('Price changes are disabled in the optimizer - update price in Shopify or OTACCOUNT.');
     }
 
     // 3. Update Google Shopping metafields

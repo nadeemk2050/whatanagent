@@ -76,7 +76,7 @@ const anon = r.body;
 check('anonymous shared workspace', anon.ok && anon.user.uid === 'shared', anon.user);
 const H = { 'x-ot-token': anon.token, 'x-ot-site': SITE };
 r = await jsend('POST', '/connectivity/connect?site=' + SITE, {}, H);
-check('shared sessions cannot connect the live Shopify store', r.status === 403 && /approved OTACCOUNT owner/.test(r.body.error), r.body);
+check('shared sessions cannot connect the live Shopify store', r.status === 403 && /owner account|OTACCOUNT owner/.test(r.body.error), r.body);
 
 r = await jget('/docs?path=' + encodeURIComponent(PRODUCTS), H);
 check('empty collection', r.body.docs.length === 0);
@@ -359,8 +359,8 @@ check('stock corrections update Shopify and matched OTACCOUNT data', connectivit
   && connectivitySrc.includes('await updateDoc') && connectivitySrc.includes('websiteSyncedAt'));
 check('Shopify credentials stay on the server', serverSrc.includes("process.env.ADMIN_TOKEN")
   && serverSrc.includes("'/connectivity/product'") && !connectivitySrc.includes('SHOPIFY_ACCESS_TOKEN'));
-check('live Shopify writes are owner-gated', serverSrc.includes('OT_CONNECTIVITY_OWNER_EMAILS')
-  && serverSrc.includes('requireConnectivityOwner(ctx, res)'));
+check('live Shopify writes are site-owner gated', serverSrc.includes('connectivityOwnerUid')
+  && serverSrc.includes('requireConnectivityOwner(ctx, res)') && serverSrc.includes("filter((user) => !user.shared"));
 check('non-provisioned shops fail closed', serverSrc.includes('No Shopify AI Brands Agent is provisioned'));
 check('menu has full Backup and Restore', headerSrc.includes('Full Backup Data') && headerSrc.includes('Restore Full Backup') && headerSrc.includes('type="file"'));
 check('backup downloads the complete VPS export', headerSrc.includes('window.OT.exportUrl()') && headerSrc.includes('backupData.docs') && headerSrc.includes('localCache'));

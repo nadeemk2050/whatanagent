@@ -1,0 +1,421 @@
+// ============================================================================
+// 🧮 INVENTORY SYNC — parsing, matching and document building
+// ============================================================================
+// Pure functions only: no React, no network. The panel calls these, and the
+// behaviour is covered by scripts/otaccount-inventory-sync-test.mjs.
+//
+// Statuses:
+//   matched   - one confident match (SKU first, then exact name)
+//   fuzzy     - a close-but-unsure match -> Solution Centre
+//   missing   - nothing similar on the website -> Solution Centre
+//   duplicate - the same SKU/name appears twice in the file -> Solution Centre
+//   invalid   - no name, or a negative/non-numeric quantity -> Solution Centre
+// ============================================================================
+
+export const cleanName = (value) => String(value || "")
+  .replace(/&amp;/g, "and")
+  .replace(/[\u0600-\u06FF]/g, " ")      // Arabic text never helps an English match
+  .toLowerCase()
+  .replace(/[^a-z0-9]+/g, " ")
+  .trim();
+
+export const cleanSku = (value) => String(value || "").trim().toUpperCase();
+
+export function toNumber(value) {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  const text = String(value).replace(/[^0-9.,-]/g, "").replace(/,/g, "");
+  if (!text) return null;
+  const number = Number(text);
+  return Number.isFinite(number) ? number : null;
+}
+
+export function chunk(array, size) {
+  const out = [];
+  for (let index = 0; index < array.length; index += size) out.push(array.slice(index, index + size));
+  return out;
+}
+
+// ---------------------------------------------------------------- CSV
+export function detectDelimiter(text) {
+  const firstLine = String(text || "").split(/\r?\n/)[0] || "";
+  const tabs = (firstLine.match(/\t/g) || []).length;
+  const commas = (firstLine.match(/,/g) || []).length;
+  const semis = (firstLine.match(/;/g) || []).length;
+  if (tabs >= commas && tabs >= semis && tabs > 0) return "\t";
+  if (semis > commas && semis > 0) return ";";
+  return ",";
+}
+
+export function parseDelimited(text, delimiter = detectDelimiter(text)) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let quoted = false;
+  const source = String(text || "").replace(/^\uFEFF/, "");
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (quoted) {
+      if (char === '"') {
+        if (source[index + 1] === '"') { field += '"'; index += 1; } else quoted = false;
+      } else field += char;
+    } else if (char === '"') {
+      quoted = true;
+    } else if (char === delimiter) {
+      row.push(field); field = "";
+    } else if (char === "\n") {
+      row.push(field); rows.push(row); row = []; field = "";
+    } else if (char !== "\r") {
+      field += char;
+    }
+  }
+  if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row); }
+  return rows.filter((cells) => cells.some((cell) => String(cell).trim() !== ""));
+}
+
+const FIELD_ALIASES = {
+  name: ["name", "product", "product name", "productname", "title", "item", "item name", "itemname", "particulars", "description", "item description"],
+  sku: ["sku", "code", "item code", "itemcode", "product code", "productcode", "article", "article no", "style", "style code", "ref", "reference"],
+  barcode: ["barcode", "bar code", "ean", "gtin", "upc"],
+  qty: ["qty", "quantity", "stock", "on hand", "onhand", "available", "balance", "closing", "closing stock", "closing qty", "qty in hand", "pcs", "units"],
+  price: ["price", "rate", "cost", "cost price", "costprice", "purchase price", "buying price", "unit price", "unitprice", "amount"],
+};
+
+const normaliseHeader = (value) => String(value || "")
+  .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+function headerFields(cells) {
+  const mapped = {};
+  (cells || []).forEach((cell, index) => {
+    const header = normaliseHeader(cell);
+    if (!header) return;
+    for (const [field, aliases] of Object.entries(FIELD_ALIASES)) {
+      if (mapped[field] !== undefined) continue;
+      if (aliases.includes(header)) mapped[field] = index;
+    }
+  });
+  return mapped;
+}
+
+/** Accepts a raw matrix (rows of cells) and returns normalised inventory rows. */
+export function rowsFromMatrix(matrix) {
+  if (!Array.isArray(matrix) || matrix.length === 0) return [];
+  let headerIndex = -1;
+  let mapped = {};
+  for (let index = 0; index < Math.min(matrix.length, 10); index += 1) {
+    const candidate = headerFields(matrix[index]);
+    if (candidate.name !== undefined || candidate.sku !== undefined) { headerIndex = index; mapped = candidate; break; }
+  }
+
+  if (headerIndex === -1) {
+    // No recognisable header: assume name, qty, price, sku in that order.
+    mapped = { name: 0, qty: 1, price: 2, sku: 3 };
+  }
+
+  const records = [];
+  for (let index = headerIndex + 1; index < matrix.length; index += 1) {
+    const cells = matrix[index];
+    const pick = (field) => (mapped[field] === undefined ? "" : cells[mapped[field]]);
+    const name = String(pick("name") || "").trim();
+    const sku = String(pick("sku") || "").trim();
+    if (!name && !sku) continue;
+    records.push({
+      name: name || sku,
+      sku,
+      barcode: String(pick("barcode") || "").trim(),
+      qty: toNumber(pick("qty")),
+      price: toNumber(pick("price")),
+    });
+  }
+  if (mapped.qty === undefined && records.length > 0) {
+    throw new Error("No quantity column found. Use a header such as Qty, Quantity or Stock.");
+  }
+  return records;
+}
+
+/** Reads .csv/.tsv/.txt/.json/.xlsx/.xls and returns normalised rows. */
+export async function parseInventoryFile(file) {
+  if (!file) throw new Error("Choose a file first.");
+  const name = String(file.name || "").toLowerCase();
+
+  if (/\.xlsx?$/i.test(name)) {
+    const XLSX = await import("xlsx");
+    const buffer = await file.arrayBuffer();
+    const workbook = XLSX.read(buffer, { type: "array" });
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    if (!sheet) throw new Error("The workbook has no sheets.");
+    const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: false, defval: "" });
+    return rowsFromMatrix(matrix);
+  }
+
+  const text = await file.text();
+  if (/\.json$/i.test(name)) {
+    const parsed = JSON.parse(text);
+    const list = Array.isArray(parsed) ? parsed : (parsed.items || parsed.products || parsed.rows || []);
+    if (!Array.isArray(list)) throw new Error("The JSON file has no array of rows.");
+    return list.map((entry) => ({
+      name: String(entry.name || entry.title || entry.product || entry.sku || "").trim(),
+      sku: String(entry.sku || entry.code || "").trim(),
+      barcode: String(entry.barcode || entry.gtin || "").trim(),
+      qty: toNumber(entry.qty ?? entry.quantity ?? entry.stock ?? entry.available),
+      price: toNumber(entry.price ?? entry.rate ?? entry.cost),
+    })).filter((row) => row.name || row.sku);
+  }
+
+  return rowsFromMatrix(parseDelimited(text));
+}
+
+// ---------------------------------------------------------------- matching
+const tokens = (value) => new Set(cleanName(value).split(" ").filter((word) => word.length > 2));
+
+function similarity(a, b) {
+  const left = tokens(a);
+  const right = tokens(b);
+  if (left.size === 0 || right.size === 0) return 0;
+  let shared = 0;
+  for (const token of left) if (right.has(token)) shared += 1;
+  return shared / (left.size + right.size - shared || 1);
+}
+
+function bestFuzzy(nameKey, website) {
+  let best = null;
+  let bestScore = 0;
+  for (const candidate of website) {
+    const score = similarity(nameKey, candidate.title);
+    if (score > bestScore) { bestScore = score; best = candidate; }
+  }
+  return bestScore >= 0.6 ? best : null;
+}
+
+/**
+ * Adds `status`, `websiteMatch` and `matchType` to every parsed row.
+ * Duplicates are detected on SKU first, then on the cleaned name.
+ */
+export function analyseRows(rows, websiteProducts = []) {
+  const bySku = new Map();
+  const byName = new Map();
+  for (const product of websiteProducts) {
+    const sku = cleanSku(product.sku);
+    if (sku) bySku.set(sku, product);
+    const name = cleanName(product.title);
+    if (name) byName.set(name, product);
+  }
+
+  const seen = new Map();
+  return (rows || []).map((row, index) => {
+    const key = "row-" + index;
+    const qty = row.qty === null || row.qty === undefined ? null : Number(row.qty);
+    const nameKey = cleanName(row.name);
+    const skuKey = cleanSku(row.sku);
+    const duplicateKey = skuKey || nameKey;
+
+    let status = "matched";
+    let note = "";
+
+    if (!nameKey && !skuKey) {
+      status = "invalid";
+      note = "No product name or SKU.";
+    } else if (qty === null || !Number.isFinite(qty) || qty < 0) {
+      status = "invalid";
+      note = "Quantity is missing or not a non-negative number.";
+    }
+
+    let duplicateOf = null;
+    if (duplicateKey && seen.has(duplicateKey)) {
+      duplicateOf = seen.get(duplicateKey);
+      if (status !== "invalid") {
+        status = "duplicate";
+        note = `Same ${skuKey ? "SKU" : "name"} as row ${duplicateOf + 1}.`;
+      }
+    } else if (duplicateKey) {
+      seen.set(duplicateKey, index);
+    }
+
+    let match = skuKey ? bySku.get(skuKey) || null : null;
+    let matchType = match ? "sku" : null;
+    if (!match && nameKey && byName.has(nameKey)) {
+      match = byName.get(nameKey);
+      matchType = "name";
+    }
+    if (!match && nameKey) {
+      const fuzzy = bestFuzzy(nameKey, websiteProducts);
+      if (fuzzy) { match = fuzzy; matchType = "fuzzy"; }
+    }
+
+    if (status === "matched") {
+      if (!match) {
+        status = "missing";
+        note = "Not found on the website.";
+      } else if (matchType === "fuzzy") {
+        status = "fuzzy";
+        note = `Closest website product: ${match.title}`;
+      }
+    }
+
+    return {
+      ...row,
+      key,
+      qty,
+      priceNum: row.price === null || row.price === undefined ? null : Number(row.price),
+      websiteMatch: match,
+      matchType,
+      status,
+      note,
+      duplicateOf,
+    };
+  });
+}
+
+// ---------------------------------------------------------------- documents
+const productsPath = (appId, scope) => `artifacts/${appId}/users/${scope}/products`;
+const invoicesPath = (appId, scope) => `artifacts/${appId}/users/${scope}/purchaseInvoices`;
+
+export function slugId(value, fallback = "item") {
+  const slug = String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  return slug || fallback;
+}
+
+function localIndex(localProducts = []) {
+  const bySku = new Map();
+  const byName = new Map();
+  for (const product of localProducts) {
+    const sku = cleanSku(product.sku);
+    if (sku) bySku.set(sku, product);
+    const name = cleanName(product.name);
+    if (name) byName.set(name, product);
+  }
+  return { bySku, byName };
+}
+
+export function openingInvoice({ date, productId, quantity, actor }) {
+  return {
+    date,
+    refNo: `OPENING-${date}`,
+    narration: "Opening stock captured from the live website",
+    items: [{ productId, quantity: Number(quantity) }],
+    timestamp: new Date().toISOString(),
+    createdBy: actor || "OTACCOUNT",
+    lastEditedBy: actor || "OTACCOUNT",
+    editCount: 0,
+    status: "Created",
+  };
+}
+
+/**
+ * Docs for the uploaded rows. Existing OTACCOUNT products (SKU, then name) keep
+ * their id and get their stock set; newcomers get a stable `imp-…` id.
+ */
+export function buildImportDocs({ rows, localProducts = [], appId, scope, date, createInvoices = false, actor }) {
+  const { bySku, byName } = localIndex(localProducts);
+  const docs = [];
+  const used = new Set();
+  let created = 0;
+  let updated = 0;
+  let invoices = 0;
+
+  for (const row of rows || []) {
+    if (row.status === "invalid" || row.status === "duplicate") continue;
+    const skuKey = cleanSku(row.sku);
+    const nameKey = cleanName(row.name);
+    const local = (skuKey && bySku.get(skuKey)) || (nameKey && byName.get(nameKey)) || null;
+    const id = local?.id || `imp-${slugId(row.sku || row.name)}`;
+    if (used.has(id)) continue;
+    used.add(id);
+
+    const data = {
+      name: row.name,
+      stock: Number(row.qty) || 0,
+      ...(row.sku ? { sku: row.sku } : {}),
+      ...(row.barcode ? { barcode: row.barcode } : {}),
+      ...(row.priceNum !== null && row.priceNum !== undefined ? { price: row.priceNum } : {}),
+      ...(row.websiteMatch?.id ? { websiteProductId: String(row.websiteMatch.id) } : {}),
+      ...(row.websiteMatch?.variantId ? { websiteVariantId: String(row.websiteMatch.variantId) } : {}),
+      source: "import",
+      importedAt: new Date().toISOString(),
+    };
+
+    docs.push({ path: productsPath(appId, scope), id, data });
+    if (local) updated += 1; else created += 1;
+
+    if (createInvoices && !local && Number(row.qty) > 0) {
+      docs.push({
+        path: invoicesPath(appId, scope),
+        id: `open-${id}-${date}`,
+        data: openingInvoice({ date, productId: id, quantity: row.qty, actor }),
+      });
+      invoices += 1;
+    }
+  }
+
+  return { docs, created, updated, invoices };
+}
+
+/**
+ * "Fetch & Save": every live website product becomes an OTACCOUNT item. Products
+ * already present are left alone (their ledgers are not reset), and in-stock
+ * newcomers get one opening purchase voucher each, all dated `date`.
+ */
+export function buildWebsiteSeedDocs({ websiteProducts = [], localProducts = [], appId, scope, date, createInvoices = true, actor }) {
+  const { bySku, byName } = localIndex(localProducts);
+  const docs = [];
+  let created = 0;
+  let skipped = 0;
+  let invoices = 0;
+
+  for (const product of websiteProducts) {
+    if (!product || !product.id) continue;
+    const skuKey = cleanSku(product.sku);
+    const nameKey = cleanName(product.title);
+    const local = (skuKey && bySku.get(skuKey)) || (nameKey && byName.get(nameKey)) || null;
+    if (local) { skipped += 1; continue; }
+
+    const id = `web-${product.id}`;
+    const stock = Number(product.quantity) || 0;
+    docs.push({
+      path: productsPath(appId, scope),
+      id,
+      data: {
+        name: product.title || skuKey || id,
+        stock,
+        ...(product.sku ? { sku: product.sku } : {}),
+        ...(product.price ? { price: product.price } : {}),
+        ...(product.barcode ? { barcode: product.barcode } : {}),
+        websiteProductId: String(product.id),
+        ...(product.variantId ? { websiteVariantId: String(product.variantId) } : {}),
+        source: "website",
+        importedAt: new Date().toISOString(),
+      },
+    });
+    created += 1;
+
+    if (createInvoices && stock > 0) {
+      docs.push({
+        path: invoicesPath(appId, scope),
+        id: `open-${id}-${date}`,
+        data: openingInvoice({ date, productId: id, quantity: stock, actor }),
+      });
+      invoices += 1;
+    }
+  }
+
+  return { docs, created, skipped, invoices };
+}
+
+/** A Solution Centre record for a row that cannot be written without a decision. */
+export function solutionRecord(row, reason, detail) {
+  const id = `sol-${slugId(row.sku || row.name)}-${row.key}`;
+  return {
+    id,
+    reason,
+    detail: detail || row.note || "",
+    name: row.name,
+    sku: row.sku || "",
+    qty: row.qty,
+    price: row.priceNum,
+    websiteProductId: row.websiteMatch?.id || null,
+    websiteVariantId: row.websiteMatch?.variantId || null,
+    websiteTitle: row.websiteMatch?.title || "",
+    createdAt: new Date().toISOString(),
+    status: "open",
+  };
+}

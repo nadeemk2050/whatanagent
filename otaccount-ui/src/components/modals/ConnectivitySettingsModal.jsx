@@ -3,6 +3,7 @@ import { doc, updateDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { useData } from "../../context/DataContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
+import InventorySyncPanel from "../connectivity/InventorySyncPanel";
 
 const cleanName = (value) => String(value || "")
   .toLowerCase()
@@ -15,6 +16,7 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const { showMessageBox } = useMessageBox();
   const [tab, setTab] = useState("agent");
   const [status, setStatus] = useState(null);
+  const [apiInfo, setApiInfo] = useState(null);
   const [websiteProducts, setWebsiteProducts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [inventoryChecked, setInventoryChecked] = useState(false);
@@ -59,6 +61,17 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
     if (isOpen) loadStatus();
   }, [isOpen, loadStatus]);
 
+  // The catalogue is what the server will actually forward. Showing it here means an
+  // operator can see every store operation before using one, instead of guessing.
+  useEffect(() => {
+    if (!isOpen) return;
+    let live = true;
+    window.OT.connectivity.apis()
+      .then((info) => { if (live) setApiInfo(info); })
+      .catch(() => { if (live) setApiInfo(null); });
+    return () => { live = false; };
+  }, [isOpen]);
+
   async function connectAgent() {
     setLoading(true);
     try {
@@ -94,6 +107,12 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
       showMessageBox("Invalid Values", "Enter a product name and a non-negative whole stock quantity.");
       return;
     }
+    const rawPrice = String(editing.price ?? "").trim();
+    const price = rawPrice === "" ? undefined : Number(rawPrice);
+    if (price !== undefined && (!Number.isFinite(price) || price < 0)) {
+      showMessageBox("Invalid Price", "Enter a price of zero or more, or leave it empty to keep the current price.");
+      return;
+    }
     setLoading(true);
     try {
       await window.OT.connectivity.updateProduct({
@@ -101,6 +120,7 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
         variantId: editing.variantId,
         title: editing.title.trim(),
         quantity,
+        ...(price !== undefined ? { price: price.toFixed(2) } : {}),
       });
       // Keep the matched OTACCOUNT item aligned with the live website. Shopify is
       // updated first; a local failure is reported rather than pretending both saved.
@@ -108,16 +128,17 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
         await updateDoc(doc(db, `artifacts/${appId}/users/${dataScopeId}/products`, editing.local.id), {
           name: editing.title.trim(),
           stock: quantity,
+          ...(price !== undefined ? { price } : {}),
           websiteProductId: editing.id,
           websiteVariantId: editing.variantId,
           websiteSyncedAt: new Date().toISOString(),
         });
       }
       setWebsiteProducts((rows) => rows.map((row) => row.id === editing.id
-        ? { ...row, title: editing.title.trim(), quantity }
+        ? { ...row, title: editing.title.trim(), quantity, ...(price !== undefined ? { price: price.toFixed(2) } : {}) }
         : row));
       setEditing(null);
-      showMessageBox("Updated Everywhere", "Product name and stock quantity were updated on the live Shopify website and the matched OTACCOUNT item.");
+      showMessageBox("Updated Everywhere", "Product name, stock quantity and price were updated on the live Shopify website and the matched OTACCOUNT item.");
     } catch (error) {
       showMessageBox("Update Failed", error.message);
     } finally {
@@ -159,11 +180,40 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
             <div style={{ background: connected ? "#e8f5e9" : "#fff8e1", borderRadius: 8, padding: 14, marginBottom: 16 }}>
               <strong>{connected ? "✅ Fully connected" : status?.agent?.available ? "🟡 Agent available — verification required" : "🔴 Agent unavailable"}</strong><br />
               Store: {status?.agent?.storeUrl || "Not configured"}<br />
-              AI: Gemini {status?.agent?.ai?.gemini ? "✅" : "❌"} · DeepSeek {status?.agent?.ai?.deepseek ? "✅" : "❌"}
+              AI: Gemini {status?.agent?.ai?.gemini ? "✅" : "❌"} · DeepSeek {status?.agent?.ai?.deepseek ? "✅" : "❌"}<br />
+              Website owner: {status?.ownership?.ownerEmail || "No owner account yet"} {status?.ownership?.canManage ? "✅" : ""}
             </div>
-            <button className="btn btn-success" onClick={connectAgent} disabled={loading || connected}>
+            {!status?.ownership?.canManage && <p style={{ color: "#c62828" }}>Sign in with this website’s first OTACCOUNT owner account to manage the live connection.</p>}
+            <button className="btn btn-success" onClick={connectAgent} disabled={loading || connected || !status?.ownership?.canManage}>
               {loading ? "Verifying live Shopify access..." : connected ? "Connected" : "Connect & Verify Agent"}
             </button>
+
+            {apiInfo && (
+              <div style={{ marginTop: 20, borderTop: "1px solid #dfe7e3", paddingTop: 16 }}>
+                <h4 style={{ margin: 0 }}>🔌 Store APIs available to OTACCOUNT</h4>
+                <p style={{ fontSize: ".85rem", color: "#607d8b", margin: "4px 0 10px" }}>
+                  {apiInfo.counts.total} operations · {apiInfo.counts.read} read · {apiInfo.counts.write} write
+                  {apiInfo.agent?.available ? " · live agent reachable" : " · live agent not reachable yet"}
+                </p>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+                  {apiInfo.counts.categories.map((category) => (
+                    <span key={category} style={{ background: "#eef2f7", borderRadius: 999, padding: "2px 10px", fontSize: ".75rem" }}>
+                      {category}
+                    </span>
+                  ))}
+                </div>
+                <details>
+                  <summary style={{ cursor: "pointer", fontSize: ".85rem" }}>Show every endpoint</summary>
+                  <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: ".8rem" }}>
+                    {apiInfo.apis.map((api) => (
+                      <li key={`${api.method} ${api.path}`}>
+                        <code>{api.method} {api.path}</code> — {api.description}{api.write ? " (owner only)" : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              </div>
+            )}
           </section>
         )}
 
@@ -188,16 +238,19 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
 
         {tab === "correct" && (
           <section style={{ border: "1px solid #dfe7e3", borderRadius: 12, padding: 20 }}>
+            <InventorySyncPanel websiteProducts={websiteProducts} onWebsiteProducts={setWebsiteProducts} />
             <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
               <div><h3 style={{ margin: 0 }}>✏️ Show and Correct Stock & Quantity</h3><p>Viewing is always safe. Press Edit only when a correction is needed.</p></div>
               <input className="form-input" placeholder="Search name or SKU..." value={search} onChange={(event) => setSearch(event.target.value)} style={{ maxWidth: 320 }} />
             </div>
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                <thead><tr><th>Website Product</th><th>SKU</th><th>Website Qty</th><th>OTACCOUNT Qty</th><th>Match</th><th>Action</th></tr></thead>
+                <thead><tr><th>Website Product</th><th>SKU</th><th>Website Qty</th><th>Website Price</th><th>OTACCOUNT Qty</th><th>Match</th><th>Action</th></tr></thead>
                 <tbody>{filtered.map((row) => (
                   <tr key={row.id} style={{ borderTop: "1px solid #e5e7eb" }}>
-                    <td style={{ padding: 10 }}>{row.title}</td><td>{row.sku || "—"}</td><td>{row.quantity}</td><td>{row.local ? row.local.stock : "Not matched"}</td>
+                    <td style={{ padding: 10 }}>{row.title}</td><td>{row.sku || "—"}</td><td>{row.quantity}</td>
+                    <td>{row.price ? `AED ${Number(row.price).toFixed(2)}` : "—"}</td>
+                    <td>{row.local ? row.local.stock : "Not matched"}</td>
                     <td>{row.local && row.quantityMatches ? "✅" : "⚠️"}</td>
                     <td><button className="btn btn-secondary" onClick={() => setEditing({ ...row })}>View / Edit</button></td>
                   </tr>
@@ -215,6 +268,8 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
               <input className="form-input" value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} />
               <label style={{ marginTop: 12, display: "block" }}>Stock Quantity</label>
               <input className="form-input" type="number" min="0" step="1" value={editing.quantity} onChange={(event) => setEditing({ ...editing, quantity: event.target.value })} />
+              <label style={{ marginTop: 12, display: "block" }}>Price (AED)</label>
+              <input className="form-input" type="number" min="0" step="0.01" value={editing.price ?? ""} onChange={(event) => setEditing({ ...editing, price: event.target.value })} />
               <p style={{ fontSize: ".82rem", color: "#607d8b" }}>{editing.local ? "A matching OTACCOUNT product was found and will also be updated." : "No exact OTACCOUNT name match was found. This update will change Shopify only."}</p>
               <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
                 <button className="btn btn-success" onClick={saveCorrection} disabled={loading}>{loading ? "Updating..." : "Update Website Now"}</button>

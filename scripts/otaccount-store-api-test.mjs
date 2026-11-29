@@ -1,0 +1,202 @@
+// ============================================================================
+// 🛒 OTACCOUNT ↔ STORE API — contract test
+// ============================================================================
+// Proves three things without touching a live shop:
+//   1. the catalogue is the allow-list (unknown paths never reach a store)
+//   2. OTACCOUNT forwards the exact method/path/body to the agent
+//   3. reads need a session, writes need the website owner, unconnected sites fail closed
+//
+// A stub stands in for the e-commerce agent, so this runs offline:
+//   node scripts/otaccount-store-api-test.mjs
+// ============================================================================
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import express from 'express';
+import { storeApiCatalogFor, storeApiPathAllowed } from '../storeApiCatalog.mjs';
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'otaccount-store-'));
+const SITE = 'brandspoint.ae';
+
+process.env.OT_DATA_DIR = TMP;
+process.env.ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'test-admin-token';
+
+const results = [];
+const check = (label, cond, extra) => results.push([!!cond, label, extra]);
+
+// ---------------------------------------------------------------------------
+// 0. the catalogue itself
+// ---------------------------------------------------------------------------
+const catalog = storeApiCatalogFor('shopify');
+const paths = new Set(catalog.apis.map((api) => `${api.method} ${api.path}`));
+check('catalogue lists inventory writes', paths.has('POST inventory/set') && paths.has('POST inventory/adjust') && paths.has('POST inventory/bulk-set'));
+check('catalogue covers products, variants, orders and locations',
+  paths.has('GET products') && paths.has('PUT variants/:id') && paths.has('GET orders') && paths.has('GET locations'));
+check('catalogue counts add up', catalog.counts.total === catalog.counts.read + catalog.counts.write && catalog.counts.write > 0, catalog.counts);
+check('write entries are marked', catalog.apis.filter((a) => a.write).every((a) => a.method !== 'GET'));
+check('unknown paths are refused', !storeApiPathAllowed('GET', 'products/1/../../shop')
+  && !storeApiPathAllowed('POST', 'inventory/set/extra') && !storeApiPathAllowed('DELETE', 'shop'));
+check('declared paths are allowed', storeApiPathAllowed('GET', 'products') && storeApiPathAllowed('PUT', 'variants/123')
+  && storeApiPathAllowed('POST', 'inventory/bulk-set') && storeApiPathAllowed('GET', 'collections/9/products'));
+
+// ---------------------------------------------------------------------------
+// 1. stub agent (any path we forward must land here)
+// ---------------------------------------------------------------------------
+const calls = [];
+const stub = http.createServer((req, res) => {
+  let raw = '';
+  req.on('data', (chunk) => { raw += chunk; });
+  req.on('end', () => {
+    const url = new URL(req.url, 'http://stub');
+    const body = raw ? JSON.parse(raw) : undefined;
+    calls.push({
+      method: req.method,
+      path: url.pathname.replace(/^\/ecommerce\/api/, ''),
+      query: url.search,
+      admin: req.headers['x-admin-token'],
+      body,
+    });
+    const send = (status, payload) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(payload));
+    };
+    if (req.method === 'GET' && url.pathname === '/ecommerce/api/products') {
+      return send(200, {
+        products: [{
+          id: 501, title: 'ABH Cool Brown Lip Velvet', handle: 'abh-lip', status: 'active', vendor: 'Brands Point',
+          images: [], variants: [{ id: 9001, sku: 'ABH-CLB-LV', price: '100.00', compare_at_price: '120.00', inventory_quantity: 7, inventory_item_id: 777 }],
+        }],
+      });
+    }
+    if (req.method === 'GET' && url.pathname === '/ecommerce/api/store/capabilities') {
+      return send(200, { ok: true, provider: 'shopify', apiVersion: '2024-04', locations: [{ id: '1', name: 'Main', active: true }] });
+    }
+    if (req.method === 'GET' && url.pathname === '/ecommerce/api/store/products') {
+      return send(200, { ok: true, products: [{ id: '501', title: 'ABH Cool Brown Lip Velvet', price: '100.00' }] });
+    }
+    if (req.method === 'PUT' && url.pathname === '/ecommerce/api/store/variants/9001') {
+      return send(200, { ok: true, variant: { id: '9001', price: body?.price || '100.00' } });
+    }
+    if (req.method === 'PUT' && url.pathname === '/ecommerce/api/store/products/501') {
+      return send(200, { ok: true, product: { id: '501', title: body?.title || '' } });
+    }
+    if (req.method === 'POST' && url.pathname === '/ecommerce/api/store/inventory/set') {
+      return send(200, {
+        ok: true,
+        level: { inventoryItemId: '777', locationId: '1', available: body?.available },
+      });
+    }
+    return send(404, { ok: false, error: 'stub has no route for ' + req.method + ' ' + url.pathname });
+  });
+});
+await new Promise((resolve) => stub.listen(0, '127.0.0.1', resolve));
+process.env.OT_STORE_AGENT_URL = `http://127.0.0.1:${stub.address().port}/ecommerce`;
+
+const { registerOtAccountRoutes } = await import('../otaccount.mjs');
+
+const app = express();
+app.use(express.json({ limit: '30mb' }));   // exactly like index.js
+registerOtAccountRoutes(app);
+const BASE = await new Promise((resolve) => {
+  globalThis.__storeSrv = app.listen(0, () => resolve('http://127.0.0.1:' + globalThis.__storeSrv.address().port));
+});
+const srv = globalThis.__storeSrv;
+
+const request = async (method, url, body, headers = {}) => {
+  const response = await fetch(BASE + '/api/ot' + url, {
+    method,
+    headers: { 'content-type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(5000),
+  });
+  return { status: response.status, body: await response.json().catch(() => null) };
+};
+
+// ---------------------------------------------------------------------------
+// 2. session rules
+// ---------------------------------------------------------------------------
+let r = await request('GET', '/binding?site=' + SITE + '&name=Brandspoint&url=https://brandspoint.ae');
+check('binding starts disconnected', r.status === 200 && r.body.binding.connected === false);
+
+r = await request('POST', '/auth/anon?site=' + SITE, {});
+const shared = { 'x-ot-token': r.body.token, 'x-ot-site': SITE };
+check('shared session available', r.body.user.uid === 'shared');
+
+r = await request('GET', '/connectivity/apis?site=' + SITE, undefined, shared);
+check('catalogue readable by a signed-in session', r.status === 200 && r.body.counts.total > 20
+  && r.body.apis.some((api) => api.path === 'inventory/set'), r.body.counts);
+
+r = await request('POST', '/connectivity/connect?site=' + SITE, {}, shared);
+check('shared session cannot connect the store', r.status === 403, r.body);
+
+r = await request('POST', '/auth/register?site=' + SITE, { email: 'owner@example.com', password: 'secret1' });
+const owner = { 'x-ot-token': r.body.token, 'x-ot-site': SITE };
+check('first account becomes the website owner', r.status === 200, r.body);
+
+r = await request('POST', '/connectivity/connect?site=' + SITE, {}, owner);
+check('owner connects the agent', r.status === 200 && r.body.connected === true, r.body);
+check('connect reached the agent with the admin token', calls.some((c) => c.path === '/products' && c.admin === process.env.ADMIN_TOKEN));
+
+// ---------------------------------------------------------------------------
+// 3. reads are proxied, writes are owner-gated and allow-listed
+// ---------------------------------------------------------------------------
+r = await request('GET', '/connectivity/store/products?site=' + SITE, undefined, shared);
+check('GET products is proxied for any session', r.status === 200 && r.body.products[0].id === '501', r.body);
+
+const before = calls.length;
+r = await request('POST', '/connectivity/store/inventory/set?site=' + SITE, { variantId: '9001', available: 12 }, shared);
+check('writes are refused for a shared session', r.status === 403 && calls.length === before, r.body);
+
+r = await request('POST', '/connectivity/store/inventory/set?site=' + SITE, { variantId: '9001', available: 12 }, owner);
+const setCall = calls[calls.length - 1];
+check('owner inventory write is forwarded', r.status === 200 && r.body.level.available === 12, r.body);
+check('forwarded body is exactly what the UI sent', setCall.path === '/store/inventory/set' && setCall.body.variantId === '9001' && setCall.body.available === 12, setCall);
+check('no Shopify credentials leave the server', setCall.admin === process.env.ADMIN_TOKEN && !JSON.stringify(setCall).includes('SHOPIFY'));
+
+r = await request('GET', '/connectivity/store/webhooks?site=' + SITE, undefined, owner);
+check('undocumented path is refused before forwarding', r.status === 404 && /Unknown store API/.test(r.body.error), r.body);
+
+r = await request('DELETE', '/connectivity/store/shop?site=' + SITE, undefined, shared);
+check('undocumented delete is refused', r.status === 404, r.body);
+
+// ---------------------------------------------------------------------------
+// 4. the combo the UI uses: title + price + quantity in one save
+// ---------------------------------------------------------------------------
+const beforeCombo = calls.length;
+r = await request('POST', '/connectivity/product?site=' + SITE, {
+  productId: '501', variantId: '9001', title: 'ABH Lip Velvet', quantity: 4, price: '105.50',
+}, owner);
+const combo = calls.slice(beforeCombo).map((c) => c.method + ' ' + c.path);
+check('combo writes title, price and quantity', r.status === 200
+  && r.body.applied.includes('title') && r.body.applied.includes('price') && r.body.applied.includes('quantity'), r.body);
+check('combo uses the catalogue routes', combo.includes('PUT /store/products/501')
+  && combo.includes('PUT /store/variants/9001') && combo.includes('POST /store/inventory/set'), combo);
+check('combo sends the price as a Shopify string', calls.find((c) => c.path === '/store/variants/9001' && c.method === 'PUT')?.body.price === '105.50');
+
+r = await request('POST', '/connectivity/product?site=' + SITE, { productId: '501', variantId: '9001' }, owner);
+check('combo with nothing to change is rejected', r.status === 400, r.body);
+
+r = await request('POST', '/connectivity/product?site=' + SITE, { productId: '501', variantId: '9001', quantity: -3 }, owner);
+check('negative quantity is rejected before Shopify', r.status === 400, r.body);
+
+// ---------------------------------------------------------------------------
+// 5. another site fails closed
+// ---------------------------------------------------------------------------
+r = await request('POST', '/auth/anon?site=anotherstore.pk', {});
+const other = { 'x-ot-token': r.body.token, 'x-ot-site': 'anotherstore.pk' };
+r = await request('GET', '/connectivity/store/products?site=anotherstore.pk', undefined, other);
+check('a site without a provisioned agent is refused', r.status === 409, r.body);
+
+// ---------------------------------------------------------------------------
+console.log('\n' + '='.repeat(70));
+let failed = 0;
+for (const [ok, label, extra] of results) {
+  if (!ok) { failed++; console.log('❌ ' + label + (extra === undefined ? '' : ' → ' + JSON.stringify(extra))); }
+  else console.log('✅ ' + label);
+}
+console.log('='.repeat(70));
+console.log(`${results.length - failed}/${results.length} checks passed`);
+await new Promise((resolve) => srv.close(resolve));
+await new Promise((resolve) => stub.close(resolve));
+process.exit(failed === 0 ? 0 : 1);

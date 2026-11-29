@@ -234,15 +234,6 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState(null);
 
-  // Inline pricing/inventory editing state
-  const [editingPrice, setEditingPrice] = useState(false);
-  const [editingCompareAtPrice, setEditingCompareAtPrice] = useState(false);
-  const [editingInventoryQty, setEditingInventoryQty] = useState(false);
-  const [editPriceValue, setEditPriceValue] = useState('');
-  const [editCompareAtPriceValue, setEditCompareAtPriceValue] = useState('');
-  const [editInventoryQtyValue, setEditInventoryQtyValue] = useState('');
-  const [savingPricing, setSavingPricing] = useState(false);
-
   // Google Search Console Page Indexing & Core Web Vitals States
   const [googleConnected, setGoogleConnected] = useState(false);
   const [googleIsMock, setGoogleIsMock] = useState(true);
@@ -438,10 +429,6 @@ function App() {
   const [minEnglishWords, setMinEnglishWords] = useState(100);
   const [optimizeImagesOption, setOptimizeImagesOption] = useState(true);
   const [tempNewImages, setTempNewImages] = useState([]);
-  const [optimizePrice, setOptimizePrice] = useState('no');
-  const [newOptimizePrice, setNewOptimizePrice] = useState('');
-  const [optimizeQty, setOptimizeQty] = useState('no');
-  const [newOptimizeQty, setNewOptimizeQty] = useState('');
 
   // Add New Product Modal states
   const [showAddProductModal, setShowAddProductModal] = useState(false);
@@ -467,8 +454,6 @@ function App() {
   const [suggestedProductType, setSuggestedProductType] = useState('');
   const [suggestedVendor, setSuggestedVendor] = useState('');
   const [suggestedTemplateSuffix, setSuggestedTemplateSuffix] = useState('');
-  const [suggestedPrice, setSuggestedPrice] = useState('');
-  const [suggestedCompareAtPrice, setSuggestedCompareAtPrice] = useState('');
   const [suggestedSku, setSuggestedSku] = useState('');
   const [suggestedBarcode, setSuggestedBarcode] = useState('');
   
@@ -522,8 +507,6 @@ function App() {
     productType: true,
     vendor: true,
     templateSuffix: true,
-    price: true,
-    compareAtPrice: true,
     sku: true,
     barcode: true,
     material: true,
@@ -566,15 +549,6 @@ function App() {
     fetchCredentials();
   }, []);
 
-  // Reset inline editing when a different product is selected
-  useEffect(() => {
-    setEditingPrice(false);
-    setEditingCompareAtPrice(false);
-    setEditingInventoryQty(false);
-    setEditPriceValue('');
-    setEditCompareAtPriceValue('');
-    setEditInventoryQtyValue('');
-  }, [selectedProduct?.id]);
 
   // Safely convert any value to a renderable string (handles objects from AI responses)
   const safeStr = (val) => {
@@ -2411,8 +2385,6 @@ Brands Point AE
         setSuggestedProductType('Skincare');
         setSuggestedVendor('Brands Point AE');
         setSuggestedTemplateSuffix('Default product');
-        setSuggestedPrice('200.00');
-        setSuggestedCompareAtPrice('250.00');
         setSuggestedSku('DEMO-SKU-123');
         setSuggestedBarcode('9876543210');
         setSuggestedMaterial('Vegan');
@@ -2422,12 +2394,6 @@ Brands Point AE
         
         setGenerating(false);
         showToast('AI suggestions generated (Demo Mode)!', 'success');
-
-        // If user opted to change inventory quantity, pre-fill the inline editor
-        if (optimizeQty === 'yes' && newOptimizeQty) {
-          setEditInventoryQtyValue(newOptimizeQty);
-          setEditingInventoryQty(true);
-        }
       }, 1200);
       return;
     }
@@ -2479,14 +2445,6 @@ Brands Point AE
         setSuggestedVendor(data.vendor || '');
         setSuggestedTemplateSuffix(data.templateSuffix || '');
 
-        // Price: only populate if user opted to change it
-        if (optimizePrice === 'yes') {
-          setSuggestedPrice(newOptimizePrice || data.price || '');
-          setSuggestedCompareAtPrice(data.compareAtPrice || '');
-        } else {
-          setSuggestedPrice('');
-          setSuggestedCompareAtPrice('');
-        }
         setSuggestedSku(data.sku || '');
         setSuggestedBarcode(data.barcode || '');
         setSuggestedBarcode(data.barcode || '');
@@ -2531,12 +2489,6 @@ Brands Point AE
         setSuggestedSeoDescriptionAr(data.arabicTranslations?.seoDescription || '');
         
         showToast('AI suggestion generated!', 'success');
-
-        // If user opted to change inventory quantity, pre-fill the inline editor
-        if (optimizeQty === 'yes' && newOptimizeQty) {
-          setEditInventoryQtyValue(newOptimizeQty);
-          setEditingInventoryQty(true);
-        }
       } else {
         showToast(data.error || 'Failed to generate SEO.', 'error');
       }
@@ -2567,11 +2519,10 @@ Brands Point AE
     if (selectedFields.templateSuffix) payload.template_suffix = suggestedTemplateSuffix;
     if (selectedFields.images) payload.images = suggestedImages;
 
-    // First variant details
+    // First variant details. Price and inventory quantity are never sent:
+    // Shopify keeps them authoritative, so optimization cannot change them.
     if (selectedProduct.variants && selectedProduct.variants[0]) {
       payload.variantId = selectedProduct.variants[0].id;
-      if (selectedFields.price) payload.price = suggestedPrice;
-      if (selectedFields.compareAtPrice) payload.compare_at_price = suggestedCompareAtPrice;
       if (selectedFields.sku) payload.sku = suggestedSku;
       if (selectedFields.barcode) payload.barcode = suggestedBarcode;
     }
@@ -2686,150 +2637,6 @@ Brands Point AE
       showToast('Error saving updates.', 'error');
     } finally {
       setSaving(false);
-    }
-  };
-
-  // Save pricing/inventory changes directly to Shopify
-  const savePricingToShopify = async () => {
-    if (!selectedProduct) return;
-    setSavingPricing(true);
-
-    const variant = selectedProduct.variants?.[0];
-    if (!variant) {
-      showToast('No variant found for this product.', 'error');
-      setSavingPricing(false);
-      return;
-    }
-
-    const payload = {
-      id: selectedProduct.id,
-      variantId: variant.id,
-      original: {
-        variants: selectedProduct.variants
-      }
-    };
-
-    let changed = false;
-    if (editingPrice && editPriceValue !== '') {
-      payload.price = editPriceValue;
-      changed = true;
-    }
-    if (editingCompareAtPrice && editCompareAtPriceValue !== '') {
-      payload.compare_at_price = editCompareAtPriceValue;
-      changed = true;
-    }
-
-    if (!changed) {
-      showToast('No changes to save.', 'info');
-      setSavingPricing(false);
-      return;
-    }
-
-    if (isDemoMode) {
-      setTimeout(() => {
-        const updatedProducts = products.map(p => {
-          if (p.id === selectedProduct.id) {
-            const updatedVariant = { ...p.variants[0] };
-            if (payload.price) updatedVariant.price = payload.price;
-            if (payload.compare_at_price) updatedVariant.compare_at_price = payload.compare_at_price;
-            return { ...p, variants: [updatedVariant] };
-          }
-          return p;
-        });
-        setProducts(updatedProducts);
-        const selVariant = { ...selectedProduct.variants[0] };
-        if (payload.price) selVariant.price = payload.price;
-        if (payload.compare_at_price) selVariant.compare_at_price = payload.compare_at_price;
-        setSelectedProduct({ ...selectedProduct, variants: [selVariant] });
-        setEditingPrice(false);
-        setEditingCompareAtPrice(false);
-        setSavingPricing(false);
-        showToast('DEMO: Pricing updated!', 'success');
-      }, 1000);
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/update-product', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showToast('Pricing saved to Shopify!', 'success');
-        setEditingPrice(false);
-        setEditingCompareAtPrice(false);
-        fetchProducts(selectedProduct.id);
-      } else {
-        showToast(data.error || 'Failed to save pricing.', 'error');
-      }
-    } catch (err) {
-      showToast('Error saving pricing.', 'error');
-    } finally {
-      setSavingPricing(false);
-    }
-  };
-
-  // Dedicated inventory quantity update
-  const updateInventoryOnly = async () => {
-    if (!selectedProduct) return;
-    setSavingPricing(true);
-
-    const variant = selectedProduct.variants?.[0];
-    if (!variant) {
-      showToast('No variant found.', 'error');
-      setSavingPricing(false);
-      return;
-    }
-
-    if (!editingInventoryQty || editInventoryQtyValue === '') {
-      showToast('No inventory change to save.', 'info');
-      setSavingPricing(false);
-      return;
-    }
-
-    if (isDemoMode) {
-      setTimeout(() => {
-        const updatedProducts = products.map(p => {
-          if (p.id === selectedProduct.id) {
-            const updatedVariant = { ...p.variants[0], inventory_quantity: parseInt(editInventoryQtyValue) };
-            return { ...p, variants: [updatedVariant] };
-          }
-          return p;
-        });
-        setProducts(updatedProducts);
-        const selVariant = { ...selectedProduct.variants[0], inventory_quantity: parseInt(editInventoryQtyValue) };
-        setSelectedProduct({ ...selectedProduct, variants: [selVariant] });
-        setEditingInventoryQty(false);
-        setSavingPricing(false);
-        showToast('DEMO: Inventory updated!', 'success');
-      }, 1000);
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/update-inventory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productId: selectedProduct.id,
-          variantId: variant.id,
-          quantity: parseInt(editInventoryQtyValue)
-        })
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showToast('✅ Inventory quantity updated in Shopify!', 'success');
-        setEditingInventoryQty(false);
-        fetchProducts(selectedProduct.id);
-      } else {
-        showToast(data.error || 'Failed to update inventory.', 'error');
-      }
-    } catch (err) {
-      showToast('Error updating inventory.', 'error');
-    } finally {
-      setSavingPricing(false);
     }
   };
 
@@ -2952,8 +2759,6 @@ Brands Point AE
     setSuggestedProductType('');
     setSuggestedVendor('');
     setSuggestedTemplateSuffix('');
-    setSuggestedPrice('');
-    setSuggestedCompareAtPrice('');
     setSuggestedSku('');
     setSuggestedBarcode('');
     setSuggestedMaterial('');
@@ -7636,16 +7441,6 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             disabled={applyingOptimization}>
                             📝 Re-save Title
                           </button>
-                          {!optimizingProduct?.compareAtPrice && (
-                            <button className="btn btn-accent" style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem' }}
-                              onClick={() => {
-                                const suggestedPrice = (parseFloat(optimizingProduct?.price || 0) * 1.3).toFixed(2);
-                                applyOptimization(optimizingProduct, { compareAtPrice: suggestedPrice });
-                              }}
-                              disabled={applyingOptimization}>
-                              💰 Add Compare-at Price (AED {((parseFloat(optimizingProduct?.price || 0) * 1.3).toFixed(2))})
-                            </button>
-                          )}
                           <button className="btn btn-accent" style={{ padding: '0.4rem 0.8rem', fontSize: '0.75rem' }}
                             onClick={() => applyOptimization(optimizingProduct, {
                               googleMetafields: {
@@ -11359,10 +11154,6 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           onClick={() => {
                             setShowOptimizeModal(true);
                             setTempNewImages([]);
-                            setOptimizePrice('no');
-                            setNewOptimizePrice('');
-                            setOptimizeQty('no');
-                            setNewOptimizeQty('');
                           }}
                           disabled={generating}
                         >
@@ -11673,53 +11464,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         />
                       </div>
 
-                      <div className="section-title-sm" style={{ marginTop: '1.5rem' }}>Pricing & Inventory</div>
-                      <div className="grid-2col">
-                        <div className="field-box">
-                          <span className="field-label">Price</span>
-                          {editingPrice ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.3rem' }}>
-                              <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>AED</span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                className="editable-suggested"
-                                style={{ flex: 1, padding: '0.3rem 0.5rem', fontSize: '0.85rem' }}
-                                value={editPriceValue}
-                                onChange={(e) => setEditPriceValue(e.target.value)}
-                              />
-                              <button className="btn-icon-small" onClick={() => { setEditingPrice(false); setEditPriceValue(''); }} title="Cancel">✕</button>
-                            </div>
-                          ) : (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                              <div className="field-value" style={{ margin: 0 }}>{selectedProduct.variants?.[0]?.price ? `AED ${selectedProduct.variants[0].price}` : '(Empty)'}</div>
-                              <button className="btn-icon-small" onClick={() => { setEditPriceValue(selectedProduct.variants?.[0]?.price || ''); setEditingPrice(true); }} title="Edit in Shopify">✏️</button>
-                            </div>
-                          )}
-                        </div>
-                        <div className="field-box">
-                          <span className="field-label">Compare-at Price</span>
-                          {editingCompareAtPrice ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.3rem' }}>
-                              <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>AED</span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                className="editable-suggested"
-                                style={{ flex: 1, padding: '0.3rem 0.5rem', fontSize: '0.85rem' }}
-                                value={editCompareAtPriceValue}
-                                onChange={(e) => setEditCompareAtPriceValue(e.target.value)}
-                              />
-                              <button className="btn-icon-small" onClick={() => { setEditingCompareAtPrice(false); setEditCompareAtPriceValue(''); }} title="Cancel">✕</button>
-                            </div>
-                          ) : (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                              <div className="field-value" style={{ margin: 0 }}>{selectedProduct.variants?.[0]?.compare_at_price ? `AED ${selectedProduct.variants[0].compare_at_price}` : '(Empty)'}</div>
-                              <button className="btn-icon-small" onClick={() => { setEditCompareAtPriceValue(selectedProduct.variants?.[0]?.compare_at_price || ''); setEditingCompareAtPrice(true); }} title="Edit in Shopify">✏️</button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                      <div className="section-title-sm" style={{ marginTop: '1.5rem' }}>Product Identifiers</div>
                       <div className="grid-2col">
                         <div className="field-box">
                           <span className="field-label">SKU</span>
@@ -11730,82 +11475,6 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           <div className="field-value">{selectedProduct.variants?.[0]?.barcode || '(Empty)'}</div>
                         </div>
                       </div>
-                      <div className="grid-2col" style={{ marginTop: '0.75rem' }}>
-                        <div className="field-box">
-                          <span className="field-label">Inventory Management</span>
-                          <div className="field-value">{selectedProduct.variants?.[0]?.inventory_management || 'shopify'}</div>
-                        </div>
-                        <div className="field-box">
-                          <span className="field-label">Inventory Quantity</span>
-                          {editingInventoryQty ? (
-                            <div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.3rem' }}>
-                                <input
-                                  type="number"
-                                  step="1"
-                                  className="editable-suggested"
-                                  style={{ flex: 1, padding: '0.3rem 0.5rem', fontSize: '0.85rem' }}
-                                  value={editInventoryQtyValue}
-                                  onChange={(e) => setEditInventoryQtyValue(e.target.value)}
-                                />
-                                <button className="btn-icon-small" onClick={() => { setEditingInventoryQty(false); setEditInventoryQtyValue(''); }} title="Cancel">✕</button>
-                              </div>
-                              <button
-                                className="btn"
-                                style={{
-                                  background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-                                  color: '#fff',
-                                  border: 'none',
-                                  padding: '0.4rem 1rem',
-                                  borderRadius: '6px',
-                                  cursor: savingPricing ? 'wait' : 'pointer',
-                                  fontSize: '0.8rem',
-                                  fontWeight: 600,
-                                  marginTop: '0.4rem',
-                                  opacity: savingPricing ? 0.7 : 1,
-                                  width: '100%'
-                                }}
-                                onClick={updateInventoryOnly}
-                                disabled={savingPricing}
-                              >
-                                {savingPricing ? '⏳ Updating...' : '📦 Update Inventory in Shopify'}
-                              </button>
-                            </div>
-                          ) : (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                              <div className="field-value" style={{ margin: 0, fontWeight: 'bold', color: (selectedProduct.variants?.[0]?.inventory_quantity ?? 0) <= 0 ? 'var(--accent-error)' : 'var(--accent-success)' }}>
-                                {selectedProduct.variants?.[0]?.inventory_quantity ?? 0}
-                              </div>
-                              <button className="btn-icon-small" onClick={() => { setEditInventoryQtyValue(String(selectedProduct.variants?.[0]?.inventory_quantity ?? 0)); setEditingInventoryQty(true); }} title="Edit in Shopify">✏️</button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Save to Shopify button - visible when price editing is active */}
-                      {(editingPrice || editingCompareAtPrice) && (
-                        <div style={{ marginTop: '1rem', textAlign: 'center' }}>
-                          <button
-                            className="btn"
-                            style={{
-                              background: 'linear-gradient(135deg, #008060, #004c3f)',
-                              color: '#fff',
-                              border: 'none',
-                              padding: '0.6rem 1.5rem',
-                              borderRadius: '6px',
-                              cursor: savingPricing ? 'wait' : 'pointer',
-                              fontSize: '0.9rem',
-                              fontWeight: 600,
-                              opacity: savingPricing ? 0.7 : 1
-                            }}
-                            onClick={savePricingToShopify}
-                            disabled={savingPricing}
-                          >
-                            {savingPricing ? '⏳ Saving...' : '💾 Save Price to Shopify'}
-                          </button>
-                        </div>
-                      )}
-
                       {selectedProduct.images && selectedProduct.images.length > 0 && (
                         <div className="images-section">
                           <span className="field-label" style={{ marginBottom: '0.5rem', display: 'block' }}>Product Images & Alt Tags</span>
@@ -12024,45 +11693,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             />
                           </div>
 
-                          <div className="section-title-sm" style={{ marginTop: '1.5rem' }}>Pricing & Inventory</div>
-                          <div className="grid-2col">
-                            <div className="field-box">
-                              <div className="field-header-row">
-                                <input
-                                  type="checkbox"
-                                  className="checkbox-custom"
-                                  checked={selectedFields.price}
-                                  onChange={(e) => setSelectedFields({ ...selectedFields, price: e.target.checked })}
-                                />
-                                <span className="field-label">Price</span>
-                              </div>
-                              <input
-                                className="editable-suggested"
-                                type="text"
-                                value={suggestedPrice}
-                                onChange={(e) => setSuggestedPrice(e.target.value)}
-                                disabled={!selectedFields.price}
-                              />
-                            </div>
-                            <div className="field-box">
-                              <div className="field-header-row">
-                                <input
-                                  type="checkbox"
-                                  className="checkbox-custom"
-                                  checked={selectedFields.compareAtPrice}
-                                  onChange={(e) => setSelectedFields({ ...selectedFields, compareAtPrice: e.target.checked })}
-                                />
-                                <span className="field-label">Compare-at Price</span>
-                              </div>
-                              <input
-                                className="editable-suggested"
-                                type="text"
-                                value={suggestedCompareAtPrice}
-                                onChange={(e) => setSuggestedCompareAtPrice(e.target.value)}
-                                disabled={!selectedFields.compareAtPrice}
-                              />
-                            </div>
-                          </div>
+                          <div className="section-title-sm" style={{ marginTop: '1.5rem' }}>Product Identifiers</div>
                           <div className="grid-2col">
                             <div className="field-box">
                               <div className="field-header-row">
@@ -13046,6 +12677,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
         }}>
           <div className="panel" style={{ maxWidth: '500px', width: '100%', padding: '2rem', margin: '1rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '12px', maxHeight: '90vh', overflowY: 'auto' }}>
             <h3 style={{ marginBottom: '1rem', fontWeight: 600, color: 'var(--text-primary)', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>🤖 AI SEO Optimization Parameters</h3>
+            <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: '0 0 1rem 0' }}>
+              🔒 Price and inventory quantity are never changed by optimization — they stay exactly as they are in Shopify / OTACCOUNT.
+            </p>
             
             {/* Question 1: Word Count */}
             <div className="form-group" style={{ marginBottom: '1.25rem' }}>
@@ -13139,92 +12773,6 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                       </button>
                     </div>
                   ))}
-                </div>
-              )}
-            </div>
-
-            {/* Question 4: Change Price? */}
-            <div className="form-group" style={{ marginBottom: '1.25rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-              <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                4. Do you want to change the price?
-              </label>
-              <div style={{ display: 'flex', gap: '1.5rem', marginBottom: '0.5rem' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
-                  <input
-                    type="radio"
-                    name="optimizePriceRadio"
-                    checked={optimizePrice === 'yes'}
-                    onChange={() => setOptimizePrice('yes')}
-                    style={{ accentColor: 'var(--accent-cyan)' }}
-                  /> Yes
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
-                  <input
-                    type="radio"
-                    name="optimizePriceRadio"
-                    checked={optimizePrice === 'no'}
-                    onChange={() => { setOptimizePrice('no'); setNewOptimizePrice(''); }}
-                    style={{ accentColor: 'var(--accent-cyan)' }}
-                  /> No (keep current price)
-                </label>
-              </div>
-              {optimizePrice === 'yes' && (
-                <div style={{ marginTop: '0.4rem' }}>
-                  <input
-                    type="number"
-                    step="0.01"
-                    className="form-input"
-                    placeholder="Enter new price (AED)"
-                    value={newOptimizePrice}
-                    onChange={(e) => setNewOptimizePrice(e.target.value)}
-                    style={{ width: '100%', padding: '0.5rem 0.7rem', background: 'rgba(255, 255, 255, 0.04)', border: '1px solid var(--border-color)', borderRadius: '6px', fontSize: '0.9rem' }}
-                  />
-                  <span style={{ fontSize: '0.75rem', color: 'var(--accent-warning)', marginTop: '0.2rem', display: 'block' }}>
-                    💡 Leave empty to let AI suggest a price.
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Question 5: Change Inventory Quantity? */}
-            <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-              <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                5. Do you want to update the inventory quantity?
-              </label>
-              <div style={{ display: 'flex', gap: '1.5rem', marginBottom: '0.5rem' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
-                  <input
-                    type="radio"
-                    name="optimizeQtyRadio"
-                    checked={optimizeQty === 'yes'}
-                    onChange={() => setOptimizeQty('yes')}
-                    style={{ accentColor: 'var(--accent-cyan)' }}
-                  /> Yes
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
-                  <input
-                    type="radio"
-                    name="optimizeQtyRadio"
-                    checked={optimizeQty === 'no'}
-                    onChange={() => { setOptimizeQty('no'); setNewOptimizeQty(''); }}
-                    style={{ accentColor: 'var(--accent-cyan)' }}
-                  /> No (keep current stock)
-                </label>
-              </div>
-              {optimizeQty === 'yes' && (
-                <div style={{ marginTop: '0.4rem' }}>
-                  <input
-                    type="number"
-                    step="1"
-                    className="form-input"
-                    placeholder="Enter new quantity"
-                    value={newOptimizeQty}
-                    onChange={(e) => setNewOptimizeQty(e.target.value)}
-                    style={{ width: '100%', padding: '0.5rem 0.7rem', background: 'rgba(255, 255, 255, 0.04)', border: '1px solid var(--border-color)', borderRadius: '6px', fontSize: '0.9rem' }}
-                  />
-                  <span style={{ fontSize: '0.75rem', color: 'var(--accent-cyan)', marginTop: '0.2rem', display: 'block' }}>
-                    💡 After optimization, the quantity field will be pre-filled for you to save.
-                  </span>
                 </div>
               )}
             </div>

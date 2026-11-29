@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { STORE_PROVIDERS, storeApiCatalogFor, storeApiPathAllowed } from './storeApiCatalog.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.OT_DATA_DIR || path.join(__dirname, 'data', 'otaccount');
@@ -411,11 +412,19 @@ export function registerOtAccountRoutes(app) {
   // co-located e-commerce agent with the server's ADMIN_TOKEN, then return only product
   // data/status. For now only Brandspoint is wired; every other workshop site fails closed
   // until its own agent credentials are provisioned.
+  //
+  // The agent exposes the full store catalogue at /api/store/* (see storeApiCatalog.mjs).
+  // Reads are proxied for any signed-in OTACCOUNT session; every write additionally needs
+  // an approved owner. otaccount.mjs never builds a Shopify URL itself - it forwards to
+  // the agent, so credentials and API-version handling stay in one place.
+  const agentBaseUrl = () => String(
+    process.env.OT_STORE_AGENT_URL || `http://127.0.0.1:${Number(process.env.PORT || 3000)}/ecommerce`
+  ).replace(/\/+$/, '');
+
   const ecommerceCall = async (endpoint, options = {}) => {
     const adminToken = String(process.env.ADMIN_TOKEN || '');
     if (!adminToken) throw new Error('Shopify AI Agent admin connection is not configured');
-    const port = Number(process.env.PORT || 3000);
-    const response = await fetch(`http://127.0.0.1:${port}/ecommerce/api${endpoint}`, {
+    const response = await fetch(agentBaseUrl() + '/api' + endpoint, {
       method: options.method || 'GET',
       headers: {
         'x-admin-token': adminToken,
@@ -440,18 +449,23 @@ export function registerOtAccountRoutes(app) {
   // anonymous/shared sessions or later self-registered accounts from taking over Shopify.
   const connectivityOwner = (site) => {
     const state = load(site);
-    if (state.connectivityOwnerUid && state.users[state.connectivityOwnerUid]) return state.users[state.connectivityOwnerUid];
+    if (state.connectivityOwnerUid && state.users[state.connectivityOwnerUid]) {
+      return state.users[state.connectivityOwnerUid];
+    }
     const first = Object.values(state.users)
       .filter((user) => !user.shared && user.uid !== 'shared')
       .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))[0] || null;
-    if (first) { state.connectivityOwnerUid = first.uid; touch(site); }
+    if (first) {
+      state.connectivityOwnerUid = first.uid;
+      touch(site);
+    }
     return first;
   };
   const requireConnectivityOwner = (ctx, res) => {
     const owner = connectivityOwner(ctx.site);
     if (owner && !ctx.sess.shared && owner.uid === ctx.sess.uid) return true;
     res.status(403).json({ ok: false, error: owner
-      ? "Only this website's OTACCOUNT owner (" + owner.email + ") can connect or change the live Shopify website."
+      ? `Only this website's OTACCOUNT owner (${owner.email}) can connect or change the live Shopify website.`
       : 'Create the first owner account for this Workshop website before connecting Shopify.' });
     return false;
   };
@@ -473,10 +487,74 @@ export function registerOtAccountRoutes(app) {
           features: ['products', 'inventory', 'orders', 'customers', 'seo', 'ads', 'merchant', 'social'],
         },
         binding,
-        ownership: { ownerEmail: owner?.email || null, canManage: !!owner && !ctx.sess.shared && owner.uid === ctx.sess.uid },
+        ownership: {
+          ownerEmail: owner?.email || null,
+          canManage: !!owner && !ctx.sess.shared && owner.uid === ctx.sess.uid,
+        },
       });
     } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
   });
+
+  // Everything OTACCOUNT is allowed to ask the store for. This list is the contract:
+  // the proxy below refuses any method/path pair that is not in it, so a typo or a
+  // tampered request cannot reach an undocumented Admin API route.
+  app.get(base + '/connectivity/apis', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx || !requireBrandspoint(ctx, res)) return;
+    const binding = load(ctx.site).binding || null;
+    const catalog = storeApiCatalogFor('shopify');
+    let agent = { available: false };
+    try {
+      const capabilities = await ecommerceCall('/store/capabilities', { timeout: 8000 });
+      agent = { available: true, ...capabilities };
+    } catch (e) {
+      agent = { available: false, error: e.message };
+    }
+    res.json({
+      ok: true,
+      connected: !!binding?.connected,
+      provider: catalog.provider,
+      apiVersion: catalog.apiVersion,
+      counts: catalog.counts,
+      providers: STORE_PROVIDERS,
+      apis: catalog.apis,
+      agent,
+    });
+  });
+
+  // Allow-listed passthrough to the agent's /api/store/* routes.
+  const storeProxy = async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx || !requireBrandspoint(ctx, res)) return;
+    if (!load(ctx.site).binding?.connected) {
+      return res.status(409).json({ ok: false, error: 'Connect the Shopify AI Brands Agent first.' });
+    }
+    const method = String(req.method || 'GET').toUpperCase();
+    const suffix = decodeURIComponent(String(req.params[0] || '')).replace(/^\/+|\/+$/g, '');
+    if (!storeApiPathAllowed(method, suffix)) {
+      return res.status(404).json({
+        ok: false,
+        error: `Unknown store API: ${method} /${suffix}`,
+        hint: 'Call /connectivity/apis for the full catalogue.',
+      });
+    }
+    if (method !== 'GET' && !requireConnectivityOwner(ctx, res)) return;
+    try {
+      const query = { ...req.query };
+      delete query.site;
+      delete query.token;
+      const qs = new URLSearchParams(query).toString();
+      const body = method === 'GET' ? undefined : await readJsonBody(req);
+      const result = await ecommerceCall(`/store/${suffix}${qs ? '?' + qs : ''}`, { method, body });
+      res.json(result);
+    } catch (e) {
+      res.status(502).json({ ok: false, error: e.message });
+    }
+  };
+  app.get(base + '/connectivity/store/*', storeProxy);
+  app.post(base + '/connectivity/store/*', storeProxy);
+  app.put(base + '/connectivity/store/*', storeProxy);
+  app.delete(base + '/connectivity/store/*', storeProxy);
 
   app.post(base + '/connectivity/connect', async (req, res) => {
     const ctx = requireSession(req, res);
@@ -517,6 +595,9 @@ export function registerOtAccountRoutes(app) {
         variantId: p.variants?.[0]?.id ? String(p.variants[0].id) : null,
         sku: p.variants?.[0]?.sku || '',
         quantity: Number(p.variants?.[0]?.inventory_quantity || 0),
+        price: p.variants?.[0]?.price || '',
+        compareAtPrice: p.variants?.[0]?.compare_at_price || '',
+        inventoryItemId: p.variants?.[0]?.inventory_item_id ? String(p.variants[0].inventory_item_id) : null,
       }));
       res.json({ ok: true, products, count: products.length, cached: !!result.cached });
     } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
@@ -530,14 +611,50 @@ export function registerOtAccountRoutes(app) {
       const body = await readJsonBody(req);
       const productId = String(body.productId || '');
       const variantId = String(body.variantId || '');
-      const title = String(body.title || '').trim();
-      const quantity = Number(body.quantity);
-      if (!productId || !variantId || !title || !Number.isInteger(quantity) || quantity < 0) {
-        return res.status(400).json({ ok: false, error: 'Product, variant, title and a non-negative whole quantity are required.' });
+      if (!productId || !variantId) {
+        return res.status(400).json({ ok: false, error: 'productId and variantId are required.' });
       }
-      await ecommerceCall('/update-product', { method: 'POST', body: { id: productId, title } });
-      await ecommerceCall('/update-inventory', { method: 'POST', body: { productId, variantId, quantity } });
-      res.json({ ok: true, productId, variantId, title, quantity, updatedAt: new Date().toISOString() });
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const hasQuantity = body.quantity !== undefined && body.quantity !== null && body.quantity !== '';
+      const hasPrice = body.price !== undefined && body.price !== null && body.price !== '';
+      const hasCompare = body.compareAtPrice !== undefined && body.compareAtPrice !== null && body.compareAtPrice !== '';
+      if (!title && !hasQuantity && !hasPrice && !hasCompare) {
+        return res.status(400).json({ ok: false, error: 'Send a title, a quantity, a price or a compare-at price.' });
+      }
+      if (hasQuantity && (!Number.isInteger(Number(body.quantity)) || Number(body.quantity) < 0)) {
+        return res.status(400).json({ ok: false, error: 'Quantity must be a non-negative whole number.' });
+      }
+
+      const applied = [];
+      if (title) {
+        await ecommerceCall(`/store/products/${encodeURIComponent(productId)}`, { method: 'PUT', body: { title } });
+        applied.push('title');
+      }
+      if (hasPrice || hasCompare) {
+        const variant = {};
+        if (hasPrice) variant.price = String(body.price).trim();
+        if (hasCompare) variant.compare_at_price = String(body.compareAtPrice).trim();
+        await ecommerceCall(`/store/variants/${encodeURIComponent(variantId)}`, { method: 'PUT', body: variant });
+        if (hasPrice) applied.push('price');
+        if (hasCompare) applied.push('compareAtPrice');
+      }
+      let level = null;
+      if (hasQuantity) {
+        const result = await ecommerceCall('/store/inventory/set', {
+          method: 'POST',
+          body: { variantId, available: Number(body.quantity) },
+        });
+        level = result.level || null;
+        applied.push('quantity');
+      }
+
+      res.json({
+        ok: true, productId, variantId,
+        title: title || undefined,
+        applied,
+        level,
+        updatedAt: new Date().toISOString(),
+      });
     } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
   });
 

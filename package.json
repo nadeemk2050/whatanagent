@@ -15,6 +15,9 @@
     "parity:android": "node scripts/android-parity.mjs",
     "test:commission": "node scripts/commission-smoke-test.mjs",
     "test:otaccount": "node scripts/otaccount-smoke-test.mjs",
+    "test:store": "node scripts/otaccount-store-api-test.mjs",
+    "test:store-api": "node scripts/store-api-contract-test.mjs",
+    "test:inventory-sync": "node scripts/otaccount-inventory-sync-test.mjs",
     "commission:repair": "node scripts/commission-repair-from-seed.mjs",
     "build": "echo 'No build step required - plain JavaScript project'"
   },
