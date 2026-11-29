@@ -52,6 +52,8 @@ try {
   console.warn('[ECOM] BrandsPoint agent unavailable:', e.message);
 }
 import { registerCatalogRoutes } from './cosmeticsCatalog.mjs';
+// 📦 OTACCOUNT — inventory/accounts workspace per website, stored on this VPS
+import { registerOtAccountRoutes } from './otaccount.mjs';
 import { 
   initWaWeb, 
   getWaWebStatus, 
@@ -237,6 +239,9 @@ registerRuleBookRoutes(app, db);
 registerBusinessRoutes(app, db);
 // 🗄️ Databases for Websites — cosmetics catalog + reusable image links for all our sites
 registerCatalogRoutes(app);
+// 📦 OTACCOUNT — stock + accounts for every shop in the Workshop. Files live in
+// data/otaccount/<site>.json, so a read/write is a local disk hit, not a trip to Firebase.
+registerOtAccountRoutes(app);
 // Ã°Å¸Å½Â¯ AlignTasks: name-based staff login, team unlock gate, stamped task writes
 registerAlignRoutes(app);
 
@@ -277,7 +282,10 @@ app.get('/ecommerce/*', (req, res, next) => {
 app.use(express.static('public', {
   setHeaders: (res, filePath) => {
     // Commission Accounts is a money app: never let a browser run a stale bundle.
-    if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.includes('commission')) {
+    // OTACCOUNT is one too, and its data layer is plain JS - a stale shim would
+    // silently talk to the wrong place. Icons are left cacheable.
+    if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.includes('commission')
+      || /[\\/]otaccount[\\/][^\\/]*\.(js|webmanifest)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');

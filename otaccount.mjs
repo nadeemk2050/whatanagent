@@ -1,0 +1,403 @@
+// ============================================================================
+// 📦 OTACCOUNT — Online Trading Accounts (inventory for every store we run)
+// ============================================================================
+// The inventory app used to keep its data in Firebase. This module replaces that
+// with a file on the VPS, so reads and writes are a local disk hit instead of a
+// network round trip: same UI, same features, no cloud dependency.
+//
+// Storage: data/otaccount/<site>.json
+//   { v, users:{uid:{...}}, sessions:{token:{...}}, docs:{ "<path>\u0000<id>": {...} }, binding:{...} }
+//
+// The browser talks to /api/ot/* through public/otaccount/firestore-shim.js, which
+// exposes the seven Firestore calls the app already uses (collection, doc, addDoc,
+// setDoc, updateDoc, deleteDoc, onSnapshot, getDoc, getDocs) plus the four auth
+// calls. Nothing in the app's own code had to change shape.
+//
+// Security: every /docs call needs a session token (x-ot-token) obtained from
+// /auth/*. Passwords are scrypt hashes. The anonymous session is shared per site
+// on purpose — one shop, one stock list, every device sees the same numbers.
+// ============================================================================
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = process.env.OT_DATA_DIR || path.join(__dirname, 'data', 'otaccount');
+const SITE_RE = /^[a-z0-9.-]{3,80}$/i;
+const MAX_BODY = 12 * 1024 * 1024;      // a full backup of a big shop still fits
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 90;
+
+const stores = new Map();               // site -> {state, dirty, writing}
+
+// ---------------------------------------------------------------- storage
+function siteFile(site) {
+  return path.join(DATA_DIR, site.toLowerCase() + '.json');
+}
+
+function emptyState() {
+  return { v: 1, users: {}, sessions: {}, docs: {}, binding: null, updatedAt: null };
+}
+
+function load(site) {
+  const key = site.toLowerCase();
+  const hit = stores.get(key);
+  if (hit) return hit.state;
+  let state = null;
+  try {
+    state = JSON.parse(fs.readFileSync(siteFile(key), 'utf8'));
+  } catch (e) { state = null; }
+  if (!state || typeof state !== 'object') state = emptyState();
+  state.users = state.users || {};
+  state.sessions = state.sessions || {};
+  state.docs = state.docs || {};
+  stores.set(key, { state, dirty: false, writing: false });
+  return state;
+}
+
+let flushTimer = null;
+function touch(site) {
+  const key = site.toLowerCase();
+  const entry = stores.get(key);
+  if (!entry) return;
+  entry.state.updatedAt = new Date().toISOString();
+  entry.dirty = true;
+  if (flushTimer) return;
+  // Coalesce bursts (a stock edit writes several docs) into one disk write.
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    for (const [k, e] of stores) if (e.dirty) flushEntry(k, e);
+  }, 120);
+}
+
+function flushEntry(key, entry) {
+  entry.dirty = false;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const file = siteFile(key);
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(entry.state), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    entry.dirty = true;
+    console.error('[OTACCOUNT] write failed for ' + key + ': ' + e.message);
+  }
+}
+
+function flushAll() {
+  for (const [k, e] of stores) if (e.dirty) flushEntry(k, e);
+}
+
+// ---------------------------------------------------------------- auth helpers
+function hashPassword(password, salt) {
+  return crypto.scryptSync(String(password), salt, 64).toString('hex');
+}
+
+function newToken() {
+  return crypto.randomBytes(32).toString('hex');
+}
+
+function publicUser(u) {
+  return { uid: u.uid, email: u.email, createdAt: u.createdAt };
+}
+
+/* ---------------------------------------------------------------- middleware */
+function cors(req, res, next) {
+  res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Headers', 'content-type, x-ot-token, x-ot-site');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+}
+
+function siteOf(req) {
+  const s = String(req.query.site || req.headers['x-ot-site'] || 'default').trim();
+  return SITE_RE.test(s) ? s.toLowerCase() : null;
+}
+
+function sessionOf(req, site) {
+  const token = String(req.headers['x-ot-token'] || req.query.token || '').trim();
+  if (!token) return null;
+  const state = load(site);
+  const sess = state.sessions[token];
+  if (!sess) return null;
+  if (Date.now() - Number(sess.at || 0) > SESSION_TTL_MS) {
+    delete state.sessions[token];
+    touch(site);
+    return null;
+  }
+  return { token, ...sess };
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) { reject(new Error('body too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch (e) { reject(new Error('bad json')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function docKey(pathName, id) {
+  return pathName + '\u0000' + id;
+}
+
+function listDocs(state, pathName) {
+  const prefix = pathName + '\u0000';
+  const out = [];
+  for (const [k, v] of Object.entries(state.docs)) {
+    if (!k.startsWith(prefix)) continue;
+    out.push({ id: v.id, data: v.data, updatedAt: v.updatedAt });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- routes
+export function registerOtAccountRoutes(app) {
+  const base = '/api/ot';
+  app.use(base, cors);
+
+  app.get(base + '/health', (req, res) => {
+    res.json({ ok: true, app: 'otaccount', storage: 'vps-local', dataDir: DATA_DIR });
+  });
+
+  // The website this stock will be linked to later. Created on first look so the
+  // page always has a name and an address to show, but connected stays false until
+  // the accounts software says otherwise.
+  app.get(base + '/binding', (req, res) => {
+    const site = siteOf(req);
+    if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+    const state = load(site);
+    const name = String(req.query.name || '').slice(0, 120);
+    const url = String(req.query.url || '').slice(0, 200);
+    if (!state.binding) {
+      state.binding = { key: site, name: name || site, url: url || ('https://' + site), connected: false, createdAt: new Date().toISOString() };
+      touch(site);
+    } else if (name || url) {
+      if (name) state.binding.name = name;
+      if (url) state.binding.url = url;
+      touch(site);
+    }
+    res.json({ ok: true, binding: state.binding, docs: Object.keys(state.docs).length, users: Object.keys(state.users).length });
+  });
+
+  app.post(base + '/auth/register', async (req, res) => {
+    try {
+      const site = siteOf(req);
+      if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+      const { email, password } = await readJsonBody(req);
+      const mail = String(email || '').trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) return res.status(400).json({ ok: false, error: 'Enter a valid email address' });
+      if (String(password || '').length < 6) return res.status(400).json({ ok: false, error: 'Password must be at least 6 characters' });
+      const state = load(site);
+      if (Object.values(state.users).some((u) => u.email === mail)) {
+        return res.status(409).json({ ok: false, error: 'That email is already registered' });
+      }
+      const uid = 'u-' + crypto.randomBytes(8).toString('hex');
+      const salt = crypto.randomBytes(16).toString('hex');
+      state.users[uid] = { uid, email: mail, salt, hash: hashPassword(password, salt), createdAt: new Date().toISOString() };
+      const token = newToken();
+      state.sessions[token] = { uid, email: mail, at: Date.now() };
+      touch(site);
+      res.json({ ok: true, token, user: publicUser(state.users[uid]) });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
+  });
+
+  app.post(base + '/auth/login', async (req, res) => {
+    try {
+      const site = siteOf(req);
+      if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+      const { email, password } = await readJsonBody(req);
+      const mail = String(email || '').trim().toLowerCase();
+      const state = load(site);
+      const user = Object.values(state.users).find((u) => u.email === mail);
+      if (!user || hashPassword(password, user.salt) !== user.hash) {
+        return res.status(401).json({ ok: false, error: 'Wrong email or password' });
+      }
+      const token = newToken();
+      state.sessions[token] = { uid: user.uid, email: user.email, at: Date.now() };
+      touch(site);
+      res.json({ ok: true, token, user: publicUser(user) });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
+  });
+
+  // One shared workspace per shop: every device that opens the app sees the same
+  // stock, which is what an inventory app is for.
+  app.post(base + '/auth/anon', async (req, res) => {
+    const site = siteOf(req);
+    if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+    const state = load(site);
+    const uid = 'shared';
+    if (!state.users[uid]) {
+      state.users[uid] = { uid, email: 'Shared workspace', shared: true, createdAt: new Date().toISOString() };
+    }
+    const token = newToken();
+    state.sessions[token] = { uid, email: 'Shared workspace', shared: true, at: Date.now() };
+    touch(site);
+    res.json({ ok: true, token, user: publicUser(state.users[uid]) });
+  });
+
+  app.get(base + '/auth/session', (req, res) => {
+    const site = siteOf(req);
+    if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+    const sess = sessionOf(req, site);
+    if (!sess) return res.status(401).json({ ok: false, error: 'no session' });
+    res.json({ ok: true, user: { uid: sess.uid, email: sess.email, shared: !!sess.shared } });
+  });
+
+  app.post(base + '/auth/logout', async (req, res) => {
+    const site = siteOf(req);
+    if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+    const sess = sessionOf(req, site);
+    if (sess) { delete load(site).sessions[sess.token]; touch(site); }
+    res.json({ ok: true });
+  });
+
+  // ---- documents -------------------------------------------------------
+  const requireSession = (req, res) => {
+    const site = siteOf(req);
+    if (!site) { res.status(400).json({ ok: false, error: 'bad site' }); return null; }
+    const sess = sessionOf(req, site);
+    if (!sess) { res.status(401).json({ ok: false, error: 'sign in first' }); return null; }
+    return { site, sess };
+  };
+
+  app.get(base + '/docs', (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    const pathName = String(req.query.path || '');
+    if (!pathName) return res.status(400).json({ ok: false, error: 'path required' });
+    const state = load(ctx.site);
+    const id = String(req.query.id || '');
+    if (id) {
+      const hit = state.docs[docKey(pathName, id)];
+      return res.json({ ok: true, doc: hit ? { id: hit.id, data: hit.data } : null });
+    }
+    res.json({ ok: true, docs: listDocs(state, pathName) });
+  });
+
+  app.post(base + '/docs', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    try {
+      const pathName = String(req.query.path || '');
+      if (!pathName) return res.status(400).json({ ok: false, error: 'path required' });
+      const body = await readJsonBody(req);
+      const id = body.id || (Date.now().toString(36) + crypto.randomBytes(4).toString('hex'));
+      const data = body.data || {};
+      const state = load(ctx.site);
+      state.docs[docKey(pathName, id)] = { id, data, updatedAt: new Date().toISOString() };
+      touch(ctx.site);
+      res.json({ ok: true, id });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
+  });
+
+  app.put(base + '/docs', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    try {
+      const pathName = String(req.query.path || '');
+      const id = String(req.query.id || '');
+      if (!pathName || !id) return res.status(400).json({ ok: false, error: 'path and id required' });
+      const body = await readJsonBody(req);
+      const state = load(ctx.site);
+      state.docs[docKey(pathName, id)] = { id, data: body.data || {}, updatedAt: new Date().toISOString() };
+      touch(ctx.site);
+      res.json({ ok: true, id });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
+  });
+
+  app.patch(base + '/docs', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    try {
+      const pathName = String(req.query.path || '');
+      const id = String(req.query.id || '');
+      if (!pathName || !id) return res.status(400).json({ ok: false, error: 'path and id required' });
+      const body = await readJsonBody(req);
+      const state = load(ctx.site);
+      const key = docKey(pathName, id);
+      const cur = state.docs[key];
+      state.docs[key] = { id, data: { ...(cur ? cur.data : {}), ...(body.data || {}) }, updatedAt: new Date().toISOString() };
+      touch(ctx.site);
+      res.json({ ok: true, id });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
+  });
+
+  app.delete(base + '/docs', (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    const pathName = String(req.query.path || '');
+    const id = String(req.query.id || '');
+    if (!pathName || !id) return res.status(400).json({ ok: false, error: 'path and id required' });
+    const state = load(ctx.site);
+    delete state.docs[docKey(pathName, id)];
+    touch(ctx.site);
+    res.json({ ok: true });
+  });
+
+  // ---- backup / restore (the app's own Backup button) -------------------
+  app.get(base + '/export', (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    const state = load(ctx.site);
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="otaccount-${ctx.site}-${stamp}.json"`);
+    // The path is stored in the key, so it has to be put back into the row - without it
+    // a restore cannot tell products from invoices and would import nothing.
+    const rows = Object.entries(state.docs).map(([k, v]) => ({
+      path: k.split('\u0000')[0], id: v.id, data: v.data, updatedAt: v.updatedAt,
+    }));
+    res.send(JSON.stringify({ site: ctx.site, exportedAt: new Date().toISOString(), docs: rows }, null, 1));
+  });
+
+  app.post(base + '/import', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    try {
+      const body = await readJsonBody(req);
+      const docs = Array.isArray(body.docs) ? body.docs : [];
+      const state = load(ctx.site);
+      let n = 0;
+      for (const d of docs) {
+        if (!d || !d.path || !d.id) continue;
+        state.docs[docKey(String(d.path), String(d.id))] = { id: String(d.id), data: d.data || {}, updatedAt: new Date().toISOString() };
+        n++;
+      }
+      touch(ctx.site);
+      res.json({ ok: true, imported: n });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
+  });
+
+  // A tiny status page so the owner can see the storage is local and working.
+  app.get(base + '/status', (req, res) => {
+    const rows = [];
+    try {
+      for (const f of fs.readdirSync(DATA_DIR)) {
+        if (!f.endsWith('.json')) continue;
+        const site = f.replace(/\.json$/, '');
+        const st = load(site);
+        rows.push({ site, docs: Object.keys(st.docs).length, users: Object.keys(st.users).length, bytes: fs.statSync(path.join(DATA_DIR, f)).size, updatedAt: st.updatedAt });
+      }
+    } catch (e) { /* nothing stored yet */ }
+    res.json({ ok: true, storage: DATA_DIR, sites: rows });
+  });
+
+  process.on('exit', flushAll);
+  process.on('SIGTERM', () => { flushAll(); process.exit(0); });
+  process.on('SIGINT', () => { flushAll(); process.exit(0); });
+
+  console.log('[OTACCOUNT] 📦 inventory API ready at /api/ot (storage: ' + DATA_DIR + ')');
+}

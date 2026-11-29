@@ -1,0 +1,42 @@
+{
+  "name": "OTACCOUNT — Online Trading Accounts",
+  "short_name": "OTACCOUNT",
+  "description": "Inventory and accounts workspace for the stores in the Website Workshop. Stock is stored on our own server.",
+  "id": "/otaccount/",
+  "start_url": "/otaccount/",
+  "scope": "/otaccount/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f7f6",
+  "theme_color": "#0f766e",
+  "lang": "en",
+  "categories": ["business", "productivity", "shopping"],
+  "icons": [
+    {
+      "src": "./pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Brandspoint.ae stock",
+      "short_name": "Brandspoint",
+      "url": "/otaccount/?site=brandspoint.ae&name=Brandspoint.ae&url=https%3A%2F%2Fbrandspoint.ae",
+      "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}
