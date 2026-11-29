@@ -406,6 +406,127 @@ export function registerOtAccountRoutes(app) {
     res.json({ ok: true });
   });
 
+  // ---- Shopify AI Brands Agent connectivity -----------------------------
+  // OTACCOUNT never receives Shopify credentials. These authenticated routes call the
+  // co-located e-commerce agent with the server's ADMIN_TOKEN, then return only product
+  // data/status. For now only Brandspoint is wired; every other workshop site fails closed
+  // until its own agent credentials are provisioned.
+  const ecommerceCall = async (endpoint, options = {}) => {
+    const adminToken = String(process.env.ADMIN_TOKEN || '');
+    if (!adminToken) throw new Error('Shopify AI Agent admin connection is not configured');
+    const port = Number(process.env.PORT || 3000);
+    const response = await fetch(`http://127.0.0.1:${port}/ecommerce/api${endpoint}`, {
+      method: options.method || 'GET',
+      headers: {
+        'x-admin-token': adminToken,
+        ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: AbortSignal.timeout(options.timeout || 30000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Shopify AI Agent returned ${response.status}`);
+    return data;
+  };
+
+  const requireBrandspoint = (ctx, res) => {
+    if (ctx.site === 'brandspoint.ae' || ctx.site === 'www.brandspoint.ae') return true;
+    res.status(409).json({ ok: false, error: `No Shopify AI Brands Agent is provisioned for ${ctx.site} yet.` });
+    return false;
+  };
+
+  const connectivityOwners = new Set(String(process.env.OT_CONNECTIVITY_OWNER_EMAILS || 'nadeemalsaham@gmail.com')
+    .split(',').map((email) => email.trim().toLowerCase()).filter(Boolean));
+  const requireConnectivityOwner = (ctx, res) => {
+    const email = String(ctx.sess.email || '').trim().toLowerCase();
+    if (!ctx.sess.shared && connectivityOwners.has(email)) return true;
+    res.status(403).json({ ok: false, error: 'Only an approved OTACCOUNT owner can connect or change the live Shopify website.' });
+    return false;
+  };
+
+  app.get(base + '/connectivity/status', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx || !requireBrandspoint(ctx, res)) return;
+    try {
+      const capabilities = await ecommerceCall('/credentials');
+      const binding = load(ctx.site).binding || null;
+      res.json({
+        ok: true,
+        agent: {
+          available: !!capabilities.shopifyConfigured,
+          connected: !!binding?.connected && !!capabilities.shopifyConfigured,
+          storeUrl: capabilities.storeUrl || null,
+          ai: { gemini: !!capabilities.geminiConfigured, deepseek: !!capabilities.deepseekConfigured },
+          features: ['products', 'inventory', 'orders', 'customers', 'seo', 'ads', 'merchant', 'social'],
+        },
+        binding,
+      });
+    } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
+  });
+
+  app.post(base + '/connectivity/connect', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx || !requireBrandspoint(ctx, res) || !requireConnectivityOwner(ctx, res)) return;
+    try {
+      const result = await ecommerceCall('/products');
+      const products = Array.isArray(result.products) ? result.products : [];
+      const state = load(ctx.site);
+      const prev = state.binding || {};
+      state.binding = {
+        key: ctx.site,
+        name: prev.name || ctx.site,
+        url: prev.url || `https://${ctx.site}`,
+        connected: true,
+        agent: 'shopify-ai-brands',
+        connectedAt: new Date().toISOString(),
+        createdAt: prev.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      touch(ctx.site);
+      res.json({ ok: true, connected: true, products: products.length, binding: state.binding });
+    } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
+  });
+
+  app.get(base + '/connectivity/products', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx || !requireBrandspoint(ctx, res)) return;
+    if (!load(ctx.site).binding?.connected) return res.status(409).json({ ok: false, error: 'Connect the Shopify AI Brands Agent first.' });
+    try {
+      const result = await ecommerceCall('/products' + (req.query.refresh === 'true' ? '?refresh=true' : ''));
+      const products = (Array.isArray(result.products) ? result.products : []).map((p) => ({
+        id: String(p.id),
+        title: p.title || '',
+        handle: p.handle || '',
+        status: p.status || '',
+        vendor: p.vendor || '',
+        image: p.images?.[0]?.src || '',
+        variantId: p.variants?.[0]?.id ? String(p.variants[0].id) : null,
+        sku: p.variants?.[0]?.sku || '',
+        quantity: Number(p.variants?.[0]?.inventory_quantity || 0),
+      }));
+      res.json({ ok: true, products, count: products.length, cached: !!result.cached });
+    } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
+  });
+
+  app.post(base + '/connectivity/product', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx || !requireBrandspoint(ctx, res) || !requireConnectivityOwner(ctx, res)) return;
+    if (!load(ctx.site).binding?.connected) return res.status(409).json({ ok: false, error: 'Connect the Shopify AI Brands Agent first.' });
+    try {
+      const body = await readJsonBody(req);
+      const productId = String(body.productId || '');
+      const variantId = String(body.variantId || '');
+      const title = String(body.title || '').trim();
+      const quantity = Number(body.quantity);
+      if (!productId || !variantId || !title || !Number.isInteger(quantity) || quantity < 0) {
+        return res.status(400).json({ ok: false, error: 'Product, variant, title and a non-negative whole quantity are required.' });
+      }
+      await ecommerceCall('/update-product', { method: 'POST', body: { id: productId, title } });
+      await ecommerceCall('/update-inventory', { method: 'POST', body: { productId, variantId, quantity } });
+      res.json({ ok: true, productId, variantId, title, quantity, updatedAt: new Date().toISOString() });
+    } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
+  });
+
   // ---- backup / restore (the app's own Backup + Restore buttons) --------
   // An export is a complete picture of the shop, not only the documents: without the
   // binding a restore leaves the page unable to say which website the stock belongs to.

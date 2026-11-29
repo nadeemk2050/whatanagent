@@ -474,6 +474,12 @@ if (typeof window !== 'undefined') {
     restoreBackup: (docs, binding, replacePaths) => call('/import', {
       method: 'POST', body: { docs, binding: binding || null, replace: true, replacePaths: replacePaths || [] },
     }).then((r) => { refreshListeners(); return r; }),
+    connectivity: {
+      status: () => call('/connectivity/status'),
+      connect: () => call('/connectivity/connect', { method: 'POST', body: {} }),
+      products: (refresh = false) => call('/connectivity/products', { query: refresh ? '?refresh=true' : '' }),
+      updateProduct: (product) => call('/connectivity/product', { method: 'POST', body: product }),
+    },
   };
   fetchBinding(window.OT.name, window.OT.url);
 }

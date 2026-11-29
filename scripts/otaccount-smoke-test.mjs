@@ -75,6 +75,8 @@ r = await jsend('POST', '/auth/anon?site=' + SITE, {});
 const anon = r.body;
 check('anonymous shared workspace', anon.ok && anon.user.uid === 'shared', anon.user);
 const H = { 'x-ot-token': anon.token, 'x-ot-site': SITE };
+r = await jsend('POST', '/connectivity/connect?site=' + SITE, {}, H);
+check('shared sessions cannot connect the live Shopify store', r.status === 403 && /approved OTACCOUNT owner/.test(r.body.error), r.body);
 
 r = await jget('/docs?path=' + encodeURIComponent(PRODUCTS), H);
 check('empty collection', r.body.docs.length === 0);
@@ -348,6 +350,18 @@ const adapterSrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'vps',
 const appSrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'App.jsx'), 'utf8');
 check('latest UI identifies itself as NADSTOCKAPP v2.1', headerSrc.includes('Nadstockapp') && headerSrc.includes('v2.1'));
 check('latest inventory features are present', appSrc.includes('SalesOnDemandView') && appSrc.includes('ManageTeamModal') && appSrc.includes('LogHistoryModal'));
+const connectivitySrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'components', 'modals', 'ConnectivitySettingsModal.jsx'), 'utf8');
+const serverSrc = fs.readFileSync(path.join(ROOT, 'otaccount.mjs'), 'utf8');
+check('menu lists Connectivity Settings', headerSrc.includes('Connectivity Settings') && headerSrc.includes('onOpenConnectivitySettings'));
+check('connectivity workspace has the three requested stages', connectivitySrc.includes('Shopify AI Brands Agent')
+  && connectivitySrc.includes('Website Inventory Stock & Quantity') && connectivitySrc.includes('Show and Correct Stock & Quantity'));
+check('stock corrections update Shopify and matched OTACCOUNT data', connectivitySrc.includes('window.OT.connectivity.updateProduct')
+  && connectivitySrc.includes('await updateDoc') && connectivitySrc.includes('websiteSyncedAt'));
+check('Shopify credentials stay on the server', serverSrc.includes("process.env.ADMIN_TOKEN")
+  && serverSrc.includes("'/connectivity/product'") && !connectivitySrc.includes('SHOPIFY_ACCESS_TOKEN'));
+check('live Shopify writes are owner-gated', serverSrc.includes('OT_CONNECTIVITY_OWNER_EMAILS')
+  && serverSrc.includes('requireConnectivityOwner(ctx, res)'));
+check('non-provisioned shops fail closed', serverSrc.includes('No Shopify AI Brands Agent is provisioned'));
 check('menu has full Backup and Restore', headerSrc.includes('Full Backup Data') && headerSrc.includes('Restore Full Backup') && headerSrc.includes('type="file"'));
 check('backup downloads the complete VPS export', headerSrc.includes('window.OT.exportUrl()') && headerSrc.includes('backupData.docs') && headerSrc.includes('localCache'));
 check('restore asks before exact replacement', headerSrc.includes('Restore Full Backup?') && headerSrc.includes('window.OT.restoreBackup') && headerSrc.includes('backup.paths'));

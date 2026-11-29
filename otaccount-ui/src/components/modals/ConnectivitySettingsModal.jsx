@@ -1,0 +1,229 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { doc, updateDoc } from "firebase/firestore";
+import { db } from "../../firebase";
+import { useData } from "../../context/DataContext";
+import { useMessageBox } from "../../context/MessageBoxContext";
+
+const cleanName = (value) => String(value || "")
+  .toLowerCase()
+  .replace(/&amp;/g, "and")
+  .replace(/[^a-z0-9]+/g, " ")
+  .trim();
+
+export default function ConnectivitySettingsModal({ isOpen, onClose }) {
+  const { products: localProducts, appId, dataScopeId } = useData();
+  const { showMessageBox } = useMessageBox();
+  const [tab, setTab] = useState("agent");
+  const [status, setStatus] = useState(null);
+  const [websiteProducts, setWebsiteProducts] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [inventoryChecked, setInventoryChecked] = useState(false);
+  const [search, setSearch] = useState("");
+  const [editing, setEditing] = useState(null);
+
+  const localByName = useMemo(() => {
+    const map = new Map();
+    for (const product of localProducts || []) map.set(cleanName(product.name), product);
+    return map;
+  }, [localProducts]);
+
+  const comparison = useMemo(() => websiteProducts.map((web) => {
+    const local = localByName.get(cleanName(web.title)) || null;
+    return {
+      ...web,
+      local,
+      nameMatches: !!local && cleanName(local.name) === cleanName(web.title),
+      quantityMatches: !!local && Number(local.stock || 0) === Number(web.quantity || 0),
+    };
+  }), [websiteProducts, localByName]);
+
+  const matched = comparison.filter((row) => row.local);
+  const mismatched = matched.filter((row) => !row.quantityMatches || !row.nameMatches);
+  const filtered = comparison.filter((row) => {
+    const q = search.toLowerCase();
+    return !q || row.title.toLowerCase().includes(q) || row.sku.toLowerCase().includes(q);
+  });
+
+  const loadStatus = useCallback(async () => {
+    setLoading(true);
+    try {
+      setStatus(await window.OT.connectivity.status());
+    } catch (error) {
+      showMessageBox("Connection Check Failed", error.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [showMessageBox]);
+
+  useEffect(() => {
+    if (isOpen) loadStatus();
+  }, [isOpen, loadStatus]);
+
+  async function connectAgent() {
+    setLoading(true);
+    try {
+      const result = await window.OT.connectivity.connect();
+      await loadStatus();
+      showMessageBox("Connected", `Shopify AI Brands Agent connected successfully. ${result.products} live products are available.`);
+      setTab("inventory");
+    } catch (error) {
+      showMessageBox("Connection Failed", error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function checkInventory(refresh = true) {
+    setLoading(true);
+    try {
+      const result = await window.OT.connectivity.products(refresh);
+      setWebsiteProducts(result.products || []);
+      setInventoryChecked(true);
+      setTab("inventory");
+    } catch (error) {
+      showMessageBox("Inventory Check Failed", error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function saveCorrection() {
+    if (!editing) return;
+    const quantity = Number(editing.quantity);
+    if (!editing.title.trim() || !Number.isInteger(quantity) || quantity < 0) {
+      showMessageBox("Invalid Values", "Enter a product name and a non-negative whole stock quantity.");
+      return;
+    }
+    setLoading(true);
+    try {
+      await window.OT.connectivity.updateProduct({
+        productId: editing.id,
+        variantId: editing.variantId,
+        title: editing.title.trim(),
+        quantity,
+      });
+      // Keep the matched OTACCOUNT item aligned with the live website. Shopify is
+      // updated first; a local failure is reported rather than pretending both saved.
+      if (editing.local && dataScopeId) {
+        await updateDoc(doc(db, `artifacts/${appId}/users/${dataScopeId}/products`, editing.local.id), {
+          name: editing.title.trim(),
+          stock: quantity,
+          websiteProductId: editing.id,
+          websiteVariantId: editing.variantId,
+          websiteSyncedAt: new Date().toISOString(),
+        });
+      }
+      setWebsiteProducts((rows) => rows.map((row) => row.id === editing.id
+        ? { ...row, title: editing.title.trim(), quantity }
+        : row));
+      setEditing(null);
+      showMessageBox("Updated Everywhere", "Product name and stock quantity were updated on the live Shopify website and the matched OTACCOUNT item.");
+    } catch (error) {
+      showMessageBox("Update Failed", error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (!isOpen) return null;
+  const connected = !!status?.agent?.connected;
+
+  return (
+    <div className="modal-overlay" onClick={onClose} style={{ alignItems: "flex-start" }}>
+      <div className="modal-content" onClick={(event) => event.stopPropagation()} style={{
+        width: "100vw", height: "100vh", maxWidth: "none", maxHeight: "none",
+        borderRadius: 0, margin: 0, overflowY: "auto", padding: "24px",
+      }}>
+        <button className="modal-close-btn" onClick={onClose}>&times;</button>
+        <h2 style={{ marginTop: 0 }}>🔗 Connectivity Settings</h2>
+        <p style={{ color: "#607d8b" }}>Connect OTACCOUNT to the Shopify AI Brands Agent, verify live inventory, and safely correct website stock.</p>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 12, margin: "20px 0" }}>
+          {[
+            ["agent", "1", "Shopify AI Brands Agent", connected ? "Connected" : "Required first"],
+            ["inventory", "2", "Website Inventory", inventoryChecked ? "Checked" : "Check after step 1"],
+            ["correct", "3", "Show & Correct Stock", inventoryChecked ? "Ready" : "Check inventory first"],
+          ].map(([key, number, label, note]) => (
+            <button key={key} className={`btn ${tab === key ? "btn-success" : "btn-secondary"}`}
+              disabled={(key !== "agent" && !connected) || (key === "correct" && !inventoryChecked)}
+              onClick={() => setTab(key)} style={{ padding: 16, textAlign: "left" }}>
+              <strong>{number}. {label}</strong><br /><small>{note}</small>
+            </button>
+          ))}
+        </div>
+
+        {tab === "agent" && (
+          <section style={{ border: "1px solid #dfe7e3", borderRadius: 12, padding: 20 }}>
+            <h3>🤖 Connect with Shopify AI Brands Agent</h3>
+            <p>This secure server-to-server connection unlocks the existing agent’s Shopify products, inventory, orders, customers, SEO, ads, Merchant and social controls. Credentials remain on the VPS and are never sent to this browser.</p>
+            <div style={{ background: connected ? "#e8f5e9" : "#fff8e1", borderRadius: 8, padding: 14, marginBottom: 16 }}>
+              <strong>{connected ? "✅ Fully connected" : status?.agent?.available ? "🟡 Agent available — verification required" : "🔴 Agent unavailable"}</strong><br />
+              Store: {status?.agent?.storeUrl || "Not configured"}<br />
+              AI: Gemini {status?.agent?.ai?.gemini ? "✅" : "❌"} · DeepSeek {status?.agent?.ai?.deepseek ? "✅" : "❌"}
+            </div>
+            <button className="btn btn-success" onClick={connectAgent} disabled={loading || connected}>
+              {loading ? "Verifying live Shopify access..." : connected ? "Connected" : "Connect & Verify Agent"}
+            </button>
+          </section>
+        )}
+
+        {tab === "inventory" && (
+          <section style={{ border: "1px solid #dfe7e3", borderRadius: 12, padding: 20 }}>
+            <h3>📦 Connect with Website Inventory Stock & Quantity</h3>
+            <p>This performs a second independent check: it reads the current live website catalogue and compares names and quantities against OTACCOUNT.</p>
+            <button className="btn btn-success" onClick={() => checkInventory(true)} disabled={loading}>
+              {loading ? "Checking live website inventory..." : inventoryChecked ? "Recheck Website Inventory" : "Check Website Inventory Connection"}
+            </button>
+            {inventoryChecked && (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(120px, 1fr))", gap: 10, marginTop: 18 }}>
+                <div className="stat-card"><b>{websiteProducts.length}</b><br />Website products</div>
+                <div className="stat-card"><b>{localProducts.length}</b><br />OTACCOUNT products</div>
+                <div className="stat-card"><b>{matched.length}</b><br />Name matches</div>
+                <div className="stat-card"><b>{mismatched.length}</b><br />Need correction</div>
+              </div>
+            )}
+            {inventoryChecked && <button className="btn" style={{ marginTop: 16 }} onClick={() => setTab("correct")}>Open Stock Correction →</button>}
+          </section>
+        )}
+
+        {tab === "correct" && (
+          <section style={{ border: "1px solid #dfe7e3", borderRadius: 12, padding: 20 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+              <div><h3 style={{ margin: 0 }}>✏️ Show and Correct Stock & Quantity</h3><p>Viewing is always safe. Press Edit only when a correction is needed.</p></div>
+              <input className="form-input" placeholder="Search name or SKU..." value={search} onChange={(event) => setSearch(event.target.value)} style={{ maxWidth: 320 }} />
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th>Website Product</th><th>SKU</th><th>Website Qty</th><th>OTACCOUNT Qty</th><th>Match</th><th>Action</th></tr></thead>
+                <tbody>{filtered.map((row) => (
+                  <tr key={row.id} style={{ borderTop: "1px solid #e5e7eb" }}>
+                    <td style={{ padding: 10 }}>{row.title}</td><td>{row.sku || "—"}</td><td>{row.quantity}</td><td>{row.local ? row.local.stock : "Not matched"}</td>
+                    <td>{row.local && row.quantityMatches ? "✅" : "⚠️"}</td>
+                    <td><button className="btn btn-secondary" onClick={() => setEditing({ ...row })}>View / Edit</button></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {editing && (
+          <div className="message-box-overlay" style={{ display: "flex", zIndex: 12000 }}>
+            <div className="message-box" style={{ width: "min(520px, 94vw)" }}>
+              <h3>Correct Website Product</h3>
+              <label>Product Name</label>
+              <input className="form-input" value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} />
+              <label style={{ marginTop: 12, display: "block" }}>Stock Quantity</label>
+              <input className="form-input" type="number" min="0" step="1" value={editing.quantity} onChange={(event) => setEditing({ ...editing, quantity: event.target.value })} />
+              <p style={{ fontSize: ".82rem", color: "#607d8b" }}>{editing.local ? "A matching OTACCOUNT product was found and will also be updated." : "No exact OTACCOUNT name match was found. This update will change Shopify only."}</p>
+              <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+                <button className="btn btn-success" onClick={saveCorrection} disabled={loading}>{loading ? "Updating..." : "Update Website Now"}</button>
+                <button className="btn btn-secondary" onClick={() => setEditing(null)} disabled={loading}>Cancel</button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

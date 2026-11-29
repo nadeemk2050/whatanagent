@@ -3,7 +3,7 @@ import { useAuth } from "../context/AuthContext";
 import { useMessageBox } from "../context/MessageBoxContext";
 
 import { FiMenu, FiHome, FiLogOut, FiLogIn, FiDownload, FiUpload, FiSearch, FiX } from "react-icons/fi";
-import { FaBoxOpen, FaBook, FaFileInvoice, FaDatabase, FaChartBar, FaFilePdf, FaFileExcel, FaArrowLeft, FaSortAmountDown, FaUsers, FaHistory, FaUserCircle } from "react-icons/fa";
+import { FaBoxOpen, FaBook, FaFileInvoice, FaDatabase, FaChartBar, FaFilePdf, FaFileExcel, FaArrowLeft, FaSortAmountDown, FaUsers, FaHistory, FaUserCircle, FaLink } from "react-icons/fa";
 
 export default function Header({
     activeView,
@@ -14,6 +14,7 @@ export default function Header({
     onOpenProductLedger,
     onOpenManageTeam,
     onOpenLogHistory,
+    onOpenConnectivitySettings,
 
     onOpenAllInvoices,
     onOpenPurchaseRegister,
@@ -253,6 +254,9 @@ export default function Header({
                         </button>
                         <button onClick={() => { if (currentUser) onOpenLogHistory(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
                             <FaHistory className="menu-icon" /> Log History
+                        </button>
+                        <button onClick={() => { if (currentUser) onOpenConnectivitySettings(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                            <FaLink className="menu-icon" /> Connectivity Settings
                         </button>
                         <button onClick={() => { if (currentUser) onOpenAllInvoices(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
                             <FaFileInvoice className="menu-icon" /> All Invoice Details

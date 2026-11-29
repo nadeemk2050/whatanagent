@@ -12,6 +12,7 @@ import SalesOrderModal from "./components/modals/SalesOrderModal";
 import StatisticsModal from "./components/modals/StatisticsModal";
 import ManageTeamModal from "./components/modals/ManageTeamModal";
 import LogHistoryModal from "./components/modals/LogHistoryModal";
+import ConnectivitySettingsModal from "./components/modals/ConnectivitySettingsModal";
 
 import EditPurchaseModal from "./components/modals/EditPurchaseModal";
 import PurchaseRegisterModal from "./components/modals/PurchaseRegisterModal";
@@ -128,6 +129,7 @@ export default function App() {
         onOpenStatistics={() => handleOpenModal('statistics')}
         onOpenManageTeam={() => handleOpenModal('manage-team')}
         onOpenLogHistory={() => handleOpenModal('log-history')}
+        onOpenConnectivitySettings={() => handleOpenModal('connectivity-settings')}
 
         // Inventory Props
         showSearch={activeView === 'inventory'}
@@ -191,6 +193,7 @@ export default function App() {
       <StatisticsModal isOpen={activeModal === 'statistics'} onClose={handleCloseModal} />
       <ManageTeamModal isOpen={activeModal === 'manage-team'} onClose={handleCloseModal} />
       <LogHistoryModal isOpen={activeModal === 'log-history'} onClose={handleCloseModal} />
+      <ConnectivitySettingsModal isOpen={activeModal === 'connectivity-settings'} onClose={handleCloseModal} />
 
       {/* ... Register Modals ... */}
       <PurchaseRegisterModal
