@@ -198,6 +198,20 @@ export function listingLd(l: Listing) {
 			seller: { '@type': 'Organization', name: l.seller.name, telephone: l.seller.phone },
 			areaServed: l.country
 		};
+	} else {
+		// No price to publish, so a Product can never validate here. Service is the
+		// accurate type: the listing offers material on agreed terms.
+		return {
+			'@context': 'https://schema.org',
+			'@type': 'Service',
+			name: l.title,
+			description: product.description,
+			serviceType: l.type === 'wanted' ? 'Scrap buying' : 'Scrap supply',
+			category: materialName(l.material),
+			url: canonical('/listing/' + l.slug),
+			provider: { '@type': 'Organization', name: SITE.name, url: SITE.base },
+			areaServed: l.country
+		} as Record<string, unknown>;
 	}
 	return product;
 }

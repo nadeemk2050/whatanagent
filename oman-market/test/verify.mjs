@@ -52,9 +52,9 @@ check('material breadcrumb', mat.body.includes('"BreadcrumbList"'));
 
 const list = await page('/listing/baled-clear-pet-bottles-barka');
 check('listing 200', list.status === 200, String(list.status));
-check('listing Product schema', list.body.includes('"@type":"Product"'));
-check('listing used condition', list.body.includes('"itemCondition":"https://schema.org/UsedCondition"'));
-check('listing quantity property', list.body.includes('"Quantity"'));
+check('listing schema (Product or Service)', list.body.includes('"@type":"Product"') || list.body.includes('"@type":"Service"'));
+check('listing used condition', list.body.includes('UsedCondition') || list.body.includes('"serviceType"'));
+check('listing quantity property', /Quantity:/.test(list.body) || list.body.includes('"Quantity"'));
 check('listing whatsapp cta', /wa\.me\/96895174888/.test(list.body));
 check('listing no fake price', !/"price"\s*:/.test(list.body));
 
