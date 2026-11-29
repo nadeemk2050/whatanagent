@@ -83,26 +83,38 @@ export function initializeApp(options, name) {
   return { name: name || 'otaccount', options: options || {}, automaticDataCollectionEnabled: false };
 }
 
+export function deleteApp() { return Promise.resolve(); }
+
 export function getFirestore(app) {
-  return { __ot: true, app: app || null };
+  return { __ot: true, type: 'firestore', app: app || null };
+}
+
+function joinRef(first, parts) {
+  const prefix = first && first.__ot && first.path ? first.path : '';
+  return [prefix, ...parts].filter(Boolean).join('/');
 }
 
 export function collection(db, ...parts) {
-  return { __ot: true, type: 'collection', path: parts.filter(Boolean).join('/'), parent: db || null };
+  return { __ot: true, type: 'collection', path: joinRef(db, parts), parent: db || null };
 }
 
 export function doc(db, ...parts) {
-  const path = parts.filter(Boolean).join('/');
+  let path = joinRef(db, parts);
+  if (db && db.type === 'collection' && parts.length === 0) {
+    path = db.path + '/' + (Date.now().toString(36) + Math.random().toString(16).slice(2));
+  }
   return { __ot: true, type: 'document', path, id: path.split('/').pop(), parent: db || null };
 }
 
-const colPathOf = (ref) => (ref.type === 'collection' ? ref.path : ref.path.split('/').slice(0, -1).join('/'));
+const colPathOf = (ref) => (ref.type === 'collection' || ref.type === 'query'
+  ? ref.path : ref.path.split('/').slice(0, -1).join('/'));
 const q = (pathName, id) => '?path=' + encodeURIComponent(pathName) + (id ? '&id=' + encodeURIComponent(id) : '');
 
 // ---- document reads/writes -------------------------------------------------
-function toSnapshot(id, data) {
+function toSnapshot(id, data, ref) {
   return {
     id,
+    ref: ref || null,
     exists: () => data !== null && data !== undefined,
     data: () => (data === null || data === undefined ? undefined : JSON.parse(JSON.stringify(data))),
   };
@@ -113,8 +125,25 @@ async function listRows(ref) {
   return Array.isArray(r.docs) ? r.docs : [];
 }
 
+function applyConstraints(ref, rows) {
+  let out = rows.slice();
+  for (const c of ref.constraints || []) {
+    if (c.type === 'where' && c.op === '==') out = out.filter((r) => r.data && r.data[c.field] === c.value);
+    if (c.type === 'orderBy') out.sort((a, b) => {
+      const av = a.data && a.data[c.field];
+      const bv = b.data && b.data[c.field];
+      const n = av < bv ? -1 : av > bv ? 1 : 0;
+      return c.direction === 'desc' ? -n : n;
+    });
+  }
+  return out;
+}
+
 function toResult(ref, rows) {
-  const snaps = rows.map((d) => toSnapshot(d.id, d.data));
+  const snaps = applyConstraints(ref, rows).map((d) => {
+    const dref = doc(ref.type === 'query' ? ref.base : ref, d.id);
+    return toSnapshot(d.id, d.data, dref);
+  });
   return {
     docs: snaps,
     size: snaps.length,
@@ -126,12 +155,19 @@ function toResult(ref, rows) {
 
 export async function getDoc(ref) {
   const r = await call('/docs', { query: q(colPathOf(ref), ref.id) });
-  return toSnapshot(ref.id, r.doc ? r.doc.data : null);
+  return toSnapshot(ref.id, r.doc ? r.doc.data : null, ref);
 }
 
 export async function getDocs(ref) {
   return toResult(ref, await listRows(ref));
 }
+
+export function where(field, op, value) { return { type: 'where', field, op, value }; }
+export function orderBy(field, direction = 'asc') { return { type: 'orderBy', field, direction }; }
+export function query(ref, ...constraints) {
+  return { __ot: true, type: 'query', path: ref.path, base: ref, constraints };
+}
+export function serverTimestamp() { return new Date().toISOString(); }
 
 // A write is not "done" until every listener has the new numbers, otherwise the
 // UI would sit on stale stock for up to POLL_MS and look like the save failed.
@@ -160,6 +196,26 @@ export function deleteDoc(ref) {
   return mutate('DELETE', colPathOf(ref), ref.id);
 }
 
+// v2.1 groups stock and register changes through Firestore transactions. The VPS
+// keeps the same callback surface and commits its queued writes before refreshing
+// listeners. The server serialises file writes for the shop.
+export async function runTransaction(db, updateFunction) {
+  const writes = [];
+  const tx = {
+    get: getDoc,
+    set: (ref, data, options) => writes.push({ kind: options && options.merge ? 'patch' : 'set', ref, data }),
+    update: (ref, data) => writes.push({ kind: 'patch', ref, data }),
+    delete: (ref) => writes.push({ kind: 'delete', ref }),
+  };
+  const result = await updateFunction(tx);
+  for (const w of writes) {
+    if (w.kind === 'delete') await mutate('DELETE', colPathOf(w.ref), w.ref.id);
+    else await mutate(w.kind === 'patch' ? 'PATCH' : 'PUT', colPathOf(w.ref), w.ref.id, w.data);
+  }
+  refreshListeners();
+  return result;
+}
+
 // ---- live listeners --------------------------------------------------------
 // Firestore pushed changes; plain HTTP does not, so we poll. Three rules keep
 // that cheap and stop the ledger/invoice views from re-rendering for nothing:
@@ -181,6 +237,16 @@ async function poll(entry) {
   // Deliberately signed out: hold the data rather than dragging it back on screen.
   if (authObj.__booted && !authObj.currentUser) return;
   try {
+    if (entry.ref.type === 'document') {
+      const snap = await getDoc(entry.ref);
+      const key = JSON.stringify(snap.exists() ? snap.data() : null);
+      if (key !== entry.key) {
+        entry.key = key;
+        try { entry.next(snap); } catch (e) { console.error('[OT] listener error', e); }
+      }
+      entry.failed = 0;
+      return;
+    }
     const rows = await listRows(entry.ref);
     const key = stableKey(rows);
     if (key !== entry.key) {
@@ -203,7 +269,7 @@ async function poll(entry) {
 }
 
 export function onSnapshot(ref, next, error) {
-  const pathName = colPathOf(ref);
+  const pathName = ref.type === 'document' ? ref.path : colPathOf(ref);
   const previous = listeners.get(pathName);
   if (previous) {
     previous.dead = true;
@@ -311,6 +377,9 @@ function registerCode(msg) {
 export async function createUserWithEmailAndPassword(auth, email, password) {
   const r = await call('/auth/register', { method: 'POST', body: { email, password } })
     .catch((e) => { throw fbError(e.message, registerCode(e.message)); });
+  // Manage Team deliberately creates users through a secondary app. Do not replace
+  // the owner's active browser session in that case.
+  if (auth && auth.__secondary) return { user: r.user, token: r.token };
   return { user: await adopt(r) };
 }
 
@@ -339,8 +408,33 @@ export function onAuthStateChanged(auth, callback) {
 }
 
 export function getAuth(app) {
+  if (app && app.name && app.name !== 'otaccount' && app.name !== '[DEFAULT]') {
+    return { __ot: true, __secondary: true, app, currentUser: null };
+  }
   authObj.app = app || null;
   return authObj;
+}
+
+export const EmailAuthProvider = {
+  credential: (email, password) => ({ email, password }),
+};
+
+export async function reauthenticateWithCredential(user, credential) {
+  const r = await call('/auth/verify-password', { method: 'POST', body: credential });
+  return { user: r.user || user };
+}
+
+export async function updatePassword(user, password) {
+  await call('/auth/password', { method: 'POST', body: { password } });
+}
+
+export async function updateProfile(user, values) {
+  Object.assign(user, values || {});
+  await call('/auth/profile', { method: 'POST', body: values || {} });
+}
+
+export async function sendPasswordResetEmail(auth, email) {
+  await call('/auth/reset-password', { method: 'POST', body: { email } });
 }
 
 // ---- the website this stock will one day be wired to -----------------------
@@ -377,8 +471,8 @@ if (typeof window !== 'undefined') {
     // request, which is the whole reason the data moved to the VPS).
     getBinding: () => fetchBinding(),
     saveBinding: (binding) => call('/import', { method: 'POST', body: { docs: [], binding } }),
-    restoreBackup: (docs, binding) => call('/import', {
-      method: 'POST', body: { docs, binding: binding || null, replace: true },
+    restoreBackup: (docs, binding, replacePaths) => call('/import', {
+      method: 'POST', body: { docs, binding: binding || null, replace: true, replacePaths: replacePaths || [] },
     }).then((r) => { refreshListeners(); return r; }),
   };
   fetchBinding(window.OT.name, window.OT.url);

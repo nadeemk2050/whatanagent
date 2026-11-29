@@ -7,7 +7,7 @@
 //
 // Three layers, because a mistake in any of them shows up as lost stock:
 //   1. otaccount.mjs        - sessions, document CRUD, per-site isolation, export
-//   2. firestore-shim.js    - the Firestore-shaped surface the app calls, including
+//   2. vps/firebase.js      - the Firestore-shaped surface the React app calls, including
 //                             the two rules that keep the UI sane: an idle poll must
 //                             not re-render, and a write must appear immediately
 //   3. the served page      - /otaccount/ with no Firebase left in it, and cache
@@ -129,6 +129,8 @@ r = await jget('/docs?path=' + encodeURIComponent(INVOICES), H2);
 check('import restores into the right collection', imported.imported === 1 && r.body.docs.length === 1 && r.body.docs[0].data.total === 100, { imported, rows: r.body.docs });
 check('export is a v2 backup', exported.format === 'otaccount-backup' && exported.version === 2 && exported.app === 'OTACCOUNT'
   && exported.site === SITE && exported.account.uid === 'shared' && !!exported.binding, { format: exported.format, account: exported.account });
+check('full backup names empty v2.1 collections too', exported.paths.includes(PRODUCTS)
+  && exported.paths.some((p) => p.endsWith('/salesOrders')) && exported.paths.some((p) => p.endsWith('/team_members')), exported.paths);
 
 // A restore must be able to undo "everything", so these three rules matter: an import
 // without replace only adds, a restore with replace makes the account equal to the
@@ -146,6 +148,10 @@ r = await jget('/docs?path=' + encodeURIComponent(INVOICES), H2);
 check('restore leaves the account equal to the file', r.body.docs.length === 1 && r.body.docs[0].data.total === 100, r.body.docs);
 r = await jget('/docs?path=' + encodeURIComponent(PRODUCTS), H2);
 check('restore spares a collection the backup never mentioned', r.body.docs.length === 1 && r.body.docs[0].id === 'p-keep', r.body.docs);
+r = await jsend('POST', '/import?site=anotherstore.pk', { docs: exported.docs, replace: true, replacePaths: [PRODUCTS] }, H2);
+check('full restore clears a collection that was empty in the backup', r.body.removed === 1, r.body);
+r = await jget('/docs?path=' + encodeURIComponent(PRODUCTS), H2);
+check('empty backed-up collection stays empty after restore', r.body.docs.length === 0, r.body.docs);
 
 // The binding travels with the backup, but a file can never claim the stock is wired
 // to the live store - that switch belongs to the accounts software, later.
@@ -224,7 +230,7 @@ globalThis.document = { hidden: false, addEventListener() {}, readyState: 'compl
 const realFetch = globalThis.fetch;
 globalThis.fetch = (u, o) => realFetch(typeof u === 'string' && u.startsWith('/') ? BASE + u : u, o);
 
-const shim = await import('../public/otaccount/firestore-shim.js');
+const shim = await import('../otaccount-ui/src/vps/firebase.js');
 
 check('shim reads the site from the link', shim.OT_SITE === SITE, shim.OT_SITE);
 check('shim publishes window.OT for the banner', !!globalThis.OT && globalThis.OT.site === SITE);
@@ -329,27 +335,26 @@ unsub();
 r = await fetch(BASE + '/otaccount/');
 const html = await r.text();
 check('/otaccount/ serves 200', r.status === 200);
-check('page is titled OTACCOUNT', html.includes('<title>OTACCOUNT — Online Trading Accounts</title>'));
+check('page is titled OTACCOUNT v2.1', html.includes('<title>OTACCOUNT — NADSTOCKAPP v2.1</title>'));
 check('no Firebase SDK left in the page', !html.includes('gstatic.com/firebasejs'));
 check('no live Firebase keys left in the page', !/apiKey:\s*"AIza/.test(html));
-check('page loads the shim', html.includes('await import("./firestore-shim.js")'));
-check('page loads the binding banner', html.includes('src="./ot-bootstrap.js"'));
+check('page is the React v2.1 build', html.includes('id="root"') && /assets\/index-[^"']+\.js/.test(html));
 check('page is a PWA', html.includes('rel="manifest"') && fs.existsSync(path.join(ROOT, 'public', 'otaccount', 'sw.js')));
-check('app features intact', html.includes('setupFirestoreListeners') && html.includes('product-ledger-modal') && html.includes('downloadStockPdfBtn'));
 check('page html is never cached', /no-store/.test(r.headers.get('cache-control') || ''));
 
-// --- backup + restore in the served page ---
-check('page has a Restore button and a file picker', html.includes('id="restore-data-btn"') && html.includes('id="restore-file-input"'));
-check('backup captures every collection', html.includes('BACKUP_COLLECTIONS') && html.includes('buildBackup') && html.includes('localCache'));
-check('the old three-array backup is gone', !html.includes('productsSnapshot'));
-check('restore has a per-document fallback', html.includes('writeCollectionRows') && html.includes('removeRowsMissingFromBackup'));
-check('restore asks before overwriting', /"Restore Data"[\s\S]{0,400}'confirm'/.test(html));
-const swSrc = fs.readFileSync(path.join(ROOT, 'public', 'otaccount', 'sw.js'), 'utf8');
-check('service worker cache version was bumped', swSrc.includes("const CACHE = 'otaccount-v2'"), (swSrc.match(/const CACHE = .*;/) || [])[0]);
-const shimSrc = fs.readFileSync(path.join(ROOT, 'public', 'otaccount', 'firestore-shim.js'), 'utf8');
-check('shim exposes the restore helpers', /restoreBackup/.test(shimSrc) && /saveBinding/.test(shimSrc) && /getBinding/.test(shimSrc));
+// --- latest React source + full backup/restore ---
+const headerSrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'components', 'Header.jsx'), 'utf8');
+const adapterSrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'vps', 'firebase.js'), 'utf8');
+const appSrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'App.jsx'), 'utf8');
+check('latest UI identifies itself as NADSTOCKAPP v2.1', headerSrc.includes('Nadstockapp') && headerSrc.includes('v2.1'));
+check('latest inventory features are present', appSrc.includes('SalesOnDemandView') && appSrc.includes('ManageTeamModal') && appSrc.includes('LogHistoryModal'));
+check('menu has full Backup and Restore', headerSrc.includes('Full Backup Data') && headerSrc.includes('Restore Full Backup') && headerSrc.includes('type="file"'));
+check('backup downloads the complete VPS export', headerSrc.includes('window.OT.exportUrl()') && headerSrc.includes('backupData.docs') && headerSrc.includes('localCache'));
+check('restore asks before exact replacement', headerSrc.includes('Restore Full Backup?') && headerSrc.includes('window.OT.restoreBackup') && headerSrc.includes('backup.paths'));
+check('VPS adapter supports v2.1 transactions and queries', /runTransaction/.test(adapterSrc) && /export function where/.test(adapterSrc) && /export function orderBy/.test(adapterSrc));
+check('VPS adapter has no Firebase imports', !/from ["']firebase\//.test(adapterSrc) && !/import\(["']firebase\//.test(adapterSrc));
 
-for (const f of ['firestore-shim.js', 'ot-bootstrap.js', 'sw.js', 'manifest.webmanifest']) {
+for (const f of ['sw.js', 'manifest.webmanifest', 'registerSW.js']) {
   r = await fetch(BASE + '/otaccount/' + f);
   check(f + ' served and revalidated', r.status === 200 && /no-store/.test(r.headers.get('cache-control') || ''));
 }
@@ -362,54 +367,6 @@ check('workshop renders the card', admin.includes("WS.siteView === 'otaccount' ?
 check('sidebar menu lists OTACCOUNT', /class="menu-item"[^>]*window\.location\.href='\/otaccount\/'/.test(admin) && admin.includes('<span>📦 OTACCOUNT</span>'));
 check('accounts quick-links list OTACCOUNT', (admin.match(/href="\/otaccount\/"/g) || []).length >= 1);
 
-// ---------------------------------------------------------------------------
-// 4. the backup normaliser, lifted out of the page and run for real
-// ---------------------------------------------------------------------------
-// It has to read three different file shapes (v2, the old flat backup, a server
-// export), and a wrong guess here silently loses stock, so it is worth testing.
-const declStart = html.indexOf('const BACKUP_COLLECTIONS =');
-const declEnd = html.indexOf('// Write the rows in batches');
-let norm = null;
-if (declStart >= 0 && declEnd > declStart) {
-  try {
-    norm = new Function('window', 'appId', 'userId',
-      html.slice(declStart, declEnd) + '\nreturn { normalizeBackup, currentAppName };')(
-      { OT: { site: SITE } }, APPID, 'shared');
-  } catch (e) {
-    check('backup normaliser parses', false, e.message);
-  }
-}
-if (norm) {
-  check('normaliser lifted out of the page', typeof norm.normalizeBackup === 'function' && norm.currentAppName() === 'OTACCOUNT');
-
-  const v2 = norm.normalizeBackup({
-    app: 'OTACCOUNT',
-    collections: { products: [{ id: 'a', data: { name: 'A', stock: 2 } }] },
-    binding: { name: 'Brandspoint.ae' },
-  });
-  check('v2 keeps the document data intact',
-    v2.collections.products.length === 1 && v2.collections.products[0].id === 'a' && v2.collections.products[0].data.stock === 2, v2.collections.products);
-
-  const v1 = norm.normalizeBackup({ products: [{ id: 'b', name: 'B', stock: 7 }], purchaseInvoices: [], salesVouchers: [] });
-  check('the old flat backup still restores', v1.collections.products.length === 1 && v1.collections.products[0].data.name === 'B', v1.collections.products);
-
-  const srv = norm.normalizeBackup({
-    docs: [
-      { path: 'artifacts/' + APPID + '/users/shared/salesVouchers', id: 'c', data: { total: 5 } },
-      { path: 'artifacts/' + APPID + '/users/shared/somethingElse', id: 'z', data: { any: 1 } },
-    ],
-  });
-  check('a server export is grouped by collection',
-    srv.collections.salesVouchers.length === 1 && !srv.collections.somethingElse, Object.keys(srv.collections));
-
-  const cross = norm.normalizeBackup({ app: 'BRANDSINVENT', collections: { products: [{ id: 'a', data: { name: 'A' } }] } });
-  check('a backup from the other build is flagged', /BRANDSINVENT/.test(cross.note), cross.note);
-
-  const refused = (bad) => { try { norm.normalizeBackup(bad); return false; } catch (e) { return true; } };
-  check('a file with no documents is refused', refused({ hello: 1 }));
-  check('an array file is refused', refused([{ id: 'a' }]));
-  check('a file of unknown collections is refused', refused({ collections: { widgets: [{ id: 'a', data: {} }] } }));
-}
 
 // The Firebase sibling build must carry the same feature, or the two apps drift.
 // That path only exists on the dev machine, so it is skipped rather than failed.

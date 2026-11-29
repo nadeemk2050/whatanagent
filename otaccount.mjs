@@ -98,7 +98,7 @@ function newToken() {
 }
 
 function publicUser(u) {
-  return { uid: u.uid, email: u.email, createdAt: u.createdAt };
+  return { uid: u.uid, email: u.email, displayName: u.displayName || '', createdAt: u.createdAt };
 }
 
 /* ---------------------------------------------------------------- middleware */
@@ -239,6 +239,58 @@ export function registerOtAccountRoutes(app) {
 
   // One shared workspace per shop: every device that opens the app sees the same
   // stock, which is what an inventory app is for.
+  app.post(base + '/auth/verify-password', async (req, res) => {
+    try {
+      const site = siteOf(req);
+      if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+      const sess = sessionOf(req, site);
+      if (!sess) return res.status(401).json({ ok: false, error: 'sign in first' });
+      const { email, password } = await readJsonBody(req);
+      const user = load(site).users[sess.uid];
+      if (!user || user.shared || user.email !== String(email || '').trim().toLowerCase()
+        || hashPassword(password, user.salt) !== user.hash) {
+        return res.status(401).json({ ok: false, error: 'Wrong email or password' });
+      }
+      res.json({ ok: true, user: publicUser(user) });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
+  });
+
+  app.post(base + '/auth/password', async (req, res) => {
+    try {
+      const site = siteOf(req);
+      if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+      const sess = sessionOf(req, site);
+      if (!sess) return res.status(401).json({ ok: false, error: 'sign in first' });
+      const { password } = await readJsonBody(req);
+      if (String(password || '').length < 6) return res.status(400).json({ ok: false, error: 'Password must be at least 6 characters' });
+      const user = load(site).users[sess.uid];
+      if (!user || user.shared) return res.status(400).json({ ok: false, error: 'Shared workspaces have no password' });
+      user.salt = crypto.randomBytes(16).toString('hex');
+      user.hash = hashPassword(password, user.salt);
+      touch(site);
+      res.json({ ok: true });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
+  });
+
+  app.post(base + '/auth/profile', async (req, res) => {
+    try {
+      const site = siteOf(req);
+      if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
+      const sess = sessionOf(req, site);
+      if (!sess) return res.status(401).json({ ok: false, error: 'sign in first' });
+      const body = await readJsonBody(req);
+      const user = load(site).users[sess.uid];
+      if (!user) return res.status(404).json({ ok: false, error: 'user not found' });
+      if (body.displayName !== undefined) user.displayName = String(body.displayName || '').trim().slice(0, 120);
+      touch(site);
+      res.json({ ok: true, user: publicUser(user) });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
+  });
+
+  app.post(base + '/auth/reset-password', async (req, res) => {
+    res.status(400).json({ ok: false, error: 'Password reset email is not configured. Ask the shop owner to reset your password.' });
+  });
+
   app.post(base + '/auth/anon', async (req, res) => {
     const site = siteOf(req);
     if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
@@ -258,7 +310,9 @@ export function registerOtAccountRoutes(app) {
     if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
     const sess = sessionOf(req, site);
     if (!sess) return res.status(401).json({ ok: false, error: 'no session' });
-    res.json({ ok: true, user: { uid: sess.uid, email: sess.email, shared: !!sess.shared } });
+    const user = load(site).users[sess.uid];
+    res.json({ ok: true, user: user ? { ...publicUser(user), shared: !!sess.shared }
+      : { uid: sess.uid, email: sess.email, displayName: '', shared: !!sess.shared } });
   });
 
   app.post(base + '/auth/logout', async (req, res) => {
@@ -367,6 +421,14 @@ export function registerOtAccountRoutes(app) {
     const rows = Object.entries(state.docs).map(([k, v]) => ({
       path: k.split('\u0000')[0], id: v.id, data: v.data, updatedAt: v.updatedAt,
     }));
+    const appRoot = 'artifacts/brandsinvent-599bb/users';
+    const fullPaths = new Set(rows.map((row) => row.path));
+    fullPaths.add(appRoot); // profile documents
+    for (const uid of Object.keys(state.users)) {
+      for (const name of ['products', 'purchaseInvoices', 'salesVouchers', 'salesOrders', 'team_members']) {
+        fullPaths.add(`${appRoot}/${uid}/${name}`);
+      }
+    }
     res.send(JSON.stringify({
       format: 'otaccount-backup',
       version: 2,
@@ -375,6 +437,7 @@ export function registerOtAccountRoutes(app) {
       exportedAt: new Date().toISOString(),
       account: { uid: ctx.sess.uid, email: ctx.sess.email || null },
       binding: state.binding || null,
+      paths: [...fullPaths],
       docs: rows,
     }, null, 1));
   });
@@ -392,6 +455,9 @@ export function registerOtAccountRoutes(app) {
       const replace = !!body.replace;
       const state = load(ctx.site);
       const wanted = new Map();
+      for (const p of Array.isArray(body.replacePaths) ? body.replacePaths : []) {
+        if (typeof p === 'string' && p) wanted.set(p, new Set());
+      }
       let n = 0;
       for (const d of docs) {
         if (!d || !d.path || !d.id) continue;
