@@ -22,6 +22,9 @@ const v2 = {
   exportedAt: '2026-11-30T00:00:00.000Z',
   binding: { name: 'Brandspoint', url: 'https://brandspoint.ae', connected: true },
   paths: [`artifacts/${APP}/users/u-old/products`],
+  profiles: [
+    { uid: 'u-old', email: 'a@b.c', displayName: 'Owner', name: 'Owner', companyName: 'NAD TRADING', role: 'Owner', salt: 'x', hash: 'y' },
+  ],
   docs: [
     { path: `artifacts/${APP}/users/u-old/products`, id: 'p1', data: { name: 'ABH', stock: 5 } },
     { path: `artifacts/${APP}/users/u-old/purchaseInvoices`, id: 'i1', data: { items: [{ productId: 'p1', quantity: 5 }] } },
@@ -40,7 +43,12 @@ check('known collections are listed even when empty',
   && parsed.paths.includes(`artifacts/${APP}/users/${SCOPE}/solutionCentre`), parsed.paths);
 check('v2 binding survives', parsed.binding?.name === 'Brandspoint');
 check('credentials are stripped from restored documents', !JSON.stringify(parsed.docs).includes('"salt"'), parsed.docs[2]);
-check('backup summary mentions counts and time', describeBackup(parsed).includes('products') && describeBackup(parsed).includes('2026-11-30'));
+check('account profiles travel with the backup', parsed.profiles.length === 1 && parsed.profiles[0].uid === 'u-old'
+  && parsed.profiles[0].companyName === 'NAD TRADING', parsed.profiles);
+check('profile secrets never travel', !JSON.stringify(parsed.profiles).includes('"salt"')
+  && !JSON.stringify(parsed.profiles).includes('"hash"'), parsed.profiles);
+check('backup summary mentions counts, profiles and time', describeBackup(parsed).includes('products')
+  && describeBackup(parsed).includes('1 profile(s)') && describeBackup(parsed).includes('2026-11-30'));
 
 // ---------------------------------------------------------------------------
 // 2. NADSTOCK / brandsinvent backup

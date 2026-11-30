@@ -125,10 +125,23 @@ export function normalizeBackup(raw, { appId = APP_ID, scope } = {}) {
     counts[name] = (counts[name] || 0) + 1;
   }
 
+  // The export also carries the auth account list. Keep its display fields so a
+  // restore does not lose them, minus anything that grants access.
+  const profiles = [];
+  if (Array.isArray(raw.profiles)) {
+    for (const entry of raw.profiles) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const uid = String(entry.uid || "").trim();
+      if (!uid) continue;
+      profiles.push({ ...cleanData(entry), uid });
+    }
+  }
+
   return {
     docs,
     paths: [...paths],
     counts,
+    profiles,
     binding: raw.binding && typeof raw.binding === "object" ? raw.binding : null,
     localCache: raw.localCache && typeof raw.localCache === "object" ? raw.localCache : {},
     source: raw.format || raw.app || raw.appId || raw.ui || "backup",
@@ -139,6 +152,7 @@ export function normalizeBackup(raw, { appId = APP_ID, scope } = {}) {
 
 export function describeBackup(parsed) {
   const parts = Object.entries(parsed.counts || {}).map(([name, count]) => `${count} ${name}`);
+  if (parsed.profiles?.length) parts.push(`${parsed.profiles.length} profile(s)`);
   const when = parsed.exportedAt ? ` · ${parsed.exportedAt}` : "";
   return `${parts.join(", ") || "no records"}${when}`;
 }

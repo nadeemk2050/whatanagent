@@ -4,9 +4,10 @@ import { db } from "../../firebase";
 import { useData } from "../../context/DataContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import {
-  analyseRows, buildImportDocs, buildWebsiteSeedDocs, chunk, cleanName, cleanSku,
+  analyseRows, buildImportDocs, buildWebsiteProductPayload, buildWebsiteSeedDocs, chunk, cleanName, cleanSku,
   parseInventoryFile, solutionRecord,
 } from "../../connectivity/inventorySync";
+import { describeBackup, normalizeBackup, safeLocalCache } from "../../connectivity/backupFormat";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -25,6 +26,23 @@ const REASON_LABEL = {
   invalid: "Invalid row",
   "website-error": "Website write failed",
 };
+
+const LABEL_STYLE = { display: "grid", gap: 4, fontSize: ".8rem", color: "#455a64", fontWeight: 600 };
+
+const BACKUP_COLLECTIONS = ["products", "purchaseInvoices", "salesVouchers", "salesOrders", "team_members", "solutionCentre"];
+
+/** True for a full backup exported by OTACCOUNT or NADSTOCK — not a stock-count list. */
+function looksLikeBackup(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  if (raw.format === "otaccount-backup") return true;
+  if (Array.isArray(raw.docs)) return true;
+  if (raw.docs && typeof raw.docs === "object") return true;
+  if (raw.collections && typeof raw.collections === "object") return true;
+  if (raw.data && typeof raw.data === "object" && !Array.isArray(raw.data)) {
+    return BACKUP_COLLECTIONS.some((name) => raw.data[name] != null);
+  }
+  return false;
+}
 
 function Chip({ status }) {
   const style = STATUS_STYLE[status] || STATUS_STYLE.missing;
@@ -69,6 +87,11 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
   const [solution, setSolution] = useState([]);
   const [showSolution, setShowSolution] = useState(true);
   const [linkChoice, setLinkChoice] = useState({});
+  const [creator, setCreator] = useState(null);
+  const [catalogQuery, setCatalogQuery] = useState("");
+  const [catalogResults, setCatalogResults] = useState([]);
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const [createBusy, setCreateBusy] = useState(false);
 
   const loadSolution = useCallback(async () => {
     if (!scope) return;
@@ -167,20 +190,13 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
     if (!file) return;
     setBusy(true);
     try {
-      // A backup is not a stock-count file. Point the operator at the real restore
-      // instead of failing later with "No rows found".
+      // A backup is not a stock-count file. Restore it here instead of failing
+      // later with "No rows found".
       if (/\.json$/i.test(file.name)) {
         let raw = null;
         try { raw = JSON.parse(await file.text()); } catch { raw = null; }
-        const looksLikeBackup = raw && (raw.format === "otaccount-backup"
-          || Array.isArray(raw.docs)
-          || (raw.data && (raw.data.products || raw.data.purchaseInvoices || raw.data.salesVouchers))
-          || (raw.collections && typeof raw.collections === "object"));
-        if (looksLikeBackup) {
-          showMessageBox(
-            "This is a backup file",
-            "Use the main menu → Restore Full Backup to restore a backup. This upload box is only for stock-count files (CSV, Excel or a JSON list of rows).",
-          );
+        if (looksLikeBackup(raw)) {
+          await restoreBackupFile(file);
           return;
         }
       }
@@ -196,6 +212,49 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
     } finally {
       setBusy(false);
     }
+  }
+
+  // ---- 2b. Restore a full backup ----------------------------------------
+  async function restoreBackupFile(file) {
+    if (!scope) return showMessageBox("Not signed in", "Sign in before restoring a backup.");
+    let parsed;
+    try {
+      parsed = normalizeBackup(JSON.parse(await file.text()), { appId, scope });
+    } catch (error) {
+      return showMessageBox("Cannot read backup", error.message);
+    }
+    showMessageBox(
+      "Restore this backup?",
+      `This replaces this account with ${describeBackup(parsed)} from “${parsed.source}”. Products, purchase vouchers, sales, team members, the Solution Centre and saved settings are all restored, then the app reloads.`,
+      "confirm",
+      async () => {
+        setBusy(true);
+        try {
+          await window.OT.restoreBackup(parsed.docs, parsed.binding, parsed.paths, parsed.profiles);
+          for (const [key, value] of Object.entries(safeLocalCache(parsed.localCache))) {
+            localStorage.setItem(key, String(value));
+          }
+          showMessageBox("Restore complete", `${parsed.docs.length} record(s) restored. Reloading…`, "alert", () => location.reload());
+        } catch (error) {
+          showMessageBox("Restore failed", error.message);
+        } finally {
+          setBusy(false);
+        }
+      },
+    );
+  }
+
+  async function onRestorePicked(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    let raw = null;
+    try { raw = JSON.parse(await file.text()); } catch { raw = null; }
+    if (!looksLikeBackup(raw)) {
+      showMessageBox("Not a backup file", "That file is a stock-count list. Use “Upload Import Data” instead.");
+      return;
+    }
+    await restoreBackupFile(file);
   }
 
   // ---- 3. Set this data in OTACCOUNT ------------------------------------
@@ -245,7 +304,6 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
             productId: match.id,
             variantId: match.variantId,
             quantity: row.qty,
-            ...(row.priceNum !== null && row.priceNum !== undefined ? { price: Number(row.priceNum).toFixed(2) } : {}),
           });
           updated += 1;
         } catch (error) {
@@ -255,7 +313,7 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
       await persistSolution(failures);
       if (failures.length) setShowSolution(true);
       setStep("synced");
-      showMessageBox("Website updated", `${updated} product(s) overridden on the website. ${failures.length} row(s) sent to the Solution Centre.`);
+      showMessageBox("Website updated", `${updated} existing product(s) had their quantity overridden on the website. ${failures.length} row(s) sent to the Solution Centre.`);
     } catch (error) {
       showMessageBox("Website update failed", error.message);
     } finally {
@@ -277,51 +335,162 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
     setSolution((list) => list.filter((item) => item.id !== id));
   }
 
-  async function createOnWebsite(item) {
-    setBusy(true);
+  async function openCreator(item) {
+    setCreator({
+      item,
+      title: item.name || "",
+      sku: item.sku || "",
+      barcode: "",
+      price: item.price !== null && item.price !== undefined ? String(item.price) : "",
+      descriptionHtml: "",
+      vendor: "",
+      productType: "",
+      tags: "",
+      imageUrl: "",
+      imageAttachment: "",
+      imageFilename: "",
+      imagePreview: "",
+      quantity: Number(item.qty) || 0,
+    });
+    setCatalogQuery(item.name || "");
+    setCatalogResults([]);
+  }
+
+  async function searchCatalog() {
+    setCatalogBusy(true);
     try {
-      const price = item.price !== null && item.price !== undefined && Number.isFinite(Number(item.price))
-        ? Number(item.price).toFixed(2) : "0.00";
-      const created = await window.OT.connectivity.store("products", {
-        method: "POST",
-        body: {
-          title: item.name,
-          status: "active",
-          variants: [{ price, ...(item.sku ? { sku: item.sku } : {}) }],
-        },
+      const response = await fetch(`/api/catalog/cosmetics?q=${encodeURIComponent(catalogQuery)}&limit=8`);
+      const data = await response.json();
+      setCatalogResults(Array.isArray(data.products) ? data.products : []);
+    } catch (error) {
+      showMessageBox("Catalogue unavailable", error.message);
+    } finally {
+      setCatalogBusy(false);
+    }
+  }
+
+  async function pickCatalog(handle) {
+    setCatalogBusy(true);
+    try {
+      const response = await fetch(`/api/catalog/cosmetics/${encodeURIComponent(handle)}`);
+      const data = await response.json();
+      if (!data.product) throw new Error("That catalogue item could not be loaded.");
+      const product = data.product;
+      const variant = product.variants?.[0] || {};
+      setCreator((current) => current ? ({
+        ...current,
+        title: product.title || current.title,
+        sku: product.skus?.[0] || variant.sku || current.sku,
+        barcode: product.barcodes?.[0] || variant.barcode || current.barcode,
+        price: product.priceFrom !== null && product.priceFrom !== undefined
+          ? String(product.priceFrom)
+          : (variant.price !== null && variant.price !== undefined ? String(variant.price) : current.price),
+        descriptionHtml: product.descriptionHtml || "",
+        vendor: product.vendor || "",
+        productType: product.productType || "",
+        tags: Array.isArray(product.tags) ? product.tags.join(", ") : "",
+        imageUrl: product.images?.[0]?.src || current.imageUrl,
+        imagePreview: product.images?.[0]?.src || "",
+        imageAttachment: "",
+        imageFilename: "",
+      }) : current);
+    } catch (error) {
+      showMessageBox("Catalogue item failed", error.message);
+    } finally {
+      setCatalogBusy(false);
+    }
+  }
+
+  function onCreatorImage(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || "");
+      setCreator((current) => current ? ({
+        ...current,
+        imageAttachment: result.split("base64,")[1] || "",
+        imageFilename: file.name,
+        imageUrl: "",
+        imagePreview: result,
+      }) : current);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function updateCreatorField(field, value) {
+    setCreator((current) => current ? ({ ...current, [field]: value }) : current);
+  }
+
+  async function createWebsiteProduct() {
+    if (!creator) return;
+    setCreateBusy(true);
+    try {
+      const payload = buildWebsiteProductPayload({
+        title: creator.title,
+        sku: creator.sku,
+        barcode: creator.barcode,
+        price: creator.price,
+        descriptionHtml: creator.descriptionHtml,
+        vendor: creator.vendor,
+        productType: creator.productType,
+        tags: creator.tags,
+        imageUrl: creator.imageUrl,
+        imageAttachment: creator.imageAttachment,
+        imageFilename: creator.imageFilename,
       });
+      const created = await window.OT.connectivity.store("products", { method: "POST", body: payload });
       const product = created?.product;
+      if (!product?.id) throw new Error("The website did not return the new product.");
       const variantId = product?.variants?.[0]?.id;
-      const quantity = Number(item.qty) || 0;
+      const quantity = Number(creator.quantity) || 0;
+      let stockNote = "";
       if (variantId && quantity > 0) {
-        await window.OT.connectivity.setStock({ variantId, available: quantity });
+        try {
+          await window.OT.connectivity.setStock({ variantId, available: quantity });
+        } catch (error) {
+          // The product exists now; never fail the whole step and leave a duplicate
+          // waiting to be created again on the next retry.
+          stockNote = ` The product was created, but its website quantity could not be set automatically (${error.message}). Set it once from the product page.`;
+        }
       }
-      if (product?.id) {
+
+      const websiteUrl = product.handle && siteBase
+        ? `${siteBase.replace(/\/+$/, "")}/products/${encodeURIComponent(product.handle)}`
+        : "";
+      const createdImage = product?.images?.[0]?.src || creator.imageUrl || creator.imagePreview || "";
+      const patch = {
+        name: creator.title.trim(),
+        stock: quantity,
+        ...(creator.sku ? { sku: creator.sku } : {}),
+        ...(creator.barcode ? { barcode: creator.barcode } : {}),
+        ...(creator.price !== "" ? { price: Number(creator.price) } : {}),
+        ...(createdImage ? { image: createdImage } : {}),
+        websiteProductId: String(product.id),
+        ...(variantId ? { websiteVariantId: String(variantId) } : {}),
+        ...(product.handle ? { websiteHandle: product.handle } : {}),
+        ...(websiteUrl ? { websiteUrl } : {}),
+        websiteSyncedAt: new Date().toISOString(),
+      };
+      const local = findLocal(creator.item);
+      if (local) {
+        await updateDoc(doc(db, productsPath, local.id), patch);
+      } else {
         await window.OT.importDocs([{
           path: productsPath,
           id: `web-${product.id}`,
-          data: {
-            name: item.name,
-            stock: quantity,
-            ...(item.sku ? { sku: item.sku } : {}),
-            ...(item.price !== null && item.price !== undefined ? { price: Number(item.price) } : {}),
-            websiteProductId: String(product.id),
-            ...(variantId ? { websiteVariantId: String(variantId) } : {}),
-            ...(product.handle ? { websiteHandle: product.handle } : {}),
-            ...(product.image ? { image: product.image } : {}),
-            ...(product.handle && siteBase ? { websiteUrl: `${siteBase.replace(/\/+$/, "")}/products/${encodeURIComponent(product.handle)}` } : {}),
-            source: "solution",
-            importedAt: new Date().toISOString(),
-          },
+          data: { ...patch, source: "solution", importedAt: new Date().toISOString() },
         }]);
       }
-      await removeSolution(item.id);
+      await removeSolution(creator.item.id);
+      setCreator(null);
       await refreshWebsite().catch(() => {});
-      showMessageBox("Created on website", `"${item.name}" was created on the website with quantity ${quantity}.`);
+      showMessageBox("Added to website", `"${creator.title.trim()}" was created with quantity ${quantity}.${stockNote}`);
     } catch (error) {
       showMessageBox("Create failed", error.message);
     } finally {
-      setBusy(false);
+      setCreateBusy(false);
     }
   }
 
@@ -336,7 +505,6 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
         productId: target.id,
         variantId: target.variantId,
         quantity: Number(item.qty) || 0,
-        ...(item.price !== null && item.price !== undefined ? { price: Number(item.price).toFixed(2) } : {}),
       });
       await removeSolution(item.id);
       showMessageBox("Linked", `"${item.name}" now points at "${target.title}" (quantity ${Number(item.qty) || 0}).`);
@@ -411,6 +579,10 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
           <button className="btn btn-secondary" onClick={backfillMedia} disabled={busy} title="Fetch missing product images and website links from Shopify">
             🖼 Backfill images
           </button>
+          <label className="btn btn-secondary" style={{ cursor: busy ? "wait" : "pointer", margin: 0 }} title="Restore a full backup exported from OTACCOUNT or NADSTOCK">
+            ♻️ Restore backup
+            <input type="file" accept=".json,application/json" onChange={onRestorePicked} disabled={busy} style={{ display: "none" }} />
+          </label>
           <button className="btn btn-secondary" onClick={() => setShowSolution((open) => !open)}>
             🧩 Solution Centre ({solution.length})
           </button>
@@ -495,12 +667,13 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
 
           {step === "imported" && (
             <div style={{ marginTop: 12, padding: 12, border: "1px solid #cfe9d5", background: "#f1fbf3", borderRadius: 8 }}>
-              <strong>4. Update this stock in website?</strong>
+              <strong>4. Do you want to set and override this data on the website?</strong>
               <p style={{ margin: "4px 0 10px", fontSize: ".83rem", color: "#455a64" }}>
-                Yes overrides the website quantities with the values above. Rows that are not on the website, fuzzy or duplicated are kept in the Solution Centre for a decision.
+                <strong>{counts.matched}</strong> item(s) already exist on the website — only their quantities will be updated.
+                {" "}<strong>{counts.missing + counts.fuzzy + counts.duplicate}</strong> item(s) are not a confident match and go to the Solution Centre, where you can add the product (image, SKU, price) from the cosmetics database or manually, then set its quantity.
               </p>
               <div style={{ display: "flex", gap: 8 }}>
-                <button className="btn btn-success" onClick={() => updateWebsite("yes")} disabled={busy}>{busy ? "Updating website…" : "Yes, override website stock"}</button>
+                <button className="btn btn-success" onClick={() => updateWebsite("yes")} disabled={busy}>{busy ? "Updating website…" : "Yes, update website quantities"}</button>
                 <button className="btn btn-secondary" onClick={() => updateWebsite("no")} disabled={busy}>No, keep website stock</button>
               </div>
             </div>
@@ -564,13 +737,184 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
                       {item.reason === "website-error" && (
                         <button className="btn btn-secondary" onClick={() => retrySolution(item)} disabled={busy}>Retry</button>
                       )}
-                      <button className="btn btn-success" onClick={() => createOnWebsite(item)} disabled={busy}>Create new website product</button>
+                      <button className="btn btn-success" onClick={() => openCreator(item)} disabled={busy}>Add to website…</button>
                     </>
                   )}
                   <button className="btn btn-secondary" onClick={() => ignoreSolution(item)} disabled={busy}>Ignore</button>
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {creator && (
+        <div
+          className="message-box-overlay"
+          style={{ zIndex: 13000 }}
+          onClick={() => (createBusy ? null : setCreator(null))}
+        >
+          <div
+            className="message-box"
+            style={{ width: 620, maxWidth: "94vw", maxHeight: "90vh", overflowY: "auto", textAlign: "left" }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 style={{ marginTop: 0 }}>Add product to website</h3>
+            <p style={{ margin: "0 0 12px", fontSize: ".85rem", color: "#607d8b" }}>
+              “{creator.item?.name}” is not on the live website yet. Create it here — or load it from the cosmetics database — then the imported quantity is set on the new product.
+            </p>
+
+            <div style={{ border: "1px solid #e0e7ef", borderRadius: 10, padding: 10, background: "#f7fafc", marginBottom: 12 }}>
+              <strong style={{ fontSize: ".85rem" }}>🧪 From the cosmetics database</strong>
+              <p style={{ margin: "2px 0 8px", fontSize: ".78rem", color: "#607d8b" }}>
+                One click fills the title, SKU, barcode, price, image and description from WHATANAGENT.
+              </p>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  className="form-input"
+                  placeholder="Search by name or SKU…"
+                  value={catalogQuery}
+                  onChange={(event) => setCatalogQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      searchCatalog();
+                    }
+                  }}
+                  style={{ flex: 1 }}
+                />
+                <button type="button" className="btn btn-secondary" onClick={searchCatalog} disabled={catalogBusy}>
+                  {catalogBusy ? "…" : "Search"}
+                </button>
+              </div>
+              {catalogResults.length > 0 && (
+                <div style={{ display: "grid", gap: 6, marginTop: 8, maxHeight: 210, overflowY: "auto" }}>
+                  {catalogResults.map((catalogItem) => (
+                    <button
+                      key={catalogItem.handle}
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => pickCatalog(catalogItem.handle)}
+                      disabled={catalogBusy}
+                      style={{ display: "flex", alignItems: "center", gap: 10, textAlign: "left", padding: 6 }}
+                    >
+                      {catalogItem.images?.[0]?.thumb || catalogItem.images?.[0]?.src ? (
+                        <img
+                          src={catalogItem.images[0].thumb || catalogItem.images[0].src}
+                          alt=""
+                          style={{ width: 34, height: 34, objectFit: "cover", borderRadius: 6 }}
+                        />
+                      ) : (
+                        <span style={{ width: 34, height: 34, borderRadius: 6, background: "#e0e7ef", display: "inline-block" }} />
+                      )}
+                      <span style={{ display: "grid" }}>
+                        <span style={{ fontSize: ".82rem", fontWeight: 600, color: "#263238" }}>{catalogItem.title}</span>
+                        <span style={{ fontSize: ".74rem", color: "#607d8b" }}>
+                          {catalogItem.skus?.[0] ? `SKU ${catalogItem.skus[0]}` : "No SKU"}
+                          {catalogItem.priceFrom !== null && catalogItem.priceFrom !== undefined ? ` · ${catalogItem.priceFrom}` : ""}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: "grid", gap: 10 }}>
+              <label style={LABEL_STYLE}>
+                <span>Title *</span>
+                <input className="form-input" value={creator.title} onChange={(event) => updateCreatorField("title", event.target.value)} />
+              </label>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <label style={LABEL_STYLE}>
+                  <span>SKU</span>
+                  <input className="form-input" value={creator.sku} onChange={(event) => updateCreatorField("sku", event.target.value)} />
+                </label>
+                <label style={LABEL_STYLE}>
+                  <span>Barcode</span>
+                  <input className="form-input" value={creator.barcode} onChange={(event) => updateCreatorField("barcode", event.target.value)} />
+                </label>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <label style={LABEL_STYLE}>
+                  <span>Price</span>
+                  <input className="form-input" type="number" min="0" step="0.01" value={creator.price} onChange={(event) => updateCreatorField("price", event.target.value)} />
+                </label>
+                <label style={LABEL_STYLE}>
+                  <span>Quantity</span>
+                  <input className="form-input" type="number" min="0" step="1" value={creator.quantity} onChange={(event) => updateCreatorField("quantity", event.target.value)} />
+                </label>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <label style={LABEL_STYLE}>
+                  <span>Vendor</span>
+                  <input className="form-input" value={creator.vendor} onChange={(event) => updateCreatorField("vendor", event.target.value)} />
+                </label>
+                <label style={LABEL_STYLE}>
+                  <span>Product type</span>
+                  <input className="form-input" value={creator.productType} onChange={(event) => updateCreatorField("productType", event.target.value)} />
+                </label>
+              </div>
+
+              <label style={LABEL_STYLE}>
+                <span>Tags</span>
+                <input className="form-input" placeholder="comma, separated, tags" value={creator.tags} onChange={(event) => updateCreatorField("tags", event.target.value)} />
+              </label>
+
+              <label style={LABEL_STYLE}>
+                <span>Description</span>
+                <textarea
+                  className="form-input"
+                  rows={3}
+                  placeholder="Optional — plain text or HTML"
+                  value={creator.descriptionHtml}
+                  onChange={(event) => updateCreatorField("descriptionHtml", event.target.value)}
+                />
+              </label>
+
+              <div style={{ display: "grid", gap: 6, fontSize: ".8rem", color: "#455a64", fontWeight: 600 }}>
+                <span>Product image</span>
+                <input
+                  className="form-input"
+                  placeholder="https://… image URL"
+                  value={creator.imageUrl}
+                  onChange={(event) => {
+                    updateCreatorField("imageUrl", event.target.value);
+                    updateCreatorField("imagePreview", event.target.value);
+                    updateCreatorField("imageAttachment", "");
+                    updateCreatorField("imageFilename", "");
+                  }}
+                />
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <label className="btn btn-secondary" style={{ cursor: createBusy ? "wait" : "pointer", margin: 0 }}>
+                    🖼 Upload image
+                    <input type="file" accept="image/*" onChange={onCreatorImage} disabled={createBusy} style={{ display: "none" }} />
+                  </label>
+                  {creator.imageFilename && <span style={{ fontSize: ".75rem", color: "#607d8b", fontWeight: 400 }}>{creator.imageFilename}</span>}
+                </div>
+                {(creator.imagePreview || creator.imageUrl) && (
+                  <img
+                    src={creator.imagePreview || creator.imageUrl}
+                    alt="Product preview"
+                    style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8, border: "1px solid #e0e7ef" }}
+                  />
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 16, flexWrap: "wrap" }}>
+              <button className="btn btn-secondary" onClick={() => setCreator(null)} disabled={createBusy}>Cancel</button>
+              <button
+                className="btn btn-success"
+                onClick={createWebsiteProduct}
+                disabled={createBusy || !creator.title.trim()}
+              >
+                {createBusy ? "Creating…" : "Create on website & set quantity"}
+              </button>
+            </div>
           </div>
         </div>
       )}

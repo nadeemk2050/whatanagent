@@ -292,6 +292,44 @@ export function websiteUrlFor(siteBase, product = {}) {
   return `${base}/products/${encodeURIComponent(handle)}`;
 }
 
+/**
+ * Shopify payload for a brand-new product created from a stock row (manual or
+ * from the cosmetics catalogue). Only defined fields are sent, and the price is
+ * always a Shopify money string.
+ */
+export function buildWebsiteProductPayload({
+  title, sku = "", barcode = "", price = "", descriptionHtml = "", vendor = "",
+  productType = "", tags = "", imageUrl = "", imageAttachment = "", imageFilename = "",
+} = {}) {
+  const name = String(title || "").trim();
+  if (!name) throw new Error("A product title is required.");
+  const variant = { price: budgetPrice(price) };
+  if (sku) variant.sku = String(sku).trim();
+  if (barcode) variant.barcode = String(barcode).trim();
+
+  const payload = { title: name, status: "active", variants: [variant] };
+  if (descriptionHtml) payload.body_html = String(descriptionHtml);
+  if (vendor) payload.vendor = String(vendor).trim();
+  if (productType) payload.product_type = String(productType).trim();
+  if (tags) payload.tags = Array.isArray(tags) ? tags.join(", ") : String(tags);
+  if (imageAttachment) {
+    payload.images = [{
+      attachment: String(imageAttachment),
+      filename: imageFilename || `${slugId(name)}.png`,
+      alt: name,
+    }];
+  } else if (imageUrl) {
+    payload.images = [{ src: String(imageUrl).trim(), alt: name }];
+  }
+  return payload;
+}
+
+function budgetPrice(price) {
+  const number = price === "" || price === null || price === undefined ? 0 : Number(price);
+  if (!Number.isFinite(number) || number < 0) throw new Error("Price must be a non-negative number.");
+  return number.toFixed(2);
+}
+
 function localIndex(localProducts = []) {
   const bySku = new Map();
   const byName = new Map();

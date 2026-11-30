@@ -162,6 +162,18 @@ r = await jget('/binding?site=anotherstore.pk');
 check('restore brings the binding back', r.body.ok && r.body.binding.name === 'Restored Shop' && r.body.binding.url === 'https://restored.example', r.body.binding);
 check('a backup cannot mark the stock as connected', r.body.binding.connected === false, r.body.binding);
 
+// Account profiles live beside the collections. A restore must bring the display
+// details back without ever resurrecting credentials or granting ownership.
+r = await jsend('POST', '/import?site=anotherstore.pk', {
+  docs: [],
+  profiles: [{ uid: 'shared', displayName: 'Restored Owner', name: 'Ignored', salt: 'leak', hash: 'leak' }],
+}, H2);
+check('restore reports restored profiles', r.body.ok && r.body.profiles === 1, r.body);
+r = await jget('/auth/session?site=anotherstore.pk', H2);
+check('restored display name comes back', r.body.user.displayName === 'Restored Owner', r.body.user);
+check('restored profile never leaks credentials or ownership', !('salt' in r.body.user)
+  && !('hash' in r.body.user) && r.body.user.role === undefined, r.body.user);
+
 r = await jsend('POST', '/import?site=' + SITE, { docs: [] }, { 'x-ot-token': anon.token, 'x-ot-site': SITE });
 check('import needs a session', r.status !== 500 && typeof r.body.ok === 'boolean');
 
@@ -365,6 +377,11 @@ check('non-provisioned shops fail closed', serverSrc.includes('No Shopify AI Bra
 check('menu has full Backup and Restore', headerSrc.includes('Full Backup Data') && headerSrc.includes('Restore Full Backup') && headerSrc.includes('type="file"'));
 check('backup downloads the complete VPS export', headerSrc.includes('window.OT.exportUrl()') && headerSrc.includes('backupData.docs') && headerSrc.includes('localCache'));
 check('restore asks before exact replacement', headerSrc.includes('Restore Full Backup?') && headerSrc.includes('window.OT.restoreBackup') && headerSrc.includes('parsed.paths'));
+const inventorySyncSrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'components', 'connectivity', 'InventorySyncPanel.jsx'), 'utf8');
+check('restore carries account profiles', headerSrc.includes('parsed.profiles') && inventorySyncSrc.includes('parsed.profiles'));
+check('stock upload restores a full backup instead of failing', inventorySyncSrc.includes('looksLikeBackup')
+  && inventorySyncSrc.includes('restoreBackupFile') && inventorySyncSrc.includes('window.OT.restoreBackup(parsed.docs'));
+check('stock panel has its own restore button', inventorySyncSrc.includes('Restore backup') && inventorySyncSrc.includes('onRestorePicked'));
 check('VPS adapter supports v2.1 transactions and queries', /runTransaction/.test(adapterSrc) && /export function where/.test(adapterSrc) && /export function orderBy/.test(adapterSrc));
 check('VPS adapter has no Firebase imports', !/from ["']firebase\//.test(adapterSrc) && !/import\(["']firebase\//.test(adapterSrc));
 

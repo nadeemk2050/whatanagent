@@ -890,8 +890,25 @@ export function registerOtAccountRoutes(app) {
           updatedAt: new Date().toISOString(),
         };
       }
+      // The export's `profiles` list is the auth entries behind /auth/session. A
+      // restore may refresh their display fields, but it can never create or remove
+      // an account and never touches credentials such as salt or hash.
+      let profiles = 0;
+      if (Array.isArray(body.profiles)) {
+        const fields = ['displayName', 'name', 'companyName', 'phone', 'address', 'role', 'photoURL'];
+        for (const p of body.profiles) {
+          if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
+          const user = state.users[String(p.uid || '')];
+          if (!user) continue;
+          for (const field of fields) {
+            if (p[field] !== undefined && p[field] !== null) user[field] = p[field];
+          }
+          user.profileRestoredAt = new Date().toISOString();
+          profiles++;
+        }
+      }
       touch(ctx.site);
-      res.json({ ok: true, imported: n, removed, binding: !!(body.binding && typeof body.binding === 'object') });
+      res.json({ ok: true, imported: n, removed, profiles, binding: !!(body.binding && typeof body.binding === 'object') });
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
   });
 

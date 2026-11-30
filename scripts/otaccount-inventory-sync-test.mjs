@@ -7,7 +7,7 @@
 //   node scripts/otaccount-inventory-sync-test.mjs
 // ============================================================================
 import {
-  analyseRows, buildImportDocs, buildWebsiteSeedDocs, cleanName, cleanSku,
+  analyseRows, buildImportDocs, buildWebsiteProductPayload, buildWebsiteSeedDocs, cleanName, cleanSku,
   normaliseSiteBase, openingInvoice, parseDelimited, rowsFromMatrix, solutionRecord, toNumber, websiteUrlFor,
 } from '../otaccount-ui/src/connectivity/inventorySync.js';
 
@@ -124,6 +124,28 @@ const solution = solutionRecord(analysed[3], 'missing');
 check('solution record keeps everything needed to decide', solution.reason === 'missing'
   && solution.name === 'Unrelated Widget' && solution.qty === 1 && solution.status === 'open', solution);
 check('normalisers are stable', cleanSku(' abh-clb-lv ') === 'ABH-CLB-LV' && cleanName('ABH &amp; Co. — Lip') === 'abh and co lip');
+
+// ---------------------------------------------------------------------------
+// 5. new product payload for the Solution Centre
+// ---------------------------------------------------------------------------
+const createPayload = buildWebsiteProductPayload({
+  title: 'ABH Lip', sku: 'ABH-1', barcode: '123', price: '105.5',
+  descriptionHtml: '<p>Hi</p>', vendor: 'Brands Point', productType: 'Lipstick',
+  tags: ['lip', 'new'], imageUrl: 'https://cdn.example.com/lip.jpg',
+});
+check('new product payload carries title, SKU and price', createPayload.title === 'ABH Lip'
+  && createPayload.variants[0].sku === 'ABH-1' && createPayload.variants[0].barcode === '123'
+  && createPayload.variants[0].price === '105.50', createPayload);
+check('new product payload carries catalogue fields', createPayload.vendor === 'Brands Point'
+  && createPayload.product_type === 'Lipstick' && createPayload.tags === 'lip, new'
+  && createPayload.body_html === '<p>Hi</p>');
+check('new product payload can use a URL image', createPayload.images[0].src === 'https://cdn.example.com/lip.jpg');
+const uploaded = buildWebsiteProductPayload({ title: 'X', price: 0, imageAttachment: 'BASE64', imageFilename: 'x.png' });
+check('new product payload can use an uploaded image', uploaded.images[0].attachment === 'BASE64'
+  && uploaded.images[0].filename === 'x.png' && uploaded.variants[0].price === '0.00', uploaded);
+let titleRefused = false;
+try { buildWebsiteProductPayload({ price: 10 }); } catch { titleRefused = true; }
+check('a new product needs a title', titleRefused);
 
 // ---------------------------------------------------------------------------
 console.log('\n' + '='.repeat(70));

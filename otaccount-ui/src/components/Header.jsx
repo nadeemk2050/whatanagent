@@ -155,7 +155,7 @@ export default function Header({
                 "confirm",
                 async () => {
                     try {
-                        await window.OT.restoreBackup(parsed.docs, parsed.binding, parsed.paths);
+                        await window.OT.restoreBackup(parsed.docs, parsed.binding, parsed.paths, parsed.profiles);
                         for (const [key, value] of Object.entries(safeLocalCache(parsed.localCache))) localStorage.setItem(key, String(value));
                         showMessageBox("Restore Complete", `${parsed.docs.length} records restored. The app will now reload.`, "alert", () => location.reload());
                     } catch (error) {

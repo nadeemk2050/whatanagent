@@ -471,8 +471,8 @@ if (typeof window !== 'undefined') {
     // request, which is the whole reason the data moved to the VPS).
     getBinding: () => fetchBinding(),
     saveBinding: (binding) => call('/import', { method: 'POST', body: { docs: [], binding } }),
-    restoreBackup: (docs, binding, replacePaths) => call('/import', {
-      method: 'POST', body: { docs, binding: binding || null, replace: true, replacePaths: replacePaths || [] },
+    restoreBackup: (docs, binding, replacePaths, profiles) => call('/import', {
+      method: 'POST', body: { docs, binding: binding || null, replace: true, replacePaths: replacePaths || [], profiles: profiles || [] },
     }).then((r) => { refreshListeners(); return r; }),
     // Additive import used by the inventory sync flow: products + opening vouchers.
     // One request per chunk keeps the 12 MB body cap safe on a large catalogue.
