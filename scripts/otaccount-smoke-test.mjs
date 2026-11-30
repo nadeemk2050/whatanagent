@@ -387,6 +387,13 @@ check('uploaded names can be corrected before import', inventorySyncSrc.includes
 check('website names can be fixed from the cosmetics database', connectivitySrc.includes('moveToSolutionCentre')
   && connectivitySrc.includes('searchEditCatalog') && inventorySyncSrc.includes('renameWebsiteProduct')
   && inventorySyncSrc.includes('Fix name with cosmetics'));
+check('section 2 overrides quantities behind an explicit yes/no', connectivitySrc.includes('askOverrideWebsite')
+  && connectivitySrc.includes('Override website quantities?') && connectivitySrc.includes('pushLocalProducts')
+  && connectivitySrc.includes('runOverrideWebsite'));
+check('section 2 matches by SKU as well as name', connectivitySrc.includes('bySku') && connectivitySrc.includes('cleanSku')
+  && connectivitySrc.includes('Matched by SKU/name'));
+check('unmatched products are handed to the Solution Centre', connectivitySrc.includes('sendUnmatchedToSolutionCentre')
+  && connectivitySrc.includes('sol-local-') && connectivitySrc.includes('ot-solution-updated'));
 check('VPS adapter supports v2.1 transactions and queries', /runTransaction/.test(adapterSrc) && /export function where/.test(adapterSrc) && /export function orderBy/.test(adapterSrc));
 check('VPS adapter has no Firebase imports', !/from ["']firebase\//.test(adapterSrc) && !/import\(["']firebase\//.test(adapterSrc));
 

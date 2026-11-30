@@ -4,13 +4,15 @@ import { db } from "../../firebase";
 import { useData } from "../../context/DataContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import InventorySyncPanel from "../connectivity/InventorySyncPanel";
-import { linkLocalProducts, summarisePush } from "../../connectivity/syncToWebsite";
+import { linkLocalProducts, pushLocalProducts, summarisePush } from "../../connectivity/syncToWebsite";
 
 const cleanName = (value) => String(value || "")
   .toLowerCase()
   .replace(/&amp;/g, "and")
   .replace(/[^a-z0-9]+/g, " ")
   .trim();
+
+const cleanSku = (value) => String(value || "").trim().toUpperCase();
 
 export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const { products: localProducts, appId, dataScopeId } = useData();
@@ -28,27 +30,59 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const [editCatalogResults, setEditCatalogResults] = useState([]);
   const [editCatalogBusy, setEditCatalogBusy] = useState(false);
 
-  const localByName = useMemo(() => {
-    const map = new Map();
-    for (const product of localProducts || []) map.set(cleanName(product.name), product);
-    return map;
-  }, [localProducts]);
+  const websiteIndex = useMemo(() => {
+    const bySku = new Map();
+    const byName = new Map();
+    const byId = new Map();
+    for (const web of websiteProducts || []) {
+      byId.set(String(web.id), web);
+      const sku = cleanSku(web.sku);
+      if (sku && !bySku.has(sku)) bySku.set(sku, web);
+      const name = cleanName(web.title);
+      if (name && !byName.has(name)) byName.set(name, web);
+    }
+    return { bySku, byName, byId };
+  }, [websiteProducts]);
 
-  const comparison = useMemo(() => websiteProducts.map((web) => {
-    const local = localByName.get(cleanName(web.title)) || null;
-    return {
-      ...web,
-      local,
-      nameMatches: !!local && cleanName(local.name) === cleanName(web.title),
-      quantityMatches: !!local && Number(local.stock || 0) === Number(web.quantity || 0),
-    };
-  }), [websiteProducts, localByName]);
+  // A local product maps to exactly one website product: an explicit stored link
+  // first, then SKU, then the exact cleaned name. Quantities are only ever compared
+  // across a confident match — never a guess.
+  const localLinks = useMemo(() => {
+    const map = new Map();
+    for (const product of localProducts || []) {
+      const explicit = product.websiteProductId && websiteIndex.byId.get(String(product.websiteProductId));
+      if (explicit) { map.set(product.id, explicit); continue; }
+      const sku = cleanSku(product.sku);
+      const match = (sku && websiteIndex.bySku.get(sku)) || websiteIndex.byName.get(cleanName(product.name)) || null;
+      if (match) map.set(product.id, match);
+    }
+    return map;
+  }, [localProducts, websiteIndex]);
+
+  const comparison = useMemo(() => {
+    const localByWebsite = new Map();
+    // Explicitly linked products always win a website product over a name match.
+    const ordered = [...(localProducts || [])].sort((a, b) => (b.websiteProductId ? 1 : 0) - (a.websiteProductId ? 1 : 0));
+    for (const product of ordered) {
+      const web = localLinks.get(product.id);
+      const key = web ? String(web.id) : "";
+      if (key && !localByWebsite.has(key)) localByWebsite.set(key, product);
+    }
+    return (websiteProducts || []).map((web) => {
+      const local = localByWebsite.get(String(web.id)) || null;
+      return {
+        ...web,
+        local,
+        nameMatches: !!local,
+        quantityMatches: !!local && Number(local.stock || 0) === Number(web.quantity || 0),
+      };
+    });
+  }, [websiteProducts, localProducts, localLinks]);
 
   const matched = comparison.filter((row) => row.local);
-  const mismatched = matched.filter((row) => !row.quantityMatches || !row.nameMatches);
-
-  // What the next push would actually change, counted the same way the sync does.
-  const pushSummary = useMemo(() => summarisePush(localProducts || []), [localProducts]);
+  const mismatched = matched.filter((row) => !row.quantityMatches);
+  const unmatchedLocal = useMemo(() => (localProducts || []).filter((product) => !localLinks.has(product.id)), [localProducts, localLinks]);
+  const matchedUnits = matched.reduce((sum, row) => sum + (Number(row.local.stock) || 0), 0);
   const filtered = comparison.filter((row) => {
     const q = search.toLowerCase();
     return !q || row.title.toLowerCase().includes(q) || row.sku.toLowerCase().includes(q);
@@ -155,6 +189,94 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
       );
     } catch (error) {
       showMessageBox("Linking failed", error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function askOverrideWebsite() {
+    if (!matched.length) {
+      return showMessageBox("Nothing matched", "No OTACCOUNT product matches a website product by SKU or exact name yet. Use the Link button or the Solution Centre first.");
+    }
+    showMessageBox(
+      "Override website quantities?",
+      `Yes: ${matched.length} matched product(s) will receive their OTACCOUNT quantity — ${matchedUnits} unit(s) in total. Names and prices are not changed.`
+      + (unmatchedLocal.length ? ` ${unmatchedLocal.length} unmatched item(s) are skipped and can be sent to the Solution Centre.` : ""),
+      "confirm",
+      runOverrideWebsite,
+    );
+  }
+
+  async function runOverrideWebsite() {
+    if (!appId || !dataScopeId) return showMessageBox("Not signed in", "Sign in before updating the website.");
+    setLoading(true);
+    try {
+      const base = (typeof window !== "undefined" && (
+        window.OT_BINDING?.url
+        || window.OT?.url
+        || (window.OT?.site ? "https://" + window.OT.site : "")
+      )) || "";
+      // Storing the link first turns a name-matched item into a product that can
+      // actually be written to; then every matched quantity is sent as an absolute value.
+      const link = await linkLocalProducts({
+        appId, scope: dataScopeId, localProducts, websiteProducts, siteBase: base,
+      });
+      const results = await pushLocalProducts({
+        appId, scope: dataScopeId, productIds: matched.map((row) => row.local.id), fields: ["stock"],
+      });
+      const stockByName = new Map(matched.map((row) => [row.local.name, Number(row.local.stock) || 0]));
+      const units = results.updated.reduce((sum, name) => sum + (stockByName.get(name) || 0), 0);
+      const fresh = await window.OT.connectivity.products(true);
+      setWebsiteProducts(fresh.products || []);
+      showMessageBox(
+        "Website updated",
+        results.updated.length
+          ? `${results.updated.length} product(s), ${units} unit(s) overridden from OTACCOUNT.`
+            + (link.linked.length ? ` ${link.linked.length} newly linked.` : "")
+            + (results.failed.length ? ` ${results.failed.length} failed (${results.failed[0].error}).` : "")
+          : `No quantities were written.${results.failed.length ? ` ${results.failed.length} failed: ${results.failed[0].error}.` : " Link or match the items first."}`,
+      );
+    } catch (error) {
+      showMessageBox("Override failed", error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Anything that does not share a SKU or exact name with the website goes to the
+  // Solution Centre, where it can be linked, renamed from the cosmetics database,
+  // or added as a new website product.
+  async function sendUnmatchedToSolutionCentre() {
+    if (!unmatchedLocal.length) return;
+    if (!appId || !dataScopeId) return showMessageBox("Not signed in", "Sign in first.");
+    const path = `artifacts/${appId}/users/${dataScopeId}/solutionCentre`;
+    const records = unmatchedLocal.map((product) => ({
+      id: `sol-local-${product.id}`,
+      reason: "missing",
+      detail: "No website product matches this name or SKU. Link it to an existing product, or add/rename it with the cosmetics database.",
+      name: product.name || product.id,
+      sku: product.sku || "",
+      qty: Number(product.stock) || 0,
+      price: product.price ?? null,
+      websiteProductId: null,
+      websiteVariantId: null,
+      websiteTitle: "",
+      source: "connectivity",
+      createdAt: new Date().toISOString(),
+      status: "open",
+    }));
+    setLoading(true);
+    try {
+      for (let index = 0; index < records.length; index += 40) {
+        await Promise.all(records.slice(index, index + 40).map((record) => setDoc(doc(db, path, record.id), record)));
+      }
+      window.dispatchEvent(new CustomEvent("ot-solution-updated"));
+      showMessageBox(
+        "Sent to Solution Centre",
+        `${records.length} product(s) queued. Open Stock Sync → Solution Centre to link each one to an existing website product or add it from the cosmetics database.`,
+      );
+    } catch (error) {
+      showMessageBox("Could not send", error.message);
     } finally {
       setLoading(false);
     }
@@ -358,8 +480,43 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
               <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(120px, 1fr))", gap: 10, marginTop: 18 }}>
                 <div className="stat-card"><b>{websiteProducts.length}</b><br />Website products</div>
                 <div className="stat-card"><b>{localProducts.length}</b><br />OTACCOUNT products</div>
-                <div className="stat-card"><b>{matched.length}</b><br />Name matches</div>
+                <div className="stat-card"><b>{matched.length}</b><br />Matched by SKU/name</div>
                 <div className="stat-card"><b>{mismatched.length}</b><br />Need correction</div>
+              </div>
+            )}
+            {inventoryChecked && (
+              <div style={{ marginTop: 18, borderTop: "1px dashed #cfd8dc", paddingTop: 14 }}>
+                <h4 style={{ margin: 0 }}>🔄 Override website quantities from OTACCOUNT</h4>
+                <p style={{ margin: "4px 0 10px", fontSize: ".85rem", color: "#607d8b" }}>
+                  Matched products (same SKU or exact name) receive the OTACCOUNT quantity. Names and prices are never changed. Anything unmatched is skipped.
+                </p>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(120px, 1fr))", gap: 10, marginBottom: 10 }}>
+                  <div className="stat-card"><b>{matched.length}</b><br />Matched · will override</div>
+                  <div className="stat-card"><b>{matchedUnits}</b><br />Units to send</div>
+                  <div className="stat-card"><b>{unmatchedLocal.length}</b><br />Unmatched</div>
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button className="btn btn-success" onClick={askOverrideWebsite} disabled={loading || !matched.length}>
+                    Yes — override website quantities
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => showMessageBox("Website unchanged", "No quantity was written. OTACCOUNT keeps its data.")}
+                    disabled={loading}
+                  >
+                    No
+                  </button>
+                  {unmatchedLocal.length > 0 && (
+                    <button className="btn btn-secondary" onClick={sendUnmatchedToSolutionCentre} disabled={loading}>
+                      🧩 Send {unmatchedLocal.length} unmatched to Solution Centre
+                    </button>
+                  )}
+                </div>
+                {unmatchedLocal.length > 0 && (
+                  <p style={{ margin: "8px 0 0", fontSize: ".8rem", color: "#8d6e00" }}>
+                    Unmatched items keep their OTACCOUNT quantity. In the Solution Centre you can link one to an existing website product or add/rename it with the cosmetics database. To correct a name already on the website, use 🧩 Fix name in the table below.
+                  </p>
+                )}
               </div>
             )}
             {inventoryChecked && <button className="btn" style={{ marginTop: 16 }} onClick={() => setTab("correct")}>Open Stock Correction →</button>}
