@@ -81,6 +81,12 @@ export async function pushProduct(product, changes = {}, options = {}) {
 export async function pushLocalProducts({ appId, scope, productIds = [], fields = ["stock"], deps = {} }) {
   const results = { updated: [], skipped: [], failed: [] };
   const ids = [...new Set((productIds || []).filter(Boolean))];
+  // Apps without a website connection (for example the brandsinvent copy) must not
+  // pay for a document read per product just to discover there is nothing to push.
+  if (!syncAvailable()) {
+    results.skipped = ids;
+    return results;
+  }
   const readProduct = deps.readProduct || ((id) => defaultReadProduct(appId, scope, id));
 
   for (const id of ids) {
