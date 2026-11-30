@@ -1,0 +1,285 @@
+// Brand Lovers PK — SEO audit and (optionally) metadata repair.
+//
+// Runs in GitHub Actions, where the repository secrets already are, so the client
+// secret never leaves the runner and is never printed.
+//
+//   AUDIT (default, read-only):
+//     node scripts/brandlovers-seo.mjs
+//
+//   FIX product SEO titles/descriptions that are empty or too long:
+//     FIX=1 node scripts/brandlovers-seo.mjs
+//
+// Exchanges the Dev Dashboard client ID + secret for a 24-hour Admin token, so no
+// long-lived credential is needed here.
+
+const API_VERSION = '2026-10';
+const STORE = (process.env.BRANDLOVERS_STORE_URL || 'brandloversofficial.myshopify.com')
+  .replace(/^https?:\/\//, '')
+  .replace(/\/+$/, '');
+const CLIENT_ID = String(process.env.BRANDLOVERS_CLIENT_ID || '').trim();
+const CLIENT_SECRET = String(process.env.BRANDLOVERS_CLIENT_SECRET || '').trim();
+const FIX = String(process.env.FIX || '') === '1';
+const MAX_WRITES = Number(process.env.MAX_WRITES || 0);   // 0 = no cap
+
+if (!CLIENT_ID || !CLIENT_SECRET) {
+  console.error('BRANDLOVERS_CLIENT_ID and BRANDLOVERS_CLIENT_SECRET must be set.');
+  process.exit(1);
+}
+
+// ── token ───────────────────────────────────────────────────────────────────
+async function getToken() {
+  const res = await fetch(`https://${STORE}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: CLIENT_ID,
+      client_secret: CLIENT_SECRET
+    })
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`token exchange failed ${res.status}: ${text.slice(0, 200)}`);
+  const json = JSON.parse(text);
+  if (!json.access_token) throw new Error('token response had no access_token');
+  const scopes = String(json.scope || '').split(',').filter(Boolean);
+  console.log(`Token acquired. Granted scopes: ${scopes.length}`);
+  return json.access_token;
+}
+
+// ── graphql ─────────────────────────────────────────────────────────────────
+function makeClient(token) {
+  return async function gql(query, variables) {
+    const res = await fetch(`https://${STORE}/admin/api/${API_VERSION}/graphql.json`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Shopify-Access-Token': token
+      },
+      body: JSON.stringify({ query, variables })
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`GraphQL HTTP ${res.status}: ${text.slice(0, 300)}`);
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch (e) {
+      throw new Error(`GraphQL returned non-JSON: ${text.slice(0, 200)}`);
+    }
+    if (json.errors) throw new Error('GraphQL errors: ' + JSON.stringify(json.errors).slice(0, 400));
+    return json.data;
+  };
+}
+
+const PRODUCTS_QUERY = `
+query Products($cursor: String) {
+  products(first: 50, after: $cursor) {
+    pageInfo { hasNextPage endCursor }
+    edges {
+      node {
+        id
+        title
+        handle
+        status
+        publishedAt
+        onlineStoreUrl
+        seo { title description }
+        descriptionHtml
+        productType
+        vendor
+        tags
+        featuredMedia { id }
+        variants(first: 1) { edges { node { price sku } } }
+      }
+    }
+  }
+}`;
+
+const COLLECTIONS_QUERY = `
+query Collections($cursor: String) {
+  collections(first: 50, after: $cursor) {
+    pageInfo { hasNextPage endCursor }
+    edges { node { id title handle seo { title description } descriptionHtml } }
+  }
+}`;
+
+const PAGES_QUERY = `
+query Pages($cursor: String) {
+  pages(first: 50, after: $cursor) {
+    pageInfo { hasNextPage endCursor }
+    edges { node { id title handle seo { title description } } }
+  }
+}`;
+
+async function all(gql, query, extract, label) {
+  const out = [];
+  let cursor = null;
+  for (;;) {
+    const data = await gql(query, { cursor });
+    const conn = extract(data);
+    for (const edge of conn.edges) out.push(edge.node);
+    if (!conn.pageInfo.hasNextPage) break;
+    cursor = conn.pageInfo.endCursor;
+    if (out.length % 500 === 0) console.log(`  ${label}: ${out.length}…`);
+  }
+  return out;
+}
+
+// ── helpers ─────────────────────────────────────────────────────────────────
+const stripHtml = (html) =>
+  String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const truncate = (s, n) => {
+  const t = String(s || '').trim();
+  if (t.length <= n) return t;
+  const cut = t.slice(0, n - 1);
+  const space = cut.lastIndexOf(' ');
+  return (space > n * 0.6 ? cut.slice(0, space) : cut).trim() + '…';
+};
+
+// Deterministic, factual metadata. Uses only fields the product actually has, so
+// nothing about delivery, authenticity or price is invented.
+function buildSeo(p) {
+  const vendor = String(p.vendor || '').trim();
+  const type = String(p.productType || '').trim();
+  const base = `${p.title}${vendor ? ` by ${vendor}` : ''}`;
+  const title = truncate(`${base} | Brand Lovers PK`, 60);
+
+  const body = stripHtml(p.descriptionHtml);
+  let description;
+  if (body.length >= 70) {
+    description = truncate(body, 155);
+  } else {
+    const bits = [p.title];
+    if (vendor) bits.push(`by ${vendor}`);
+    if (type) bits.push(type);
+    description = truncate(`${bits.join(' ')} — available online at Brand Lovers PK.`, 155);
+  }
+  return { title, description };
+}
+
+const UPDATE_MUTATION = `
+mutation UpdateSeo($product: ProductUpdateInput!) {
+  productUpdate(product: $product) {
+    product { id seo { title description } }
+    userErrors { field message }
+  }
+}`;
+
+// ── main ────────────────────────────────────────────────────────────────────
+const token = await getToken();
+const gql = makeClient(token);
+
+console.log(`\nReading the shop…`);
+const shop = (await gql(`{ shop { name myshopifyDomain currencyCode primaryDomain { host } } }`)).shop;
+console.log(`  ${shop.name} · ${shop.myshopifyDomain} · ${shop.currencyCode} · ${shop.primaryDomain.host}`);
+
+console.log('Reading products…');
+const products = await all(gql, PRODUCTS_QUERY, (d) => d.products, 'products');
+console.log('Reading collections…');
+const collections = await all(gql, COLLECTIONS_QUERY, (d) => d.collections, 'collections');
+console.log('Reading pages…');
+const pages = await all(gql, PAGES_QUERY, (d) => d.pages, 'pages');
+
+// ── product analysis ────────────────────────────────────────────────────────
+const byStatus = {};
+let unpublished = 0;
+let noSeoTitle = 0;
+let noSeoDesc = 0;
+let longSeoTitle = 0;
+let longSeoDesc = 0;
+let noBody = 0;
+let noImage = 0;
+let noVariantPrice = 0;
+const seoTitleCounts = new Map();
+const repairList = [];
+
+for (const p of products) {
+  byStatus[p.status] = (byStatus[p.status] || 0) + 1;
+  const isPublished = Boolean(p.publishedAt && p.onlineStoreUrl);
+  if (!isPublished) unpublished++;
+
+  const sTitle = String(p.seo?.title || '').trim();
+  const sDesc = String(p.seo?.description || '').trim();
+  if (!sTitle) noSeoTitle++;
+  if (!sDesc) noSeoDesc++;
+  if (sTitle.length > 60) longSeoTitle++;
+  if (sDesc.length > 160) longSeoDesc++;
+  if (stripHtml(p.descriptionHtml).length === 0) noBody++;
+  if (!p.featuredMedia) noImage++;
+  const price = p.variants?.edges?.[0]?.node?.price;
+  if (!price || Number(price) <= 0) noVariantPrice++;
+
+  const key = sTitle.toLowerCase();
+  if (key) seoTitleCounts.set(key, (seoTitleCounts.get(key) || 0) + 1);
+
+  const needsSeo = !sTitle || !sDesc || sTitle.length > 60 || sDesc.length > 160;
+  if (needsSeo) repairList.push(p);
+}
+
+const duplicateSeoTitles = [...seoTitleCounts.values()].filter((n) => n > 1).length;
+
+// ── collection / page analysis ──────────────────────────────────────────────
+const collNoSeoDesc = collections.filter((c) => !String(c.seo?.description || '').trim()).length;
+const collNoSeoTitle = collections.filter((c) => !String(c.seo?.title || '').trim()).length;
+const pageNoSeoDesc = pages.filter((p) => !String(p.seo?.description || '').trim()).length;
+
+// ── report ──────────────────────────────────────────────────────────────────
+const pct = (n, d) => (d ? `${((n / d) * 100).toFixed(1)}%` : '0%');
+
+console.log('\n════════════ SEO AUDIT ════════════');
+console.log(`Products            ${products.length}`);
+console.log(`  by status         ${Object.entries(byStatus).map(([k, v]) => `${k}=${v}`).join('  ') || 'none'}`);
+console.log(`  NOT published     ${unpublished}  (${pct(unpublished, products.length)})`);
+console.log(`  missing SEO title ${noSeoTitle}  (${pct(noSeoTitle, products.length)})`);
+console.log(`  missing SEO desc  ${noSeoDesc}  (${pct(noSeoDesc, products.length)})`);
+console.log(`  SEO title > 60    ${longSeoTitle}`);
+console.log(`  SEO desc  > 160   ${longSeoDesc}`);
+console.log(`  duplicate titles  ${duplicateSeoTitles}`);
+console.log(`  no description    ${noBody}`);
+console.log(`  no image          ${noImage}`);
+console.log(`  no price          ${noVariantPrice}`);
+console.log(`Collections         ${collections.length}  (no SEO desc: ${collNoSeoDesc}, no SEO title: ${collNoSeoTitle})`);
+console.log(`Pages               ${pages.length}  (no SEO desc: ${pageNoSeoDesc})`);
+console.log(`Need SEO repair     ${repairList.length}`);
+console.log('═══════════════════════════════════\n');
+
+// ── optional repair ─────────────────────────────────────────────────────────
+if (!FIX) {
+  console.log('Audit only. Re-run with FIX=1 to write the missing SEO titles/descriptions.');
+  process.exit(0);
+}
+
+if (!repairList.length) {
+  console.log('Nothing to repair.');
+  process.exit(0);
+}
+
+const limit = MAX_WRITES > 0 ? Math.min(MAX_WRITES, repairList.length) : repairList.length;
+console.log(`Repairing ${limit} product(s)${MAX_WRITES ? ` (MAX_WRITES=${MAX_WRITES})` : ''}…`);
+
+let ok = 0;
+let failed = 0;
+for (let i = 0; i < limit; i++) {
+  const p = repairList[i];
+  const seo = buildSeo(p);
+  try {
+    const data = await gql(UPDATE_MUTATION, { product: { id: p.id, seo } });
+    const errs = data.productUpdate.userErrors || [];
+    if (errs.length) throw new Error(JSON.stringify(errs).slice(0, 200));
+    ok++;
+  } catch (e) {
+    failed++;
+    console.log(`  FAILED ${p.handle}: ${e.message}`);
+  }
+  if ((i + 1) % 25 === 0) console.log(`  ${i + 1}/${limit} (ok ${ok}, failed ${failed})`);
+}
+
+console.log(`\nDone. Updated ${ok}, failed ${failed}.`);
+if (failed) process.exitCode = 1;

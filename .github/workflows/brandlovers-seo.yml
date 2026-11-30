@@ -1,0 +1,43 @@
+name: Brand Lovers SEO
+
+# Read-only audit by default. Set fix=1 to write missing SEO titles/descriptions.
+# Runs here because the Shopify client secret lives in repository secrets, so it
+# never has to be copied to a laptop or pasted into a chat.
+
+on:
+  workflow_dispatch:
+    inputs:
+      fix:
+        description: 'Write missing SEO titles/descriptions (1 = yes, empty = audit only)'
+        required: false
+        default: ''
+      max_writes:
+        description: 'Optional cap on how many products to update in this run'
+        required: false
+        default: ''
+
+concurrency:
+  group: brandlovers-seo
+  cancel-in-progress: false
+
+jobs:
+  seo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run SEO audit / repair
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          FIX: ${{ github.event.inputs.fix }}
+          MAX_WRITES: ${{ github.event.inputs.max_writes }}
+        run: node scripts/brandlovers-seo.mjs
