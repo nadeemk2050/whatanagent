@@ -268,7 +268,15 @@ app.get('/ecommerce/healthz', (req, res) => {
     agentMounted: !!brandspointAgent,
     shellPresent: fs.existsSync(ecomShell),
     service: 'whatanagent-ecommerce',
-    stores
+    stores,
+    // Presence flags only — lets a deploy be verified without ever reading a value.
+    env: {
+      BRANDLOVERS_CLIENT_ID: !!process.env.BRANDLOVERS_CLIENT_ID,
+      BRANDLOVERS_CLIENT_SECRET: !!process.env.BRANDLOVERS_CLIENT_SECRET,
+      BRANDLOVERS_STORE_URL: process.env.BRANDLOVERS_STORE_URL || null,
+      GEMINI_API_KEY: !!process.env.GEMINI_API_KEY,
+      DEEPSEEK_API_KEY: !!process.env.DEEPSEEK_API_KEY
+    }
   });
 });
 app.get(['/ecommerce', '/ecommerce/'], (req, res) => {
