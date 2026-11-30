@@ -128,6 +128,7 @@ function App() {
   // Multi-store: the header switcher picks a public store key; the server holds the token.
   const [storeOptions, setStoreOptions] = useState([]);
   const [activeStore, setActiveStore] = useState('');
+  const [storeWarning, setStoreWarning] = useState('');
   const [accessToken, setAccessToken] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
   const [deepseekKey, setDeepseekKey] = useState('');
@@ -559,21 +560,33 @@ function App() {
       try {
         const res = await fetch('/api/stores');
         const data = await res.json();
-        if (Array.isArray(data.stores) && data.stores.length) {
-          setStoreOptions(data.stores);
-          let saved = '';
-          try { saved = localStorage.getItem('wat_ecom_store') || ''; } catch (e) {}
-          const known = data.stores.some((s) => s.key === saved);
+        const list = Array.isArray(data.stores) ? data.stores : [];
+        let requested = '';
+        try { requested = localStorage.getItem('wat_ecom_store') || ''; } catch (e) {}
+        // Never show one shop's data on another shop's address: say what is missing.
+        if (!list.length) {
+          setStoreWarning(requested
+            ? `This address is for “${requested}”, but the server has no Shopify store configured yet.`
+            : 'No Shopify store is configured on the server yet.');
+        } else if (requested && !list.some((s) => s.key === requested)) {
+          setStoreWarning(`This address is for “${requested}”, but the server has no Shopify credentials for it. Add that store to SHOPIFY_STORES and redeploy.`);
+        } else {
+          setStoreWarning('');
+        }
+        if (list.length) {
+          setStoreOptions(list);
+          const known = list.some((s) => s.key === requested);
           if (!known) {
-            const fallback = data.default || data.stores[0].key;
+            const fallback = data.default || list[0].key;
             try { localStorage.setItem('wat_ecom_store', fallback); } catch (e) {}
             setActiveStore(fallback);
           } else {
-            setActiveStore(saved);
+            setActiveStore(requested);
           }
         }
       } catch (e) {
         console.warn('Store list unavailable:', e.message);
+        setStoreWarning('Could not read the store list from the server.');
       }
     }
 
@@ -3234,6 +3247,11 @@ Brands Point AE
 
   return (
     <div className="app-container">
+      {storeWarning && (
+        <div style={{ background: '#7f1d1d', color: '#fecaca', padding: '10px 14px', fontSize: '0.85rem', textAlign: 'center', borderBottom: '1px solid #991b1b' }}>
+          ⚠️ {storeWarning}
+        </div>
+      )}
       {/* Drawer Overlay Backdrop */}
       {menuOpen && (credentialsConfigured || isDemoMode) && (
         <div className="menu-drawer-backdrop" onClick={() => setMenuOpen(false)} />

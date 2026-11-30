@@ -295,6 +295,11 @@ const getEnvConfig = () => {
   };
 };
 
+// Global integrations (social, ads, AI keys) with the request's own Shopify store on
+// top. Every route that touches store data must use this, never getEnvConfig(), or
+// both agent addresses would read the default shop.
+const requestConfig = (req) => ({ ...getEnvConfig(), ...getRequestConfig(req) });
+
 // 🛒 Store API — the single write path from OTACCOUNT to a live shop. Every route is
 // listed in storeApiCatalog.mjs; nothing outside that catalogue is reachable.
 app.use('/api/store', createStoreApi({ getConfig: getRequestConfig }));
@@ -2363,7 +2368,7 @@ app.post('/api/tiktok/post', async (req, res) => {
   const { title, description, price, imageUrl, productUrl, tags, videoBase64 } = req.body;
   if (!title) return res.status(400).json({ error: 'Missing required field: title' });
 
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   const tiktokToken = config.TIKTOK_ACCESS_TOKEN;
   const tiktokClientKey = config.TIKTOK_CLIENT_KEY;
 
@@ -2606,7 +2611,7 @@ app.post('/api/tiktok/post', async (req, res) => {
 
 // GET /api/shopify/scopes - Get list of approved access scopes for the current token
 app.get('/api/shopify/scopes', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
@@ -3072,7 +3077,7 @@ app.post('/api/ai/homepage-suggestions', (req, res) => {
 
 app.get('/api/credentials', (req, res) => {
   // Secrets never leave the server: this endpoint returns capability flags only.
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   res.json({
     shopifyConfigured: !!(config.SHOPIFY_STORE_URL && config.SHOPIFY_ACCESS_TOKEN),
     geminiConfigured: !!config.GEMINI_API_KEY,
@@ -3184,21 +3189,28 @@ INSTAGRAM_BUSINESS_ACCOUNT_ID=${process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID || ''}
 });
 
 // Global memory cache for products
-let cachedProducts = [];
-let cacheTimestamp = 0;
+// Product cache per store. A single shared cache made one shop's catalogue appear on
+// the other shop's agent page, so every store key gets its own entry.
+const PRODUCT_CACHE = new Map();
 const CACHE_DURATION = 2 * 60 * 1000; // 2 minutes
+const cacheKeyFor = (req) => {
+  const store = resolveStore(req);
+  return store ? store.key : '';
+};
 
 // Fetch products with full pagination using Link headers
 app.get('/api/products', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
 
   const bypassCache = req.query.refresh === 'true';
   const now = Date.now();
-  if (cachedProducts.length > 0 && (now - cacheTimestamp < CACHE_DURATION) && !bypassCache) {
-    return res.json({ products: cachedProducts, cached: true });
+  const cacheKey = cacheKeyFor(req);
+  const cached = PRODUCT_CACHE.get(cacheKey) || { products: [], at: 0 };
+  if (cached.products.length > 0 && (now - cached.at < CACHE_DURATION) && !bypassCache) {
+    return res.json({ products: cached.products, cached: true });
   }
 
   try {
@@ -3247,8 +3259,7 @@ app.get('/api/products', async (req, res) => {
       }
     }
 
-    cachedProducts = products;
-    cacheTimestamp = now;
+    PRODUCT_CACHE.set(cacheKey, { products, at: now });
     res.json({ products });
   } catch (err) {
     console.error("Error in /api/products:", err);
@@ -3258,7 +3269,7 @@ app.get('/api/products', async (req, res) => {
 
 // GET Abandoned Checkouts (for cart recovery)
 app.get('/api/abandoned-checkouts', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
@@ -3350,7 +3361,7 @@ app.get('/api/price-compare', async (req, res) => {
   if (!q) {
     return res.status(400).json({ error: 'Missing search query (?q=...)' });
   }
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   const apiKey = config.SERPAPI_KEY;
   if (!apiKey) {
     return res.json({
@@ -3609,7 +3620,7 @@ const savePurchaseOrder = (order) => {
 
 // POST /api/purchase/save - Save a purchase and update Shopify stock
 app.post('/api/purchase/save', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
@@ -3713,9 +3724,10 @@ app.get('/api/purchase/history', (req, res) => {
 
 // GET /api/products/list - Simplified product list for dropdown
 app.get('/api/products/list', async (req, res) => {
+  const cached = PRODUCT_CACHE.get(cacheKeyFor(req)) || { products: [] };
   // Use cached products from the main endpoint
-  if (cachedProducts.length > 0) {
-    const simplified = cachedProducts.map(p => ({
+  if (cached.products.length > 0) {
+    const simplified = cached.products.map(p => ({
       id: p.id,
       title: p.title,
       variantId: p.variants?.[0]?.id || null
@@ -3724,7 +3736,7 @@ app.get('/api/products/list', async (req, res) => {
   }
 
   // Fallback: fetch directly (no fields param to avoid issues)
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Credentials not configured.' });
   }
@@ -3743,9 +3755,9 @@ app.get('/api/products/list', async (req, res) => {
     res.json({ products: simplified });
   } catch (err) {
     console.error("Error fetching product list:", err.message);
-    if (cachedProducts.length > 0) {
+    if (cached.products.length > 0) {
       return res.json({
-        products: cachedProducts.map(p => ({ id: p.id, title: p.title, variantId: p.variants?.[0]?.id || null })),
+        products: cached.products.map(p => ({ id: p.id, title: p.title, variantId: p.variants?.[0]?.id || null })),
         cached: true
       });
     }
@@ -3755,7 +3767,7 @@ app.get('/api/products/list', async (req, res) => {
 
 // POST /api/products/replace-image - Replace a product image with an edited version
 app.post('/api/products/replace-image', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
@@ -3826,7 +3838,7 @@ app.post('/api/products/replace-image', async (req, res) => {
 
 // Update product for Google Merchant optimization (title, category, GTIN)
 app.post('/api/products/update-merchant', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
@@ -3915,7 +3927,7 @@ const isValidGtin = (code) => {
 
 // Suggest GTIN / MPN / brand for a product using AI (Gemini or DeepSeek)
 app.post('/api/suggest-gtin', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   const { title, vendor, productType, sku, model: clientModel } = req.body;
   const selectedModel = clientModel || 'gemini';
 
@@ -4070,7 +4082,7 @@ Respond in strict JSON only, no markdown, no code fences. Structure:
 
 // Generate SEO suggestions using Gemini or DeepSeek API
 app.post('/api/generate-seo', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   const { title, description, tags, images, model: clientModel, minEnglishWords, optimizeImages } = req.body;
   const selectedModel = clientModel || 'gemini';
 
@@ -4412,7 +4424,7 @@ const resolveValueToGids = (taxonomyMap, key, value) => {
 // Dedicated Inventory Quantity Update Endpoint
 // ============================================================
 app.post('/api/update-inventory', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
@@ -4547,7 +4559,7 @@ app.post('/api/update-inventory', async (req, res) => {
 
 // Update Shopify Product
 app.post('/api/update-product', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
@@ -5421,7 +5433,7 @@ app.post('/api/update-product', async (req, res) => {
 
 // GET /api/customers - Fetch customers from Shopify
 app.get('/api/customers', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
@@ -5485,7 +5497,7 @@ app.get('/api/customers', async (req, res) => {
 
 // POST /api/customers/add - Add a new customer manually
 app.post('/api/customers/add', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
@@ -5522,7 +5534,7 @@ app.post('/api/customers/add', async (req, res) => {
 
 // Create new Shopify Product
 app.post('/api/create-product', async (req, res) => {
-  const config = getEnvConfig();
+  const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }

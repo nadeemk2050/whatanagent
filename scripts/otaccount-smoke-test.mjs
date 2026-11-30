@@ -427,6 +427,12 @@ const ecomAssets = fs.readdirSync(path.join(ROOT, 'public', 'ecommerce', 'assets
 const ecomBundleName = ecomAssets.find((name) => /^index-.*\.js$/.test(name)) || '';
 const ecomBundle = ecomBundleName ? fs.readFileSync(path.join(ROOT, 'public', 'ecommerce', 'assets', ecomBundleName), 'utf8') : '';
 check('agent bundle has no undefined store option', !!ecomBundle && !ecomBundle.includes('STORE_OPTIONS'));
+const agentServer = fs.readFileSync(path.join(ROOT, 'brandspoint-agent', 'server.js'), 'utf8');
+check('agent keeps every store isolated per request', agentServer.includes('const requestConfig = (req)')
+  && !/^  const config = getEnvConfig\(\);/m.test(agentServer)
+  && agentServer.includes('PRODUCT_CACHE') && agentServer.includes('cacheKeyFor(req)'));
+check('agent warns when an address has no configured store',
+  fs.readFileSync(path.join(ROOT, 'brandspoint-agent', 'src', 'App.jsx'), 'utf8').includes('storeWarning'));
 check('each store keeps its own agent address', admin.includes('ecomAgentUrl')
   && admin.includes("'/ecommerce/s/'") && ecomIndex.includes('/ecommerce/s/'));
 check('OTACCOUNT accepts a fixed brand name', adapterSrc.includes("readQuery('brand')")
