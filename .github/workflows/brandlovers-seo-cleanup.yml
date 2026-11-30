@@ -14,6 +14,10 @@ on:
         description: "Limit to 'active' products (empty = every status)"
         required: false
         default: ''
+      limit:
+        description: 'Only write this many records (empty = all). Use 3 to smoke-test.'
+        required: false
+        default: ''
 
 concurrency:
   group: brandlovers-seo-cleanup
@@ -39,4 +43,5 @@ jobs:
           BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
           FIX: ${{ github.event.inputs.fix }}
           ONLY: ${{ github.event.inputs.only }}
+          LIMIT: ${{ github.event.inputs.limit }}
         run: node scripts/brandlovers-seo-cleanup.mjs

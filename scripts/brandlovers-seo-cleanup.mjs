@@ -33,6 +33,7 @@ const CLIENT_ID = String(process.env.BRANDLOVERS_CLIENT_ID || '').trim();
 const CLIENT_SECRET = String(process.env.BRANDLOVERS_CLIENT_SECRET || '').trim();
 const FIX = String(process.env.FIX || '') === '1';
 const ONLY = String(process.env.ONLY || '').trim().toLowerCase();  // 'active' | '' (all)
+const LIMIT = Number(process.env.LIMIT || 0);                       // 0 = no cap
 
 const TITLE_MAX = 60;
 const DESC_MAX = 160;
@@ -175,16 +176,16 @@ query Collections($cursor: String) {
 }`;
 
 const PRODUCTS_UPDATE = `#graphql
-mutation SeoUpdate($input: [ProductUpdateInput!]!) {
-  productUpdate(input: $input) {
+mutation SeoUpdate($product: ProductUpdateInput!) {
+  productUpdate(product: $product) {
     product { id seo { title description } }
     userErrors { field message }
   }
 }`;
 
 const COLLECTIONS_UPDATE = `#graphql
-mutation SeoUpdate($input: CollectionUpdateInput!) {
-  collectionUpdate(input: $input) {
+mutation SeoUpdate($collection: CollectionUpdateInput!) {
+  collectionUpdate(collection: $collection) {
     collection { id seo { title description } }
     userErrors { field message }
   }
@@ -423,31 +424,40 @@ function buildCollectionSeo(collections) {
   console.log('APPLYING');
   console.log('='.repeat(70));
 
-  let okP = 0, failP = 0;
-  for (let i = 0; i < productChanges.length; i++) {
-    const r = productChanges[i];
+  let okP = 0, failP = 0, consecutiveFails = 0;
+  const pTodo = LIMIT ? productChanges.slice(0, LIMIT) : productChanges;
+  for (let i = 0; i < pTodo.length; i++) {
+    const r = pTodo[i];
     try {
       const data = await withRetry(() => gql(PRODUCTS_UPDATE, {
-        input: [{
+        product: {
           id: r.product.id,
           seo: { title: r.title, description: r.description }
-        }]
+        }
       }));
       const errs = (data.productUpdate && data.productUpdate.userErrors) || [];
       if (errs.length) throw new Error(JSON.stringify(errs).slice(0, 250));
       okP++;
+      consecutiveFails = 0;
     } catch (err) {
       failP++;
+      consecutiveFails++;
       console.log(`  FAILED ${r.product.handle}: ${String(err.message || err).slice(0, 200)}`);
+      // A malformed mutation fails on every record, so stop rather than burn 1,000 calls.
+      if (consecutiveFails >= 3) {
+        console.log('  three consecutive failures — aborting the product pass');
+        break;
+      }
     }
-    if ((i + 1) % 50 === 0) console.log(`  products ${i + 1}/${productChanges.length} (ok ${okP}, failed ${failP})`);
+    if ((i + 1) % 50 === 0) console.log(`  products ${i + 1}/${pTodo.length} (ok ${okP}, failed ${failP})`);
   }
 
   let okC = 0, failC = 0;
-  for (const r of collectionChanges) {
+  const cTodo = LIMIT ? collectionChanges.slice(0, LIMIT) : collectionChanges;
+  for (const r of cTodo) {
     try {
       const data = await withRetry(() => gql(COLLECTIONS_UPDATE, {
-        input: { id: r.collection.id, seo: { title: r.title, description: r.description } }
+        collection: { id: r.collection.id, seo: { title: r.title, description: r.description } }
       }));
       const errs = (data.collectionUpdate && data.collectionUpdate.userErrors) || [];
       if (errs.length) throw new Error(JSON.stringify(errs).slice(0, 250));
