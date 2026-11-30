@@ -190,6 +190,14 @@ export default function Header({
         || ""
     ).replace(/^https?:\/\//i, "").replace(/\/+$/, "");
 
+    // A name fixed in the Workshop for this shop ("BRANDS OTACCOUNT"), else OTACCOUNTS.
+    const appBrand = (typeof window !== "undefined" && window.OT?.brand) || "OTACCOUNTS";
+
+    useEffect(() => {
+        if (typeof document === "undefined" || !window.OT?.brand) return;
+        document.title = connectedSite ? `${window.OT.brand} — ${connectedSite}` : window.OT.brand;
+    }, [connectedSite]);
+
     return (
         <header className="modern-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
@@ -324,7 +332,7 @@ export default function Header({
                         letterSpacing: '1px',
                         filter: 'drop-shadow(1px 1px 0px rgba(0,0,0,0.1))'
                     }}>
-                        OTACCOUNTS
+                        {appBrand}
                     </span>
 
                     <a

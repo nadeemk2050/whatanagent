@@ -38,6 +38,14 @@ export const OT_SITE = (() => {
 
 const TOKEN_KEY = 'ot_token_' + OT_SITE;
 
+// The Workshop can give this shop's OTACCOUNT a fixed name (for example
+// "BRANDS OTACCOUNT"). It arrives as ?brand=… and is used everywhere the app
+// names itself, while the default stays OTACCOUNTS.
+export const OT_BRAND = (() => {
+  const raw = readQuery('brand').trim();
+  return /^[A-Za-z0-9 ._&-]{2,32}$/.test(raw) ? raw : '';
+})();
+
 function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
 function setToken(t) { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
 
@@ -461,6 +469,7 @@ if (typeof window !== 'undefined') {
   window.OT = {
     site: OT_SITE,
     apiBase: API_BASE,
+    brand: OT_BRAND,
     name: readQuery('name'),
     url: readQuery('url'),
     fetchBinding,

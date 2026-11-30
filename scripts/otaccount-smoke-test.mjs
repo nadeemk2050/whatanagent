@@ -416,6 +416,14 @@ check('workshop reports the live store connection for OTACCOUNTS', admin.include
   && admin.includes('data-ot-site') && admin.includes('Connected to '));
 check('workshop marks e-commerce websites and their type', admin.includes('function ecomType')
   && admin.includes('E-commerce · ') && admin.includes('id="wsSiteType"'));
+check('workshop stores fixed app names per website', admin.includes('wshopSaveNames')
+  && admin.includes('wsAgentName') && admin.includes('wsOtName') && admin.includes("api('/site/names'")
+  && admin.includes('&brand='));
+const workshopSrc = fs.readFileSync(path.join(ROOT, 'workshopApi.mjs'), 'utf8');
+check('workshop API saves agent and OTACCOUNT names', workshopSrc.includes("'/site/names'")
+  && workshopSrc.includes('agentName') && workshopSrc.includes('otName'));
+check('OTACCOUNT accepts a fixed brand name', adapterSrc.includes("readQuery('brand')")
+  && adapterSrc.includes('OT_BRAND') && headerSrc.includes('window.OT?.brand'));
 
 // Guard against the class of bug where a computed value is used in JSX but its
 // declaration was lost in an edit (builds pass, the page throws at runtime).

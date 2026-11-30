@@ -670,6 +670,8 @@ export function registerWorkshopRoutes(app, db) {
           health: m.health || null,
           pages: m.pages || (m.scan && m.scan.pages) || null,
           engineers: eng,
+          agentName: sstr(m.agentName, 60),
+          otName: sstr(m.otName, 60),
           addedAt: Number(m.addedAt) || Number(s.updatedAt) || 0,
           updatedAt: Number(m.updatedAt) || Number(s.updatedAt) || 0
         };
@@ -1558,6 +1560,32 @@ export function registerWorkshopRoutes(app, db) {
       res.json({ ok: true, key, site: sites[key] });
     } catch (e) {
       console.error('[WORKSHOP] save site failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  // Fixed product names for one website: what its AI agent and its OTACCOUNT
+  // workspace are called. Stored with the site so every app of this website uses
+  // the same name instead of a hardcoded brand.
+  app.post(api + '/site/names', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).trim().toLowerCase();
+      if (!key) return bad(res, 'Website key is required');
+      const meta = await readMeta(db);
+      const sites = { ...(meta.sites || {}) };
+      const prev = sites[key] || {};
+      sites[key] = {
+        ...prev,
+        agentName: sstr(b.agentName, 60).trim(),
+        otName: sstr(b.otName, 60).trim(),
+        addedAt: prev.addedAt || Date.now(),
+        updatedAt: Date.now()
+      };
+      await writeMeta(db, { sites });
+      res.json({ ok: true, key, agentName: sites[key].agentName, otName: sites[key].otName });
+    } catch (e) {
+      console.error('[WORKSHOP] save app names failed:', e.message);
       bad(res, e.message);
     }
   });
