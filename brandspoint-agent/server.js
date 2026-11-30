@@ -119,8 +119,13 @@ function loadStoreRegistry() {
     if (!value || typeof value !== 'object') continue;
     const domain = clean(value.domain || value.store || '');
     const token = String(value.token || '').trim();
-    if (!domain || !token) continue;
-    registry.set(clean(key), { key: clean(key), domain, token });
+    const clientId = String(value.clientId || '').trim();
+    const clientSecret = String(value.clientSecret || '').trim();
+    if (!domain) continue;
+    // Either a static Admin token (legacy) or Dev Dashboard client credentials
+    // (client credentials grant — those tokens expire after 24 hours).
+    if (!token && !(clientId && clientSecret)) continue;
+    registry.set(clean(key), { key: clean(key), domain, token, clientId, clientSecret });
   }
 
   // Default store from the original pair, unless the registry already has it.
@@ -145,6 +150,83 @@ const DEFAULT_STORE_KEY = (() => {
 
 console.log(`[STORES] ${STORE_REGISTRY.size} store(s) configured: ${[...STORE_REGISTRY.keys()].join(', ') || 'none'} | default: ${DEFAULT_STORE_KEY || 'none'}`);
 
+// ── Token cache for client-credentials stores ───────────────────────────────
+// Dev Dashboard apps do not expose a permanent Admin token: you exchange the client
+// ID + secret for a token that lives 24 hours (expires_in = 86399). We cache it and
+// refresh a few minutes early, so no request ever goes out with an expired token.
+const TOKEN_CACHE = new Map();   // store key -> { token, expiresAt }
+
+async function fetchClientCredentialsToken(store) {
+  // The OAuth endpoint lives on the store's myshopify domain, never the custom domain.
+  if (!/\.myshopify\.com$/i.test(store.domain)) {
+    throw new Error(
+      `"${store.domain}" is not a myshopify.com domain. Client-credential stores must use ` +
+      `your-store.myshopify.com as the domain (the public site domain cannot be used here).`
+    );
+  }
+  const res = await fetch(`https://${store.domain}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: store.clientId,
+      client_secret: store.clientSecret
+    })
+  });
+  const raw = await res.text();
+  if (!res.ok) {
+    throw new Error(`token request failed ${res.status}: ${raw.replace(/\s+/g, ' ').slice(0, 160)}`);
+  }
+  let json;
+  try {
+    json = JSON.parse(raw);
+  } catch (e) {
+    throw new Error(`token endpoint returned non-JSON (${res.status}): ${raw.replace(/\s+/g, ' ').slice(0, 120)}`);
+  }
+  if (!json.access_token) throw new Error('token response had no access_token');
+  const ttl = Number(json.expires_in) || 86399;
+  // Refresh 5 minutes before Shopify says it dies.
+  const expiresAt = Date.now() + Math.max(60, ttl - 300) * 1000;
+  return { token: json.access_token, expiresAt, scope: json.scope || '' };
+}
+
+async function ensureStoreToken(store) {
+  if (!store) return '';
+  if (store.token) return store.token;             // legacy static token
+  const cached = TOKEN_CACHE.get(store.key);
+  if (cached && cached.expiresAt > Date.now()) return cached.token;
+  const fresh = await fetchClientCredentialsToken(store);
+  TOKEN_CACHE.set(store.key, fresh);
+  console.log(`[STORES] token refreshed for ${store.key} (scope: ${fresh.scope || 'n/a'}), valid until ${new Date(fresh.expiresAt).toISOString()}`);
+  return fresh.token;
+}
+
+// Refresh on boot and every 6 hours so the cache never goes cold on its own.
+async function refreshAllTokens() {
+  for (const store of STORE_REGISTRY.values()) {
+    if (store.token) continue;
+    try {
+      await ensureStoreToken(store);
+    } catch (e) {
+      console.error(`[STORES] cannot get a token for ${store.key}: ${e.message}`);
+    }
+  }
+}
+refreshAllTokens();
+setInterval(refreshAllTokens, 6 * 60 * 60 * 1000).unref();
+
+// Every request without a static token gets a live token before it reaches a route.
+app.use(async (req, res, next) => {
+  try {
+    for (const store of STORE_REGISTRY.values()) {
+      if (!store.token) await ensureStoreToken(store);
+    }
+  } catch (e) {
+    console.error('[STORES] token refresh failed:', e.message);
+  }
+  next();
+});
+
 // Resolve the store for a request. Only the public key travels in a header.
 function resolveStore(req) {
   const rawKey = String(req.headers['x-shopify-store'] || '').replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
@@ -161,9 +243,11 @@ function resolveStore(req) {
 
 const getRequestConfig = (req) => {
   const store = resolveStore(req);
+  // Static token, or the cached 24-hour token for a Dev Dashboard app.
+  const token = store ? (store.token || (TOKEN_CACHE.get(store.key) || {}).token || '') : '';
   return {
     SHOPIFY_STORE_URL: store ? store.domain : '',
-    SHOPIFY_ACCESS_TOKEN: store ? store.token : '',
+    SHOPIFY_ACCESS_TOKEN: token,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
     DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY || '',
     GOOGLE_ADS_DEV_TOKEN: process.env.GOOGLE_ADS_DEV_TOKEN || ''
@@ -176,7 +260,16 @@ app.get('/api/stores', (req, res) => {
   res.json({
     ok: true,
     default: DEFAULT_STORE_KEY,
-    stores: [...STORE_REGISTRY.values()].map((s) => ({ key: s.key, domain: s.domain, configured: true }))
+    stores: [...STORE_REGISTRY.values()].map((s) => {
+      const cached = TOKEN_CACHE.get(s.key);
+      return {
+        key: s.key,
+        domain: s.domain,
+        configured: true,
+        auth: s.token ? 'admin-token' : 'client-credentials',
+        tokenReady: Boolean(s.token || (cached && cached.expiresAt > Date.now()))
+      };
+    })
   });
 });
 

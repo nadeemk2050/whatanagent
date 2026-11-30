@@ -44,27 +44,35 @@ upsert SHOPIFY_ACCESS_TOKEN "$ACCESS_TOKEN"
 STORE2_KEY="${3:-}"
 STORE2_DOMAIN="${4:-}"
 STORE2_TOKEN="${5:-}"
+STORE2_CLIENT_ID="${6:-}"
+STORE2_CLIENT_SECRET="${7:-}"
 # Public key of the default store (its site domain). Overridable from the environment.
 STORE_KEY="${STORE_KEY:-brandspoint.ae}"
 
 REGISTRY=""
 REG_SEP=""
 
-# Append one store to the JSON registry. Any missing part means the store is skipped,
-# so a half-configured store can never end up in .env and break the agent.
+# Append one store to the JSON registry. A store is included only if it has either a
+# static Admin token or a complete client ID + secret pair, so a half-configured store
+# can never end up in .env and break the agent.
 add_store() {
-  key="$1"; domain="$2"; token="$3"
-  if [ -z "$key" ] || [ -z "$domain" ] || [ -z "$token" ]; then
+  key="$1"; domain="$2"; token="$3"; cid="$4"; csecret="$5"
+  if [ -z "$key" ] || [ -z "$domain" ]; then
     return 0
   fi
-  REGISTRY="${REGISTRY}${REG_SEP}\"${key}\":{\"domain\":\"${domain}\",\"token\":\"${token}\"}"
-  REG_SEP=","
+  if [ -n "$token" ]; then
+    REGISTRY="${REGISTRY}${REG_SEP}\"${key}\":{\"domain\":\"${domain}\",\"token\":\"${token}\"}"
+    REG_SEP=","
+  elif [ -n "$cid" ] && [ -n "$csecret" ]; then
+    REGISTRY="${REGISTRY}${REG_SEP}\"${key}\":{\"domain\":\"${domain}\",\"clientId\":\"${cid}\",\"clientSecret\":\"${csecret}\"}"
+    REG_SEP=","
+  fi
 }
 
 if [ -n "$STORE_URL" ] && [ -n "$ACCESS_TOKEN" ]; then
-  add_store "$STORE_KEY" "$STORE_URL" "$ACCESS_TOKEN"
+  add_store "$STORE_KEY" "$STORE_URL" "$ACCESS_TOKEN" "" ""
 fi
-add_store "$STORE2_KEY" "$STORE2_DOMAIN" "$STORE2_TOKEN"
+add_store "$STORE2_KEY" "$STORE2_DOMAIN" "$STORE2_TOKEN" "$STORE2_CLIENT_ID" "$STORE2_CLIENT_SECRET"
 
 if [ -n "$REGISTRY" ]; then
   upsert SHOPIFY_STORES "{$REGISTRY}"
