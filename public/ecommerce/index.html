@@ -23,6 +23,15 @@
         }
 
         function getStore() {
+          // A per-store address wins: /ecommerce/s/<store-key>
+          var m = /^\/ecommerce\/s\/([^\/?#]+)/.exec(location.pathname);
+          if (m) {
+            try {
+              var fromPath = decodeURIComponent(m[1]).toLowerCase();
+              localStorage.setItem(STORE_KEY, fromPath);
+              return fromPath;
+            } catch (e) { /* fall through to the saved store */ }
+          }
           try { return localStorage.getItem(STORE_KEY) || ''; } catch (e) { return ''; }
         }
 

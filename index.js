@@ -266,6 +266,13 @@ app.get(['/ecommerce', '/ecommerce/'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.sendFile(ecomShell);
 });
+// One permanent address per store, e.g. /ecommerce/s/brandloversofficialpk.com
+// The shell reads the trailing segment and preselects that store, so each Shopify
+// app can point its "App URL" at its own page instead of the shared root.
+app.get('/ecommerce/s/:store', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(ecomShell);
+});
 app.use('/ecommerce', (req, res, next) => {
   if (!req.path.startsWith('/api')) return next();
   return ecomGuard(req, res, next);
