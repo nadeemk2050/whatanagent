@@ -167,6 +167,22 @@ function detectTags(html) {
   console.log('\nThe ones the remaining SEO work needs:');
   for (const s of critical) mark(hasScope(s), s);
 
+  // ── shop identity ─────────────────────────────────────────────────────────
+  section('SHOP SETTINGS');
+  try {
+    const data = await gql(`#graphql
+      query { shop { name description contactEmail myshopifyDomain primaryDomain { host url } } }`);
+    const s = data.shop || {};
+    console.log(`  shop.name        : ${JSON.stringify(s.name)}  (${(s.name || '').length} chars)`);
+    console.log(`  shop.description : ${s.description ? JSON.stringify(s.description.slice(0, 120)) + '…' : 'EMPTY'}`);
+    console.log(`  myshopifyDomain  : ${s.myshopifyDomain}`);
+    console.log(`  primaryDomain    : ${s.primaryDomain && s.primaryDomain.host}`);
+    mark(null, 'Theme suffix impact',
+      `a rendered " – ${s.name}" tail costs ${String(s.name || '').length + 3} characters of every title`);
+  } catch (err) {
+    mark(false, 'Shop query failed', String(err.message || err).slice(0, 250));
+  }
+
   // ── themes ────────────────────────────────────────────────────────────────
   section('THEMES');
   let liveTheme = null;
@@ -195,10 +211,19 @@ function detectTags(html) {
       const data = await gql(`#graphql
         query ThemeFiles($id: ID!, $names: [String!]!) {
           theme(id: $id) {
-            files(filenames: $names) { filename body { ... on OnlineStoreThemeFileBodyText { content } } }
+            files(filenames: $names) {
+              nodes { filename body { ... on OnlineStoreThemeFileBodyText { content } } }
+            }
           }
-        }`, { id, names: ['config/settings_data.json', 'layout/theme.liquid'] });
-      const files = (data.theme && data.theme.files) || [];
+        }`, {
+        id,
+        names: [
+          'config/settings_data.json',
+          'layout/theme.liquid',
+          'snippets/meta-tags.liquid'
+        ]
+      });
+      const files = (data.theme && data.theme.files && data.theme.files.nodes) || [];
       for (const f of files) {
         const content = (f.body && f.body.content) || '';
         console.log(`\n  --- ${f.filename} (${content.length} chars) ---`);
@@ -215,10 +240,27 @@ function detectTags(html) {
           const titleKey = content.match(/"([a-z_]*home[a-z_]*title[a-z_]*)"\s*:\s*"((?:[^"\\]|\\.)*)"/i);
           if (titleKey) console.log(`  homepage-title key: ${titleKey[1]} = "${titleKey[2]}"`);
         } else {
-          const titleTag = content.match(/<title[\s\S]{0,400}?<\/title>/i);
-          if (titleTag) console.log('  <title> block:\n    ' + titleTag[0].replace(/\s+/g, ' ').slice(0, 400));
+          const titleBlock = content.match(/<title[\s\S]{0,600}?<\/title>/i);
+          if (titleBlock) {
+            console.log('  <title> block:');
+            console.log('    ' + titleBlock[0].replace(/\s+/g, ' ').slice(0, 600));
+          } else {
+            console.log('  no literal <title> found');
+          }
+          // Decides everything about duplication: does the theme guard the shop-name
+          // suffix, or append it unconditionally?
+          const guards = /unless\s+page_title\s+contains\s+shop\.name/i.test(content)
+            || /unless\s+.*contains\s+shop\.name/i.test(content);
+          mark(guards, 'Theme guards the shop-name suffix',
+            guards ? 'a title containing the shop name suppresses it' : 'suffix is appended unconditionally');
+          const appendRe = content.match(/(shop\.name[^%\n]{0,80})/i);
+          console.log('  shop.name usage: ' + (appendRe ? appendRe[1].slice(0, 100) : 'none'));
+          const renderTitle = /render\s+['"]meta-tags['"]/i.test(content);
+          console.log('  renders snippets/meta-tags: ' + (renderTitle ? 'yes' : 'no'));
           const descTag = content.match(/<meta[^>]+name=["']description["'][^>]*>/i);
-          console.log('  meta description tag: ' + (descTag ? descTag[0].slice(0, 300) : 'NONE in layout'));
+          console.log('  meta description tag: ' + (descTag ? descTag[0].slice(0, 300) : 'not in this file'));
+          const jsonLd = /application\/ld\+json/i.test(content);
+          console.log('  application/ld+json in this file: ' + (jsonLd ? 'yes' : 'no'));
         }
       }
       if (!files.length) mark(null, 'Theme files', 'none returned for the requested names');
