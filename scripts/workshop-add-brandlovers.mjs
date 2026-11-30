@@ -27,10 +27,11 @@ const ws = wsSnap.exists() ? wsSnap.data() : {};
 
 const NOTES = [
   'LIVE Shopify storefront on Shopify IPs (23.227.38.x). Currency PKR, theme "Home1". Sitemap publishes 257 products, 95 collections and 7 pages.',
+  'Catalogue depth: the store holds 1,014 products but only 257 are Active, which is exactly the number in the sitemap. So roughly 757 products (75%) are inactive or unpublished. "Active" alone is not enough either — a product must also be published to the Online Store channel to appear on the site, so the publish status needs a separate audit.',
   'Unlike brandspoint.ae this store is NOT password-locked: the sitemap and robots.txt both return 200 and product URLs are crawlable.',
   'Blockers found live: the homepage title tag is empty, the meta description is empty, there are zero application/ld+json blocks, and there is no GA4 tag and no Meta pixel. Search Console previously reported "Indexed, though blocked by robots" for this domain.',
-  'Agent: the BrandsPoint e-commerce agent on the VPS is now multi-store. Add a Shopify Admin API token and it manages this store from the same panel with no code change.',
-  'No Admin API token exists for this store yet, so the agent currently cannot read or write it.'
+  'Agent: the BrandsPoint e-commerce agent on the VPS is now multi-store and accepts either a static Admin token or Dev Dashboard client credentials (24h tokens, auto-refreshed). Add either and this store is managed from the same panel.',
+  'Store access: an existing app "brand lovers official: Sync Master" (created by brandloversofficial@gmail.com, 3 Nov 2024) holds a non-expiring Admin token, but that token was revealed once in Nov 2024 and can never be displayed again. A dedicated "brpk aiagent" app is used instead, so this integration stays isolated. Each store gets its own named app (brpk aiagent for this store) so access is never shared between sites.'
 ].join('\n');
 
 const seoSite = {
@@ -113,10 +114,14 @@ const processEntry = {
 };
 
 // ──────────────────────────────────────────────────────────────── to-dos
-const existingTodos = Array.isArray((ws.todos || {})[KEY]) ? ws.todos[KEY] : [];
+const existingTodosRaw = Array.isArray((ws.todos || {})[KEY]) ? ws.todos[KEY] : [];
+// Drop superseded wording so renames do not leave a stale duplicate in the list.
+const SUPERSEDED = [/Create a dedicated WhatAnAgent app/i, /Create a Shopify Admin API token for this store/i];
+const existingTodos = existingTodosRaw.filter((t) => !SUPERSEDED.some((re) => re.test(String(t.text || ''))));
 const have = new Set(existingTodos.map((t) => t.text));
 const wants = [
-  ['Create a Shopify Admin API token for this store', 'The agent cannot read or write this store until it has one. Shopify admin → Settings → Apps and sales channels → Develop apps → Create an app → Admin API access → enable read/write for Products, Orders, Customers, Inventory, Content and Online Store → Install → copy the Admin API access token (shpat_…). It is shown once, so store it immediately.'],
+  ['Create the dedicated "brpk aiagent" app in the Dev Dashboard', 'Name it "brpk aiagent" — each store gets its own named app so access is never shared between sites. Do not reuse "Sync Master": its Admin token was revealed once in Nov 2024 and cannot be displayed again, and reinstalling it to get a new token would break anything else that depends on it. Create manually, Release a version with scopes, Install on this store, then copy Client ID and Client secret.'],
+  ['Audit the 757 inactive products', 'The store holds 1,014 products but only 257 are Active — exactly the number in the sitemap. Decide per product whether to reactivate, publish to the Online Store channel, or delete, because nothing inactive can rank or sell.'],
   ['Write the homepage title and meta description', 'Both are empty in the live HTML. This is the highest-value fix on the site.'],
   ['Add Organization and Product schema', 'Zero application/ld+json blocks. The Home1 theme does not emit them.'],
   ['Fix the "Indexed, though blocked by robots" warning', 'Search Console flagged it. Open the Pages report, filter by that reason, and compare each URL against the robots.txt Disallow rules.'],
@@ -147,9 +152,11 @@ await setDoc(
 console.log('seoAgent.sites.' + KEY + ' written');
 
 const patch = { sites: { [KEY]: { ...((ws.sites || {})[KEY] || {}), ...wsSite } }, process: { [KEY]: processEntry }, updatedAt: NOW };
-if (todos.length) patch.todos = { [KEY]: [...todos, ...existingTodos] };
+// Always write the list when something was superseded, so a rename removes the old row.
+const removed = existingTodosRaw.length - existingTodos.length;
+if (todos.length || removed > 0) patch.todos = { [KEY]: [...todos, ...existingTodos] };
 await setDoc(doc(db, 'appData', 'websitesWorkshop'), patch, { merge: true });
 
 const done = Object.values(steps).filter((s) => s.status === 'done').length;
 const blocked = Object.values(steps).filter((s) => s.status === 'blocked').length;
-console.log(`site + process written: ${Object.keys(steps).length} steps · ${done} done · ${blocked} blocked · ${todos.length} new todos`);
+console.log(`site + process written: ${Object.keys(steps).length} steps · ${done} done · ${blocked} blocked · ${todos.length} new todos · ${removed} superseded removed`);
