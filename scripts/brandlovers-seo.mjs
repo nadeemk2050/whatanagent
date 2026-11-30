@@ -159,6 +159,26 @@ const truncate = (s, n) => {
   return (space > n * 0.6 ? cut.slice(0, space) : cut).trim() + '…';
 };
 
+// Hard clip at a word boundary, no ellipsis — the caller controls the tail.
+function clip(s, n) {
+  const t = String(s || '').trim();
+  if (t.length <= n) return t;
+  const c = t.slice(0, n);
+  const space = c.lastIndexOf(' ');
+  return (space > n * 0.6 ? c.slice(0, space) : c).trim();
+}
+
+// Compose a title so the TAIL always survives truncation. Without this, a long
+// product title swallows the differentiator and every collision variant becomes
+// identical — which is exactly how duplicates survived the first repair.
+function composeTitle(base, tail, max = 60) {
+  const t = String(tail || '').trim();
+  if (!t) return clip(base, max);
+  const room = max - t.length - 2;
+  if (room < 8) return clip(`${base} ${t}`, max);
+  return `${clip(base, room)} ${t}`.slice(0, max).trim();
+}
+
 // Deterministic, factual metadata. Uses only fields the product actually has, so
 // nothing about delivery, authenticity or price is invented.
 function buildSeo(p) {
@@ -166,7 +186,8 @@ function buildSeo(p) {
   const type = String(p.productType || '').trim();
   const sku = String(p.variants?.edges?.[0]?.node?.sku || '').trim();
   const base = `${p.title}${vendor ? ` by ${vendor}` : ''}`;
-  const title = truncate(`${base} | Brand Lovers PK`, 60);
+  const TAGS = '| Brand Lovers PK';
+  const title = composeTitle(base, TAGS, 60);
 
   const body = stripHtml(p.descriptionHtml);
   let description;
@@ -179,10 +200,13 @@ function buildSeo(p) {
     description = truncate(`${bits.join(' ')} — available online at Brand Lovers PK.`, 155);
   }
 
-  // Alternative titles used only to break a collision: SKU is unique per product,
-  // then product type, then a counter.
-  const alt1 = truncate(`${p.title}${sku ? ` ${sku}` : type ? ` ${type}` : ''} | Brand Lovers PK`, 60);
-  return { title, description, alt1, handle: p.handle };
+  // Collision breakers. The differentiator goes in the TAIL so truncation cannot
+  // remove it; that is what keeps the variants distinct.
+  const alts = [];
+  if (sku) alts.push(composeTitle(p.title, `${sku} ${TAGS}`, 60));
+  if (type) alts.push(composeTitle(p.title, `${type} ${TAGS}`, 60));
+  if (vendor) alts.push(composeTitle(p.title, `${vendor} ${TAGS}`, 60));
+  return { title, description, alts, handle: p.handle };
 }
 
 const UPDATE_MUTATION = `
@@ -334,10 +358,12 @@ for (let i = 0; i < limit; i++) {
   const p = repairList[i];
   const built = buildSeo(p);
   let title = built.title;
-  if (usedTitles.has(title.toLowerCase())) title = built.alt1;
+  if (usedTitles.has(title.toLowerCase())) {
+    title = (built.alts.find((a) => !usedTitles.has(a.toLowerCase()))) || title;
+  }
   let n = 2;
-  while (usedTitles.has(title.toLowerCase()) && n < 50) {
-    title = truncate(`${p.title} ${n} | Brand Lovers PK`, 60);
+  while (usedTitles.has(title.toLowerCase()) && n < 500) {
+    title = composeTitle(p.title, `${n} | Brand Lovers PK`, 60);
     n++;
   }
   usedTitles.add(title.toLowerCase());
