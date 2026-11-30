@@ -1,0 +1,42 @@
+name: Brand Lovers SEO Cleanup
+
+# Removes the store's own vendor string from product SEO metadata, which the first
+# repair pass added and which the theme then duplicated. Dry run by default.
+
+on:
+  workflow_dispatch:
+    inputs:
+      fix:
+        description: 'Write the changes (1 = apply, empty = dry run)'
+        required: false
+        default: ''
+      only:
+        description: "Limit to 'active' products (empty = every status)"
+        required: false
+        default: ''
+
+concurrency:
+  group: brandlovers-seo-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Clean up SEO metadata
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          FIX: ${{ github.event.inputs.fix }}
+          ONLY: ${{ github.event.inputs.only }}
+        run: node scripts/brandlovers-seo-cleanup.mjs
