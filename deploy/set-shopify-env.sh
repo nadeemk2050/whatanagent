@@ -83,4 +83,12 @@ else
   echo "No store registry written (no complete store credentials)"
 fi
 
+# Also expose each BRAND LOVERS value as its own key, so other tooling running on
+# this server (scripts, editors, ad-hoc jobs) can read them without parsing JSON.
+# .env is mode 600 and git-ignored; nothing is printed to the log.
+upsert BRANDLOVERS_CLIENT_ID "$STORE2_CLIENT_ID"
+upsert BRANDLOVERS_CLIENT_SECRET "$STORE2_CLIENT_SECRET"
+upsert BRANDLOVERS_STORE_URL "$STORE2_DOMAIN"
+upsert BRANDLOVERS_ACCESS_TOKEN "$STORE2_TOKEN"
+
 echo "Shopify credentials written to .env"

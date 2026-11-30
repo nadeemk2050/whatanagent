@@ -45,8 +45,10 @@ import { makeAdminGuard } from './adminGuard.mjs';
 // The BrandsPoint e-commerce agent is optional: if its own node_modules is missing or it
 // fails to load, WhatAnAgent must still boot. A crash here would take the WhatsApp bot down.
 let brandspointAgent = null;
+let brandspointModule = null;
 try {
-  ({ default: brandspointAgent } = await import('./brandspoint-agent/server.js'));
+  brandspointModule = await import('./brandspoint-agent/server.js');
+  brandspointAgent = brandspointModule.default;
   console.log('[ECOM] BrandsPoint agent loaded — available at /ecommerce');
 } catch (e) {
   console.warn('[ECOM] BrandsPoint agent unavailable:', e.message);
@@ -255,11 +257,18 @@ const ecomShell = path.join(__dirname, 'public', 'ecommerce', 'index.html');
 // tell "agent mounted" from "agent missing". It exposes no configuration.
 app.get('/ecommerce/healthz', (req, res) => {
   res.set('Cache-Control', 'no-store');
+  let stores = [];
+  try {
+    if (brandspointModule && typeof brandspointModule.storeStatus === 'function') {
+      stores = brandspointModule.storeStatus();
+    }
+  } catch (e) { /* health probe must never throw */ }
   res.json({
     ok: true,
     agentMounted: !!brandspointAgent,
     shellPresent: fs.existsSync(ecomShell),
-    service: 'whatanagent-ecommerce'
+    service: 'whatanagent-ecommerce',
+    stores
   });
 });
 app.get(['/ecommerce', '/ecommerce/'], (req, res) => {

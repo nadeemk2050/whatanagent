@@ -255,6 +255,19 @@ const getRequestConfig = (req) => {
 };
 
 // What the UI may know: which stores exist and whether each has a token. No secrets.
+export function storeStatus() {
+  return [...STORE_REGISTRY.values()].map((s) => {
+    const cached = TOKEN_CACHE.get(s.key);
+    return {
+      key: s.key,
+      domain: s.domain,
+      auth: s.token ? 'admin-token' : 'client-credentials',
+      tokenReady: Boolean(s.token || (cached && cached.expiresAt > Date.now())),
+      tokenExpiresAt: cached ? new Date(cached.expiresAt).toISOString() : null
+    };
+  });
+}
+
 app.get('/api/stores', (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({
