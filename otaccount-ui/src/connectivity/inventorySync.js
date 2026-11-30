@@ -372,7 +372,12 @@ export function buildImportDocs({ rows, localProducts = [], appId, scope, date, 
     if (row.status === "invalid" || row.status === "duplicate") continue;
     const skuKey = cleanSku(row.sku);
     const nameKey = cleanName(row.name);
-    const local = (skuKey && bySku.get(skuKey)) || (nameKey && byName.get(nameKey)) || null;
+    // A row renamed before import (often from the cosmetics database) must still
+    // update the local product it came from, not create a second one.
+    const local = (skuKey && bySku.get(skuKey))
+      || (nameKey && byName.get(nameKey))
+      || (row.sourceName && byName.get(cleanName(row.sourceName)))
+      || null;
     const id = local?.id || `imp-${slugId(row.sku || row.name)}`;
     if (used.has(id)) continue;
     used.add(id);

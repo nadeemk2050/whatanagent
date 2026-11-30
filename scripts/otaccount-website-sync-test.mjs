@@ -41,7 +41,7 @@ globalThis.OT = {
   },
 };
 
-const { pushLocalProducts, pushProduct, syncNote } = await import('../otaccount-ui/src/connectivity/syncToWebsite.js');
+const { pushLocalProducts, pushProduct, syncNote, matchLocalToWebsite, linkLocalProducts, summarisePush } = await import('../otaccount-ui/src/connectivity/syncToWebsite.js');
 
 const deps = {
   readProduct: async (id) => (db.has(id) ? { ...db.get(id) } : null),
@@ -108,6 +108,45 @@ check('no connectivity helper means no request', skipped.status === 'skipped', s
 check('sync note names the website update', syncNote({ updated: ['a'], skipped: [], failed: [] }).includes('1 updated on website'));
 check('sync note explains failures', syncNote({ updated: [], skipped: [], failed: [{ error: 'boom' }] }).includes('boom'));
 check('sync note is empty when nothing happened', syncNote({ updated: [], skipped: ['a'], failed: [] }) === '');
+
+// ---------------------------------------------------------------------------
+// 5. restored backups: link by SKU or name, then count what a push would do
+// ---------------------------------------------------------------------------
+const catalogue = [
+  { id: '501', variantId: '9001', title: 'ABH Cool Brown Lip Velvet', sku: 'ABH-CLB-LV', handle: 'abh-lip', image: 'https://cdn/abh.jpg', quantity: 3 },
+  { id: '502', variantId: '9002', title: 'Amika Perk Up Dry Shampoo', sku: 'AMK-1', handle: 'amika', quantity: 1 },
+];
+const restored = [
+  { id: 'r1', name: 'something else entirely', sku: 'abh-clb-lv', stock: 12 },
+  { id: 'r2', name: 'Amika Perk Up Dry Shampoo', stock: 4 },
+  { id: 'r3', name: 'Not on the website', stock: 7 },
+  { id: 'r4', name: 'Already linked', stock: 9, websiteProductId: '999' },
+];
+const matched = matchLocalToWebsite(restored, catalogue, 'https://brandspoint.ae');
+check('SKU links a restored product to the live one', matched.links.some((link) => link.id === 'r1'
+  && link.patch.websiteProductId === '501' && link.patch.websiteVariantId === '9001'), matched.links);
+check('exact name links when there is no SKU', matched.links.some((link) => link.id === 'r2'
+  && link.patch.websiteProductId === '502'), matched.links);
+check('linked products are never re-linked', !matched.links.some((link) => link.id === 'r4'));
+check('unknown items stay unmatched for the Solution Centre', matched.unmatched.length === 1
+  && matched.unmatched[0].id === 'r3', matched.unmatched.map((p) => p.id));
+check('the website link and image are stored', matched.links.find((link) => link.id === 'r1').patch.websiteUrl
+  === 'https://brandspoint.ae/products/abh-lip'
+  && matched.links.find((link) => link.id === 'r1').patch.image === 'https://cdn/abh.jpg');
+
+const written = [];
+const linkResult = await linkLocalProducts({
+  appId: 'app', scope: 'u', localProducts: restored, websiteProducts: catalogue, siteBase: 'https://brandspoint.ae',
+  deps: { writeProduct: async (id, patch) => { written.push({ id, patch }); } },
+});
+check('linking writes only the matched products', linkResult.linked.length === 2 && written.length === 2, written);
+
+const summary = summarisePush([
+  ...written.map((row, index) => ({ id: index, websiteProductId: row.patch.websiteProductId, stock: 12 })),
+  { id: 'x', name: 'Unlinked', stock: 7 },
+]);
+check('push summary counts products and units before writing', summary.linked === 2 && summary.unlinked === 1
+  && summary.linkedStock === 24 && summary.unlinkedStock === 7, summary);
 
 // ---------------------------------------------------------------------------
 console.log('\n' + '='.repeat(70));

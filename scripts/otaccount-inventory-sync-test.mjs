@@ -117,6 +117,19 @@ check('duplicate and invalid rows are not imported', builtProducts.length === 2,
 check('only new in-stock rows get an opening voucher', builtInvoices.length === 1 && builtInvoices[0].id.startsWith('open-imp-new-1'), builtInvoices.map((d) => d.id));
 check('uploaded doc links the website product', builtProducts.find((d) => d.id === 'local-abh').data.websiteProductId === '501');
 check('uploaded doc stores the link for the dashboard button', builtProducts.find((d) => d.id === 'local-abh').data.websiteUrl === 'https://brandspoint.ae/products/abh-lip');
+
+// Renaming an uploaded row (usually from the cosmetics database) must update the
+// same local product, not create a second one under the corrected name.
+const renamedImport = buildImportDocs({
+  rows: analyseRows([
+    { name: 'Amika Perk Up Dry Shampoo 250ml', sourceName: 'Amika Perk Up Dry Shampoo', sku: '', qty: 6, price: null },
+  ], website).map((row) => ({ ...row, sourceName: row.sourceName })),
+  localProducts: [{ id: 'local-amika', name: 'Amika Perk Up Dry Shampoo', stock: 2 }],
+  appId: APPID, scope: SCOPE, date: '2026-01-15', createInvoices: false, actor: 'owner', siteBase: 'https://brandspoint.ae',
+});
+const renamedProduct = renamedImport.docs.find((d) => d.path === PRODUCTS);
+check('a renamed row updates the item it came from', renamedProduct?.id === 'local-amika'
+  && renamedProduct.data.name === 'Amika Perk Up Dry Shampoo 250ml' && renamedImport.updated === 1, renamedImport);
 check('link helper tolerates bare domains', normaliseSiteBase('brandspoint.ae') === 'https://brandspoint.ae'
   && websiteUrlFor('https://brandspoint.ae/', { handle: 'a b' }) === 'https://brandspoint.ae/products/a%20b');
 

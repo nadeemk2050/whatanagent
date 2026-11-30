@@ -5,7 +5,7 @@ import {
 } from "react-icons/fa";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { useData } from "../../context/DataContext";
-import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
+import { describePushSummary, linkLocalProducts, pushLocalProducts, summarisePush, syncNote } from "../../connectivity/syncToWebsite";
 import {
   FILTER_FIELDS, OPERATOR_LABELS, activeFilterCount, buildCsv, buildInteractiveHtml,
   buildTextList, describeFilters, downloadText, fieldById, newFilter, shareFileSupported,
@@ -169,24 +169,71 @@ export default function InventoryFilterBar({ filtered = [], filters = { mode: "a
     }
   }
 
-  async function pushStockToWebsite() {
-    if (!filtered.length) return;
+  async function linkUnlinkedProducts() {
     setSyncing(true);
     try {
-      const results = await pushLocalProducts({
-        appId, scope: dataScopeId, productIds: filtered.map((product) => product.id), fields: ["stock"],
+      const list = await window.OT.connectivity.products(true);
+      const website = list.products || [];
+      const result = await linkLocalProducts({
+        appId, scope: dataScopeId, localProducts: filtered, websiteProducts: website, siteBase: siteBase(),
       });
+      let media = null;
+      try { media = await window.OT.connectivity.backfillMedia(); } catch { media = null; }
       showMessageBox(
-        "Website stock update",
-        results.updated.length
-          ? `${results.updated.length} product(s) now match OTACCOUNT on the website.${syncNote(results)}`
-          : `No linked products were updated.${syncNote(results)}`,
+        "Link check finished",
+        `${result.linked.length} of ${filtered.length} product(s) linked by SKU or name`
+        + (result.unmatched.length ? ` · ${result.unmatched.length} not found on the website` : "")
+        + (result.failed.length ? ` · ${result.failed.length} failed (${result.failed[0].error})` : "")
+        + (media ? ` · ${media.images || 0} image(s) filled` : "")
+        + ". Press the sync button again to send their quantities.",
       );
     } catch (error) {
-      showMessageBox("Website update failed", error.message);
+      showMessageBox("Linking failed", error.message);
     } finally {
       setSyncing(false);
     }
+  }
+
+  async function pushStockToWebsite() {
+    if (!filtered.length) return;
+    const summary = summarisePush(filtered);
+
+    // Nothing to write is not an error; explain it and offer to link first.
+    if (!summary.linked) {
+      showMessageBox(
+        "Nothing is linked yet",
+        `${describePushSummary(summary)} Link these items to the live website by SKU or name now?`,
+        "confirm",
+        linkUnlinkedProducts,
+      );
+      return;
+    }
+
+    showMessageBox(
+      "Send stock to the website?",
+      `${describePushSummary(summary)}\n\nWebsite quantities are replaced with these OTACCOUNT values.`,
+      "confirm",
+      async () => {
+        setSyncing(true);
+        try {
+          const results = await pushLocalProducts({
+            appId, scope: dataScopeId, productIds: filtered.map((product) => product.id), fields: ["stock"],
+          });
+          const stockByName = new Map(filtered.map((product) => [product.name, Number(product.stock) || 0]));
+          const units = results.updated.reduce((sum, name) => sum + (stockByName.get(name) || 0), 0);
+          showMessageBox(
+            "Website stock update",
+            results.updated.length
+              ? `${results.updated.length} product(s), ${units} unit(s) in total, now match OTACCOUNT on the website.${syncNote(results)}`
+              : `No linked products were updated.${syncNote(results)}`,
+          );
+        } catch (error) {
+          showMessageBox("Website update failed", error.message);
+        } finally {
+          setSyncing(false);
+        }
+      },
+    );
   }
 
   async function shareHtml() {

@@ -382,6 +382,11 @@ check('restore carries account profiles', headerSrc.includes('parsed.profiles') 
 check('stock upload restores a full backup instead of failing', inventorySyncSrc.includes('looksLikeBackup')
   && inventorySyncSrc.includes('restoreBackupFile') && inventorySyncSrc.includes('window.OT.restoreBackup(parsed.docs'));
 check('stock panel has its own restore button', inventorySyncSrc.includes('Restore backup') && inventorySyncSrc.includes('onRestorePicked'));
+check('uploaded names can be corrected before import', inventorySyncSrc.includes('renameRow')
+  && inventorySyncSrc.includes('sourceName') && inventorySyncSrc.includes('re-checked'));
+check('website names can be fixed from the cosmetics database', connectivitySrc.includes('moveToSolutionCentre')
+  && connectivitySrc.includes('searchEditCatalog') && inventorySyncSrc.includes('renameWebsiteProduct')
+  && inventorySyncSrc.includes('Fix name with cosmetics'));
 check('VPS adapter supports v2.1 transactions and queries', /runTransaction/.test(adapterSrc) && /export function where/.test(adapterSrc) && /export function orderBy/.test(adapterSrc));
 check('VPS adapter has no Firebase imports', !/from ["']firebase\//.test(adapterSrc) && !/import\(["']firebase\//.test(adapterSrc));
 

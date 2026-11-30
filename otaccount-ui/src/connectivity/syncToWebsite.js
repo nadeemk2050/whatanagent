@@ -13,6 +13,8 @@
 // plain Node: see scripts/otaccount-website-sync-test.mjs.
 // ============================================================================
 
+import { cleanName, cleanSku, websiteUrlFor } from "./inventorySync.js";
+
 const productPath = (appId, scope) => `artifacts/${appId}/users/${scope}/products`;
 
 export function syncAvailable() {
@@ -119,4 +121,104 @@ export function syncNote(results) {
   if (results.failed.length) bits.push(`${results.failed.length} failed (${results.failed[0].error})`);
   if (results.updated.length && results.skipped.length) bits.push(`${results.skipped.length} not linked`);
   return bits.length ? ` Website: ${bits.join(" · ")}.` : "";
+}
+
+/**
+ * What a push would actually do, so the operator sees the numbers *before* any
+ * write: how many products have a website link and how many units they carry.
+ * Kept in this module so every caller counts the same way.
+ */
+export function summarisePush(products = []) {
+  let linked = 0;
+  let unlinked = 0;
+  let linkedStock = 0;
+  let unlinkedStock = 0;
+  for (const product of products) {
+    const stock = Number(product?.stock) || 0;
+    if (product?.websiteProductId) {
+      linked += 1;
+      linkedStock += stock;
+    } else {
+      unlinked += 1;
+      unlinkedStock += stock;
+    }
+  }
+  return { total: products.length, linked, unlinked, linkedStock, unlinkedStock };
+}
+
+/** One-sentence version of summarisePush() for dialogs. */
+export function describePushSummary(summary = {}) {
+  const total = Number(summary.total) || 0;
+  const linked = Number(summary.linked) || 0;
+  if (!total) return "There are no products to send.";
+  if (!linked) {
+    return `None of the ${total} product(s) has a website link, so ${Number(summary.unlinkedStock) || 0} unit(s) cannot be sent yet.`;
+  }
+  const head = `${linked} of ${total} product(s) are linked to the website and will receive ${Number(summary.linkedStock) || 0} unit(s) in total`;
+  const tail = Number(summary.unlinked)
+    ? ` ${summary.unlinked} item(s) carrying ${Number(summary.unlinkedStock) || 0} unit(s) have no website link and will be skipped.`
+    : "";
+  return head + "." + tail;
+}
+
+/**
+ * Matches local products that have no website link against the live catalogue:
+ * SKU first, then the exact cleaned name. This is what turns a restored backup
+ * (which carries no Shopify ids) into products that can actually be synced.
+ */
+export function matchLocalToWebsite(localProducts = [], websiteProducts = [], siteBase = "") {
+  const bySku = new Map();
+  const byName = new Map();
+  for (const web of websiteProducts || []) {
+    const sku = cleanSku(web?.sku);
+    if (sku) bySku.set(sku, web);
+    const name = cleanName(web?.title || web?.name);
+    if (name) byName.set(name, web);
+  }
+
+  const links = [];
+  const unmatched = [];
+  for (const product of localProducts || []) {
+    if (!product || product.websiteProductId) continue;
+    const match = (product.sku && bySku.get(cleanSku(product.sku))) || byName.get(cleanName(product.name)) || null;
+    if (!match) { unmatched.push(product); continue; }
+    const variantId = match.variantId || match.variants?.[0]?.id || "";
+    const url = websiteUrlFor(siteBase, { handle: match.handle || match.websiteHandle });
+    links.push({
+      id: product.id,
+      name: product.name,
+      patch: {
+        websiteProductId: String(match.id),
+        ...(variantId ? { websiteVariantId: String(variantId) } : {}),
+        ...(match.handle ? { websiteHandle: match.handle } : {}),
+        ...(url ? { websiteUrl: url } : {}),
+        ...(match.image ? { image: match.image } : {}),
+        websiteSyncedAt: new Date().toISOString(),
+      },
+    });
+  }
+  return { links, unmatched };
+}
+
+/** Writes the matches found by matchLocalToWebsite() to the local products. */
+export async function linkLocalProducts({ appId, scope, localProducts = [], websiteProducts = [], siteBase = "", deps = {} }) {
+  const { links, unmatched } = matchLocalToWebsite(localProducts, websiteProducts, siteBase);
+  if (!links.length) return { linked: [], failed: [], unmatched: unmatched.map((p) => p.name || p.id) };
+
+  const write = deps.writeProduct || (async (id, patch) => {
+    const { doc, updateDoc, db } = await firestoreApi();
+    await updateDoc(doc(db, productPath(appId, scope), id), patch);
+  });
+
+  const linked = [];
+  const failed = [];
+  for (const link of links) {
+    try {
+      await write(link.id, link.patch);
+      linked.push(link.name || link.id);
+    } catch (error) {
+      failed.push({ id: link.id, error: error.message });
+    }
+  }
+  return { linked, failed, unmatched: unmatched.map((p) => p.name || p.id) };
 }

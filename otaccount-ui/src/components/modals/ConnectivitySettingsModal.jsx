@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { doc, updateDoc } from "firebase/firestore";
+import { deleteDoc, doc, setDoc, updateDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { useData } from "../../context/DataContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import InventorySyncPanel from "../connectivity/InventorySyncPanel";
+import { linkLocalProducts, summarisePush } from "../../connectivity/syncToWebsite";
 
 const cleanName = (value) => String(value || "")
   .toLowerCase()
@@ -23,6 +24,9 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const [inventoryChecked, setInventoryChecked] = useState(false);
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(null);
+  const [editCatalogQuery, setEditCatalogQuery] = useState("");
+  const [editCatalogResults, setEditCatalogResults] = useState([]);
+  const [editCatalogBusy, setEditCatalogBusy] = useState(false);
 
   const localByName = useMemo(() => {
     const map = new Map();
@@ -42,6 +46,9 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
 
   const matched = comparison.filter((row) => row.local);
   const mismatched = matched.filter((row) => !row.quantityMatches || !row.nameMatches);
+
+  // What the next push would actually change, counted the same way the sync does.
+  const pushSummary = useMemo(() => summarisePush(localProducts || []), [localProducts]);
   const filtered = comparison.filter((row) => {
     const q = search.toLowerCase();
     return !q || row.title.toLowerCase().includes(q) || row.sku.toLowerCase().includes(q);
@@ -123,6 +130,76 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
     }
   }
 
+  async function linkWebsiteProducts() {
+    setLoading(true);
+    try {
+      const list = await window.OT.connectivity.products(true);
+      const website = list.products || [];
+      setWebsiteProducts(website);
+      const base = (typeof window !== "undefined" && (
+        window.OT_BINDING?.url
+        || window.OT?.url
+        || (window.OT?.site ? "https://" + window.OT.site : "")
+      )) || "";
+      const result = await linkLocalProducts({
+        appId, scope: dataScopeId, localProducts, websiteProducts: website, siteBase: base,
+      });
+      let media = null;
+      try { media = await window.OT.connectivity.backfillMedia(); } catch { media = null; }
+      showMessageBox(
+        "Link check finished",
+        `${result.linked.length} product(s) linked by SKU or exact name · ${result.unmatched.length} still unmatched`
+        + (result.failed.length ? ` · ${result.failed.length} failed (${result.failed[0].error})` : "")
+        + (media ? ` · ${media.images || 0} image(s), ${media.links || 0} link(s) filled` : "")
+        + ". Unmatched items can be added from the Solution Centre, then their quantity sent.",
+      );
+    } catch (error) {
+      showMessageBox("Linking failed", error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function searchEditCatalog() {
+    setEditCatalogBusy(true);
+    try {
+      const response = await fetch(`/api/catalog/cosmetics?q=${encodeURIComponent(editCatalogQuery)}&limit=6`);
+      const data = await response.json();
+      setEditCatalogResults(Array.isArray(data.products) ? data.products : []);
+    } catch (error) {
+      showMessageBox("Catalogue unavailable", error.message);
+    } finally {
+      setEditCatalogBusy(false);
+    }
+  }
+
+  // A website product whose name is wrong can be queued for the cosmetics-assisted
+  // rename instead of being retyped from memory.
+  async function moveToSolutionCentre(web) {
+    if (!appId || !dataScopeId) return showMessageBox("Not signed in", "Open this after signing in.");
+    const id = `sol-rename-${web.id}`;
+    try {
+      await setDoc(doc(db, `artifacts/${appId}/users/${dataScopeId}/solutionCentre`, id), {
+        id,
+        reason: "rename",
+        detail: "The website name needs correcting — use the cosmetics database or type the right name.",
+        name: web.title,
+        sku: web.sku || "",
+        qty: Number(web.quantity) || 0,
+        price: web.price !== null && web.price !== undefined && web.price !== "" ? Number(web.price) : null,
+        websiteProductId: String(web.id),
+        websiteVariantId: web.variantId ? String(web.variantId) : null,
+        websiteTitle: web.title,
+        createdAt: new Date().toISOString(),
+        status: "open",
+      });
+      window.dispatchEvent(new CustomEvent("ot-solution-updated"));
+      showMessageBox("Sent to Solution Centre", `“${web.title}” is waiting in Stock Sync → Solution Centre. Choose “Fix name with cosmetics…” there.`);
+    } catch (error) {
+      showMessageBox("Could not send", error.message);
+    }
+  }
+
   async function saveCorrection() {
     if (!editing) return;
     const quantity = Number(editing.quantity);
@@ -160,6 +237,13 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
       setWebsiteProducts((rows) => rows.map((row) => row.id === editing.id
         ? { ...row, title: editing.title.trim(), quantity, ...(price !== undefined ? { price: price.toFixed(2) } : {}) }
         : row));
+      // A name that was sent to the Solution Centre is done now.
+      if (appId && dataScopeId) {
+        try {
+          await deleteDoc(doc(db, `artifacts/${appId}/users/${dataScopeId}/solutionCentre`, `sol-rename-${editing.id}`));
+          window.dispatchEvent(new CustomEvent("ot-solution-updated"));
+        } catch { /* the record may not exist */ }
+      }
       setEditing(null);
       showMessageBox("Updated Everywhere", "Product name, stock quantity and price were updated on the live Shopify website and the matched OTACCOUNT item.");
     } catch (error) {
@@ -284,6 +368,28 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
 
         {tab === "correct" && (
           <section style={{ border: "1px solid #dfe7e3", borderRadius: 12, padding: 20 }}>
+            <h3 style={{ marginTop: 0 }}>🎯 Ready to send to the website</h3>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(120px, 1fr))", gap: 10, marginBottom: 14 }}>
+              <div className="stat-card"><b>{pushSummary.total}</b><br />OTACCOUNT products</div>
+              <div className="stat-card"><b>{pushSummary.linked}</b><br />Linked to website</div>
+              <div className="stat-card"><b>{pushSummary.linkedStock}</b><br />Units to send</div>
+              <div className="stat-card"><b>{pushSummary.unlinked}</b><br />Not linked</div>
+            </div>
+            {pushSummary.unlinked > 0 && (
+              <div style={{ border: "1px solid #ffe0b2", background: "#fff8e1", borderRadius: 10, padding: 12, marginBottom: 14, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                <span style={{ fontSize: ".85rem", color: "#8d6e00" }}>
+                  <strong>{pushSummary.unlinked}</strong> product(s) carrying <strong>{pushSummary.unlinkedStock}</strong> unit(s) have no website link, so their quantity cannot be sent.
+                </span>
+                <button className="btn btn-secondary" onClick={linkWebsiteProducts} disabled={loading}>
+                  {loading ? "Linking…" : "🔗 Link to website"}
+                </button>
+              </div>
+            )}
+            {pushSummary.linked > 0 && (
+              <p style={{ margin: "0 0 14px", fontSize: ".83rem", color: "#1b5e20" }}>
+                The sync button in the stock list will ask for confirmation before writing these {pushSummary.linked} product(s) / {pushSummary.linkedStock} unit(s).
+              </p>
+            )}
             <InventorySyncPanel websiteProducts={websiteProducts} onWebsiteProducts={setWebsiteProducts} />
             <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
               <div><h3 style={{ margin: 0 }}>✏️ Show and Correct Stock & Quantity</h3><p>Viewing is always safe. Press Edit only when a correction is needed.</p></div>
@@ -298,7 +404,21 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
                     <td>{row.price ? `AED ${Number(row.price).toFixed(2)}` : "—"}</td>
                     <td>{row.local ? row.local.stock : "Not matched"}</td>
                     <td>{row.local && row.quantityMatches ? "✅" : "⚠️"}</td>
-                    <td><button className="btn btn-secondary" onClick={() => setEditing({ ...row })}>View / Edit</button></td>
+                    <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button
+                        className="btn btn-secondary"
+                        onClick={() => { setEditing({ ...row }); setEditCatalogQuery(row.title); setEditCatalogResults([]); }}
+                      >
+                        View / Edit
+                      </button>
+                      <button
+                        className="btn btn-secondary"
+                        title="Send this product to the Solution Centre to fix its name with the cosmetics database"
+                        onClick={() => moveToSolutionCentre(row)}
+                      >
+                        🧩 Fix name
+                      </button>
+                    </td>
                   </tr>
                 ))}</tbody>
               </table>
@@ -310,6 +430,45 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
           <div className="message-box-overlay" style={{ display: "flex", zIndex: 12000 }}>
             <div className="message-box" style={{ width: "min(520px, 94vw)" }}>
               <h3>Correct Website Product</h3>
+              <div style={{ border: "1px solid #e0e7ef", borderRadius: 8, padding: 10, background: "#f7fafc", marginBottom: 12 }}>
+                <strong style={{ fontSize: ".82rem" }}>🧪 From the cosmetics database</strong>
+                <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                  <input
+                    className="form-input"
+                    placeholder="Search the correct name…"
+                    value={editCatalogQuery}
+                    onChange={(event) => setEditCatalogQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        searchEditCatalog();
+                      }
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                  <button type="button" className="btn btn-secondary" onClick={searchEditCatalog} disabled={editCatalogBusy}>
+                    {editCatalogBusy ? "…" : "Search"}
+                  </button>
+                </div>
+                {editCatalogResults.length > 0 && (
+                  <div style={{ display: "grid", gap: 4, marginTop: 6, maxHeight: 160, overflowY: "auto" }}>
+                    {editCatalogResults.map((item) => (
+                      <button
+                        key={item.handle}
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => {
+                          setEditing((current) => current ? ({ ...current, title: item.title }) : current);
+                          setEditCatalogResults([]);
+                        }}
+                        style={{ textAlign: "left", fontSize: ".82rem" }}
+                      >
+                        {item.title}{item.skus?.[0] ? ` · SKU ${item.skus[0]}` : ""}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <label>Product Name</label>
               <input className="form-input" value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} />
               <label style={{ marginTop: 12, display: "block" }}>Stock Quantity</label>

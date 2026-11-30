@@ -24,6 +24,7 @@ const REASON_LABEL = {
   fuzzy: "Fuzzy match",
   duplicate: "Duplicate in file",
   invalid: "Invalid row",
+  rename: "Website name needs fixing",
   "website-error": "Website write failed",
 };
 
@@ -104,6 +105,13 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
   }, [scope, solutionPath]);
 
   useEffect(() => { loadSolution(); }, [loadSolution]);
+
+  // A name queued from the website table lands in this list without a reload.
+  useEffect(() => {
+    const handler = () => loadSolution();
+    window.addEventListener("ot-solution-updated", handler);
+    return () => window.removeEventListener("ot-solution-updated", handler);
+  }, [loadSolution]);
 
   const counts = useMemo(() => {
     const base = { total: rows.length, matched: 0, fuzzy: 0, missing: 0, duplicate: 0, invalid: 0 };
@@ -423,8 +431,47 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
     setCreator((current) => current ? ({ ...current, [field]: value }) : current);
   }
 
+  async function renameWebsiteProduct() {
+    if (!creator) return;
+    const item = creator.item || {};
+    const title = String(creator.title || "").trim();
+    if (!title) return showMessageBox("Name required", "Enter the correct product name.");
+    if (!item.websiteProductId) return showMessageBox("Not linked", "This row is not linked to a website product.");
+    setCreateBusy(true);
+    try {
+      let variantId = item.websiteVariantId || null;
+      if (!variantId) {
+        const data = await window.OT.connectivity.store(`products/${encodeURIComponent(item.websiteProductId)}`);
+        variantId = data?.product?.variants?.[0]?.id || null;
+      }
+      if (!variantId) throw new Error("The website product has no variant to update.");
+      // Only the name is written: price and quantity stay exactly as they are.
+      await window.OT.connectivity.updateProduct({
+        productId: String(item.websiteProductId),
+        variantId: String(variantId),
+        title,
+      });
+      const local = (products || []).find((product) => String(product.websiteProductId) === String(item.websiteProductId));
+      if (local) {
+        await updateDoc(doc(db, productsPath, local.id), { name: title, websiteSyncedAt: new Date().toISOString() });
+      }
+      await removeSolution(item.id);
+      setCreator(null);
+      await refreshWebsite().catch(() => {});
+      showMessageBox("Name updated", `The website product is now “${title}”. Quantity and price were not changed.`);
+    } catch (error) {
+      showMessageBox("Rename failed", error.message);
+    } finally {
+      setCreateBusy(false);
+    }
+  }
+
   async function createWebsiteProduct() {
     if (!creator) return;
+    if (creator.item?.reason === "rename") {
+      await renameWebsiteProduct();
+      return;
+    }
     setCreateBusy(true);
     try {
       const payload = buildWebsiteProductPayload({
@@ -558,6 +605,20 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
   }
 
   const visibleRows = rows.slice(0, 50);
+  const isRename = creator?.item?.reason === "rename";
+
+  // Renaming a counted row re-checks it against the website straight away, so a
+  // corrected name becomes a match instead of a Solution Centre row.
+  function renameRow(key, value) {
+    const name = String(value || "").trim();
+    if (!name) return;
+    setRows((current) => {
+      const updated = current.map((row) => (
+        row.key === key ? { ...row, sourceName: row.sourceName || row.name, name } : row
+      ));
+      return analyseRows(updated, websiteProducts || []);
+    });
+  }
 
   return (
     <div style={{ border: "1px solid #dfe7e3", borderRadius: 12, padding: 16, marginBottom: 18, background: "#fbfdfc" }}>
@@ -639,7 +700,22 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
               <tbody>
                 {visibleRows.map((row) => (
                   <tr key={row.key} style={{ borderTop: "1px solid #eef0f3" }}>
-                    <td style={{ padding: 8 }}>{row.name}</td>
+                    <td style={{ padding: 8 }}>
+                      <input
+                        className="form-input"
+                        defaultValue={row.name}
+                        title="Correct the name if the file spells it differently — the row is re-checked against the website."
+                        onBlur={(event) => renameRow(row.key, event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            renameRow(row.key, event.currentTarget.value);
+                            event.currentTarget.blur();
+                          }
+                        }}
+                        style={{ minWidth: 190, padding: "4px 6px", fontSize: ".8rem" }}
+                      />
+                    </td>
                     <td style={{ padding: 8 }}>{row.sku || "—"}</td>
                     <td style={{ padding: 8, textAlign: "right" }}>{row.qty ?? "—"}</td>
                     <td style={{ padding: 8, textAlign: "right" }}>{row.priceNum !== null ? row.priceNum : "—"}</td>
@@ -655,6 +731,9 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
               Showing the first {visibleRows.length} of {rows.length} rows. All rows are processed.
             </p>
           )}
+          <p style={{ fontSize: ".78rem", color: "#607d8b", margin: "6px 0 0" }}>
+            A name can be corrected in the table — press Enter to re-check it. Anything still not matched goes to the Solution Centre, where the cosmetics database can supply the right name and image.
+          </p>
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
             <button className="btn btn-success" onClick={applyToOtaccount} disabled={busy || step !== "preview"}>
@@ -720,6 +799,13 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
                       <button className="btn btn-secondary" onClick={() => fixDuplicate(item, "import")} disabled={busy}>Fix in imported data</button>
                       <button className="btn btn-secondary" onClick={() => fixDuplicate(item, "otaccount")} disabled={busy}>Fix in OTACCOUNT</button>
                     </>
+                  ) : item.reason === "rename" ? (
+                    <>
+                      <button className="btn btn-success" onClick={() => openCreator(item)} disabled={busy} title="Pick the right name from the cosmetics database or type it">
+                        🗂 Fix name with cosmetics…
+                      </button>
+                      <span style={{ fontSize: ".78rem", color: "#607d8b" }}>Only the name changes — quantity and price stay as they are.</span>
+                    </>
                   ) : (
                     <>
                       <select
@@ -737,7 +823,9 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
                       {item.reason === "website-error" && (
                         <button className="btn btn-secondary" onClick={() => retrySolution(item)} disabled={busy}>Retry</button>
                       )}
-                      <button className="btn btn-success" onClick={() => openCreator(item)} disabled={busy}>Add to website…</button>
+                      <button className="btn btn-success" onClick={() => openCreator(item)} disabled={busy} title="Search the cosmetics database or enter the product details by hand">
+                        🗂 Fix name or add…
+                      </button>
                     </>
                   )}
                   <button className="btn btn-secondary" onClick={() => ignoreSolution(item)} disabled={busy}>Ignore</button>
@@ -759,15 +847,17 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
             style={{ width: 620, maxWidth: "94vw", maxHeight: "90vh", overflowY: "auto", textAlign: "left" }}
             onClick={(event) => event.stopPropagation()}
           >
-            <h3 style={{ marginTop: 0 }}>Add product to website</h3>
+            <h3 style={{ marginTop: 0 }}>{isRename ? "Fix website product name" : "Add product to website"}</h3>
             <p style={{ margin: "0 0 12px", fontSize: ".85rem", color: "#607d8b" }}>
-              “{creator.item?.name}” is not on the live website yet. Create it here — or load it from the cosmetics database — then the imported quantity is set on the new product.
+              {isRename
+                ? `“${creator.item?.name}” needs a corrected name. Pick the right item from the cosmetics database or type the name — only the website name changes, quantity and price stay as they are.`
+                : `“${creator.item?.name}” is not on the live website yet. Create it here — or load it from the cosmetics database — then the imported quantity is set on the new product.`}
             </p>
 
             <div style={{ border: "1px solid #e0e7ef", borderRadius: 10, padding: 10, background: "#f7fafc", marginBottom: 12 }}>
               <strong style={{ fontSize: ".85rem" }}>🧪 From the cosmetics database</strong>
               <p style={{ margin: "2px 0 8px", fontSize: ".78rem", color: "#607d8b" }}>
-                One click fills the title, SKU, barcode, price, image and description from WHATANAGENT.
+                One click fills {isRename ? "the correct name" : "the title, SKU, barcode, price, image and description"} from WHATANAGENT.
               </p>
               <div style={{ display: "flex", gap: 8 }}>
                 <input
@@ -825,8 +915,13 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
                 <span>Title *</span>
                 <input className="form-input" value={creator.title} onChange={(event) => updateCreatorField("title", event.target.value)} />
               </label>
+              {isRename && (
+                <p style={{ margin: 0, fontSize: ".8rem", color: "#1b5e20" }}>
+                  Only the name is written to the website. Quantity and price are not changed.
+                </p>
+              )}
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div style={{ display: isRename ? "none" : "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 <label style={LABEL_STYLE}>
                   <span>SKU</span>
                   <input className="form-input" value={creator.sku} onChange={(event) => updateCreatorField("sku", event.target.value)} />
@@ -837,7 +932,7 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
                 </label>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div style={{ display: isRename ? "none" : "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 <label style={LABEL_STYLE}>
                   <span>Price</span>
                   <input className="form-input" type="number" min="0" step="0.01" value={creator.price} onChange={(event) => updateCreatorField("price", event.target.value)} />
@@ -848,7 +943,7 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
                 </label>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div style={{ display: isRename ? "none" : "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 <label style={LABEL_STYLE}>
                   <span>Vendor</span>
                   <input className="form-input" value={creator.vendor} onChange={(event) => updateCreatorField("vendor", event.target.value)} />
@@ -859,12 +954,12 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
                 </label>
               </div>
 
-              <label style={LABEL_STYLE}>
+              <label style={isRename ? { ...LABEL_STYLE, display: "none" } : LABEL_STYLE}>
                 <span>Tags</span>
                 <input className="form-input" placeholder="comma, separated, tags" value={creator.tags} onChange={(event) => updateCreatorField("tags", event.target.value)} />
               </label>
 
-              <label style={LABEL_STYLE}>
+              <label style={isRename ? { ...LABEL_STYLE, display: "none" } : LABEL_STYLE}>
                 <span>Description</span>
                 <textarea
                   className="form-input"
@@ -875,7 +970,7 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
                 />
               </label>
 
-              <div style={{ display: "grid", gap: 6, fontSize: ".8rem", color: "#455a64", fontWeight: 600 }}>
+              <div style={{ display: isRename ? "none" : "grid", gap: 6, fontSize: ".8rem", color: "#455a64", fontWeight: 600 }}>
                 <span>Product image</span>
                 <input
                   className="form-input"
@@ -912,7 +1007,7 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
                 onClick={createWebsiteProduct}
                 disabled={createBusy || !creator.title.trim()}
               >
-                {createBusy ? "Creating…" : "Create on website & set quantity"}
+                {createBusy ? (isRename ? "Saving…" : "Creating…") : (isRename ? "Save name on website" : "Create on website & set quantity")}
               </button>
             </div>
           </div>
