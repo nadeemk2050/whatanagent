@@ -33,8 +33,8 @@ export default defineConfig({
       },
       includeAssets: ['apple-touch-icon.png'],
       manifest: {
-        name: 'OTACCOUNT — NADSTOCKAPP v2.1',
-        short_name: 'OTACCOUNT',
+        name: 'OTACCOUNTS — Inventory & Accounts',
+        short_name: 'OTACCOUNTS',
         description: 'VPS inventory and accounts for every e-commerce website.',
         theme_color: '#ffffff',
         icons: [

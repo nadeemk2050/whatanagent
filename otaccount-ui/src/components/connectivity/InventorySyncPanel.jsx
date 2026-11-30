@@ -640,7 +640,7 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
           <button className="btn btn-secondary" onClick={backfillMedia} disabled={busy} title="Fetch missing product images and website links from Shopify">
             🖼 Backfill images
           </button>
-          <label className="btn btn-secondary" style={{ cursor: busy ? "wait" : "pointer", margin: 0 }} title="Restore a full backup exported from OTACCOUNT or NADSTOCK">
+          <label className="btn btn-secondary" style={{ cursor: busy ? "wait" : "pointer", margin: 0 }} title="Restore a full backup exported from OTACCOUNTS">
             ♻️ Restore backup
             <input type="file" accept=".json,application/json" onChange={onRestorePicked} disabled={busy} style={{ display: "none" }} />
           </label>

@@ -45,14 +45,15 @@ check('start_url carries the site so the installed app opens the right shop',
 check('theme colours differ between sites', brandspoint.themeColor !== another.themeColor, [brandspoint.themeColor, another.themeColor]);
 
 const manifest = buildManifest(brandspoint);
-check('manifest short_name is the home-screen label', manifest.short_name === 'BRANDSACC' && manifest.name.includes('BRANDSACC'));
+check('manifest short_name is the home-screen label', manifest.short_name === 'BRANDSACC'
+  && manifest.name.includes('BRANDSACC') && manifest.name.includes('OTACCOUNTS'), manifest.name);
 check('manifest declares svg icons served per site', manifest.icons.length >= 1
   && manifest.icons[0].src.startsWith('/api/ot/icon?site=brandspoint.ae'), manifest.icons);
 check('manifest scope stays on /otaccount/', manifest.scope === '/otaccount/' && manifest.start_url.startsWith('/otaccount/'));
 
 const firstIcon = pwaIconSvg(brandspoint, 512);
 const secondIcon = pwaIconSvg(another, 512);
-check('icon draws the short name', firstIcon.includes('>BRANDSACC<') && firstIcon.includes('OTACCOUNT'));
+check('icon draws the short name', firstIcon.includes('>BRANDSACC<') && firstIcon.includes('OTACCOUNTS'));
 check('icons are valid svg documents', firstIcon.startsWith('<svg') && firstIcon.trim().endsWith('</svg>'));
 check('each site has its own icon colour', firstIcon !== secondIcon && firstIcon.includes('hsl('));
 
@@ -63,7 +64,7 @@ const shell = `<!doctype html><html><head><title>OTACCOUNT — NADSTOCKAPP v2.1<
 <link rel="manifest" href="/otaccount/manifest.webmanifest">
 <meta name="theme-color" content="#ffffff"></head><body><div id="root"></div></body></html>`;
 const injected = injectOtaccountShell(shell, brandspoint);
-check('title becomes the site name', injected.includes('<title>BRANDSACC — OTACCOUNT</title>'), injected.slice(0, 200));
+check('title becomes the site name', injected.includes('<title>BRANDSACC — OTACCOUNTS</title>'), injected.slice(0, 200));
 check('manifest link points at the site profile', injected.includes('rel="manifest"')
   && injected.includes('/api/ot/manifest?site=brandspoint.ae') && !injected.includes('/otaccount/manifest.webmanifest'));
 check('apple and application names are added', injected.includes('name="apple-mobile-web-app-title" content="BRANDSACC"')

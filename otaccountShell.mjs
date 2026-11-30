@@ -21,7 +21,7 @@ function ensureMeta(html, name, content) {
 
 export function injectOtaccountShell(html, profile) {
   let out = String(html || "");
-  const title = `${profile.shortName} — OTACCOUNT`;
+  const title = `${profile.shortName} — OTACCOUNTS`;
 
   out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escape(title)}</title>`);
 

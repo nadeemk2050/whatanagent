@@ -107,14 +107,14 @@ export function pwaIconSvg(profile, size = 512) {
   </defs>
   <rect width="512" height="512" rx="104" fill="url(#g)"/>
   <text x="256" y="286" text-anchor="middle" font-family="Arial Black, Arial, Helvetica, sans-serif" font-weight="800" font-size="${fontSize}" fill="#ffffff" letter-spacing="2">${xml(name)}</text>
-  <text x="256" y="382" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="600" font-size="34" fill="#ffffff" fill-opacity="0.82" letter-spacing="6">OTACCOUNT</text>
+  <text x="256" y="382" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="600" font-size="34" fill="#ffffff" fill-opacity="0.82" letter-spacing="3">OTACCOUNTS</text>
 </svg>`;
 }
 
 export function buildManifest(profile) {
   return {
     id: profile.id,
-    name: `${profile.shortName} — ${profile.displayName}`,
+    name: `${profile.shortName} — OTACCOUNTS`,
     short_name: profile.shortName,
     description: `Inventory and accounts for ${profile.displayName}`,
     start_url: profile.startUrl,

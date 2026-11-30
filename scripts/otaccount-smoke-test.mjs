@@ -349,7 +349,7 @@ unsub();
 r = await fetch(BASE + '/otaccount/');
 const html = await r.text();
 check('/otaccount/ serves 200', r.status === 200);
-check('page is titled OTACCOUNT v2.1', html.includes('<title>OTACCOUNT — NADSTOCKAPP v2.1</title>'));
+check('page is titled OTACCOUNTS', html.includes('<title>OTACCOUNTS — Inventory &amp; Accounts</title>') || html.includes('<title>OTACCOUNTS — Inventory & Accounts</title>'));
 check('no Firebase SDK left in the page', !html.includes('gstatic.com/firebasejs'));
 check('no live Firebase keys left in the page', !/apiKey:\s*"AIza/.test(html));
 check('page is the React v2.1 build', html.includes('id="root"') && /assets\/index-[^"']+\.js/.test(html));
@@ -360,7 +360,8 @@ check('page html is never cached', /no-store/.test(r.headers.get('cache-control'
 const headerSrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'components', 'Header.jsx'), 'utf8');
 const adapterSrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'vps', 'firebase.js'), 'utf8');
 const appSrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'App.jsx'), 'utf8');
-check('latest UI identifies itself as NADSTOCKAPP v2.1', headerSrc.includes('Nadstockapp') && headerSrc.includes('v2.1'));
+check('latest UI is branded OTACCOUNTS', headerSrc.includes('OTACCOUNTS') && headerSrc.includes('v2.1') && !headerSrc.includes('Nadstockapp'));
+check('header shows the connected website under the name', headerSrc.includes('connectedSite') && headerSrc.includes('No website connected'));
 check('latest inventory features are present', appSrc.includes('SalesOnDemandView') && appSrc.includes('ManageTeamModal') && appSrc.includes('LogHistoryModal'));
 const connectivitySrc = fs.readFileSync(path.join(ROOT, 'otaccount-ui', 'src', 'components', 'modals', 'ConnectivitySettingsModal.jsx'), 'utf8');
 const serverSrc = fs.readFileSync(path.join(ROOT, 'otaccount.mjs'), 'utf8');
@@ -411,6 +412,10 @@ check('sidebar menu lists OTACCOUNT', /class="menu-item"[^>]*window\.location\.h
 check('accounts quick-links list OTACCOUNT', (admin.match(/href="\/otaccount\/"/g) || []).length >= 1);
 check('admin never force-updates a foreign service worker', !admin.includes('for (const reg of regs) reg.update();')
   && admin.includes("/_static/out/") && admin.includes("reg.update().catch"));
+check('workshop reports the live store connection for OTACCOUNTS', admin.includes('ensureOtConnection')
+  && admin.includes('data-ot-site') && admin.includes('Connected to '));
+check('workshop marks e-commerce websites and their type', admin.includes('function ecomType')
+  && admin.includes('E-commerce · ') && admin.includes('id="wsSiteType"'));
 
 // Guard against the class of bug where a computed value is used in JSX but its
 // declaration was lost in an edit (builds pass, the page throws at runtime).

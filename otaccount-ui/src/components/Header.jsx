@@ -67,6 +67,16 @@ export default function Header({
     const [deferredPrompt, setDeferredPrompt] = useState(null);
     const [isStandalone, setIsStandalone] = useState(false);
 
+    // The connected website shown under the app name. The VPS binding is fetched at
+    // boot; this listens for the ot-binding event so the header fills in when it lands.
+    const [binding, setBinding] = useState(() => (typeof window !== "undefined" && window.OT_BINDING) || null);
+
+    useEffect(() => {
+        function onBinding(event) { setBinding(event.detail || (window.OT_BINDING || null)); }
+        window.addEventListener("ot-binding", onBinding);
+        return () => window.removeEventListener("ot-binding", onBinding);
+    }, []);
+
     useEffect(() => {
         const mq = window.matchMedia('(display-mode: standalone)');
         setIsStandalone(mq.matches);
@@ -119,7 +129,7 @@ export default function Header({
             const response = await fetch(window.OT.exportUrl());
             if (!response.ok) throw new Error("Backup server returned " + response.status);
             const backupData = await response.json();
-            backupData.ui = "NADSTOCKAPP v2.1";
+            backupData.ui = "OTACCOUNTS v2.1";
             backupData.localCache = {};
             for (let i = 0; i < localStorage.length; i += 1) {
                 const key = localStorage.key(i);
@@ -173,6 +183,12 @@ export default function Header({
     const profileDisplayName = (userProfile?.name && userProfile.name.trim() !== "")
         ? userProfile.name
         : (isOwner ? "Owner" : "User");
+
+    const connectedSite = String(
+        binding?.url
+        || (typeof window !== "undefined" && (window.OT_BINDING?.url || window.OT?.url || (window.OT?.site ? "https://" + window.OT.site : "")))
+        || ""
+    ).replace(/^https?:\/\//i, "").replace(/\/+$/, "");
 
     return (
         <header className="modern-header">
@@ -308,8 +324,32 @@ export default function Header({
                         letterSpacing: '1px',
                         filter: 'drop-shadow(1px 1px 0px rgba(0,0,0,0.1))'
                     }}>
-                        Nadstockapp
+                        OTACCOUNTS
                     </span>
+
+                    <a
+                        href={connectedSite ? "https://" + connectedSite : undefined}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={connectedSite ? "Open the connected e-commerce website" : "No website is connected to this account yet"}
+                        style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            marginTop: 2,
+                            fontSize: "0.7rem",
+                            fontWeight: 700,
+                            letterSpacing: "0.2px",
+                            color: connectedSite ? "#00695c" : "#90a4ae",
+                            textDecoration: "none",
+                            maxWidth: 220,
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                        }}
+                    >
+                        🌐 {connectedSite || "No website connected"}
+                    </a>
 
                     {/* SUB-LINE: VERSION + USER PROFILE BADGE */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
