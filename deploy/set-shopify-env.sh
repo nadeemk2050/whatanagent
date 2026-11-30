@@ -36,4 +36,43 @@ upsert() {
 upsert SHOPIFY_STORE_URL "$STORE_URL"
 upsert SHOPIFY_ACCESS_TOKEN "$ACCESS_TOKEN"
 
+# ── Multi-store registry ────────────────────────────────────────────────────
+# The e-commerce agent serves several Shopify stores from one deployment. Each store's
+# Admin token stays here; the browser only ever sends the public domain key.
+# A store whose token was not supplied is simply left out, so this stays safe before
+# the second store's credentials exist.
+STORE2_KEY="${3:-}"
+STORE2_DOMAIN="${4:-}"
+STORE2_TOKEN="${5:-}"
+# Public key of the default store (its site domain). Overridable from the environment.
+STORE_KEY="${STORE_KEY:-brandspoint.ae}"
+
+REGISTRY=""
+REG_SEP=""
+
+# Append one store to the JSON registry. Any missing part means the store is skipped,
+# so a half-configured store can never end up in .env and break the agent.
+add_store() {
+  key="$1"; domain="$2"; token="$3"
+  if [ -z "$key" ] || [ -z "$domain" ] || [ -z "$token" ]; then
+    return 0
+  fi
+  REGISTRY="${REGISTRY}${REG_SEP}\"${key}\":{\"domain\":\"${domain}\",\"token\":\"${token}\"}"
+  REG_SEP=","
+}
+
+if [ -n "$STORE_URL" ] && [ -n "$ACCESS_TOKEN" ]; then
+  add_store "$STORE_KEY" "$STORE_URL" "$ACCESS_TOKEN"
+fi
+add_store "$STORE2_KEY" "$STORE2_DOMAIN" "$STORE2_TOKEN"
+
+if [ -n "$REGISTRY" ]; then
+  upsert SHOPIFY_STORES "{$REGISTRY}"
+  upsert SHOPIFY_DEFAULT_STORE "$STORE_KEY"
+  COUNT="$(printf '%s' "$REGISTRY" | grep -o '"domain"' | wc -l | tr -d ' ')"
+  echo "Multi-store registry written: ${COUNT} store(s)"
+else
+  echo "No store registry written (no complete store credentials)"
+fi
+
 echo "Shopify credentials written to .env"

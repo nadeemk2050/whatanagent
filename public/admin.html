@@ -3425,6 +3425,7 @@
                                 <div class="ws-sitebar-id">
                                     <div class="ws-sitebar-t" id="wsSiteTitle">—</div>
                                     <div class="ws-sitebar-u" id="wsSiteUrl">—</div>
+                                    <div class="ws-sitebar-u" id="wsSiteType" style="margin-top:3px;"></div>
                                 </div>
                                 <div class="ws-vchips" id="wsSiteViewChips"></div>
                             </div>
@@ -13977,6 +13978,7 @@
         if (!s) return;
         if ($('wsSiteTitle')) $('wsSiteTitle').textContent = s.name || s.key;
         if ($('wsSiteUrl')) $('wsSiteUrl').textContent = s.url || '';
+        if ($('wsSiteType')) $('wsSiteType').innerHTML = ecomBadge(s, true);
         if ($('wsSiteViewChips')) {
             $('wsSiteViewChips').innerHTML = SITE_VIEWS.map(function (v) {
                 return '<button class="ws-vchip' + (WS.siteView === v.id ? ' on' : '') + '" onclick="wshopSiteSwitch(\'' + v.id + '\')">' + v.label + '</button>';
@@ -13993,27 +13995,54 @@
         if (WS.siteView === 'google' || WS.siteView === 'workspace') ensureGoogle(s.key);
         if (WS.siteView === 'prices') ensurePricesData();
         if (WS.siteView === 'doc') ensureDoc(s.key);
+        if (WS.siteView === 'otaccount') ensureOtConnection(s.key);
     }
 
     /* ---------------- 🛒 E-commerce AI (BrandsPoint agent) ---------------- */
     // The agent is the shopifybrandsai app, now running on this VPS at /ecommerce.
     // It is admin-guarded, so the page reuses the ADMIN_TOKEN already saved in this browser.
-    var ECOM_SITES = ['brandspoint.ae', 'www.brandspoint.ae', 'brandspointai.com'];
+    var ECOM_SITES = ['brandspoint.ae', 'www.brandspoint.ae', 'brandspointai.com', 'brandloversofficialpk.com', 'www.brandloversofficialpk.com'];
+
+    // A website counts as e-commerce when the workshop scan found a shop platform
+    // (Shopify, WooCommerce…), when its record says so, or when it is one of the
+    // shops wired by hand today. Future shops are therefore covered automatically.
+    function ecomType(s) {
+        if (!s) return '';
+        var stack = (s.scan && s.scan.stack) || {};
+        if (stack.ecommerce) return String(stack.ecommerce);
+        if (typeof s.ecommerce === 'string' && s.ecommerce) return s.ecommerce;
+        if (s.ecommerce || s.isEcommerce || s.type === 'ecommerce' || s.kind === 'ecommerce') return 'E-commerce';
+        return ECOM_SITES.indexOf(String(s.key || '').toLowerCase()) >= 0 ? 'E-commerce' : '';
+    }
+
+    function isEcomSite(s) { return !!ecomType(s); }
+
+    function ecomBadge(s, small) {
+        var type = ecomType(s);
+        var label = type ? (type === 'E-commerce' ? '🛒 E-commerce website' : '🛒 E-commerce · ' + type) : '📋 Not e-commerce';
+        var skin = type
+            ? 'background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;'
+            : 'background:#f1f5f9;color:#475569;border:1px solid #e2e8f0;';
+        return '<span class="ws-pill" style="display:inline-block;padding:' + (small ? '3px 10px' : '5px 12px')
+            + ';border-radius:999px;font-size:' + (small ? '11px' : '12px') + ';font-weight:700;' + skin + '">' + label + '</span>';
+    }
 
     function ecommerceHtml(s) {
-        var isEcom = ECOM_SITES.indexOf(String(s.key || '').toLowerCase()) >= 0;
+        var isEcom = isEcomSite(s);
         var head = '<div class="ws-card"><h3 class="ws-h3">\ud83d\uded2 E-commerce AI \u2014 BrandsPoint</h3>' +
             '<p class="ws-muted">The full store agent (products, customers, abandoned checkouts, SEO, Google Ads, Merchant Center, Facebook and Instagram) now runs on this server at <code>/ecommerce</code>. No Render hop, no cold start.</p>';
         if (!isEcom) {
             return head +
-                '<div class="ws-note" style="margin-top:12px;">\ud83d\udca1 No e-commerce agent is attached to <b>' + esc(s.key) + '</b>. This tab is only wired to <b>brandspoint.ae</b>.</div></div>';
+                '<div class="ws-note" style="margin-top:12px;">\ud83d\udca1 No e-commerce agent is attached to <b>' + esc(s.key) + '</b>. This tab is wired to <b>brandspoint.ae</b> and <b>brandloversofficialpk.com</b>.</div></div>';
         }
         return head +
             '<div style="margin:18px 0; padding:18px; border-radius:12px; background:linear-gradient(135deg,#0284c7,#0f766e); color:#fff;">' +
-            '<div style="font-size:13px; opacity:.9; letter-spacing:.04em; text-transform:uppercase;">BrandsPoint.ae</div>' +
+            '<div style="font-size:13px; opacity:.9; letter-spacing:.04em; text-transform:uppercase;">' + esc(s.key) + '</div>' +
             '<div style="font-size:20px; font-weight:700; margin:6px 0 14px;">Manage e-commerce directly with AI</div>' +
             '<a href="/ecommerce" target="_blank" rel="noopener" style="display:inline-block; padding:12px 22px; border-radius:10px; background:#fff; color:#0f766e; font-weight:700; text-decoration:none;">' +
             '\u26a1 Open the agent</a>' +
+            '<div style="font-size:12px; opacity:.9; margin-top:10px;">Use the store switcher in the agent header to move between ' +
+            esc('brandspoint.ae') + ' and ' + esc('brandloversofficialpk.com') + '.</div>' +
             '</div>' +
             '<ul class="ws-muted" style="margin:10px 0 0 18px; line-height:1.9;">' +
             '<li><b>Products &amp; customers</b> \u2014 read, create, update, replace images.</li>' +
@@ -14038,11 +14067,33 @@
             + '&url=' + encodeURIComponent(s.url || ('https://' + s.key));
     }
 
+    // Live state of the Shopify/store wiring for one OTACCOUNTS workspace. The public
+    // binding route is enough: it reports `connected` once the owner links the store.
+    function ensureOtConnection(key) {
+        var safe = String(key || '').replace(/"/g, '');
+        var node = document.querySelector('.ot-conn[data-ot-site="' + safe + '"]');
+        if (!node) return;
+        node.innerHTML = '<span class="ws-pill" style="display:inline-block; padding:5px 12px; border-radius:999px; background:#334155; color:#e2e8f0; font-size:12px; font-weight:700;">⏳ Checking store connection…</span>';
+        fetch('/api/ot/binding?site=' + encodeURIComponent(safe))
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                var b = (j && j.binding) || {};
+                if (b.connected) {
+                    node.innerHTML = '<span class="ws-pill" style="display:inline-block; padding:5px 12px; border-radius:999px; background:#065f46; color:#d1fae5; font-size:12px; font-weight:700;">✅ Connected to ' + esc(b.url || ('https://' + safe)) + ' — quantities sync with the live store</span>';
+                } else {
+                    node.innerHTML = '<span class="ws-pill" style="display:inline-block; padding:5px 12px; border-radius:999px; background:#7f1d1d; color:#fecaca; font-size:12px; font-weight:700;">⚠️ Not connected to the store yet — independent stock for now</span>';
+                }
+            })
+            .catch(function () {
+                node.innerHTML = '<span class="ws-pill" style="display:inline-block; padding:5px 12px; border-radius:999px; background:#78350f; color:#fde68a; font-size:12px; font-weight:700;">⚠️ Could not check the store connection</span>';
+            });
+    }
+
     function otaccountHtml(s) {
-        var isShop = ECOM_SITES.indexOf(String(s.key || '').toLowerCase()) >= 0;
-        var head = '<div class="ws-card"><h3 class="ws-h3">\ud83d\udce6 OTACCOUNT \u2014 Online Trading Accounts</h3>' +
+        var isShop = isEcomSite(s);
+        var head = '<div class="ws-card"><h3 class="ws-h3">📦 OTACCOUNTS — Online Trading Accounts</h3>' +
             '<p class="ws-muted">Stock, purchase invoices, sales vouchers, product ledgers, statistics and Excel/PDF reports for <b>' + esc(s.name || s.key) + '</b>. ' +
-            'One workspace per website, saved on this server instead of Firebase, so reads and writes stay local and fast.</p>';
+            'One workspace per website, saved on this server instead of Firebase, so reads and writes stay local and fast. ' + ecomBadge(s, true) + '</p>';
         if (!isShop) {
             head += '<div class="ws-note" style="margin-top:12px;">\ud83d\udca1 <b>' + esc(s.key) + '</b> is not an e-commerce site yet. ' +
                 'You can still keep a stock list here, and it becomes the accounts file for the shop the day this site starts selling.</div>';
@@ -14051,14 +14102,16 @@
             '<div style="margin:18px 0; padding:18px; border-radius:12px; background:linear-gradient(135deg,#0f766e,#115e59); color:#fff;">' +
             '<div style="font-size:13px; opacity:.9; letter-spacing:.04em; text-transform:uppercase;">' + esc(s.name || s.key) + '</div>' +
             '<div style="font-size:15px; margin:4px 0 6px; word-break:break-all; opacity:.92;">' + esc(s.url || ('https://' + s.key)) + '</div>' +
+            '<div style="margin:0 0 10px;">' + (isShop
+                ? '<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.18);color:#ecfdf5;font-size:11.5px;font-weight:700;">🛒 ' + esc(ecomType(s) === 'E-commerce' ? 'E-commerce website' : 'E-commerce · ' + ecomType(s)) + '</span>'
+                : '<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.14);color:#e2e8f0;font-size:11.5px;font-weight:700;">📋 Stock-only workspace — not an e-commerce site yet</span>') + '</div>' +
             '<div style="font-size:20px; font-weight:700; margin:6px 0 14px;">Inventory &amp; accounts for this website</div>' +
             '<a href="' + esc(otWorkspaceUrl(s)) + '" target="_blank" rel="noopener" style="display:inline-block; padding:12px 22px; border-radius:10px; background:#fff; color:#0f766e; font-weight:700; text-decoration:none;">' +
             '\ud83d\udce6 Open OTACCOUNT</a>' +
             '<span style="display:inline-block; margin-left:14px; font-size:12.5px; opacity:.85;">Direct link (bookmark it on the shop\u2019s phone, then "Install app"):</span>' +
             '<code style="display:block; margin-top:6px; padding:8px 10px; border-radius:8px; background:rgba(0,0,0,.22); color:#ccfbf1; font-size:12px; word-break:break-all;">' + esc(otWorkspaceUrl(s)) + '</code>' +
             '</div>' +
-            '<div style="margin:-4px 0 14px;"><span class="ws-pill" style="display:inline-block; padding:5px 12px; border-radius:999px; background:#7f1d1d; color:#fecaca; font-size:12px; font-weight:700;">' +
-            '\u26a0\ufe0f Not connected to the store yet \u2014 independent stock for now</span></div>' +
+            '<div class="ot-conn" data-ot-site="' + esc(s.key) + '" style="margin:-4px 0 14px;"><span class="ws-pill" style="display:inline-block; padding:5px 12px; border-radius:999px; background:#334155; color:#e2e8f0; font-size:12px; font-weight:700;">⏳ Checking store connection…</span></div>' +
             '<ul class="ws-muted" style="margin:10px 0 0 18px; line-height:1.9;">' +
             '<li><b>Inventory</b> \u2014 add, edit and delete products, live stock balance, low-stock overview with search and pagination.</li>' +
             '<li><b>Purchases &amp; sales</b> \u2014 purchase invoices and sales vouchers that move stock automatically, with edit and delete.</li>' +

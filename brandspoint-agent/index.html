@@ -16,9 +16,14 @@
       (function () {
         var PREFIX = '/ecommerce';
         var TOKEN_KEY = 'wat_admin_token';
+        var STORE_KEY = 'wat_ecom_store';
 
         function getToken() {
           try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+        }
+
+        function getStore() {
+          try { return localStorage.getItem(STORE_KEY) || ''; } catch (e) { return ''; }
         }
 
         function remap(url) {
@@ -42,6 +47,8 @@
           var headers = new Headers(init.headers);
           var token = getToken();
           if (token && !headers.has('x-admin-token')) headers.set('x-admin-token', token);
+          var store = getStore();
+          if (store && !headers.has('x-shopify-store')) headers.set('x-shopify-store', store);
           init.headers = headers;
 
           return nativeFetch.call(this, input, init).then(function (res) {

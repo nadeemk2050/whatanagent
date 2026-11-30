@@ -91,14 +91,19 @@ jobs:
         env:
           SHOP_URL: ${{ secrets.SHOPIFY_STORE_URL }}
           SHOP_TOKEN: ${{ secrets.SHOPIFY_ACCESS_TOKEN }}
+          SHOP2_DOMAIN: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          SHOP2_TOKEN: ${{ secrets.BRANDLOVERS_ACCESS_TOKEN }}
         run: |
           if [ -z "$SHOP_TOKEN" ]; then
             echo "::warning::SHOPIFY_ACCESS_TOKEN is not set - the cosmetics catalogue sync will be unavailable"
             exit 0
           fi
+          if [ -z "$SHOP2_TOKEN" ]; then
+            echo "::warning::BRANDLOVERS_ACCESS_TOKEN is not set - brandloversofficialpk.com will not appear in the store switcher"
+          fi
           ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=20 \
               "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
-              "bash /opt/whatanagent/deploy/set-shopify-env.sh '$SHOP_URL' '$SHOP_TOKEN' && sudo systemctl restart whatanagent"
+              "bash /opt/whatanagent/deploy/set-shopify-env.sh '$SHOP_URL' '$SHOP_TOKEN' 'brandloversofficialpk.com' '${SHOP2_DOMAIN:-brandloversofficialpk.myshopify.com}' '$SHOP2_TOKEN' && sudo systemctl restart whatanagent"
 
       - name: Public health check
         if: success()

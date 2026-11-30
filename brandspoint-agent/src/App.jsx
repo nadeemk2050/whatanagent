@@ -125,6 +125,9 @@ const MOCK_AI_SUGGESTIONS = {
 function App() {
   // Credentials
   const [storeUrl, setStoreUrl] = useState('');
+  // Multi-store: the header switcher picks a public store key; the server holds the token.
+  const [storeOptions, setStoreOptions] = useState([]);
+  const [activeStore, setActiveStore] = useState('');
   const [accessToken, setAccessToken] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
   const [deepseekKey, setDeepseekKey] = useState('');
@@ -544,10 +547,35 @@ function App() {
     seoDescriptionAr: true
   });
 
-  // Check connection on load
-  useEffect(() => {
-    fetchCredentials();
-  }, []);
+    // Check connection on load
+    useEffect(() => {
+      fetchCredentials();
+      loadStores();
+    }, []);
+
+    // Which Shopify stores this agent can manage. The server owns the tokens; the UI
+    // only needs the keys, so the switcher in the header can offer them.
+    async function loadStores() {
+      try {
+        const res = await fetch('/api/stores');
+        const data = await res.json();
+        if (Array.isArray(data.stores) && data.stores.length) {
+          setStoreOptions(data.stores);
+          let saved = '';
+          try { saved = localStorage.getItem('wat_ecom_store') || ''; } catch (e) {}
+          const known = data.stores.some((s) => s.key === saved);
+          if (!known) {
+            const fallback = data.default || data.stores[0].key;
+            try { localStorage.setItem('wat_ecom_store', fallback); } catch (e) {}
+            setActiveStore(fallback);
+          } else {
+            setActiveStore(saved);
+          }
+        }
+      } catch (e) {
+        console.warn('Store list unavailable:', e.message);
+      }
+    }
 
 
   // Safely convert any value to a renderable string (handles objects from AI responses)
@@ -3463,6 +3491,23 @@ Brands Point AE
           <div className="logo-icon">S</div>
           <div className="logo-text">Shopify AI Brands Agent</div>
           <span className="logo-tag">Agent Beta</span>
+          {STORE_OPTIONS.length > 1 && (
+            <select
+              className="form-input"
+              aria-label="Active store"
+              title="Switch store — the agent resolves that store's token on the server"
+              style={{ width: 'auto', marginLeft: '0.5rem', fontSize: '0.8rem', padding: '0.25rem 0.5rem' }}
+              value={activeStore}
+              onChange={(e) => {
+                try { localStorage.setItem('wat_ecom_store', e.target.value); } catch (err) {}
+                window.location.reload();
+              }}
+            >
+              {STORE_OPTIONS.map((s) => (
+                <option key={s.key} value={s.key}>{s.key}</option>
+              ))}
+            </select>
+          )}
         </div>
         <div className="nav-controls">
           {credentialsConfigured && !isDemoMode && (

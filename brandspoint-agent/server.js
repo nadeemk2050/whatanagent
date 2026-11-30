@@ -93,23 +93,92 @@ const saveSocialPost = (post) => {
 
 // Helper function to read/write credentials securely
 
+// ── Store registry ──────────────────────────────────────────────────────────
+// Multiple Shopify stores are managed from one agent. The browser only ever sends
+// x-shopify-store (a public domain key); the matching Admin token is resolved here
+// from the environment, so no token is ever shipped to a browser again.
+//
+//   SHOPIFY_STORES='{"brandspoint.ae":{"domain":"brandspointae.myshopify.com","token":"shpat_..."},
+//                    "brandloversofficialpk.com":{"domain":"brandloversofficialpk.myshopify.com","token":"shpat_..."}}'
+//
+// The legacy SHOPIFY_STORE_URL / SHOPIFY_ACCESS_TOKEN pair stays the default store.
+function loadStoreRegistry() {
+  const registry = new Map();
+  const clean = (v) => String(v || '').replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
+
+  let parsed = {};
+  if (process.env.SHOPIFY_STORES) {
+    try {
+      parsed = JSON.parse(process.env.SHOPIFY_STORES);
+    } catch (e) {
+      console.error('[STORES] SHOPIFY_STORES is not valid JSON:', e.message);
+    }
+  }
+
+  for (const [key, value] of Object.entries(parsed)) {
+    if (!value || typeof value !== 'object') continue;
+    const domain = clean(value.domain || value.store || '');
+    const token = String(value.token || '').trim();
+    if (!domain || !token) continue;
+    registry.set(clean(key), { key: clean(key), domain, token });
+  }
+
+  // Default store from the original pair, unless the registry already has it.
+  const defaultDomain = clean(process.env.SHOPIFY_STORE_URL);
+  const defaultToken = String(process.env.SHOPIFY_ACCESS_TOKEN || '').trim();
+  if (defaultDomain && defaultToken) {
+    const already = [...registry.values()].some((s) => s.domain === defaultDomain);
+    if (!already) {
+      registry.set(defaultDomain, { key: defaultDomain, domain: defaultDomain, token: defaultToken });
+    }
+  }
+  return registry;
+}
+
+const STORE_REGISTRY = loadStoreRegistry();
+const DEFAULT_STORE_KEY = (() => {
+  const clean = (v) => String(v || '').replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
+  const want = clean(process.env.SHOPIFY_DEFAULT_STORE || process.env.SHOPIFY_STORE_URL);
+  if (want && STORE_REGISTRY.has(want)) return want;
+  return STORE_REGISTRY.size ? STORE_REGISTRY.keys().next().value : '';
+})();
+
+console.log(`[STORES] ${STORE_REGISTRY.size} store(s) configured: ${[...STORE_REGISTRY.keys()].join(', ') || 'none'} | default: ${DEFAULT_STORE_KEY || 'none'}`);
+
+// Resolve the store for a request. Only the public key travels in a header.
+function resolveStore(req) {
+  const rawKey = String(req.headers['x-shopify-store'] || '').replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
+  if (rawKey) {
+    // Accept either the site domain or the myshopify domain.
+    if (STORE_REGISTRY.has(rawKey)) return STORE_REGISTRY.get(rawKey);
+    for (const store of STORE_REGISTRY.values()) {
+      if (store.domain === rawKey) return store;
+    }
+    return null;   // unknown store: never silently fall back to another store's token
+  }
+  return DEFAULT_STORE_KEY ? STORE_REGISTRY.get(DEFAULT_STORE_KEY) || null : null;
+}
+
 const getRequestConfig = (req) => {
-  const shopifyUrl = req.headers['x-shopify-store-url'] || process.env.SHOPIFY_STORE_URL || '';
-  const shopifyToken = req.headers['x-shopify-access-token'] || process.env.SHOPIFY_ACCESS_TOKEN || '';
-  const geminiKey = req.headers['x-gemini-key'] || process.env.GEMINI_API_KEY || '';
-  const deepseekKey = req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '';
-  const googleAdsToken = req.headers['x-google-ads-token'] || process.env.GOOGLE_ADS_DEV_TOKEN || '';
-
-  let formattedStoreUrl = shopifyUrl.replace(/https?:\/\//, '').replace(/\/$/, '');
-
+  const store = resolveStore(req);
   return {
-    SHOPIFY_STORE_URL: formattedStoreUrl,
-    SHOPIFY_ACCESS_TOKEN: shopifyToken,
-    GEMINI_API_KEY: geminiKey,
-    DEEPSEEK_API_KEY: deepseekKey,
-    GOOGLE_ADS_DEV_TOKEN: googleAdsToken
+    SHOPIFY_STORE_URL: store ? store.domain : '',
+    SHOPIFY_ACCESS_TOKEN: store ? store.token : '',
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
+    DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY || '',
+    GOOGLE_ADS_DEV_TOKEN: process.env.GOOGLE_ADS_DEV_TOKEN || ''
   };
 };
+
+// What the UI may know: which stores exist and whether each has a token. No secrets.
+app.get('/api/stores', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    default: DEFAULT_STORE_KEY,
+    stores: [...STORE_REGISTRY.values()].map((s) => ({ key: s.key, domain: s.domain, configured: true }))
+  });
+});
 
 const getEnvConfig = () => {
   return {
