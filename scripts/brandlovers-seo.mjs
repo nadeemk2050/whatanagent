@@ -42,7 +42,8 @@ async function getToken() {
   const json = JSON.parse(text);
   if (!json.access_token) throw new Error('token response had no access_token');
   const scopes = String(json.scope || '').split(',').filter(Boolean);
-  console.log(`Token acquired. Granted scopes: ${scopes.length}`);
+  console.log(`Token acquired. Granted scopes (${scopes.length}):`);
+  console.log('  ' + scopes.sort().join(', '));
   return json.access_token;
 }
 
@@ -68,6 +69,21 @@ function makeClient(token) {
     if (json.errors) throw new Error('GraphQL errors: ' + JSON.stringify(json.errors).slice(0, 400));
     return json.data;
   };
+}
+
+// Shopify throttles by calculated query cost and answers with a THROTTLED error or a
+// 429 rather than waiting. Retry with backoff so a 1,000-product run does not die
+// halfway through.
+function withRetry(fn, attempt = 0) {
+  return fn().catch(async (err) => {
+    const msg = String(err && err.message || '');
+    const throttled = /THROTTLED|Throttled|429|rate limit/i.test(msg);
+    if (!throttled || attempt >= 6) throw err;
+    const wait = Math.min(30000, 1500 * Math.pow(2, attempt));
+    console.log(`  throttled, waiting ${wait}ms (retry ${attempt + 1})`);
+    await new Promise((r) => setTimeout(r, wait));
+    return withRetry(fn, attempt + 1);
+  });
 }
 
 const PRODUCTS_QUERY = `
@@ -172,6 +188,23 @@ mutation UpdateSeo($product: ProductUpdateInput!) {
   }
 }`;
 
+const COLLECTION_UPDATE_MUTATION = `
+mutation UpdateCollectionSeo($collection: CollectionUpdateInput!) {
+  collectionUpdate(collection: $collection) {
+    collection { id seo { title description } }
+    userErrors { field message }
+  }
+}`;
+
+function buildCollectionSeo(c) {
+  const title = truncate(`${c.title} | Brand Lovers PK`, 60);
+  const body = stripHtml(c.descriptionHtml);
+  const description = body.length >= 70
+    ? truncate(body, 155)
+    : truncate(`Shop ${c.title} at Brand Lovers PK — available online in Pakistan.`, 155);
+  return { title, description };
+}
+
 // ── main ────────────────────────────────────────────────────────────────────
 const token = await getToken();
 const gql = makeClient(token);
@@ -271,7 +304,7 @@ for (let i = 0; i < limit; i++) {
   const p = repairList[i];
   const seo = buildSeo(p);
   try {
-    const data = await gql(UPDATE_MUTATION, { product: { id: p.id, seo } });
+    const data = await withRetry(() => gql(UPDATE_MUTATION, { product: { id: p.id, seo } }));
     const errs = data.productUpdate.userErrors || [];
     if (errs.length) throw new Error(JSON.stringify(errs).slice(0, 200));
     ok++;
@@ -282,5 +315,27 @@ for (let i = 0; i < limit; i++) {
   if ((i + 1) % 25 === 0) console.log(`  ${i + 1}/${limit} (ok ${ok}, failed ${failed})`);
 }
 
-console.log(`\nDone. Updated ${ok}, failed ${failed}.`);
-if (failed) process.exitCode = 1;
+console.log(`\nProducts: updated ${ok}, failed ${failed}.`);
+
+// ── collection repair ───────────────────────────────────────────────────────
+const collNeedingSeo = collections.filter(
+  (c) => !String(c.seo?.title || '').trim() || !String(c.seo?.description || '').trim()
+);
+let cOk = 0;
+let cFailed = 0;
+console.log(`Repairing ${collNeedingSeo.length} collection(s)…`);
+for (const c of collNeedingSeo) {
+  const seo = buildCollectionSeo(c);
+  try {
+    const data = await withRetry(() => gql(COLLECTION_UPDATE_MUTATION, { collection: { id: c.id, seo } }));
+    const errs = data.collectionUpdate.userErrors || [];
+    if (errs.length) throw new Error(JSON.stringify(errs).slice(0, 200));
+    cOk++;
+  } catch (e) {
+    cFailed++;
+    console.log(`  FAILED ${c.handle}: ${e.message}`);
+  }
+}
+console.log(`Collections: updated ${cOk}, failed ${cFailed}.`);
+
+if (failed || cFailed) process.exitCode = 1;
