@@ -808,13 +808,21 @@ export function registerOtAccountRoutes(app) {
       path: k.split('\u0000')[0], id: v.id, data: v.data, updatedAt: v.updatedAt,
     }));
     const appRoot = 'artifacts/brandsinvent-599bb/users';
+    const collections = ['products', 'purchaseInvoices', 'salesVouchers', 'salesOrders', 'team_members', 'solutionCentre'];
     const fullPaths = new Set(rows.map((row) => row.path));
     fullPaths.add(appRoot); // profile documents
     for (const uid of Object.keys(state.users)) {
-      for (const name of ['products', 'purchaseInvoices', 'salesVouchers', 'salesOrders', 'team_members']) {
+      for (const name of collections) {
         fullPaths.add(`${appRoot}/${uid}/${name}`);
       }
     }
+    const counts = rows.reduce((acc, row) => {
+      const name = row.path.split('/').pop();
+      acc[name] = (acc[name] || 0) + 1;
+      return acc;
+    }, {});
+    // Public account information only: passwords and sessions never leave the server.
+    const profiles = Object.values(state.users).map(({ salt, hash, ...rest }) => rest);
     res.send(JSON.stringify({
       format: 'otaccount-backup',
       version: 2,
@@ -824,6 +832,8 @@ export function registerOtAccountRoutes(app) {
       account: { uid: ctx.sess.uid, email: ctx.sess.email || null },
       binding: state.binding || null,
       paths: [...fullPaths],
+      profiles,
+      meta: { docs: rows.length, collections: counts },
       docs: rows,
     }, null, 1));
   });

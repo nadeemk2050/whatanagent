@@ -167,6 +167,23 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
     if (!file) return;
     setBusy(true);
     try {
+      // A backup is not a stock-count file. Point the operator at the real restore
+      // instead of failing later with "No rows found".
+      if (/\.json$/i.test(file.name)) {
+        let raw = null;
+        try { raw = JSON.parse(await file.text()); } catch { raw = null; }
+        const looksLikeBackup = raw && (raw.format === "otaccount-backup"
+          || Array.isArray(raw.docs)
+          || (raw.data && (raw.data.products || raw.data.purchaseInvoices || raw.data.salesVouchers))
+          || (raw.collections && typeof raw.collections === "object"));
+        if (looksLikeBackup) {
+          showMessageBox(
+            "This is a backup file",
+            "Use the main menu → Restore Full Backup to restore a backup. This upload box is only for stock-count files (CSV, Excel or a JSON list of rows).",
+          );
+          return;
+        }
+      }
       const parsed = await parseInventoryFile(file);
       if (!parsed.length) throw new Error("No rows found in the file.");
       const website = websiteProducts?.length ? websiteProducts : await refreshWebsite();

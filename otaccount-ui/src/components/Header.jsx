@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useMessageBox } from "../context/MessageBoxContext";
+import { useData } from "../context/DataContext";
+import { APP_ID, describeBackup, normalizeBackup, safeLocalCache } from "../connectivity/backupFormat";
 
 import { FiMenu, FiHome, FiLogOut, FiLogIn, FiDownload, FiUpload, FiSearch, FiX } from "react-icons/fi";
 import { FaBoxOpen, FaBook, FaFileInvoice, FaDatabase, FaChartBar, FaFilePdf, FaFileExcel, FaArrowLeft, FaSortAmountDown, FaUsers, FaHistory, FaUserCircle, FaLink } from "react-icons/fa";
@@ -39,6 +41,7 @@ export default function Header({
 }) {
     const { currentUser, userProfile, logout } = useAuth();
     const { showMessageBox } = useMessageBox();
+    const { dataScopeId } = useData();
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [isSortDropdownOpen, setIsSortDropdownOpen] = useState(false);
     const dropdownRef = useRef(null);
@@ -143,19 +146,18 @@ export default function Header({
         event.target.value = "";
         if (!file || !currentUser) return;
         try {
-            const backup = JSON.parse(await file.text());
-            if (backup.format !== "otaccount-backup" || backup.version !== 2 || !Array.isArray(backup.docs)) {
-                throw new Error("This is not a complete OTACCOUNT v2 backup file.");
-            }
+            const raw = JSON.parse(await file.text());
+            const scope = dataScopeId || currentUser.uid;
+            const parsed = normalizeBackup(raw, { appId: APP_ID, scope });
             showMessageBox(
                 "Restore Full Backup?",
-                `This will replace current account data with ${backup.docs.length} records from ${backup.exportedAt || "the selected backup"}. Continue?`,
+                `This will replace this account with ${describeBackup(parsed)} from "${parsed.source}". Every product, invoice, voucher, order, team member, solution item and saved setting in the file will be restored. Continue?`,
                 "confirm",
                 async () => {
                     try {
-                        await window.OT.restoreBackup(backup.docs, backup.binding, backup.paths || [...new Set(backup.docs.map(d => d.path))]);
-                        for (const [key, value] of Object.entries(backup.localCache || {})) localStorage.setItem(key, String(value));
-                        showMessageBox("Restore Complete", "All backup records and settings were restored. The app will now reload.", "alert", () => location.reload());
+                        await window.OT.restoreBackup(parsed.docs, parsed.binding, parsed.paths);
+                        for (const [key, value] of Object.entries(safeLocalCache(parsed.localCache))) localStorage.setItem(key, String(value));
+                        showMessageBox("Restore Complete", `${parsed.docs.length} records restored. The app will now reload.`, "alert", () => location.reload());
                     } catch (error) {
                         showMessageBox("Restore Failed", error.message);
                     }
@@ -164,7 +166,6 @@ export default function Header({
         } catch (error) {
             showMessageBox("Invalid Backup", error.message);
         }
-        setIsDropdownOpen(false);
     }
 
     // Determine current user display name

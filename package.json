@@ -21,6 +21,7 @@
     "test:filters": "node scripts/otaccount-inventory-filters-test.mjs",
     "test:pwa": "node scripts/otaccount-pwa-test.mjs",
     "test:website-sync": "node scripts/otaccount-website-sync-test.mjs",
+    "test:backup-format": "node scripts/otaccount-backup-format-test.mjs",
     "commission:repair": "node scripts/commission-repair-from-seed.mjs",
     "build": "echo 'No build step required - plain JavaScript project'"
   },

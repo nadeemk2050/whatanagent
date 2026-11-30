@@ -364,7 +364,7 @@ check('live Shopify writes are site-owner gated', serverSrc.includes('connectivi
 check('non-provisioned shops fail closed', serverSrc.includes('No Shopify AI Brands Agent is provisioned'));
 check('menu has full Backup and Restore', headerSrc.includes('Full Backup Data') && headerSrc.includes('Restore Full Backup') && headerSrc.includes('type="file"'));
 check('backup downloads the complete VPS export', headerSrc.includes('window.OT.exportUrl()') && headerSrc.includes('backupData.docs') && headerSrc.includes('localCache'));
-check('restore asks before exact replacement', headerSrc.includes('Restore Full Backup?') && headerSrc.includes('window.OT.restoreBackup') && headerSrc.includes('backup.paths'));
+check('restore asks before exact replacement', headerSrc.includes('Restore Full Backup?') && headerSrc.includes('window.OT.restoreBackup') && headerSrc.includes('parsed.paths'));
 check('VPS adapter supports v2.1 transactions and queries', /runTransaction/.test(adapterSrc) && /export function where/.test(adapterSrc) && /export function orderBy/.test(adapterSrc));
 check('VPS adapter has no Firebase imports', !/from ["']firebase\//.test(adapterSrc) && !/import\(["']firebase\//.test(adapterSrc));
 

@@ -23,6 +23,10 @@ export default defineConfig({
       // would undo that on the next launch.
       workbox: {
         globIgnores: ['**/index.html'],
+        // index.html is excluded so the server can inject the per-site shell.
+        // Without a precached fallback the navigation handler must not be created.
+        navigateFallback: null,
+        cleanupOutdatedCaches: true,
       },
       devOptions: {
         enabled: true
