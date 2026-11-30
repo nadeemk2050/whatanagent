@@ -8,7 +8,7 @@
 // ============================================================================
 import {
   analyseRows, buildImportDocs, buildWebsiteProductPayload, buildWebsiteSeedDocs, cleanName, cleanSku,
-  normaliseSiteBase, openingInvoice, parseDelimited, rowsFromMatrix, solutionRecord, toNumber, websiteUrlFor,
+  compareInventories, normaliseSiteBase, openingInvoice, parseDelimited, rowsFromMatrix, solutionRecord, toNumber, websiteUrlFor,
 } from '../otaccount-ui/src/connectivity/inventorySync.js';
 
 const results = [];
@@ -159,6 +159,38 @@ check('new product payload can use an uploaded image', uploaded.images[0].attach
 let titleRefused = false;
 try { buildWebsiteProductPayload({ price: 10 }); } catch { titleRefused = true; }
 check('a new product needs a title', titleRefused);
+
+// ---------------------------------------------------------------------------
+// 6. website vs OTACCOUNT comparison
+// ---------------------------------------------------------------------------
+const comparison = compareInventories([
+  { id: 'l1', name: 'Huda Beauty Lip Stick', stock: 5 },
+  { id: 'l2', name: 'Amika Perk Up Dry Shampoo', stock: 2 },
+  { id: 'l3', name: 'La Roche Posay Cicaplast 40ml', stock: 3 },
+  { id: 'l4', name: 'Maybelline Lash Mascara', stock: 1 },
+  { id: 'l5', name: 'Only Local Item', stock: 8 },
+  { id: 'l6', name: 'The Ordinary Serum', stock: 1 },
+  { id: 'l7', name: 'TheOrdinary Serum', stock: 4 },
+], [
+  { id: 'w1', title: 'Huda Beauty-Lip Stick', quantity: 4 },
+  { id: 'w2', title: 'Amika Perk Up Dry Shampoo', quantity: 2 },
+  { id: 'w3', title: 'La Roche Posay Cicaplast 50ml', quantity: 7 },
+  { id: 'w4', title: 'Maybelline Lash Mascaraa', quantity: 2 },
+  { id: 'w5', title: 'Website Only Item', quantity: 9 },
+]);
+
+check('comparison finds identical names regardless of punctuation', comparison.exact.length === 2,
+  comparison.exact.map((row) => row.websiteName));
+check('quantities are compared only on identical names', comparison.qtyMismatch.length === 1
+  && comparison.qtyMismatch[0].websiteName === 'Huda Beauty-Lip Stick'
+  && comparison.qtyMismatch[0].difference === 1, comparison.qtyMismatch);
+check('a number/size difference is flagged as a variant, not a typo', comparison.near.some((pair) =>
+  pair.websiteName === 'La Roche Posay Cicaplast 50ml' && pair.kind === 'digits'), comparison.near);
+check('a spelling typo is flagged', comparison.near.some((pair) => pair.kind === 'spelling'), comparison.near);
+check('OTACCOUNT-only names are listed', comparison.otOnly.some((p) => p.name === 'Only Local Item'));
+check('website-only names are listed', comparison.websiteOnly.some((p) => (p.title || p.name) === 'Website Only Item'));
+check('duplicates inside one list are found', comparison.duplicates.ot.some((pair) => pair.kind === 'spacing'),
+  comparison.duplicates.ot);
 
 // ---------------------------------------------------------------------------
 console.log('\n' + '='.repeat(70));

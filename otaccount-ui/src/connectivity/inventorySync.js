@@ -266,6 +266,199 @@ export function analyseRows(rows, websiteProducts = []) {
   });
 }
 
+// ---------------------------------------------------------------- comparison
+// Website vs OTACCOUNT. Exact = the same name after case/punctuation/spacing is
+// removed. Near = only a spacing, spelling or digit difference, so a human can
+// decide; anything further apart is not reported as a duplicate at all.
+const compactName = (value) => cleanName(value).replace(/\s+/g, "");
+const digitsOf = (value) => (String(value || "").match(/\d+/g) || []).join("|");
+
+/** Levenshtein distance, abandoned as soon as it must exceed `max`. */
+function boundedEditDistance(a, b, max) {
+  const n = a.length;
+  const m = b.length;
+  if (a === b) return 0;
+  if (Math.abs(n - m) > max) return max + 1;
+  let prev = new Array(m + 1);
+  let cur = new Array(m + 1);
+  for (let j = 0; j <= m; j += 1) prev[j] = j;
+  for (let i = 1; i <= n; i += 1) {
+    cur[0] = i;
+    let rowMin = cur[0];
+    const from = Math.max(1, i - max);
+    const to = Math.min(m, i + max);
+    for (let j = 1; j < from; j += 1) cur[j] = max + 1;
+    for (let j = from; j <= to; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (cur[j] < rowMin) rowMin = cur[j];
+    }
+    for (let j = to + 1; j <= m; j += 1) cur[j] = max + 1;
+    if (rowMin > max) return max + 1;
+    const swap = prev; prev = cur; cur = swap;
+  }
+  return prev[m];
+}
+
+const allowedEdits = (compact) => (compact.length >= 8 ? 2 : 1);
+
+function nearKind(nameA, nameB, compactA, compactB) {
+  if (compactA === compactB) return "spacing";
+  if (digitsOf(nameA) !== digitsOf(nameB)) return "digits";
+  return "spelling";
+}
+
+function findNearPairs(items, nameOf) {
+  const entries = (items || [])
+    .map((item) => ({ item, name: nameOf(item), compact: compactName(nameOf(item)) }))
+    .filter((entry) => entry.compact);
+  const buckets = new Map();
+  for (const entry of entries) {
+    const bucket = buckets.get(entry.compact.length) || [];
+    bucket.push(entry);
+    buckets.set(entry.compact.length, bucket);
+  }
+  const out = [];
+  for (const [length, bucket] of buckets) {
+    for (let i = 0; i < bucket.length; i += 1) {
+      const left = bucket[i];
+      for (let j = i + 1; j < bucket.length; j += 1) {
+        const right = bucket[j];
+        if (left.compact === right.compact) {
+          out.push({ kind: "spacing", a: left.name, b: right.name, distance: 0, itemA: left.item, itemB: right.item });
+          continue;
+        }
+        const allowed = Math.min(allowedEdits(left.compact), allowedEdits(right.compact));
+        const distance = boundedEditDistance(left.compact, right.compact, allowed);
+        if (distance > 0 && distance <= allowed) {
+          out.push({ kind: nearKind(left.name, right.name, left.compact, right.compact), a: left.name, b: right.name, distance, itemA: left.item, itemB: right.item });
+        }
+      }
+      for (let longer = length + 1; longer <= length + 2; longer += 1) {
+        for (const right of buckets.get(longer) || []) {
+          const allowed = Math.min(allowedEdits(left.compact), allowedEdits(right.compact));
+          if (right.compact.length - left.compact.length > allowed) continue;
+          const distance = boundedEditDistance(left.compact, right.compact, allowed);
+          if (distance > 0 && distance <= allowed) {
+            out.push({ kind: nearKind(left.name, right.name, left.compact, right.compact), a: left.name, b: right.name, distance, itemA: left.item, itemB: right.item });
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Website vs OTACCOUNT report. Quantities are compared only on exact name matches.
+ * Returns: exact (with qty diff), qtyMismatch, near (cross-side near duplicates),
+ * otOnly, websiteOnly, duplicates inside each side.
+ */
+export function compareInventories(localProducts = [], websiteProducts = []) {
+  const local = (localProducts || []).filter((p) => p && (p.name || p.id));
+  const web = (websiteProducts || []).filter((p) => p && (p.title || p.name || p.id));
+  const localName = (p) => String(p.name || "");
+  const webName = (p) => String(p.title || p.name || "");
+
+  const localByName = new Map();
+  const webByName = new Map();
+  for (const p of local) {
+    const key = cleanName(localName(p));
+    if (key && !localByName.has(key)) localByName.set(key, p);
+  }
+  for (const p of web) {
+    const key = cleanName(webName(p));
+    if (key && !webByName.has(key)) webByName.set(key, p);
+  }
+
+  const exact = [];
+  for (const [key, p] of localByName) {
+    const match = webByName.get(key);
+    if (!match) continue;
+    const localQty = Number(p.stock) || 0;
+    const websiteQty = Number(match.quantity) || 0;
+    exact.push({
+      local: p,
+      website: match,
+      localName: localName(p),
+      websiteName: webName(match),
+      localQty,
+      websiteQty,
+      difference: localQty - websiteQty,
+      match: localQty === websiteQty,
+    });
+  }
+
+  const otOnly = local.filter((p) => !webByName.has(cleanName(localName(p))));
+  const websiteOnly = web.filter((p) => !localByName.has(cleanName(webName(p))));
+
+  // Cross-side near pairs: a local name that is not on the website, paired with the
+  // closest website product that differs only in spacing, a typo, or a number.
+  const webEntries = web
+    .map((item) => ({ item, compact: compactName(webName(item)) }))
+    .filter((entry) => entry.compact);
+  const webBuckets = new Map();
+  for (const entry of webEntries) {
+    const bucket = webBuckets.get(entry.compact.length) || [];
+    bucket.push(entry);
+    webBuckets.set(entry.compact.length, bucket);
+  }
+
+  const near = [];
+  for (const p of otOnly) {
+    const compact = compactName(localName(p));
+    if (!compact) continue;
+    const allowed = allowedEdits(compact);
+    let best = null;
+    for (let length = compact.length - allowed; length <= compact.length + allowed; length += 1) {
+      const bucket = webBuckets.get(length);
+      if (!bucket) continue;
+      for (const candidate of bucket) {
+        // The same cleaned name is an exact match, never a near duplicate.
+        if (cleanName(localName(p)) === cleanName(webName(candidate.item))) continue;
+        const distance = boundedEditDistance(compact, candidate.compact, allowed);
+        if (distance > allowed) continue;
+        if (!best || distance < best.distance) {
+          best = { website: candidate.item, distance, compact: candidate.compact };
+        }
+      }
+    }
+    if (!best) continue;
+    near.push({
+      local: p,
+      website: best.website,
+      localName: localName(p),
+      websiteName: webName(best.website),
+      kind: nearKind(localName(p), webName(best.website), compact, best.compact),
+      distance: best.distance,
+    });
+  }
+  near.sort((a, b) => a.distance - b.distance);
+  const usedWebsite = new Set();
+  const nearPairs = near.filter((pair) => {
+    const key = String(pair.website.id);
+    if (usedWebsite.has(key)) return false;
+    usedWebsite.add(key);
+    return true;
+  });
+
+  return {
+    totals: { ot: local.length, website: web.length },
+    exact,
+    qtyMismatch: exact.filter((row) => !row.match),
+    near: nearPairs,
+    otOnly,
+    websiteOnly,
+    duplicates: {
+      // Inside one list, a size/number difference is a different product, not a
+      // duplicate — only spacing and spelling pairs are reported there.
+      ot: findNearPairs(local, localName).filter((pair) => pair.kind !== "digits").slice(0, 500),
+      website: findNearPairs(web, webName).filter((pair) => pair.kind !== "digits").slice(0, 500),
+    },
+    generatedAt: new Date().toISOString(),
+  };
+}
+
 // ---------------------------------------------------------------- documents
 const productsPath = (appId, scope) => `artifacts/${appId}/users/${scope}/products`;
 const invoicesPath = (appId, scope) => `artifacts/${appId}/users/${scope}/purchaseInvoices`;

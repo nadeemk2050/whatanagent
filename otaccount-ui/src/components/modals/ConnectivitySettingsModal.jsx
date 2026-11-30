@@ -5,6 +5,13 @@ import { useData } from "../../context/DataContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import InventorySyncPanel from "../connectivity/InventorySyncPanel";
 import { linkLocalProducts, pushLocalProducts, summarisePush } from "../../connectivity/syncToWebsite";
+import { compareInventories } from "../../connectivity/inventorySync";
+
+const NEAR_LABEL = {
+  spacing: "Space or punctuation only",
+  spelling: "Spelling difference",
+  digits: "Size / number differs",
+};
 
 const cleanName = (value) => String(value || "")
   .toLowerCase()
@@ -29,6 +36,8 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const [editCatalogQuery, setEditCatalogQuery] = useState("");
   const [editCatalogResults, setEditCatalogResults] = useState([]);
   const [editCatalogBusy, setEditCatalogBusy] = useState(false);
+  const [report, setReport] = useState(null);
+  const [compareBusy, setCompareBusy] = useState(false);
 
   const websiteIndex = useMemo(() => {
     const bySku = new Map();
@@ -286,6 +295,26 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
     }
   }
 
+  // Website vs OTACCOUNT report: exact names (with quantities), spacing/spelling/number
+  // near duplicates, and what exists on one side only.
+  async function compareWebsite() {
+    setCompareBusy(true);
+    try {
+      let website = (websiteProducts || []).slice();
+      if (!website.length) {
+        const list = await window.OT.connectivity.products(true);
+        website = list.products || [];
+        setWebsiteProducts(website);
+        setInventoryChecked(true);
+      }
+      setReport(compareInventories(localProducts || [], website));
+    } catch (error) {
+      showMessageBox("Comparison failed", error.message);
+    } finally {
+      setCompareBusy(false);
+    }
+  }
+
   async function searchEditCatalog() {
     setEditCatalogBusy(true);
     try {
@@ -523,6 +552,150 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
                 )}
               </div>
             )}
+            <div style={{ marginTop: 18, borderTop: "1px dashed #cfd8dc", paddingTop: 14 }}>
+              <h4 style={{ margin: 0 }}>🔍 Compare website vs OTACCOUNTS</h4>
+              <p style={{ margin: "4px 0 10px", fontSize: ".85rem", color: "#607d8b" }}>
+                Finds names that are exactly the same (and compares their quantities), near duplicates caused only by spacing, spelling or a number, and products that exist on one side only.
+              </p>
+              <button className="btn btn-secondary" onClick={compareWebsite} disabled={compareBusy || loading}>
+                {compareBusy ? "Comparing…" : report ? "Compare again" : "Compare now"}
+              </button>
+
+              {report && (
+                <div style={{ marginTop: 14 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(130px, 1fr))", gap: 10 }}>
+                    <div className="stat-card"><b>{report.exact.length}</b><br />Same name</div>
+                    <div className="stat-card"><b>{report.qtyMismatch.length}</b><br />Quantity differs</div>
+                    <div className="stat-card"><b>{report.near.length}</b><br />Near duplicates</div>
+                    <div className="stat-card"><b>{report.otOnly.length}</b><br />OTACCOUNT only</div>
+                    <div className="stat-card"><b>{report.websiteOnly.length}</b><br />Website only</div>
+                    <div className="stat-card"><b>{report.duplicates.ot.length + report.duplicates.website.length}</b><br />Duplicates inside a list</div>
+                  </div>
+
+                  <details open style={{ marginTop: 12 }}>
+                    <summary style={{ cursor: "pointer", fontSize: ".9rem" }}>
+                      <strong>Same name in both — quantities compared ({report.exact.length})</strong>
+                    </summary>
+                    {report.exact.length === 0 ? (
+                      <p style={{ fontSize: ".82rem", color: "#607d8b" }}>No exact name matches.</p>
+                    ) : (
+                      <div style={{ maxHeight: 260, overflow: "auto", marginTop: 8, border: "1px solid #e5e7eb", borderRadius: 8 }}>
+                        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: ".8rem" }}>
+                          <thead>
+                            <tr style={{ position: "sticky", top: 0, background: "#eef2f7" }}>
+                              <th style={{ textAlign: "left", padding: 8 }}>Product</th>
+                              <th style={{ textAlign: "right", padding: 8 }}>Website</th>
+                              <th style={{ textAlign: "right", padding: 8 }}>OTACCOUNT</th>
+                              <th style={{ textAlign: "right", padding: 8 }}>Difference</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {report.exact.slice(0, 150).map((row, index) => (
+                              <tr key={`same-${index}`} style={{ borderTop: "1px solid #eef0f3", background: row.match ? undefined : "#fff8e1" }}>
+                                <td style={{ padding: 8 }}>{row.websiteName}</td>
+                                <td style={{ padding: 8, textAlign: "right" }}>{row.websiteQty}</td>
+                                <td style={{ padding: 8, textAlign: "right" }}>{row.localQty}</td>
+                                <td style={{ padding: 8, textAlign: "right", fontWeight: 700, color: row.match ? "#1b5e20" : "#b26a00" }}>
+                                  {row.match ? "✓" : (row.difference > 0 ? "+" + row.difference : row.difference)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </details>
+
+                  <details style={{ marginTop: 12 }}>
+                    <summary style={{ cursor: "pointer", fontSize: ".9rem" }}>
+                      <strong>Near duplicates — spacing / spelling / number ({report.near.length})</strong>
+                    </summary>
+                    {report.near.length === 0 ? (
+                      <p style={{ fontSize: ".82rem", color: "#607d8b" }}>Nothing is close enough to be a duplicate.</p>
+                    ) : (
+                      <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
+                        {report.near.slice(0, 100).map((pair, index) => (
+                          <div key={`near-${index}`} style={{ border: "1px solid #e0e7ef", borderRadius: 8, padding: 10, background: "#fff" }}>
+                            <div style={{ fontSize: ".82rem" }}>
+                              <strong>{pair.localName}</strong> ↔ <strong>{pair.websiteName}</strong>
+                            </div>
+                            <div style={{ fontSize: ".75rem", marginTop: 2, color: pair.kind === "digits" ? "#b26a00" : "#8d6e00" }}>
+                              {NEAR_LABEL[pair.kind]} · {pair.distance === 0 ? "same letters" : pair.distance + " character(s)"}
+                              {pair.kind === "digits" ? " — different size/quantity number, check before merging." : ""}
+                            </div>
+                            <div style={{ marginTop: 6 }}>
+                              <button className="btn btn-secondary" onClick={() => moveToSolutionCentre(pair.website)} disabled={loading}>
+                                🧩 Fix website name
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </details>
+
+                  <details style={{ marginTop: 12 }}>
+                    <summary style={{ cursor: "pointer", fontSize: ".9rem" }}>
+                      <strong>OTACCOUNT products not on the website ({report.otOnly.length})</strong>
+                    </summary>
+                    {report.otOnly.length === 0 ? (
+                      <p style={{ fontSize: ".82rem", color: "#607d8b" }}>Every OTACCOUNT name exists on the website.</p>
+                    ) : (
+                      <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: ".8rem", maxHeight: 220, overflow: "auto" }}>
+                        {report.otOnly.slice(0, 200).map((product, index) => (
+                          <li key={`ot-only-${index}`}>{product.name} — qty {Number(product.stock) || 0}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </details>
+
+                  <details style={{ marginTop: 12 }}>
+                    <summary style={{ cursor: "pointer", fontSize: ".9rem" }}>
+                      <strong>Website products not in OTACCOUNT ({report.websiteOnly.length})</strong>
+                    </summary>
+                    {report.websiteOnly.length === 0 ? (
+                      <p style={{ fontSize: ".82rem", color: "#607d8b" }}>Every website name exists in OTACCOUNT.</p>
+                    ) : (
+                      <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: ".8rem", maxHeight: 220, overflow: "auto" }}>
+                        {report.websiteOnly.slice(0, 200).map((product, index) => (
+                          <li key={`web-only-${index}`}>{product.title || product.name} — qty {Number(product.quantity) || 0}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </details>
+
+                  <details style={{ marginTop: 12 }}>
+                    <summary style={{ cursor: "pointer", fontSize: ".9rem" }}>
+                      <strong>Possible duplicates inside the lists ({report.duplicates.ot.length + report.duplicates.website.length})</strong>
+                    </summary>
+                    <div style={{ display: "grid", gap: 10, marginTop: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: ".8rem" }}>Inside OTACCOUNT ({report.duplicates.ot.length})</strong>
+                        <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: ".8rem", maxHeight: 160, overflow: "auto" }}>
+                          {report.duplicates.ot.length === 0 && <li>None.</li>}
+                          {report.duplicates.ot.slice(0, 100).map((pair, index) => (
+                            <li key={`dup-ot-${index}`}>{pair.a} ↔ {pair.b} — {NEAR_LABEL[pair.kind]}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <strong style={{ fontSize: ".8rem" }}>Inside the website ({report.duplicates.website.length})</strong>
+                        <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: ".8rem", maxHeight: 160, overflow: "auto" }}>
+                          {report.duplicates.website.length === 0 && <li>None.</li>}
+                          {report.duplicates.website.slice(0, 100).map((pair, index) => (
+                            <li key={`dup-web-${index}`}>{pair.a} ↔ {pair.b} — {NEAR_LABEL[pair.kind]}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </details>
+
+                  <p style={{ fontSize: ".75rem", color: "#90a4ae", marginTop: 8 }}>
+                    Compared {report.totals.website} website products with {report.totals.ot} OTACCOUNT products. Quantities are compared only on identical names. Long lists show the first 150–200 rows.
+                  </p>
+                </div>
+              )}
+            </div>
             {inventoryChecked && <button className="btn" style={{ marginTop: 16 }} onClick={() => setTab("correct")}>Open Stock Correction →</button>}
           </section>
         )}

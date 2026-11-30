@@ -424,6 +424,9 @@ check('workshop API saves agent and OTACCOUNT names', workshopSrc.includes("'/si
   && workshopSrc.includes('agentName') && workshopSrc.includes('otName'));
 check('OTACCOUNT accepts a fixed brand name', adapterSrc.includes("readQuery('brand')")
   && adapterSrc.includes('OT_BRAND') && headerSrc.includes('window.OT?.brand'));
+check('connectivity compares website vs OTACCOUNTS', connectivitySrc.includes('compareWebsite')
+  && connectivitySrc.includes('compareInventories') && connectivitySrc.includes('Compare website vs OTACCOUNTS')
+  && connectivitySrc.includes('Near duplicates'));
 
 // Guard against the class of bug where a computed value is used in JSX but its
 // declaration was lost in an edit (builds pass, the page throws at runtime).
