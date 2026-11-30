@@ -23,7 +23,8 @@
     "test:website-sync": "node scripts/otaccount-website-sync-test.mjs",
     "test:backup-format": "node scripts/otaccount-backup-format-test.mjs",
     "commission:repair": "node scripts/commission-repair-from-seed.mjs",
-    "build": "echo 'No build step required - plain JavaScript project'"
+    "build": "echo 'No build step required - plain JavaScript project'",
+    "test:seo-doctor": "node scripts/shopify-seo-doctor-test.mjs"
   },
   "dependencies": {
     "@google/generative-ai": "^0.11.0",
