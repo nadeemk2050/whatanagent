@@ -1,0 +1,39 @@
+name: Storefront Doctor
+
+# Read-only technical-SEO diagnostic for Brand Lovers PK.
+# Reports granted scopes, the live theme, and what the real storefront HTML emits
+# (title, description, JSON-LD, GA4, Meta pixel, robots, sitemap).
+# Writes nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      storefront_host:
+        description: 'Optional public host to probe (default: brandloversofficialpk.com, then myshopify)'
+        required: false
+        default: ''
+
+concurrency:
+  group: storefront-doctor
+  cancel-in-progress: false
+
+jobs:
+  doctor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run diagnostic
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          STOREFRONT_HOST: ${{ github.event.inputs.storefront_host }}
+        run: node scripts/storefront-doctor.mjs
