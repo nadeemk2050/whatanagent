@@ -106,7 +106,7 @@ const PAGES_QUERY = `
 query Pages($cursor: String) {
   pages(first: 50, after: $cursor) {
     pageInfo { hasNextPage endCursor }
-    edges { node { id title handle seo { title description } } }
+    edges { node { id title handle } }
   }
 }`;
 
@@ -228,7 +228,8 @@ const duplicateSeoTitles = [...seoTitleCounts.values()].filter((n) => n > 1).len
 // ── collection / page analysis ──────────────────────────────────────────────
 const collNoSeoDesc = collections.filter((c) => !String(c.seo?.description || '').trim()).length;
 const collNoSeoTitle = collections.filter((c) => !String(c.seo?.title || '').trim()).length;
-const pageNoSeoDesc = pages.filter((p) => !String(p.seo?.description || '').trim()).length;
+// Page.seo does not exist in this API version; pages carry their meta via metafields,
+// so they are counted only.
 
 // ── report ──────────────────────────────────────────────────────────────────
 const pct = (n, d) => (d ? `${((n / d) * 100).toFixed(1)}%` : '0%');
@@ -246,7 +247,7 @@ console.log(`  no description    ${noBody}`);
 console.log(`  no image          ${noImage}`);
 console.log(`  no price          ${noVariantPrice}`);
 console.log(`Collections         ${collections.length}  (no SEO desc: ${collNoSeoDesc}, no SEO title: ${collNoSeoTitle})`);
-console.log(`Pages               ${pages.length}  (no SEO desc: ${pageNoSeoDesc})`);
+console.log(`Pages               ${pages.length}`);
 console.log(`Need SEO repair     ${repairList.length}`);
 console.log('═══════════════════════════════════\n');
 
