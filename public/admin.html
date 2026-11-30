@@ -14068,6 +14068,13 @@
 
     function isEcomSite(s) { return !!ecomType(s); }
 
+    // Every store already has its own agent page at /ecommerce/s/<store-key>; link
+    // straight to it instead of the shared root.
+    function ecomAgentUrl(s) {
+        var key = String((s && s.key) || '').toLowerCase().replace(/^www\./, '');
+        return key ? '/ecommerce/s/' + encodeURIComponent(key) : '/ecommerce';
+    }
+
     function ecomBadge(s, small) {
         var type = ecomType(s);
         var label = type ? (type === 'E-commerce' ? '🛒 E-commerce website' : '🛒 E-commerce · ' + type) : '📋 Not e-commerce';
@@ -14092,10 +14099,9 @@
             '<div style="font-size:13px; opacity:.9; letter-spacing:.04em; text-transform:uppercase;">' + esc(agentName) + '</div>' +
             '<div style="font-size:15px; margin:4px 0 6px; word-break:break-all; opacity:.92;">' + esc(s.url || ('https://' + s.key)) + '</div>' +
             '<div style="font-size:20px; font-weight:700; margin:6px 0 14px;">Manage e-commerce directly with AI</div>' +
-            '<a href="/ecommerce" target="_blank" rel="noopener" style="display:inline-block; padding:12px 22px; border-radius:10px; background:#fff; color:#0f766e; font-weight:700; text-decoration:none;">' +
-            '\u26a1 Open the agent</a>' +
-            '<div style="font-size:12px; opacity:.9; margin-top:10px;">Use the store switcher in the agent header to move between ' +
-            esc('brandspoint.ae') + ' and ' + esc('brandloversofficialpk.com') + '.</div>' +
+            '<a href="' + esc(ecomAgentUrl(s)) + '" target="_blank" rel="noopener" style="display:inline-block; padding:12px 22px; border-radius:10px; background:#fff; color:#0f766e; font-weight:700; text-decoration:none;">' +
+            '⚡ Open the agent</a>' +
+            '<div style="font-size:12px; opacity:.9; margin-top:10px;">Each store has its own agent address: <code style="background:rgba(0,0,0,.22);padding:2px 6px;border-radius:4px;">' + esc(ecomAgentUrl(s)) + '</code> — the store switcher still moves between stores.</div>' +
             '</div>' +
             '<ul class="ws-muted" style="margin:10px 0 0 18px; line-height:1.9;">' +
             '<li><b>Products &amp; customers</b> \u2014 read, create, update, replace images.</li>' +

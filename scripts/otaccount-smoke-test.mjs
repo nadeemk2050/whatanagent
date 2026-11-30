@@ -422,6 +422,13 @@ check('workshop stores fixed app names per website', admin.includes('wshopSaveNa
 const workshopSrc = fs.readFileSync(path.join(ROOT, 'workshopApi.mjs'), 'utf8');
 check('workshop API saves agent and OTACCOUNT names', workshopSrc.includes("'/site/names'")
   && workshopSrc.includes('agentName') && workshopSrc.includes('otName'));
+const ecomIndex = fs.readFileSync(path.join(ROOT, 'public', 'ecommerce', 'index.html'), 'utf8');
+const ecomAssets = fs.readdirSync(path.join(ROOT, 'public', 'ecommerce', 'assets'));
+const ecomBundleName = ecomAssets.find((name) => /^index-.*\.js$/.test(name)) || '';
+const ecomBundle = ecomBundleName ? fs.readFileSync(path.join(ROOT, 'public', 'ecommerce', 'assets', ecomBundleName), 'utf8') : '';
+check('agent bundle has no undefined store option', !!ecomBundle && !ecomBundle.includes('STORE_OPTIONS'));
+check('each store keeps its own agent address', admin.includes('ecomAgentUrl')
+  && admin.includes("'/ecommerce/s/'") && ecomIndex.includes('/ecommerce/s/'));
 check('OTACCOUNT accepts a fixed brand name', adapterSrc.includes("readQuery('brand')")
   && adapterSrc.includes('OT_BRAND') && headerSrc.includes('window.OT?.brand'));
 check('connectivity compares website vs OTACCOUNTS', connectivitySrc.includes('compareWebsite')

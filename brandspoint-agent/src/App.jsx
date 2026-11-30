@@ -3491,7 +3491,7 @@ Brands Point AE
           <div className="logo-icon">S</div>
           <div className="logo-text">Shopify AI Brands Agent</div>
           <span className="logo-tag">Agent Beta</span>
-          {STORE_OPTIONS.length > 1 && (
+          {storeOptions.length > 1 && (
             <select
               className="form-input"
               aria-label="Active store"
@@ -3503,7 +3503,7 @@ Brands Point AE
                 window.location.reload();
               }}
             >
-              {STORE_OPTIONS.map((s) => (
+              {storeOptions.map((s) => (
                 <option key={s.key} value={s.key}>{s.key}</option>
               ))}
             </select>
