@@ -332,7 +332,8 @@ function buildCollectionSeo(collections) {
   const gql = makeClient(token);
 
   // Learn the real shop name so brand detection is grounded, not guessed.
-  const shop = (await gql(`#graphql query { shop { name } }`)).shop || {};
+  const shop = (await gql(`#graphql
+    query { shop { name } }`)).shop || {};
   const shopName = String(shop.name || '').trim();
   BRAND_KEYS.add(norm(shopName));
   const THEME_SUFFIX = shopName ? shopName.length + 3 : 0;
