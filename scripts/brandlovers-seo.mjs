@@ -164,6 +164,7 @@ const truncate = (s, n) => {
 function buildSeo(p) {
   const vendor = String(p.vendor || '').trim();
   const type = String(p.productType || '').trim();
+  const sku = String(p.variants?.edges?.[0]?.node?.sku || '').trim();
   const base = `${p.title}${vendor ? ` by ${vendor}` : ''}`;
   const title = truncate(`${base} | Brand Lovers PK`, 60);
 
@@ -177,7 +178,11 @@ function buildSeo(p) {
     if (type) bits.push(type);
     description = truncate(`${bits.join(' ')} — available online at Brand Lovers PK.`, 155);
   }
-  return { title, description };
+
+  // Alternative titles used only to break a collision: SKU is unique per product,
+  // then product type, then a counter.
+  const alt1 = truncate(`${p.title}${sku ? ` ${sku}` : type ? ` ${type}` : ''} | Brand Lovers PK`, 60);
+  return { title, description, alt1, handle: p.handle };
 }
 
 const UPDATE_MUTATION = `
@@ -231,7 +236,6 @@ let noBody = 0;
 let noImage = 0;
 let noVariantPrice = 0;
 const seoTitleCounts = new Map();
-const repairList = [];
 
 for (const p of products) {
   byStatus[p.status] = (byStatus[p.status] || 0) + 1;
@@ -251,12 +255,30 @@ for (const p of products) {
 
   const key = sTitle.toLowerCase();
   if (key) seoTitleCounts.set(key, (seoTitleCounts.get(key) || 0) + 1);
-
-  const needsSeo = !sTitle || !sDesc || sTitle.length > 60 || sDesc.length > 160;
-  if (needsSeo) repairList.push(p);
 }
 
-const duplicateSeoTitles = [...seoTitleCounts.values()].filter((n) => n > 1).length;
+// Products whose SEO title is empty, over-long, or shared with another product all
+// need rewriting. Duplicates count: two products competing on one title is a real
+// ranking problem, not a cosmetic one.
+const titleGroups = new Map();
+for (const p of products) {
+  const t = String(p.seo?.title || '').trim().toLowerCase();
+  if (!t) continue;
+  if (!titleGroups.has(t)) titleGroups.set(t, []);
+  titleGroups.get(t).push(p);
+}
+const duplicateSeoTitles = [...titleGroups.values()].filter((g) => g.length > 1).length;
+
+const needsRepair = new Set();
+for (const p of products) {
+  const sTitle = String(p.seo?.title || '').trim();
+  const sDesc = String(p.seo?.description || '').trim();
+  if (!sTitle || !sDesc || sTitle.length > 60 || sDesc.length > 160) needsRepair.add(p.id);
+}
+for (const group of titleGroups.values()) {
+  if (group.length > 1) for (const p of group) needsRepair.add(p.id);
+}
+const repairList = products.filter((p) => needsRepair.has(p.id));
 
 // ── collection / page analysis ──────────────────────────────────────────────
 const collNoSeoDesc = collections.filter((c) => !String(c.seo?.description || '').trim()).length;
@@ -300,9 +322,26 @@ console.log(`Repairing ${limit} product(s)${MAX_WRITES ? ` (MAX_WRITES=${MAX_WRI
 
 let ok = 0;
 let failed = 0;
+// Titles already taken by products we are NOT rewriting. A generated title that
+// collides with one of these is bumped to its SKU/type variant, then to a counter.
+const usedTitles = new Set(
+  products
+    .filter((p) => !needsRepair.has(p.id))
+    .map((p) => String(p.seo?.title || '').trim().toLowerCase())
+    .filter(Boolean)
+);
 for (let i = 0; i < limit; i++) {
   const p = repairList[i];
-  const seo = buildSeo(p);
+  const built = buildSeo(p);
+  let title = built.title;
+  if (usedTitles.has(title.toLowerCase())) title = built.alt1;
+  let n = 2;
+  while (usedTitles.has(title.toLowerCase()) && n < 50) {
+    title = truncate(`${p.title} ${n} | Brand Lovers PK`, 60);
+    n++;
+  }
+  usedTitles.add(title.toLowerCase());
+  const seo = { title, description: built.description };
   try {
     const data = await withRetry(() => gql(UPDATE_MUTATION, { product: { id: p.id, seo } }));
     const errs = data.productUpdate.userErrors || [];
