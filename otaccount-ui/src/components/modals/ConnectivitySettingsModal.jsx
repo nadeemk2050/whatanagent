@@ -83,6 +83,10 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const mismatched = matched.filter((row) => !row.quantityMatches);
   const unmatchedLocal = useMemo(() => (localProducts || []).filter((product) => !localLinks.has(product.id)), [localProducts, localLinks]);
   const matchedUnits = matched.reduce((sum, row) => sum + (Number(row.local.stock) || 0), 0);
+
+  // What the next push would actually change for products that are already linked,
+  // counted the same way the stock-list sync counts them.
+  const pushSummary = useMemo(() => summarisePush(localProducts || []), [localProducts]);
   const filtered = comparison.filter((row) => {
     const q = search.toLowerCase();
     return !q || row.title.toLowerCase().includes(q) || row.sku.toLowerCase().includes(q);

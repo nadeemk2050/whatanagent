@@ -19,8 +19,16 @@
     <script>
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.getRegistrations().then(regs => {
-                for (const reg of regs) reg.update();
-            });
+                for (const reg of regs) {
+                    // Only refresh workers this app owns. A stale /code/ worker from a
+                    // code-server answers 502 and would throw here as an unhandled error.
+                    const worker = reg.active || reg.waiting || reg.installing;
+                    let path = '';
+                    try { path = worker ? new URL(worker.scriptURL).pathname : ''; } catch (e) { path = ''; }
+                    if (!path || path.startsWith('/code/') || path.includes('/_static/out/')) continue;
+                    reg.update().catch(() => {});
+                }
+            }).catch(() => {});
         }
     </script>
     <style>

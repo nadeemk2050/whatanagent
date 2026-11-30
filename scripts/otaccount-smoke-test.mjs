@@ -409,6 +409,14 @@ check('workshop offers the OT Account tab', admin.includes("id: 'otaccount'"));
 check('workshop renders the card', admin.includes("WS.siteView === 'otaccount' ? otaccountHtml(s)"));
 check('sidebar menu lists OTACCOUNT', /class="menu-item"[^>]*window\.location\.href='\/otaccount\/'/.test(admin) && admin.includes('<span>📦 OTACCOUNT</span>'));
 check('accounts quick-links list OTACCOUNT', (admin.match(/href="\/otaccount\/"/g) || []).length >= 1);
+check('admin never force-updates a foreign service worker', !admin.includes('for (const reg of regs) reg.update();')
+  && admin.includes("/_static/out/") && admin.includes("reg.update().catch"));
+
+// Guard against the class of bug where a computed value is used in JSX but its
+// declaration was lost in an edit (builds pass, the page throws at runtime).
+for (const name of ['pushSummary', 'unmatchedLocal', 'matchedUnits', 'matched', 'filtered']) {
+  check(`connectivity modal declares ${name}`, connectivitySrc.includes(`const ${name}`));
+}
 
 
 // The Firebase sibling build must carry the same feature, or the two apps drift.
