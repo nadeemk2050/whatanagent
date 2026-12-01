@@ -25,6 +25,9 @@ const BASE = String(process.env.WP_BASE_URL || SITE.baseUrl).replace(/\/+$/, '')
 const USER = String(process.env.WP_USER || '').trim();
 const PASS = String(process.env.WP_APP_PASSWORD || '').trim().replace(/\s+/g, '');
 const SEO = String(process.env.WP_SEO_PLUGIN || '').trim().toLowerCase();
+// 'publish' by default. Use 'draft' to stage the pages before DNS exists, so nothing
+// is publicly crawlable at the temporary Hostinger hostname.
+const STATUS = String(process.env.WP_STATUS || 'publish').trim().toLowerCase();
 
 if (!USER || !PASS) {
   console.error('WP_USER and WP_APP_PASSWORD must be set in the environment.');
@@ -93,6 +96,7 @@ async function findPageBySlug(slug) {
 (async () => {
   console.log(`Base URL : ${BASE}`);
   console.log(`Mode     : ${APPLY ? 'APPLY (writes)' : 'DRY RUN (no writes)'}`);
+  console.log(`Status   : ${STATUS}`);
   console.log('');
 
   // ── 1. prove the connection and the identity behind it ────────────────────
@@ -159,7 +163,7 @@ async function findPageBySlug(slug) {
       slug: product.slug,
       title: page.seoTitle,
       content: page.html.split('<main>')[1].split('</main>')[0],
-      status: 'publish',
+      status: STATUS,
       comment_status: 'closed',
       ping_status: 'closed',
       meta: seoMeta(plugin, page)
