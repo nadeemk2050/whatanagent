@@ -124,6 +124,35 @@ function composeTitle(base, tail, max = TITLE_MAX) {
   return `${clip(base, room)} ${t}`.slice(0, max).trim();
 }
 
+// Words that must never end a title. A clip that leaves "…with Glycolic and" reads as
+// broken in a search result, so these are trimmed after cutting at a word boundary.
+const WEAK_TAIL = new Set([
+  'and', 'or', 'for', 'with', 'the', 'a', 'an', 'of', 'to', 'in', 'on', 'by',
+  'from', 'at', 'as', 'is', '&', '+', '-', '–', '—', '|', ','
+]);
+
+function trimWeakTail(s) {
+  let words = String(s || '').trim().split(/\s+/).filter(Boolean);
+  while (words.length > 1 && WEAK_TAIL.has(words[words.length - 1].toLowerCase())) words.pop();
+  return words.join(' ').replace(/[\s,&\-–—|+]+$/, '').trim();
+}
+
+// Clip to a length at a word boundary, then remove any dangling connective so the
+// stored title always ends on a meaningful word.
+function clipClean(s, n) {
+  const t = String(s || '').trim();
+  if (t.length <= n) return trimWeakTail(t);
+  let cut = t.slice(0, n);
+  // Prefer a natural break (comma, dash, slash) if one sits late in the cut.
+  const natural = Math.max(cut.lastIndexOf(', '), cut.lastIndexOf(' - '), cut.lastIndexOf(' / '));
+  if (natural > n * 0.55) cut = cut.slice(0, natural);
+  else {
+    const space = cut.lastIndexOf(' ');
+    if (space > n * 0.5) cut = cut.slice(0, space);
+  }
+  return trimWeakTail(cut);
+}
+
 // ── brand detection ─────────────────────────────────────────────────────────
 // The store sells other brands too, so only suppress the vendor when the vendor IS
 // the store. Everything is compared on letters and digits only, which makes
@@ -254,20 +283,27 @@ function buildProductSeo(products) {
     let title = null;
 
     if (base && shared) {
+      // Two products with the same name need an explicit, distinct title.
       const cands = shortDifferentiator(p);
       for (const c of cands) {
-        const cand = composeTitle(base, c, TITLE_MAX);
-        if (!used.has(cand.toLowerCase())) { title = cand; break; }
+        const cand = clipClean(composeTitle(base, c, TITLE_MAX), TITLE_MAX);
+        if (cand && !used.has(cand.toLowerCase())) { title = cand; break; }
       }
       if (!title) {
         let n = 2;
         while (n < 500) {
-          const cand = composeTitle(base, String(n), TITLE_MAX);
-          if (!used.has(cand.toLowerCase())) { title = cand; break; }
+          const cand = clipClean(`${base} ${n}`, TITLE_MAX);
+          if (cand && !used.has(cand.toLowerCase())) { title = cand; break; }
           n++;
         }
       }
+    } else if (base && base.length > TITLE_MAX) {
+      // Long enough to be cut by the search result anyway: store a clean cut rather
+      // than letting the full title render and lose its last words.
+      title = clipClean(base, TITLE_MAX);
     }
+    // Otherwise leave it null and let Shopify render the full product title.
+
     if (title) used.add(title.toLowerCase());
 
     result.push({ product: p, title, description: buildProductDescription(p, vendor) });
