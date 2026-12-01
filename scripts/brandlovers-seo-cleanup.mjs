@@ -144,6 +144,9 @@ const isStoreName = (s) => {
   return /^brandlovers(?:official|pk|officialpk|store|shop)?(?:com)?$/.test(k);
 };
 
+// Filled in from the shop query, because the theme's title suffix depends on it.
+let SHOP_NAME = '';
+
 // ── graphql documents ───────────────────────────────────────────────────────
 const PRODUCTS_QUERY = `#graphql
 query Products($cursor: String, $q: String) {
@@ -228,13 +231,18 @@ function shortDifferentiator(p) {
 }
 
 function buildProductSeo(products) {
-  // Count how many products share each clean base, so a differentiator is only
-  // added where it is genuinely needed to keep titles unique.
-  const baseCount = new Map();
+  // A null seo.title means "inherit the product title", which is what Shopify itself
+  // stores when the override adds nothing. It is the correct value for a unique
+  // product: the page renders the full title, instead of a clipped one that ends
+  // mid-phrase ("...Glycolic and", "...CLEANSER 117").
+  //
+  // An explicit override is only written where two products share a title and need a
+  // differentiator to stay distinct.
+  const titleCount = new Map();
   for (const p of products) {
     const base = cleanVendorAppend(String(p.title || '').trim(), String(p.vendor || '').trim());
     const k = base.toLowerCase();
-    baseCount.set(k, (baseCount.get(k) || 0) + 1);
+    titleCount.set(k, (titleCount.get(k) || 0) + 1);
   }
 
   const used = new Set();
@@ -242,33 +250,25 @@ function buildProductSeo(products) {
   for (const p of products) {
     const vendor = String(p.vendor || '').trim();
     const base = cleanVendorAppend(String(p.title || '').trim(), vendor);
-    let title = clip(base, TITLE_MAX);
+    const shared = (titleCount.get(base.toLowerCase()) || 0) > 1;
+    let title = null;
 
-    if ((baseCount.get(base.toLowerCase()) || 0) > 1) {
+    if (base && shared) {
       const cands = shortDifferentiator(p);
-      let picked = null;
       for (const c of cands) {
         const cand = composeTitle(base, c, TITLE_MAX);
-        if (!used.has(cand.toLowerCase())) { picked = cand; break; }
+        if (!used.has(cand.toLowerCase())) { title = cand; break; }
       }
-      if (!picked) {
+      if (!title) {
         let n = 2;
         while (n < 500) {
           const cand = composeTitle(base, String(n), TITLE_MAX);
-          if (!used.has(cand.toLowerCase())) { picked = cand; break; }
+          if (!used.has(cand.toLowerCase())) { title = cand; break; }
           n++;
         }
       }
-      if (picked) title = picked;
     }
-
-    // Last-resort guarantee: never emit a duplicate even if the loop above failed.
-    let n = 2;
-    while (used.has(title.toLowerCase()) && n < 500) {
-      title = composeTitle(base, String(n), TITLE_MAX);
-      n++;
-    }
-    used.add(title.toLowerCase());
+    if (title) used.add(title.toLowerCase());
 
     result.push({ product: p, title, description: buildProductDescription(p, vendor) });
   }
@@ -336,6 +336,7 @@ function buildCollectionSeo(collections) {
   const shop = (await gql(`#graphql
     query { shop { name } }`)).shop || {};
   const shopName = String(shop.name || '').trim();
+  SHOP_NAME = shopName;
   BRAND_KEYS.add(norm(shopName));
   const THEME_SUFFIX = shopName ? shopName.length + 3 : 0;
 
@@ -358,35 +359,44 @@ function buildCollectionSeo(collections) {
   const collectionPlan = buildCollectionSeo(collections);
 
   // ── diff ──────────────────────────────────────────────────────────────────
+  // A null title is a real target value ("inherit the product title"), so it must be
+  // compared as '' rather than stringified to the text "null".
+  const normTitle = (t) => String(t == null ? '' : t);
   const productChanges = productPlan.filter((r) => {
     const cur = r.product.seo || {};
-    return String(cur.title || '') !== r.title || String(cur.description || '') !== r.description;
+    return normTitle(cur.title) !== normTitle(r.title)
+      || String(cur.description || '') !== r.description;
   });
   const collectionChanges = collectionPlan.filter((r) => {
     const cur = r.collection.seo || {};
-    return String(cur.title || '') !== r.title || String(cur.description || '') !== r.description;
+    return normTitle(cur.title) !== normTitle(r.title)
+      || String(cur.description || '') !== r.description;
   });
 
   const junkTitles = products.filter((p) => /brandloversofficial/i.test(String((p.seo && p.seo.title) || ''))).length;
   const junkDescs = products.filter((p) => /brandloversofficial/i.test(String((p.seo && p.seo.description) || ''))).length;
 
-  function renderedStats(items) {
-    const lens = items.map((r) => r.title.length + THEME_SUFFIX);
-    const over = lens.filter((n) => n > TITLE_MAX).length;
-    const worst = lens.length ? Math.max(...lens) : 0;
-    const avg = lens.length ? Math.round(lens.reduce((a, b) => a + b, 0) / lens.length) : 0;
-    return { over, worst, avg, total: lens.length };
+  // What the browser <title> will actually be: the override when present, otherwise
+  // the product title, plus whatever the theme appends.
+  function effectiveTitle(override, productTitle) {
+    const t = String(override == null ? productTitle || '' : override);
+    const suffix = t && t.includes(SHOP_NAME) ? 0 : THEME_SUFFIX;
+    return { text: t, rendered: t.length + suffix };
   }
-  function renderedStatsNow(items) {
-    const lens = items.map((r) => String((r.product.seo && r.product.seo.title) || '').length + THEME_SUFFIX);
+
+  function renderedStats(items, useTarget) {
+    const lens = items.map((r) => effectiveTitle(
+      useTarget ? r.title : (r.product.seo && r.product.seo.title),
+      r.product.title
+    ).rendered);
     const over = lens.filter((n) => n > TITLE_MAX).length;
     const worst = lens.length ? Math.max(...lens) : 0;
     const avg = lens.length ? Math.round(lens.reduce((a, b) => a + b, 0) / lens.length) : 0;
     return { over, worst, avg, total: lens.length };
   }
 
-  const beforeProducts = renderedStatsNow(productPlan);
-  const afterProducts = renderedStats(productPlan);
+  const beforeProducts = renderedStats(productPlan, false);
+  const afterProducts = renderedStats(productPlan, true);
 
   console.log('\n' + '='.repeat(70));
   console.log('FINDINGS');
@@ -405,9 +415,11 @@ function buildCollectionSeo(collections) {
   console.log('='.repeat(70));
   for (const r of productChanges.slice(0, 12)) {
     const cur = r.product.seo || {};
+    const eff = effectiveTitle(r.title, r.product.title);
     console.log(`\n  ${r.product.handle}  [${r.product.status}]`);
     console.log(`    title before: ${JSON.stringify(String(cur.title || ''))} (${String(cur.title || '').length})`);
-    console.log(`    title after : ${JSON.stringify(r.title)} (${r.title.length})  -> rendered ${r.title.length + THEME_SUFFIX}`);
+    console.log(`    title after : ${r.title == null ? 'null  (inherit product title)' : JSON.stringify(r.title) + ' (' + r.title.length + ')'}`);
+    console.log(`    page <title>: ${JSON.stringify(eff.text)}  -> ${eff.rendered} chars with theme suffix`);
     if (String(cur.description || '') !== r.description) {
       console.log(`    desc  before: ${JSON.stringify(String(cur.description || '').slice(0, 110))}…`);
       console.log(`    desc  after : ${JSON.stringify(r.description.slice(0, 110))}… (${r.description.length})`);
@@ -477,18 +489,33 @@ function buildCollectionSeo(collections) {
   console.log('='.repeat(70));
   const after = await pageAll(gql, PRODUCTS_QUERY, (d) => d.products, { q });
   const stillJunk = after.filter((p) => /brandloversofficial/i.test(String((p.seo && p.seo.title) || '')));
-  const over60 = after.filter((p) => String((p.seo && p.seo.title) || '').length > TITLE_MAX);
-  const titles = after.map((p) => String((p.seo && p.seo.title) || '').toLowerCase());
-  const dupes = titles.length - new Set(titles).size;
-  const empty = after.filter((p) => !String((p.seo && p.seo.title) || '').trim());
 
-  console.log(`  products re-read            : ${after.length}`);
-  console.log(`  titles still naming the store: ${stillJunk.length}`);
-  console.log(`  titles over ${TITLE_MAX} chars (stored)   : ${over60.length}`);
-  console.log(`  duplicate titles            : ${dupes}`);
-  console.log(`  empty titles                : ${empty.length}`);
-  console.log(dupes === 0 && empty.length === 0 && stillJunk.length === 0
-    ? '\nRESULT: clean.'
+  // An absent override is not a missing title: Shopify renders the product title.
+  // Judge the page by what the browser will actually show, not by the stored field.
+  const effective = after.map((p) => {
+    const override = p.seo && p.seo.title;
+    const t = String(override == null ? (p.title || '') : override);
+    return { p, override, text: t, rendered: t.length + (t.includes(SHOP_NAME) ? 0 : THEME_SUFFIX) };
+  });
+  const inherits = effective.filter((e) => e.override == null).length;
+  const overridden = effective.length - inherits;
+  const noTitleAtAll = effective.filter((e) => !e.text.trim());
+  const over60 = effective.filter((e) => e.rendered > TITLE_MAX);
+
+  // Duplicates only matter where an override was written; inherited titles are unique
+  // by construction, since the differentiator exists precisely to separate them.
+  const overrideKeys = effective.filter((e) => e.override != null).map((e) => e.text.toLowerCase());
+  const dupes = overrideKeys.length - new Set(overrideKeys).size;
+
+  console.log(`  products re-read                : ${after.length}`);
+  console.log(`  titles inheriting product title : ${inherits}`);
+  console.log(`  explicit title overrides        : ${overridden}`);
+  console.log(`  pages with no title at all      : ${noTitleAtAll.length}`);
+  console.log(`  titles still naming the store   : ${stillJunk.length}`);
+  console.log(`  rendered titles over ${TITLE_MAX} chars    : ${over60.length}`);
+  console.log(`  duplicate overrides             : ${dupes}`);
+  console.log(noTitleAtAll.length === 0 && stillJunk.length === 0 && dupes === 0
+    ? '\nRESULT: clean. Every page renders a title.'
     : '\nRESULT: review the counts above.');
 })().catch((err) => {
   console.error('FATAL: ' + ((err && err.stack) || err));
