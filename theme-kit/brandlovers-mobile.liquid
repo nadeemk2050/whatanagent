@@ -6,7 +6,14 @@
 {% endcomment %}
 {%- assign bl_wa_number = '923152504604' -%}
 {%- assign bl_shop_url  = '/collections/all' -%}
-{%- assign bl_wishlist_url = '/pages/wishlist' -%}
+{%- comment %} Wishlist is optional: never link to a page that does not exist. {% endcomment %}
+{%- if pages['wishlist'] -%}
+  {%- assign bl_wishlist_url = pages['wishlist'].url -%}
+{%- elsif pages['wishlist-us'] -%}
+  {%- assign bl_wishlist_url = pages['wishlist-us'].url -%}
+{%- else -%}
+  {%- assign bl_wishlist_url = '/account' -%}
+{%- endif -%}
 
 <style>
   :root{

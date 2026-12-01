@@ -1,0 +1,85 @@
+name: Push Brand Lovers theme kit
+
+# Builds a NEW UNPUBLISHED theme containing the mobile kit and the JSON-LD schema.
+# The live theme is never modified: publishing is a manual step in the admin.
+#
+# Needs one repository secret: SHOPIFY_THEME_TOKEN
+#   Shopify admin -> Apps -> Theme Access -> Create password -> shptka_...
+# The token is only ever read from secrets; it is never printed or committed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      theme_name:
+        description: 'Name for the new unpublished theme'
+        required: false
+        default: 'BrandLovers Mobile + Schema'
+
+concurrency:
+  group: theme-push-kit
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check the theme token is configured
+        env:
+          SHOPIFY_CLI_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
+        run: |
+          if [ -z "$SHOPIFY_CLI_THEME_TOKEN" ]; then
+            echo "::error::SHOPIFY_THEME_TOKEN is not set. Create it at: Shopify admin -> Apps -> Theme Access -> Create password, then add it as a repository secret."
+            exit 1
+          fi
+          case "$SHOPIFY_CLI_THEME_TOKEN" in
+            shptka_*) echo "theme token present" ;;
+            *) echo "::error::SHOPIFY_THEME_TOKEN does not start with shptka_"; exit 1 ;;
+          esac
+
+      - name: Install Shopify CLI
+        run: npm install --global @shopify/cli@latest
+
+      - name: Pull the live theme
+        env:
+          SHOPIFY_CLI_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
+          SHOPIFY_FLAG_STORE: brandloversofficial.myshopify.com
+        run: |
+          shopify theme pull --store brandloversofficial.myshopify.com --path theme --live --force
+
+      - name: Install the kit and schema snippets
+        run: node scripts/theme-install-kit.mjs theme
+
+      - name: Show the layout diff
+        run: |
+          echo "--- render lines in layout/theme.liquid ---"
+          grep -n "render 'brandlovers" theme/layout/theme.liquid || echo "none found"
+          echo "--- snippets present ---"
+          ls -la theme/snippets/brandlovers-*.liquid
+
+      - name: Push as a NEW unpublished theme
+        env:
+          SHOPIFY_CLI_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
+          THEME_NAME: ${{ github.event.inputs.theme_name }}
+        run: |
+          shopify theme push \
+            --store brandloversofficial.myshopify.com \
+            --path theme \
+            --unpublished \
+            --theme "$THEME_NAME" \
+            --force
+
+      - name: Where to preview
+        run: |
+          echo "Pushed as an unpublished theme named: ${{ github.event.inputs.theme_name }}"
+          echo "Preview and publish it at:"
+          echo "https://admin.shopify.com/store/brandloversofficial/themes"
+          echo "The live theme was not modified."
