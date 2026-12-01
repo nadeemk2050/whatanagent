@@ -159,10 +159,27 @@ async function findPageBySlug(slug) {
   let ok = 0, failed = 0;
 
   for (const { product, page, existing } of plan) {
+    // The Hostinger AI theme is a block theme: it renders the page title as <h1>.
+    // Emitting our own <h1> as well would give two H1s on one page, so the in-page
+    // heading and breadcrumb are dropped here and the page title carries the heading.
+    const bodyHtml = page.html
+      .split('<main>')[1].split('</main>')[0]
+      .replace(/<nav class="crumbs"[\s\S]*?<\/nav>/i, '')
+      .replace(/<h1>[\s\S]*?<\/h1>/i, '')
+      .trim();
+
+    // The JSON-LD lives in <head> in the standalone build. WordPress themes do not
+    // always let us reach <head>, so the same blocks are appended to the content:
+    // Google reads JSON-LD anywhere in the document. This keeps Product, FAQPage and
+    // BreadcrumbList working whether or not an SEO plugin is installed.
+    const schemaHtml = page.schema
+      .map((s) => `<script type="application/ld+json">${JSON.stringify(s)}</script>`)
+      .join('\n');
+
     const payload = {
       slug: product.slug,
-      title: page.seoTitle,
-      content: page.html.split('<main>')[1].split('</main>')[0],
+      title: product.h1,
+      content: `${bodyHtml}\n${schemaHtml}`,
       status: STATUS,
       comment_status: 'closed',
       ping_status: 'closed',

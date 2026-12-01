@@ -111,6 +111,24 @@ jobs:
               "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
               "bash /opt/whatanagent/deploy/set-shopify-env.sh '$SHOP_URL' '$SHOP_TOKEN' 'brandloversofficialpk.com' '${SHOP2_DOMAIN:-brandloversofficial.myshopify.com}' '$SHOP2_TOKEN' '$SHOP2_CID' '$SHOP2_CSECRET' '$SHOP3_THEME_TOKEN' && sudo systemctl restart whatanagent"
 
+      # The HDPE subdomain is a separate WordPress site. Its application password is
+      # stored on the server so tooling there can publish without an admin login.
+      - name: Sync WordPress credentials into .env
+        continue-on-error: true
+        env:
+          WP_DOMAIN: hdpe.arabianpolyplast.com
+          WP_PREVIEW: aligned-gray-badger-55.hostingersite.com
+          WP_USER_VAL: ${{ secrets.WP_USER }}
+          WP_PASS_VAL: ${{ secrets.WP_APP_PASSWORD }}
+        run: |
+          if [ -z "$WP_PASS_VAL" ]; then
+            echo "::warning::WP_APP_PASSWORD is not set - the HDPE publisher will not work on this server"
+            exit 0
+          fi
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=20 \
+              "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
+              "bash /opt/whatanagent/deploy/set-wordpress-env.sh '$WP_DOMAIN' '$WP_PREVIEW' '$WP_USER_VAL' '$WP_PASS_VAL'"
+
       - name: Public health check
         if: success()
         continue-on-error: true
