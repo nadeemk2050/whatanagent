@@ -17,7 +17,12 @@ if (!themeDir) {
   process.exit(1);
 }
 
-const SNIPPETS = ['brandlovers-mobile', 'brandlovers-seo-schema'];
+// <head> for structured data (where search engines prefer it), <body> for the UI kit.
+const PLACEMENT = {
+  'brandlovers-mobile': '</body>',
+  'brandlovers-seo-schema': '</head>'
+};
+const SNIPPETS = Object.keys(PLACEMENT);
 const KIT_DIR = path.join(process.cwd(), 'theme-kit');
 const snippetsDir = path.join(themeDir, 'snippets');
 const layoutFile = path.join(themeDir, 'layout', 'theme.liquid');
@@ -44,30 +49,34 @@ for (const name of SNIPPETS) {
 let layout = fs.readFileSync(layoutFile, 'utf8');
 const original = layout;
 
-const bodyClose = layout.lastIndexOf('</body>');
-if (bodyClose === -1) {
-  console.error('no </body> in layout/theme.liquid — cannot place the snippets');
-  process.exit(1);
-}
-
-const added = [];
+// Insert one render line at a time so both anchor tags stay valid.
+const done = [];
 for (const name of SNIPPETS) {
   const already = new RegExp(`\\{%-?\\s*(?:render|include)\\s+['"]${name}['"]`, 'i').test(layout);
   if (already) {
     console.log(`render for ${name} already present — leaving it alone`);
     continue;
   }
-  added.push(name);
+  let anchor = PLACEMENT[name];
+  let at = layout.lastIndexOf(anchor);
+  if (at === -1 && anchor === '</head>') {
+    console.log(`no ${anchor} in this theme — falling back to </body> for ${name}`);
+    anchor = '</body>';
+    at = layout.lastIndexOf(anchor);
+  }
+  if (at === -1) {
+    console.error(`no ${anchor} in layout/theme.liquid — cannot place ${name}`);
+    process.exit(1);
+  }
+  const lineStart = layout.lastIndexOf('\n', at) + 1;
+  const indent = layout.slice(lineStart, at).match(/^\s*/)[0];
+  layout = layout.slice(0, lineStart) + `${indent}{% render '${name}' %}\n` + layout.slice(lineStart);
+  done.push(name);
 }
 
-if (added.length) {
-  // Keep the existing indentation of the closing body tag for a tidy diff.
-  const lineStart = layout.lastIndexOf('\n', bodyClose) + 1;
-  const indent = layout.slice(lineStart, bodyClose).match(/^\s*/)[0];
-  const block = added.map((n) => `${indent}{% render '${n}' %}\n`).join('');
-  layout = layout.slice(0, lineStart) + block + layout.slice(lineStart);
+if (done.length) {
   fs.writeFileSync(layoutFile, layout, 'utf8');
-  console.log(`inserted render line(s): ${added.join(', ')}`);
+  console.log(`inserted render line(s): ${done.join(', ')}`);
   console.log(`layout/theme.liquid grew ${original.length} -> ${layout.length} chars`);
 } else {
   console.log('nothing to insert');

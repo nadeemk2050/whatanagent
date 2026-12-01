@@ -1,0 +1,291 @@
+﻿{% comment %}
+  BRAND LOVERS - ALL IN ONE
+  Mobile UI kit + structured data (JSON-LD) in a single snippet.
+
+  Use this only for the manual install:
+    1. Duplicate the live theme (Online Store -> Themes -> ... -> Duplicate).
+    2. On the duplicate: Edit code -> layout/theme.liquid.
+    3. Paste this whole file immediately before </body>, then Save.
+    4. Preview on mobile, publish when happy.
+
+  The GitHub workflow installs the two source snippets separately instead
+  (schema in <head>, kit before </body>), which is slightly better for SEO.
+  This file is generated from those two, so do not hand-edit it.
+{% endcomment %}
+
+{% comment %}
+  BRAND LOVERS â€” STRUCTURED DATA (JSON-LD)
+  Rendered from layout/theme.liquid, next to the mobile kit.
+
+  Emits Organization + WebSite on every page, and a Product offer on product pages.
+  There is deliberately no "brand" on Product: this store sells third-party brands and
+  its Shopify vendor field holds the store's own name, so claiming a brand would be
+  wrong. Everything is guarded, so a theme without these objects outputs nothing
+  rather than broken JSON.
+{% endcomment %}
+
+{%- liquid
+  assign bl_currency = cart.currency.iso_code | default: shop.currency
+  assign bl_url = shop.url
+-%}
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  "name": {{ shop.name | json }},
+  "url": {{ bl_url | json }}
+  {%- if shop.brand and shop.brand.logo %}
+  ,"logo": {{ shop.brand.logo | image_url: width: 600 | prepend: "https:" | json }}
+  {%- endif %}
+  {%- if shop.brand and shop.brand.short_description %}
+  ,"description": {{ shop.brand.short_description | json }}
+  {%- endif %}
+  {%- if shop.address and shop.address.country %}
+  ,"address": {
+    "@type": "PostalAddress",
+    "addressCountry": {{ shop.address.country | json }}
+  }
+  {%- endif %}
+  {%- assign bl_sameas = "" %}
+  {%- if settings.social_facebook_link != blank %}{% assign bl_sameas = bl_sameas | append: settings.social_facebook_link | append: "|" %}{% endif %}
+  {%- if settings.social_instagram_link != blank %}{% assign bl_sameas = bl_sameas | append: settings.social_instagram_link | append: "|" %}{% endif %}
+  {%- if settings.social_tiktok_link != blank %}{% assign bl_sameas = bl_sameas | append: settings.social_tiktok_link | append: "|" %}{% endif %}
+  {%- assign bl_sameas_arr = bl_sameas | split: "|" %}
+  {%- if bl_sameas_arr.size > 1 %}
+  ,"sameAs": [{% for s in bl_sameas_arr %}{% if s != blank %}{{ s | json }}{% unless forloop.last %},{% endunless %}{% endif %}{% endfor %}]
+  {%- endif %}
+}
+</script>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": {{ shop.name | json }},
+  "url": {{ bl_url | json }},
+  "potentialAction": {
+    "@type": "SearchAction",
+    "target": {
+      "@type": "EntryPoint",
+      "urlTemplate": {{ bl_url | append: "/search?q={search_term_string}" | json }}
+    },
+    "query-input": "required name=search_term_string"
+  }
+}
+</script>
+
+{%- if template contains 'product' and product %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Product",
+  "name": {{ product.title | json }},
+  "url": {{ bl_url | append: product.url | json }}
+  {%- if product.featured_image %}
+  ,"image": [{{ product.featured_image | image_url: width: 1200 | prepend: "https:" | json }}]
+  {%- endif %}
+  {%- assign bl_desc = product.description | strip_html | strip | truncate: 320 %}
+  {%- if bl_desc != blank %}
+  ,"description": {{ bl_desc | json }}
+  {%- endif %}
+  {%- assign bl_variant = product.selected_or_first_available_variant %}
+  {%- if bl_variant.sku != blank %}
+  ,"sku": {{ bl_variant.sku | json }}
+  {%- endif %}
+  {%- if bl_variant.barcode != blank %}
+  ,"gtin": {{ bl_variant.barcode | json }}
+  {%- endif %}
+  ,"offers": [
+    {%- for v in product.variants %}
+    {
+      "@type": "Offer",
+      "price": {{ v.price | divided_by: 100.0 | json }},
+      "priceCurrency": {{ bl_currency | json }},
+      "availability": "https://schema.org/{% if v.available %}InStock{% else %}OutOfStock{% endif %}",
+      "itemCondition": "https://schema.org/NewCondition",
+      "url": {{ bl_url | append: product.url | append: "?variant=" | append: v.id | json }}
+      {%- if v.sku != blank %}
+      ,"sku": {{ v.sku | json }}
+      {%- endif %}
+    }{% unless forloop.last %},{% endunless %}
+    {%- endfor %}
+  ]
+}
+</script>
+{%- endif %}
+
+
+{% comment %}
+  BRAND LOVERS â€” MOBILE UI KIT (self-contained, no frameworks)
+  Paste everything below just before </body> in layout/theme.liquid
+  (ideally on a DUPLICATE theme, preview first).
+  Edit the variables at the top: WhatsApp number, URLs; brand colour in <style>.
+{% endcomment %}
+{%- assign bl_wa_number = '923152504604' -%}
+{%- assign bl_shop_url  = '/collections/all' -%}
+{%- comment %} Wishlist is optional: never link to a page that does not exist. {% endcomment %}
+{%- if pages['wishlist'] -%}
+  {%- assign bl_wishlist_url = pages['wishlist'].url -%}
+{%- elsif pages['wishlist-us'] -%}
+  {%- assign bl_wishlist_url = pages['wishlist-us'].url -%}
+{%- else -%}
+  {%- assign bl_wishlist_url = '/account' -%}
+{%- endif -%}
+
+<style>
+  :root{
+    --bl-pink:#ff2d8f;      /* brand accent â€” change to Brand Lovers colour */
+    --bl-ink:#1a1a1a;
+    --bl-muted:#6b7280;
+    --bl-line:#ececec;
+    --bl-radius:14px;
+    --bl-wa:#25d366;
+  }
+
+  /* ---------- Mobile header (Ohey .menu_moblie) ---------- */
+  @media (max-width:1199px){
+    .menu_moblie{
+      position:sticky!important; top:0; z-index:9990;
+      background:#fff!important; height:56px; padding:0 12px;
+      display:flex; align-items:center; justify-content:space-between;
+      box-shadow:0 1px 10px rgba(0,0,0,.06); margin:0;
+    }
+    .menu_moblie .logo_menumoblie{position:absolute; left:50%; transform:translateX(-50%); margin:0;}
+    .menu_moblie .logo_menumoblie img{height:28px; width:auto; max-width:150px; object-fit:contain;}
+    .menu_moblie .menuleft,.menu_moblie .menuright{display:flex; align-items:center; gap:14px; z-index:2; margin:0;}
+    .menu_moblie .menuleft a,.menu_moblie .menuright a,.menu_moblie i,.menu_moblie .iconmenu{color:var(--bl-ink)!important;}
+    .number-cart,.enj-cartcount,.count_pr_incart{
+      background:var(--bl-pink)!important; color:#fff!important;
+      border-radius:999px; min-width:17px; height:17px; line-height:17px;
+      font-size:10px; padding:0 4px; text-align:center;
+    }
+  }
+
+  /* ---------- Sticky full-width search pill ---------- */
+  #bl-search{display:none;}
+  @media (max-width:1199px){
+    #bl-search{
+      display:block; position:sticky; top:56px; z-index:9989;
+      background:#fff; padding:8px 12px; box-shadow:0 8px 10px -10px rgba(0,0,0,.25);
+    }
+    #bl-search form{position:relative; width:100%; margin:0;}
+    #bl-search input{
+      width:100%; height:42px; border:1.6px solid var(--bl-pink); border-radius:999px;
+      padding:0 84px 0 40px; font-size:14px; outline:none; background:#fff; color:var(--bl-ink);
+    }
+    #bl-search input::placeholder{color:#9aa0a6;}
+    #bl-search .bl-sicon{position:absolute; left:14px; top:50%; transform:translateY(-50%); width:18px; height:18px; color:var(--bl-pink);}
+    #bl-search button{
+      position:absolute; right:5px; top:50%; transform:translateY(-50%);
+      border:0; background:var(--bl-pink); color:#fff; height:32px; padding:0 14px;
+      border-radius:999px; font-size:12px; font-weight:600;
+    }
+  }
+
+  /* ---------- Product cards ---------- */
+  @media (max-width:749px){
+    [class*="product-item-v"] .img-product, [class*="product-item-v"] .border_thumbnail{border-radius:12px; overflow:hidden;}
+    [class*="product-item-v"] .img-product img{border-radius:12px;}
+    [class*="product-item-v"] .title-product{
+      font-size:12.5px; line-height:1.25; margin:6px 0 4px; min-height:31px;
+      display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+    }
+    [class*="product-item-v"] .price-product .price{font-weight:700; font-size:14px; color:var(--bl-ink);}
+    [class*="product-item-v"] .price-old{color:var(--bl-muted); font-size:12px;}
+    [class*="product-item-v"] .add-to-cart, [class*="product-item-v"] .icon-addcart, [class*="product-item-v"] .enj-add-to-cart-btn{
+      border-radius:999px!important; background:var(--bl-pink)!important; color:#fff!important; border:0!important; box-shadow:none!important;
+    }
+    [class*="product-item-v"] .label-sale, [class*="product-item-v"] .sale-percent{
+      background:var(--bl-pink)!important; color:#fff!important; border-radius:8px;
+    }
+  }
+
+  /* ---------- Bottom nav ---------- */
+  .bl-bottom-nav{display:none;}
+  @media (max-width:1199px){
+    .bl-bottom-nav{
+      display:flex; position:fixed; left:0; right:0; bottom:0; height:56px;
+      background:#fff; border-top:1px solid var(--bl-line); z-index:9995;
+      justify-content:space-around; align-items:center;
+      padding-bottom:env(safe-area-inset-bottom);
+    }
+    .bl-bottom-nav a{
+      display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+      font-size:10px; color:var(--bl-muted); flex:1; text-decoration:none; line-height:1;
+    }
+    .bl-bottom-nav a.active, .bl-bottom-nav a:active{color:var(--bl-pink);}
+    .bl-bottom-nav svg{width:22px; height:22px;}
+    body{padding-bottom:60px;}
+    .menu_toolbar.active{bottom:56px!important;}
+  }
+
+  /* ---------- WhatsApp float ---------- */
+  .bl-wa{
+    position:fixed; right:14px; bottom:70px; width:52px; height:52px; border-radius:50%;
+    background:var(--bl-wa); display:flex; align-items:center; justify-content:center;
+    box-shadow:0 6px 18px rgba(0,0,0,.25); z-index:9996;
+  }
+  .bl-wa svg{width:28px; height:28px; fill:#fff;}
+  @media (min-width:1200px){ .bl-wa{bottom:24px;} }
+</style>
+
+<!-- Floating WhatsApp -->
+<a class="bl-wa" href="https://wa.me/{{ bl_wa_number }}" target="_blank" rel="noopener" aria-label="Chat on WhatsApp">
+  <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 .4C7.4.4.4 7.4.4 16c0 2.8.7 5.4 2 7.8L.3 31.7l8.1-2.1c2.3 1.2 4.9 1.9 7.6 1.9 8.6 0 15.6-7 15.6-15.6S24.6.4 16 .4zm0 28.5c-2.4 0-4.7-.7-6.6-1.8l-.5-.3-4.8 1.3 1.3-4.7-.3-.5c-1.3-2-2-4.2-2-6.4C2 8.5 8.5 2 16 2s14 6.5 14 14-6.5 12.9-14 12.9zm7.9-9.7c-.4-.2-2.5-1.2-2.9-1.4-.4-.1-.6-.2-.9.2-.3.4-1 1.4-1.3 1.7-.2.3-.5.3-.9.1-.4-.2-1.8-.7-3.4-2.1-1.2-1.1-2.1-2.5-2.3-2.9-.2-.4 0-.6.2-.8.2-.2.4-.5.6-.7.2-.2.3-.4.4-.7.1-.3 0-.5 0-.7-.1-.2-.9-2.2-1.3-3-.3-.8-.7-.7-.9-.7h-.8c-.3 0-.7.1-1 .5-.4.4-1.4 1.3-1.4 3.2s1.4 3.7 1.6 4c.2.3 2.8 4.3 6.8 6 .9.4 1.7.7 2.3.9 1 .3 1.8.3 2.5.2.8-.1 2.5-1 2.8-2 .3-1 .3-1.8.2-2-.1-.2-.4-.3-.8-.5z"/></svg>
+</a>
+
+<!-- Bottom navigation -->
+<nav class="bl-bottom-nav" aria-label="Quick navigation">
+  <a href="/" data-nav="home">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg><span>Home</span>
+  </a>
+  <a href="{{ bl_shop_url }}" data-nav="shop">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16l-1 12H5L4 7z"/><path d="M8 7a4 4 0 018 0"/></svg><span>Shop</span>
+  </a>
+  <a href="javascript:void(0)" data-nav="search" class="bl-nav-search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg><span>Search</span>
+  </a>
+  <a href="{{ bl_wishlist_url }}" data-nav="wishlist">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-7-10a4 4 0 017-2 4 4 0 017 2c0 5.5-7 10-7 10z"/></svg><span>Wishlist</span>
+  </a>
+  <a href="/cart" data-nav="cart">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/><path d="M2 3h3l2.5 12h11l2-8H6"/></svg><span>Cart</span>
+  </a>
+</nav>
+
+<script>
+(function(){
+  function ready(fn){ if(document.readyState!=='loading'){fn();}else{document.addEventListener('DOMContentLoaded',fn);} }
+  ready(function(){
+    // 1) Inject the sticky search pill just below the mobile header (once).
+    var header = document.querySelector('.menu_moblie');
+    if (header && !document.getElementById('bl-search')) {
+      var wrap = document.createElement('div');
+      wrap.id = 'bl-search';
+      wrap.innerHTML =
+        '<form action="/search" method="get" role="search">' +
+          '<svg class="bl-sicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>' +
+          '<input type="search" name="q" placeholder="Search For Products" autocomplete="off" aria-label="Search">' +
+          '<input type="hidden" name="type" value="product">' +
+          '<button type="submit">Search</button>' +
+        '</form>';
+      header.insertAdjacentElement('afterend', wrap);
+    }
+
+    // 2) Highlight the active bottom-nav item.
+    var path = location.pathname;
+    var active = path === '/' ? 'home' : (path.indexOf('/cart') === 0 ? 'cart'
+              : (path.indexOf('/collections') === 0 ? 'shop'
+              : (path.indexOf('/pages/wishlist') === 0 ? 'wishlist' : '')));
+    if (active) { var el = document.querySelector('.bl-bottom-nav a[data-nav="'+active+'"]'); if (el) el.classList.add('active'); }
+
+    // 3) Search nav button opens the search pill and focuses it.
+    var sb = document.querySelector('.bl-nav-search');
+    if (sb) sb.addEventListener('click', function(){
+      var i = document.querySelector('#bl-search input[name="q"]');
+      if (i){ i.focus(); window.scrollTo({top:i.getBoundingClientRect().top+window.scrollY-70, behavior:'smooth'}); }
+    });
+  });
+})();
+</script>
