@@ -1,0 +1,130 @@
+name: brandlovers-inventory-sync
+
+# Reconciles brandloversofficialpk.com stock with the OTACCOUNT stock report.
+#
+# Runs in the cloud, so the laptop can be switched off.
+# The stock report is NEVER committed: it is read from the private repository
+# secret BRANDLOVERS_STOCK_ROWS_GZ_B64 (gzipped JSON, see the runbook).
+#
+# Default is a read-only PLAN. Apply only runs when you choose apply=true and
+# type the total (3131) into confirm_total.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Write to the live store (false = read-only plan)'
+        type: boolean
+        default: false
+      confirm_total:
+        description: 'Type 3131 to confirm the intended stock total (only used when apply=true)'
+        type: string
+        default: ''
+      zero_unlisted:
+        description: 'Also set store variants absent from the report to 0 (destructive)'
+        type: boolean
+        default: false
+      allow_unmatched:
+        description: 'Proceed even if some PDF rows did not match (review the plan first)'
+        type: boolean
+        default: false
+      create_missing:
+        description: 'Create products that are in the report but not on the store'
+        type: boolean
+        default: true
+
+concurrency:
+  group: brandlovers-inventory-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      SHOPIFY_STORES: '{"brandloversofficialpk.com":{"domain":"${{ secrets.BRANDLOVERS_STORE_URL }}","token":"${{ secrets.BRANDLOVERS_ACCESS_TOKEN }}","clientId":"${{ secrets.BRANDLOVERS_CLIENT_ID }}","clientSecret":"${{ secrets.BRANDLOVERS_CLIENT_SECRET }}"}}'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check credentials are present
+        run: |
+          node - <<'EOF'
+          const s = JSON.parse(process.env.SHOPIFY_STORES)['brandloversofficialpk.com'];
+          const hasStatic = Boolean(s.token);
+          const hasClient = Boolean(s.clientId && s.clientSecret);
+          if (!s.domain) { console.error('::error::BRANDLOVERS_STORE_URL is not set (use the myshopify.com domain).'); process.exit(1); }
+          if (!hasStatic && !hasClient) { console.error('::error::Set BRANDLOVERS_ACCESS_TOKEN, or BRANDLOVERS_CLIENT_ID + BRANDLOVERS_CLIENT_SECRET.'); process.exit(1); }
+          console.log('Store:', s.domain, '| auth:', hasStatic ? 'static token' : 'client credentials');
+          EOF
+
+      - name: Restore private stock report
+        env:
+          STOCK_ROWS_GZ_B64: ${{ secrets.BRANDLOVERS_STOCK_ROWS_GZ_B64 }}
+        run: |
+          if [ -z "$STOCK_ROWS_GZ_B64" ]; then
+            echo "::error::BRANDLOVERS_STOCK_ROWS_GZ_B64 is not set. See docs/brandlovers-inventory-runbook.md."
+            exit 1
+          fi
+          mkdir -p tmp-inventory
+          node -e "require('fs').writeFileSync('tmp-inventory/rows.json', require('zlib').gunzipSync(Buffer.from(process.env.STOCK_ROWS_GZ_B64,'base64')))"
+          node -e "const r=JSON.parse(require('fs').readFileSync('tmp-inventory/rows.json'));const x=r.rows||r;console.log('rows',x.length,'units',x.reduce((a,b)=>a+Number(b.qty||0),0),'types',x.filter(b=>b.qty>0).length)"
+
+      - name: Syntax check
+        run: node --check scripts/brandlovers-inventory-sync.mjs
+
+      - name: Plan
+        if: ${{ !inputs.apply }}
+        run: node scripts/brandlovers-inventory-sync.mjs --rows tmp-inventory/rows.json
+
+      - name: Apply
+        if: ${{ inputs.apply }}
+        run: |
+          if [ "${{ inputs.confirm_total }}" != "3131" ]; then
+            echo "::error::confirm_total must be 3131 to apply."
+            exit 1
+          fi
+          ARGS="--rows tmp-inventory/rows.json --apply --expect-total 3131"
+          [ "${{ inputs.zero_unlisted }}" = "true" ] && ARGS="$ARGS --zero-unlisted"
+          [ "${{ inputs.allow_unmatched }}" = "true" ] && ARGS="$ARGS --allow-unmatched"
+          [ "${{ inputs.create_missing }}" = "false" ] && ARGS="$ARGS --no-create"
+          node scripts/brandlovers-inventory-sync.mjs $ARGS
+
+      - name: Upload plan, verification and backup
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: brandlovers-inventory-${{ github.run_id }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            tmp-inventory/plan-*.json
+            tmp-inventory/verify-*.json
+            backups/brandlovers-inventory/
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### Brand Lovers inventory sync" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Mode: **${{ inputs.apply && 'APPLY' || 'PLAN (read-only)' }}**" >> $GITHUB_STEP_SUMMARY
+          for f in tmp-inventory/plan-*.json tmp-inventory/verify-*.json; do
+            [ -f "$f" ] || continue
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "#### $f" >> $GITHUB_STEP_SUMMARY
+            echo '```json' >> $GITHUB_STEP_SUMMARY
+            node -e "const d=require('./'+process.argv[1]);console.log(JSON.stringify(d.plan?d.plan.stats:d,null,2))" "$f" >> $GITHUB_STEP_SUMMARY 2>/dev/null || head -c 2000 "$f" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          done

@@ -1,0 +1,31 @@
+name: Brand Lovers SEO Inspect
+
+# Read-only. Dumps product SEO state so an empty-title problem can be diagnosed
+# from real data rather than inference. Writes nothing.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: brandlovers-seo-inspect
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Inspect
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+        run: node scripts/brandlovers-seo-inspect.mjs
