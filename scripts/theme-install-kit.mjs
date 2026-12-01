@@ -45,6 +45,27 @@ for (const name of SNIPPETS) {
   console.log(`copied ${name}.liquid (${fs.statSync(dest).size} bytes)`);
 }
 
+// Reject the mistake that made the first push fail: a brace inside a Liquid output
+// tag, e.g. {{ url | append: "/s?q={term}" }}. Liquid's parser breaks on it and the
+// error only surfaces when the theme is already being pushed.
+let braceError = false;
+for (const name of SNIPPETS) {
+  const body = fs.readFileSync(path.join(KIT_DIR, `${name}.liquid`), 'utf8');
+  const matches = [...body.matchAll(/\{\{([\s\S]*?)\}\}/g)];
+  for (const m of matches) {
+    if (m[1].includes('{')) {
+      const line = body.slice(0, m.index).split('\n').length;
+      console.error(`LIQUID ERROR ${name}.liquid:${line} — brace inside an output tag: {{${m[1].trim().slice(0, 70)}}}`);
+      braceError = true;
+    }
+  }
+}
+if (braceError) {
+  console.error('fix the snippet before pushing; nothing was written to the theme');
+  process.exit(1);
+}
+console.log('snippet check: no braces inside Liquid output tags');
+
 // 2. inject render tags
 let layout = fs.readFileSync(layoutFile, 'utf8');
 const original = layout;
