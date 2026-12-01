@@ -309,7 +309,12 @@ function buildProductSeo(products) {
     if (title && used.has(title.toLowerCase())) title = null;
     if (title) used.add(title.toLowerCase());
 
-    result.push({ product: p, title, description: buildProductDescription(p, vendor) });
+    // Clearing a title is done by writing the value Shopify itself treats as "no
+    // override": the product title. Sending null is a no-op, but this normalises to
+    // null and, if a version ever stops normalising, still renders identically.
+    const sendTitle = title == null ? base : title;
+
+    result.push({ product: p, title, sendTitle, description: buildProductDescription(p, vendor) });
   }
   return result;
 }
@@ -483,7 +488,7 @@ function buildCollectionSeo(collections) {
       const data = await withRetry(() => gql(PRODUCTS_UPDATE, {
         product: {
           id: r.product.id,
-          seo: { title: r.title, description: r.description }
+          seo: { title: r.sendTitle, description: r.description }
         }
       }));
       const errs = (data.productUpdate && data.productUpdate.userErrors) || [];
