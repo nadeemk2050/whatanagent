@@ -59,8 +59,10 @@ try {
     })
   });
   if (!gqlRes.ok) out({ id: '', duplicates: [], note: `graphql ${gqlRes.status}` });
-  const data = await gqlRes.json();
-  if (data.errors) out({ id: '', duplicates: [], note: JSON.stringify(data.errors).slice(0, 160) });
+  const payload = await gqlRes.json();
+  if (payload.errors) out({ id: '', duplicates: [], note: JSON.stringify(payload.errors).slice(0, 160) });
+  const data = payload.data || {};
+  if (!data.themes) out({ id: '', duplicates: [], note: 'themes missing from response' });
 
   const matches = (data.themes.nodes || [])
     .filter((t) => t.name === name && t.role !== 'MAIN' && t.role !== 'LIVE')
