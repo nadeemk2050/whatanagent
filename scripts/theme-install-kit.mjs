@@ -74,12 +74,44 @@ for (const name of SNIPPETS) {
   done.push(name);
 }
 
-if (done.length) {
+// 3. Make the title suffix use the correct brand name.
+// The theme does `{{ page_title }}{% unless page_title contains shop.name %} &ndash; {{ shop.name }}{% endunless %}`.
+// Because shop.name is "brand lovers official" rather than "Brand Lovers PK", the guard
+// never matched and every page carried both strings. Pointing the suffix at a fixed
+// brand string fixes all pages without needing the shop settings changed.
+const BRAND = 'Brand Lovers PK';
+if (!/assign\s+bl_brand\s*=/.test(layout)) {
+  const tIdx = layout.search(/<title[^>]*>/i);
+  if (tIdx !== -1) {
+    const lineStart = layout.lastIndexOf('\n', tIdx) + 1;
+    const indent = layout.slice(lineStart, tIdx).match(/^\s*/)[0];
+    layout = layout.slice(0, lineStart)
+      + `${indent}{%- assign bl_brand = '${BRAND}' -%}\n`
+      + layout.slice(lineStart);
+    console.log(`declared bl_brand = "${BRAND}"`);
+  } else {
+    console.log('no <title> found — leaving the suffix alone');
+  }
+} else {
+  console.log('bl_brand already declared — leaving it alone');
+}
+
+const beforeTitle = layout;
+layout = layout.replace(
+  /\{%-?\s*unless\s+page_title\s+contains\s+shop\.name\s*-?%\}([\s\S]{0,160}?)\{%-?\s*endunless\s*-?%\}/,
+  (m) => m.replace(/shop\.name/g, 'bl_brand')
+);
+if (layout !== beforeTitle) {
+  console.log('title suffix now uses bl_brand instead of shop.name');
+} else if (!/unless\s+page_title\s+contains\s+bl_brand/.test(layout)) {
+  console.log('no shop.name guard in the title block — nothing to change');
+}
+
+if (layout !== original) {
   fs.writeFileSync(layoutFile, layout, 'utf8');
-  console.log(`inserted render line(s): ${done.join(', ')}`);
   console.log(`layout/theme.liquid grew ${original.length} -> ${layout.length} chars`);
 } else {
-  console.log('nothing to insert');
+  console.log('layout/theme.liquid unchanged');
 }
 
 // 3. warn about links the kit assumes exist

@@ -53,6 +53,7 @@ jobs:
           SHOPIFY_CLI_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
           SHOPIFY_FLAG_STORE: brandloversofficial.myshopify.com
         run: |
+          mkdir -p theme
           shopify theme pull --store brandloversofficial.myshopify.com --path theme --live --force
 
       - name: Install the kit and schema snippets

@@ -5,7 +5,7 @@
 # Called by the deploy workflow with values from repository secrets, so no
 # credential is ever committed to this (public) repository.
 #
-#   bash deploy/set-shopify-env.sh "brandspoint.ae" "shpat_xxx"
+#   bash deploy/set-shopify-env.sh "brandspoint.ae" "shpat_xxx" "brandloversofficialpk.com" "brandloversofficial.myshopify.com" "" "client_id" "client_secret" "shptka_xxx"
 #
 # Idempotent: an existing KEY=... line is replaced in place; a missing key is
 # appended. Nothing is echoed, so the values never reach the CI log.
@@ -17,6 +17,7 @@ ENV_FILE="$APP_DIR/.env"
 
 STORE_URL="${1:-}"
 ACCESS_TOKEN="${2:-}"
+THEME_TOKEN="${8:-}"
 
 [ -f "$ENV_FILE" ] || touch "$ENV_FILE"
 chmod 600 "$ENV_FILE" 2>/dev/null || true
@@ -90,5 +91,11 @@ upsert BRANDLOVERS_CLIENT_ID "$STORE2_CLIENT_ID"
 upsert BRANDLOVERS_CLIENT_SECRET "$STORE2_CLIENT_SECRET"
 upsert BRANDLOVERS_STORE_URL "$STORE2_DOMAIN"
 upsert BRANDLOVERS_ACCESS_TOKEN "$STORE2_TOKEN"
+
+# Theme Access password (shptka_...). Lets tooling on this server pull and push the
+# storefront theme without the app's write_themes scope. Optional: the key is only
+# written when a value is supplied, so an unset secret leaves .env untouched.
+upsert SHOPIFY_THEME_TOKEN "$THEME_TOKEN"
+upsert SHOPIFY_THEME_STORE "${STORE2_DOMAIN:-brandloversofficial.myshopify.com}"
 
 echo "Shopify credentials written to .env"
