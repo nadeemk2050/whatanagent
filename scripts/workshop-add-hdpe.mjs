@@ -31,6 +31,11 @@ const wsSnap = await getDoc(doc(db, 'appData', 'websitesWorkshop'));
 const seo = seoSnap.exists() ? seoSnap.data() : {};
 const ws = wsSnap.exists() ? wsSnap.data() : {};
 
+if ((ws.sites || {})[KEY] || (ws.process || {})[KEY] || (seo.sites || {})[KEY]) {
+  console.error('HDPE is already registered. Refusing to overwrite the existing Workshop records.');
+  process.exit(1);
+}
+
 const parentKnown = Boolean((ws.sites || {})[PARENT_KEY] || (seo.sites || {})[PARENT_KEY]);
 
 const NOTES = [

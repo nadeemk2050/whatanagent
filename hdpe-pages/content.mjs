@@ -6,7 +6,7 @@
 // subdomain would create two pages competing for one query. These pages instead
 // target TECHNICAL and SPECIFICATION intent: what the grade actually is, how it is
 // measured, what contamination limits mean, and what a processor needs to know
-// before buying a container. Different reader, different query, no cannibalisation.
+// before buying a container. Search-query overlap with the main site is still possible.
 //
 // Every figure below is a standard trade specification for the material, not a
 // promise of what a particular lot contains. The renderer states that explicitly.
@@ -36,14 +36,12 @@ export const SITE = {
 // Shared wording so 15 pages do not drift apart in tone or claims.
 export const COMMON = {
   specDisclaimer:
-    'Figures are typical trade specifications for the grade, not a guarantee for any '
-    + 'individual lot. Every load is inspected and its actual values are declared on the '
-    + 'offer sheet before shipment.',
+    'Figures are illustrative, not a guarantee for any individual lot. Confirm the '
+    + 'actual specifications and inspection arrangements before purchase.',
   samplePolicy:
-    'Samples and pre-shipment photographs are available before a container is loaded.',
+    'Ask about samples, photographs and inspection for the particular lot.',
   paymentNote:
-    'Payment terms are agreed per contract. No payment is requested before a written offer '
-    + 'with the inspected specification is accepted.'
+    'Confirm payment and shipping terms before placing an order.'
 };
 
 export const PRODUCTS = [
@@ -156,8 +154,8 @@ export const PRODUCTS = [
         + 'swing in moisture changes your throughput more than a small change in price does.'],
       ['Can food-grade flake be supplied?',
         'Food-contact material requires a documented chain of custody and, in most markets, '
-        + 'an approved decontamination process. Where that documentation does not exist, we '
-        + 'quote the flake as non-food grade and say so plainly rather than implying otherwise.']
+        + 'an approved decontamination process. Ask for the relevant documentation and confirm '
+        + 'that the material meets the requirements of your intended market.']
     ]
   },
 

@@ -12,8 +12,8 @@
 //   WP_APP_PASSWORD      the 24-character application password
 //   WP_SEO_PLUGIN        rankmath | yoast | none        (optional, auto-detected)
 //
-// Idempotent: pages are matched by slug, so re-running updates the existing page
-// instead of creating a duplicate.
+// Pages are matched by slug, but applying overwrites their content and resets the
+// front page. Review and back up any existing edits before running with --apply.
 
 import { PRODUCTS, SITE } from '../hdpe-pages/content.mjs';
 import { renderPage } from '../hdpe-pages/render.mjs';
@@ -168,11 +168,10 @@ async function findPageBySlug(slug) {
       .replace(/<h1>[\s\S]*?<\/h1>/i, '')
       .trim();
 
-    // The JSON-LD lives in <head> in the standalone build. WordPress themes do not
-    // always let us reach <head>, so the same blocks are appended to the content:
-    // Google reads JSON-LD anywhere in the document. This keeps Product, FAQPage and
-    // BreadcrumbList working whether or not an SEO plugin is installed.
+    // The WordPress page has no visible breadcrumb, so do not publish the standalone
+    // preview's breadcrumb schema or its /grades/ link on the live site.
     const schemaHtml = page.schema
+      .filter((s) => s['@type'] !== 'BreadcrumbList')
       .map((s) => `<script type="application/ld+json">${JSON.stringify(s)}</script>`)
       .join('\n');
 
@@ -208,9 +207,85 @@ async function findPageBySlug(slug) {
   }
 
   console.log(`\nPages: ${ok} written, ${failed} failed`);
-  if (failed) console.log('Investigate before running again; the run is idempotent so a re-run is safe.');
+  if (failed) {
+    console.error('Investigate before running again; applying overwrites existing page content.');
+    process.exitCode = 1;
+    return;
+  }
 
-  // ── 4. optional menu ──────────────────────────────────────────────────────
+  // ── the grades landing page ───────────────────────────────────────────────
+  // The default WordPress front page is the blog index, which gives a vague title
+  // and no internal links to the 15 pages. This index targets "plastic scrap in
+  // Oman" and links to every grade, passing equity downwards.
+  console.log('\nBuilding the grades landing page…');
+  try {
+    const cards = PRODUCTS.map((p) =>
+      `<li><a href="/${p.slug}/"><strong>${p.name} in Oman</strong></a> — `
+      + `${p.metaDescription.split('. ')[0].replace(/[.]+$/, '')}.</li>`
+    ).join('\n');
+
+    const intro = `Plastic scrap in Oman and metal scrap from ${SITE.city}: PET, HDPE, LDPE, `
+      + `PC, PVC, UPVC and PP, plus aluminium and ferrous scrap. Each grade page below states `
+      + `how the grade is defined, what the specification figures mean, and what to check `
+      + `before buying a container.`;
+
+    const closing = `<h2>Enquire about availability</h2>
+<p>Contact us to discuss current availability, specifications, collection and delivery.</p>
+<p><a href="${SITE.mainSite}">Company profile and local trading pages</a> ·
+   <a href="${SITE.marketSite}">current available lots</a> ·
+   <a href="https://wa.me/${SITE.whatsappRaw}">WhatsApp ${SITE.whatsapp}</a></p>`;
+
+    const itemList = {
+      '@context': 'https://schema.org',
+      '@type': 'ItemList',
+      name: 'Plastic and metal scrap grades in Oman',
+      numberOfItems: PRODUCTS.length,
+      itemListElement: PRODUCTS.map((p, i) => ({
+        '@type': 'ListItem',
+        position: i + 1,
+        name: p.name,
+        url: `${SITE.baseUrl}/${p.slug}/`
+      }))
+    };
+
+    const content = `<h1>Plastic Scrap in Oman: 15 Material Grades</h1>\n`
+      + `<p>${intro}</p>\n<ul>\n${cards}\n</ul>\n${closing}\n`
+      + `<script type="application/ld+json">${JSON.stringify(itemList)}</script>`;
+
+    const payload = {
+      slug: 'scrap-grades',
+      title: 'Plastic Scrap in Oman — 15 Material Grades',
+      // Kept under 155 characters: Rank Math uses this as the meta description.
+      excerpt: 'Explore plastic scrap in Oman, including PET, HDPE, LDPE, PC, PVC and PP, '
+        + 'plus aluminium and steel scrap specifications.',
+      content,
+      status: STATUS,
+      comment_status: 'closed',
+      ping_status: 'closed'
+    };
+
+    const existingIdx = await findPageBySlug('scrap-grades');
+    const savedIdx = existingIdx
+      ? await wp(`/wp/v2/pages/${existingIdx.id}`, { method: 'POST', body: payload })
+      : await wp('/wp/v2/pages', { method: 'POST', body: payload });
+    console.log(`  ${existingIdx ? 'updated' : 'created'} /scrap-grades/ -> id ${savedIdx.id}`);
+
+    // Point the front page at it, which also replaces the vague blog-index title.
+    const setFront = await wp('/wp/v2/settings', {
+      method: 'POST',
+      body: { show_on_front: 'page', page_on_front: savedIdx.id }
+    });
+    if (setFront.show_on_front !== 'page' || Number(setFront.page_on_front) !== savedIdx.id) {
+      throw new Error('WordPress did not confirm the requested front page.');
+    }
+    console.log(`  front page set to /scrap-grades/ (show_on_front=${setFront.show_on_front})`);
+  } catch (err) {
+    console.error(`  landing page failed: ${String(err.message).slice(0, 200)}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  // ── optional menu ──────────────────────────────────────────────────────
   if (BUILD_MENU) {
     console.log('\nBuilding navigation menu…');
     try {

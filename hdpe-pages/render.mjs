@@ -59,8 +59,6 @@ function siblingLinks(p) {
 }
 
 function renderProductSchema(p) {
-  // Product schema with no fabricated price: scrap is quoted per lot, so an offer
-  // without a price is the honest representation.
   return {
     '@context': 'https://schema.org',
     '@type': 'Product',
@@ -68,27 +66,7 @@ function renderProductSchema(p) {
     description: p.metaDescription,
     category: 'Recycled plastic and metal scrap',
     material: p.polymer,
-    url: `${SITE.baseUrl}/${p.slug}/`,
-    brand: { '@type': 'Brand', name: SITE.brand },
-    manufacturer: {
-      '@type': 'Organization',
-      name: SITE.legalName,
-      address: {
-        '@type': 'PostalAddress',
-        addressLocality: SITE.city,
-        addressCountry: SITE.countryCode
-      }
-    },
-    offers: {
-      '@type': 'Offer',
-      availability: 'https://schema.org/InStock',
-      priceCurrency: 'USD',
-      priceSpecification: {
-        '@type': 'PriceSpecification',
-        description: 'Quoted per lot against the inspected specification'
-      },
-      seller: { '@type': 'Organization', name: SITE.legalName }
-    }
+    url: `${SITE.baseUrl}/${p.slug}/`
   };
 }
 
@@ -168,18 +146,11 @@ export function renderPage(p) {
     <ul class="checks">${checkItems}</ul>
 
     <h2>Buying ${esc(p.name)} in Oman</h2>
-    <p>${esc(SITE.legalName)} handles ${esc(p.name)} within its plastic scrap in Oman and
-      metal scrap range. Material is collected across Muscat, Barka, Sohar, Al Batinah and
-      Salalah, and is available for local delivery inside Oman or for export to the GCC and
-      worldwide.</p>
+    <p>Contact ${esc(SITE.legalName)} to discuss ${esc(p.name)} in Oman, including current
+      availability, collection and delivery options.</p>
 
     <h2>Inspection, sampling and shipping</h2>
-    <p>${esc(COMMON.samplePolicy)} Loading is arranged from ${SITE.ports.map(esc).join(' or ')},
-      with ${SITE.incoterms.map(esc).join(', ')} terms available depending on destination.
-      ${esc(COMMON.paymentNote)}</p>
-    <p>${esc(SITE.legalName)} trades under ${esc(SITE.cr)} and has operated from
-      ${esc(SITE.city)}, ${esc(SITE.country)} since ${SITE.established}. Local collection is
-      available across Oman, and export is handled through the ports above.</p>
+    <p>${esc(COMMON.samplePolicy)} ${esc(COMMON.paymentNote)}</p>
 
     <h2>Frequently asked questions</h2>
     <div class="faqs">${faqHtml}
@@ -190,8 +161,7 @@ export function renderPage(p) {
 
     <div class="cta">
       <h2>Request a specification sheet</h2>
-      <p>Send the grade, the volume and the destination port, and you will get a written
-        offer with the inspected specification for the lot.</p>
+      <p>Send the grade, volume and destination to request availability and specifications.</p>
       <p class="cta-links">
         <a class="btn" href="https://wa.me/${SITE.whatsappRaw}">WhatsApp ${esc(SITE.whatsapp)}</a>
         <a class="btn ghost" href="tel:${SITE.phoneRaw}">Call ${esc(SITE.phone)}</a>

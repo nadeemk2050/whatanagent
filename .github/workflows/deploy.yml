@@ -125,9 +125,10 @@ jobs:
             echo "::warning::WP_APP_PASSWORD is not set - the HDPE publisher will not work on this server"
             exit 0
           fi
-          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=20 \
+          printf '%s\n' "$WP_DOMAIN" "$WP_PREVIEW" "$WP_USER_VAL" "$WP_PASS_VAL" | \
+            ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=20 \
               "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
-              "bash /opt/whatanagent/deploy/set-wordpress-env.sh '$WP_DOMAIN' '$WP_PREVIEW' '$WP_USER_VAL' '$WP_PASS_VAL'"
+              "bash /opt/whatanagent/deploy/set-wordpress-env.sh"
 
       - name: Public health check
         if: success()

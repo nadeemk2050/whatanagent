@@ -1,53 +1,47 @@
 #!/usr/bin/env bash
-# =============================================================================
-# Write WordPress credentials into /opt/whatanagent/.env
-# =============================================================================
-# Called by the deploy workflow with values from repository secrets, so no
-# credential is ever committed to this (public) repository.
-#
-#   bash deploy/set-wordpress-env.sh "hdpe.arabianpolyplast.com" \
-#     "aligned-gray-badger-55.hostingersite.com" "admin" "xxxx xxxx xxxx"
-#
-# Idempotent: an existing KEY=... line is replaced in place; a missing key is
-# appended. Nothing is echoed, so the values never reach the CI log.
-#
-# Two base URLs are stored on purpose:
-#   WP_BASE_URL      the final public domain, used once DNS resolves
-#   WP_PREVIEW_URL   the Hostinger preview hostname, usable today
-# ============================================================================
+# Read the domain, preview domain, username and application password from stdin,
+# one per line. Do not pass credentials in command-line arguments.
 set -euo pipefail
+umask 077
 
 APP_DIR="${APP_DIR:-/opt/whatanagent}"
 ENV_FILE="$APP_DIR/.env"
 
-WP_DOMAIN="${1:-}"
-WP_PREVIEW="${2:-}"
-WP_USER_VAL="${3:-}"
-WP_PASS_VAL="${4:-}"
+IFS= read -r WP_DOMAIN
+IFS= read -r WP_PREVIEW
+IFS= read -r WP_USER_VAL
+IFS= read -r WP_PASS_VAL
+WP_PASS_VAL="${WP_PASS_VAL//[[:space:]]/}"
 
-[ -f "$ENV_FILE" ] || touch "$ENV_FILE"
-chmod 600 "$ENV_FILE" 2>/dev/null || true
-
-upsert() {
-  local key="$1" val="$2"
-  [ -z "$val" ] && return 0
-  if grep -q "^${key}=" "$ENV_FILE" 2>/dev/null; then
-    # Escape characters that would break sed-free awk substitution. Application
-    # passwords are letters and digits separated by spaces, so this is defensive.
-    awk -v k="$key" -v v="$val" 'BEGIN{FS=OFS="="} $1==k {print k "=" v; next} {print}' "$ENV_FILE" > "$ENV_FILE.tmp"
-    mv "$ENV_FILE.tmp" "$ENV_FILE"
-  else
-    printf '%s=%s\n' "$key" "$val" >> "$ENV_FILE"
-  fi
-}
-
-if [ -n "$WP_DOMAIN" ]; then
-  upsert WP_BASE_URL "https://${WP_DOMAIN}"
+if [[ ! "$WP_DOMAIN" =~ ^[a-zA-Z0-9.-]+$ ]] ||
+   [[ -n "$WP_PREVIEW" && ! "$WP_PREVIEW" =~ ^[a-zA-Z0-9.-]+$ ]] ||
+   [[ ! "$WP_USER_VAL" =~ ^[a-zA-Z0-9_.@[:space:]-]+$ ]] ||
+   [[ ! "$WP_PASS_VAL" =~ ^[a-zA-Z0-9]{24}$ ]]; then
+  echo "Invalid WordPress settings; .env was not changed." >&2
+  exit 1
 fi
-if [ -n "$WP_PREVIEW" ]; then
-  upsert WP_PREVIEW_URL "https://${WP_PREVIEW}"
-fi
-upsert WP_USER "$WP_USER_VAL"
-upsert WP_APP_PASSWORD "$WP_PASS_VAL"
 
+tmp=$(mktemp "$ENV_FILE.tmp.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
+if [ -f "$ENV_FILE" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      WP_BASE_URL=*|WP_USER=*|WP_APP_PASSWORD=*) ;;
+      WP_PREVIEW_URL=*)
+        if [ -z "$WP_PREVIEW" ]; then printf '%s\n' "$line" >> "$tmp"; fi ;;
+      *) printf '%s\n' "$line" >> "$tmp" ;;
+    esac
+  done < "$ENV_FILE"
+fi
+
+{
+  printf 'WP_BASE_URL="https://%s"\n' "$WP_DOMAIN"
+  if [ -n "$WP_PREVIEW" ]; then printf 'WP_PREVIEW_URL="https://%s"\n' "$WP_PREVIEW"; fi
+  printf 'WP_USER="%s"\n' "$WP_USER_VAL"
+  printf 'WP_APP_PASSWORD="%s"\n' "$WP_PASS_VAL"
+} >> "$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$ENV_FILE"
+trap - EXIT
 echo "WordPress credentials written to .env"
