@@ -178,7 +178,11 @@ async function findPageBySlug(slug) {
 
     const payload = {
       slug: product.slug,
-      title: product.h1,
+      // Rank Math (and WordPress core) ignore rank_math_* over REST, so the two fields
+      // that actually drive output are used instead: the page title becomes the
+      // document title, and the excerpt becomes the meta description.
+      title: page.seoTitle,
+      excerpt: page.metaDescription,
       content: `${bodyHtml}\n${schemaHtml}`,
       status: STATUS,
       comment_status: 'closed',
