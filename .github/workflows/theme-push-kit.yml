@@ -69,6 +69,8 @@ jobs:
       - name: Push the theme (update in place when it already exists)
         env:
           SHOPIFY_CLI_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
           THEME_NAME: ${{ github.event.inputs.theme_name }}
         run: |
           TARGET=$(node scripts/theme-target.mjs brandloversofficial.myshopify.com "$THEME_NAME")
@@ -95,6 +97,8 @@ jobs:
         continue-on-error: true
         env:
           SHOPIFY_CLI_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
           THEME_NAME: ${{ github.event.inputs.theme_name }}
         run: |
           TARGET=$(node scripts/theme-target.mjs brandloversofficial.myshopify.com "$THEME_NAME")
