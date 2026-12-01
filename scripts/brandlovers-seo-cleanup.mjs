@@ -304,6 +304,9 @@ function buildProductSeo(products) {
     }
     // Otherwise leave it null and let Shopify render the full product title.
 
+    // Two different product names can still clip to the same string (ARDELL ", CHROME"
+    // and ", PINK"). Rather than write a duplicate, inherit the full distinct title.
+    if (title && used.has(title.toLowerCase())) title = null;
     if (title) used.add(title.toLowerCase());
 
     result.push({ product: p, title, description: buildProductDescription(p, vendor) });
