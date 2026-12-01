@@ -6,6 +6,7 @@
 {% endcomment %}
 {%- assign bl_wa_number = '923152504604' -%}
 {%- assign bl_shop_url  = '/collections/all' -%}
+{%- assign bl_currency_symbol = 'Rs ' -%}
 {%- comment %} Wishlist is optional: never link to a page that does not exist. {% endcomment %}
 {%- if pages['wishlist'] -%}
   {%- assign bl_wishlist_url = pages['wishlist'].url -%}
@@ -44,25 +45,51 @@
     }
   }
 
-  /* ---------- Sticky full-width search pill ---------- */
-  #bl-search{display:none;}
-  @media (max-width:1199px){
-    #bl-search{
-      display:block; position:sticky; top:56px; z-index:9989;
-      background:#fff; padding:8px 12px; box-shadow:0 8px 10px -10px rgba(0,0,0,.25);
-    }
-    #bl-search form{position:relative; width:100%; margin:0;}
-    #bl-search input{
-      width:100%; height:42px; border:1.6px solid var(--bl-pink); border-radius:999px;
-      padding:0 84px 0 40px; font-size:14px; outline:none; background:#fff; color:var(--bl-ink);
-    }
-    #bl-search input::placeholder{color:#9aa0a6;}
-    #bl-search .bl-sicon{position:absolute; left:14px; top:50%; transform:translateY(-50%); width:18px; height:18px; color:var(--bl-pink);}
-    #bl-search button{
-      position:absolute; right:5px; top:50%; transform:translateY(-50%);
-      border:0; background:var(--bl-pink); color:#fff; height:32px; padding:0 14px;
-      border-radius:999px; font-size:12px; font-weight:600;
-    }
+  /* ---------- Always-visible sticky search with live results ---------- */
+  #bl-search{
+    display:block; position:sticky; top:0; z-index:9989;
+    background:#fff; padding:8px 12px; box-shadow:0 8px 10px -10px rgba(0,0,0,.25);
+  }
+  @media (max-width:1199px){ #bl-search{top:56px;} }
+  #bl-search form{position:relative; width:100%; max-width:920px; margin:0 auto;}
+  #bl-search input[type="search"]{
+    width:100%; height:42px; border:1.6px solid var(--bl-pink); border-radius:999px;
+    padding:0 84px 0 40px; font-size:14px; outline:none; background:#fff; color:var(--bl-ink);
+    -webkit-appearance:none; appearance:none;
+  }
+  #bl-search input[type="search"]::placeholder{color:#9aa0a6;}
+  #bl-search .bl-sicon{position:absolute; left:14px; top:50%; transform:translateY(-50%); width:18px; height:18px; color:var(--bl-pink);}
+  #bl-search button{
+    position:absolute; right:5px; top:50%; transform:translateY(-50%);
+    border:0; background:var(--bl-pink); color:#fff; height:32px; padding:0 14px;
+    border-radius:999px; font-size:12px; font-weight:600;
+  }
+  #bl-sresults{
+    position:absolute; left:12px; right:12px; top:100%; margin-top:6px;
+    background:#fff; border:1px solid var(--bl-line); border-radius:12px;
+    box-shadow:0 14px 32px rgba(0,0,0,.16); overflow-y:auto; max-height:66vh;
+    display:none; z-index:9995;
+  }
+  #bl-sresults.open{display:block;}
+  #bl-sresults a.bl-srow{
+    display:flex; gap:10px; align-items:center; padding:9px 11px;
+    text-decoration:none; color:inherit; border-bottom:1px solid #f4f4f4;
+  }
+  #bl-sresults a.bl-srow:active{background:#fafafa;}
+  #bl-sresults .bl-simg{
+    width:46px; height:46px; flex:0 0 46px; border-radius:8px;
+    object-fit:cover; background:#f2f2f2; display:block;
+  }
+  #bl-sresults .bl-smain{min-width:0; display:flex; flex-direction:column; gap:2px;}
+  #bl-sresults .bl-sname{
+    font-size:13px; line-height:1.25; font-weight:600; color:var(--bl-ink);
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+  }
+  #bl-sresults .bl-sprice{font-size:12px; font-weight:700; color:var(--bl-pink);}
+  #bl-sresults .bl-sempty{padding:16px 12px; font-size:13px; color:var(--bl-muted);}
+  #bl-sresults .bl-sall{
+    display:block; text-align:center; padding:12px; font-size:13px; font-weight:700;
+    color:var(--bl-pink); text-decoration:none; background:#fff7fb;
   }
 
   /* ---------- Product cards ---------- */
@@ -138,35 +165,126 @@
 
 <script>
 (function(){
+  var CURRENCY = {{ bl_currency_symbol | json }};
   function ready(fn){ if(document.readyState!=='loading'){fn();}else{document.addEventListener('DOMContentLoaded',fn);} }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+
   ready(function(){
-    // 1) Inject the sticky search pill just below the mobile header (once).
-    var header = document.querySelector('.menu_moblie');
-    if (header && !document.getElementById('bl-search')) {
-      var wrap = document.createElement('div');
+    // 1) Build the search bar. It sits after the first header it can find, and is made
+    // sticky by CSS so it stays reachable while scrolling on any screen size.
+    var wrap = document.getElementById('bl-search');
+    if (!wrap) {
+      var host = document.querySelector('.menu_moblie')
+        || document.querySelector('header.site-header')
+        || document.querySelector('header');
+      wrap = document.createElement('div');
       wrap.id = 'bl-search';
       wrap.innerHTML =
-        '<form action="/search" method="get" role="search">' +
-          '<svg class="bl-sicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>' +
-          '<input type="search" name="q" placeholder="Search For Products" autocomplete="off" aria-label="Search">' +
+        '<form action="/search" method="get" role="search" autocomplete="off">' +
+          '<svg class="bl-sicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>' +
+          '<input type="search" name="q" placeholder="Search for products" autocomplete="off" aria-label="Search products" aria-controls="bl-sresults" aria-expanded="false">' +
           '<input type="hidden" name="type" value="product">' +
           '<button type="submit">Search</button>' +
-        '</form>';
-      header.insertAdjacentElement('afterend', wrap);
+        '</form>' +
+        '<div id="bl-sresults" role="listbox" aria-live="polite"></div>';
+      if (host && host.parentNode) host.insertAdjacentElement('afterend', wrap);
+      else document.body.insertBefore(wrap, document.body.firstChild);
     }
 
-    // 2) Highlight the active bottom-nav item.
+    var form  = wrap.querySelector('form');
+    var input = wrap.querySelector('input[name="q"]');
+    var panel = wrap.querySelector('#bl-sresults');
+    if (!form || !input || !panel) return;
+
+    // 2) Live results from Shopify's predictive search. This is the same index the
+    // /search page uses, so it covers every published product - nothing to configure.
+    var timer = null, ctrl = null, cache = {}, lastQ = '';
+
+    function money(v){
+      var n = parseFloat(v);
+      if (!isFinite(n)) return '';
+      return CURRENCY + n.toLocaleString('en-US', { maximumFractionDigits: 0 });
+    }
+    function closePanel(){
+      panel.classList.remove('open');
+      panel.innerHTML = '';
+      input.setAttribute('aria-expanded', 'false');
+    }
+    function render(q, data){
+      var res = (data && data.resources && data.resources.results) || {};
+      var prods = res.products || [];
+      var html;
+      if (!prods.length) {
+        html = '<div class="bl-sempty">No products found for “' + esc(q) + '”.</div>';
+      } else {
+        html = prods.map(function(p){
+          var src = (p.featured_image && p.featured_image.url) ? p.featured_image.url : '';
+          // Ask the CDN for a small square instead of downloading the full image.
+          var thumb = src ? src.replace(/\.(jpe?g|png|webp)(\?|$)/i, '_100x$2') : '';
+          return '<a class="bl-srow" role="option" href="' + esc(p.url) + '">' +
+            (thumb
+              ? '<img class="bl-simg" src="' + esc(thumb) + '" alt="" width="46" height="46" loading="lazy">'
+              : '<span class="bl-simg" aria-hidden="true"></span>') +
+            '<span class="bl-smain">' +
+              '<span class="bl-sname">' + esc(p.title) + '</span>' +
+              '<span class="bl-sprice">' + esc(money(p.price)) + '</span>' +
+            '</span>' +
+          '</a>';
+        }).join('');
+        html += '<a class="bl-sall" href="/search?q=' + encodeURIComponent(q) + '&type=product">View all results for “' + esc(q) + '”</a>';
+      }
+      panel.innerHTML = html;
+      panel.classList.add('open');
+      input.setAttribute('aria-expanded', 'true');
+    }
+    function search(q){
+      if (q === lastQ) return;
+      lastQ = q;
+      if (cache[q]) { render(q, cache[q]); return; }
+      if (ctrl) { try { ctrl.abort(); } catch (e) {} }
+      ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      var url = '/search/suggest.json?q=' + encodeURIComponent(q) +
+        '&resources[type]=product&resources[limit]=10' +
+        '&options[unavailable_products]=last' +
+        '&options[fields]=title,vendor,product_type,variants.title';
+      fetch(url, { signal: ctrl ? ctrl.signal : undefined, headers: { Accept: 'application/json' } })
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+          cache[q] = d;
+          if (input.value.trim() === q) render(q, d);
+        })
+        .catch(function(){ /* aborted or offline: leave the previous panel alone */ });
+    }
+
+    input.addEventListener('input', function(){
+      var q = input.value.trim();
+      clearTimeout(timer);
+      if (q.length < 2) { lastQ = ''; closePanel(); return; }
+      timer = setTimeout(function(){ search(q); }, 200);
+    });
+    form.addEventListener('submit', function(e){
+      if (!input.value.trim()) { e.preventDefault(); input.focus(); }
+    });
+    input.addEventListener('keydown', function(e){
+      if (e.key === 'Escape') { closePanel(); input.blur(); }
+    });
+    document.addEventListener('click', function(e){
+      if (!wrap.contains(e.target)) closePanel();
+    });
+
+    // 3) Highlight the active bottom-nav item.
     var path = location.pathname;
     var active = path === '/' ? 'home' : (path.indexOf('/cart') === 0 ? 'cart'
               : (path.indexOf('/collections') === 0 ? 'shop'
               : (path.indexOf('/pages/wishlist') === 0 ? 'wishlist' : '')));
-    if (active) { var el = document.querySelector('.bl-bottom-nav a[data-nav="'+active+'"]'); if (el) el.classList.add('active'); }
+    if (active) { var el = document.querySelector('.bl-bottom-nav a[data-nav="' + active + '"]'); if (el) el.classList.add('active'); }
 
-    // 3) Search nav button opens the search pill and focuses it.
+    // 4) The bottom-nav search button focuses the bar instead of doing nothing.
     var sb = document.querySelector('.bl-nav-search');
-    if (sb) sb.addEventListener('click', function(){
-      var i = document.querySelector('#bl-search input[name="q"]');
-      if (i){ i.focus(); window.scrollTo({top:i.getBoundingClientRect().top+window.scrollY-70, behavior:'smooth'}); }
+    if (sb) sb.addEventListener('click', function(e){
+      e.preventDefault();
+      input.focus();
+      window.scrollTo({ top: wrap.getBoundingClientRect().top + window.scrollY - 70, behavior: 'smooth' });
     });
   });
 })();
