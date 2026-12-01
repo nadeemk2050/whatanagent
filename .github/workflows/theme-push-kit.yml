@@ -66,17 +66,43 @@ jobs:
           echo "--- snippets present ---"
           ls -la theme/snippets/brandlovers-*.liquid
 
-      - name: Push as a NEW unpublished theme
+      - name: Push the theme (update in place when it already exists)
         env:
           SHOPIFY_CLI_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
           THEME_NAME: ${{ github.event.inputs.theme_name }}
         run: |
-          shopify theme push \
-            --store brandloversofficial.myshopify.com \
-            --path theme \
-            --unpublished \
-            --theme "$THEME_NAME" \
-            --force
+          TARGET=$(node scripts/theme-target.mjs brandloversofficial.myshopify.com "$THEME_NAME")
+          echo "resolved: $TARGET"
+          TARGET_ID=$(node -e "try{console.log(JSON.parse(process.argv[1]).id||'')}catch(e){console.log('')}" "$TARGET")
+          if [ -n "$TARGET_ID" ]; then
+            echo "updating existing theme $TARGET_ID in place"
+            shopify theme push \
+              --store brandloversofficial.myshopify.com \
+              --path theme \
+              --theme "$TARGET_ID" \
+              --force
+          else
+            echo "no existing theme named '$THEME_NAME' - creating an unpublished one"
+            shopify theme push \
+              --store brandloversofficial.myshopify.com \
+              --path theme \
+              --unpublished \
+              --theme "$THEME_NAME" \
+              --force
+          fi
+
+      - name: Remove duplicate copies of this theme
+        continue-on-error: true
+        env:
+          SHOPIFY_CLI_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
+          THEME_NAME: ${{ github.event.inputs.theme_name }}
+        run: |
+          TARGET=$(node scripts/theme-target.mjs brandloversofficial.myshopify.com "$THEME_NAME")
+          echo "resolved: $TARGET"
+          for id in $(node -e "try{for(const i of JSON.parse(process.argv[1]).duplicates||[])console.log(i)}catch(e){}" "$TARGET"); do
+            echo "deleting duplicate theme $id"
+            shopify theme delete --store brandloversofficial.myshopify.com --theme "$id" --force || true
+          done
 
       - name: Where to preview
         run: |
