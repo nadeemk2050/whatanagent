@@ -220,11 +220,16 @@ function sourceSlug(key) {
 // get their own folder so two shops selling the same product slug never overwrite
 // each other's photos.
 const HANDLE_MEDIA_SOURCES = new Set(['brandspoint.ae', 'highfy.pk']);
+// Media folder names must pass slugOk (letters, digits, dashes only), so the dot
+// in a hostname is replaced here. Source file names keep their dots.
+function mediaSlug(key) {
+  return sourceSlug(key).replace(/\./g, '-');
+}
 function mediaKeyFor(product) {
   const handle = String((product && product.handle) || '');
   if (!handle) return '';
   const key = sourceKeyOf(product);
-  return HANDLE_MEDIA_SOURCES.has(key) ? handle : `${sourceSlug(key)}--${handle}`;
+  return HANDLE_MEDIA_SOURCES.has(key) ? handle : `${mediaSlug(key)}--${handle}`;
 }
 
 function statsOf(products) {
