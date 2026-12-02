@@ -92,6 +92,17 @@
 <div class="toast" id="toast"></div>
 
 <script>
+/* Owner-only: auto-attach the admin token (wat_admin_token, set in the dashboard) to WhatsApp + Boss calls. */
+(function(){ if(window.__bossGuard) return; window.__bossGuard=true;
+  var orig=window.fetch.bind(window);
+  function guarded(u){ return /(^|\/)api\/(wa-web|boss-chat)/.test(String(u||'')); }
+  window.fetch=function(input,init){ init=init||{}; var url=(typeof input==='string')?input:(input&&input.url)||'';
+    if(guarded(url)){ var t=''; try{t=localStorage.getItem('wat_admin_token')||'';}catch(e){} init.headers=Object.assign({},init.headers||{}); if(t) init.headers['x-admin-token']=t; }
+    return orig(input,init).then(function(res){ if(guarded(url)&&res.status===401){ var nt=null; try{nt=window.prompt('Admin token required. Paste your ADMIN_TOKEN (same as the dashboard):');}catch(e){} if(nt&&nt.trim()){ try{localStorage.setItem('wat_admin_token',nt.trim());}catch(e){} init.headers=Object.assign({},init.headers||{},{'x-admin-token':nt.trim()}); return orig(input,init);} } return res; });
+  };
+})();
+</script>
+<script>
 (function(){
   var $=function(id){return document.getElementById(id)};
   var mode='orders', currentJid=null, installEvt=null, pendingAudio=null;

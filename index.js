@@ -468,6 +468,16 @@ app.post('/api/diagnostics/session/cleanup', diagGuard, (req, res) => {
 });
 
 // --- WHATSAPP WEB (BAILEYS MULTI-DEVICE CLIENT) REST ENDPOINTS ---
+// 🔒 WhatsApp Web + Boss chat are owner-only — same admin token as the dashboard.
+const waAdminGuard = makeAdminGuard({ adminToken: process.env.ADMIN_TOKEN, label: 'wa-web' });
+const waGuardUnless = (req, res, next) => {
+  // status probe and <img> media stay open; every chat/read/write below needs the token.
+  if (req.path === '/status' || req.path === '/download-media') return next();
+  return waAdminGuard(req, res, next);
+};
+app.use('/api/wa-web', waGuardUnless);
+app.use('/api/boss-chat', waAdminGuard);
+
 app.get('/api/wa-web/status', (req, res) => {
   res.json(getWaWebStatus());
 });

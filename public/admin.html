@@ -765,6 +765,17 @@
     <script src="https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Monaco Editor (the VS Code engine) for Code Studio -->
     <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
+    <script>
+    /* Owner-only guard: auto-attach the admin token (wat_admin_token) to WhatsApp + Boss calls. */
+    (function(){ if(window.__waGuardWrapped) return; window.__waGuardWrapped=true;
+      var orig=window.fetch.bind(window);
+      function guarded(u){ return /(^|\/)api\/(wa-web|boss-chat)/.test(String(u||'')); }
+      window.fetch=function(input,init){ init=init||{}; var url=(typeof input==='string')?input:(input&&input.url)||'';
+        if(guarded(url)){ var t=''; try{t=localStorage.getItem('wat_admin_token')||'';}catch(e){} init.headers=Object.assign({},init.headers||{}); if(t) init.headers['x-admin-token']=t; }
+        return orig(input,init).then(function(res){ if(guarded(url)&&res.status===401){ var nt=null; try{nt=window.prompt('Admin token required for WhatsApp/Boss. Paste your ADMIN_TOKEN:');}catch(e){} if(nt&&nt.trim()){ try{localStorage.setItem('wat_admin_token',nt.trim());}catch(e){} init.headers=Object.assign({},init.headers||{},{'x-admin-token':nt.trim()}); return orig(input,init);} } return res; });
+      };
+    })();
+    </script>
 </head>
 <body>
 
