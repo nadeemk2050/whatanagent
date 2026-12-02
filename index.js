@@ -330,6 +330,8 @@ app.get(['/otaccount', '/otaccount/'], (req, res) => {
     return res.type('html').send(html);
   }
 });
+// 👑 Boss AI PWA page (installable) — orders + WhatsApp reply drafting
+app.get(['/boss', '/boss/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'boss', 'index.html')));
 app.use(express.static('public', {
   setHeaders: (res, filePath) => {
     // Commission Accounts is a money app: never let a browser run a stale bundle.
@@ -518,6 +520,37 @@ app.post('/api/boss-chat', async (req, res) => {
     const result = await runDashboardBossCommand(command, { wasVoice });
     if (!result.ok) return res.status(500).json({ error: result.error });
     res.json({ reply: result.reply, wasVoice: result.wasVoice, transcript: wasVoice ? command : '' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// --- ✨ Draft a WhatsApp reply from the boss instruction (or voice) WITHOUT sending it ---
+app.post('/api/wa-web/draft-reply', async (req, res) => {
+  try {
+    const b = req.body || {};
+    let instr = String(b.instruction || '').trim();
+    let wasVoice = false;
+    if (!instr && b.audioBase64) {
+      const buf = Buffer.from(String(b.audioBase64), 'base64');
+      if (!buf.length) return res.status(400).json({ error: 'Empty audio' });
+      const { transcribeAudioBuffer } = await import('./waWebClient.js');
+      instr = String(await transcribeAudioBuffer(buf, b.mimeType || 'audio/webm') || '').trim();
+      wasVoice = true;
+    }
+    if (!b.jid) return res.status(400).json({ error: 'Missing jid' });
+    if (!instr) return res.status(422).json({ error: 'No instruction understood' });
+    let ctx = '';
+    try { const { getWaWebChatContext } = await import('./waWebClient.js'); const c = await getWaWebChatContext(b.jid); ctx = typeof c === 'string' ? c : JSON.stringify(c); } catch (e) { /* context optional */ }
+    const { callAgentModel } = await import('./agentRunner.mjs');
+    const out = await callAgentModel({
+      system: "You are Mr. Zaheer, the boss's WhatsApp assistant. Using the chat context and the boss's instruction, write ONE ready-to-send WhatsApp reply. Output only the message text - no quotes, labels or preamble. Match the person's language (English / Roman Urdu / Urdu).",
+      messages: [{ role: 'user', content: 'Recent chat context (may be empty):\n' + String(ctx || '(none)').slice(0, 4000) + '\n\nBoss instruction: ' + instr }],
+      temperature: 0.4, maxTokens: 600, purpose: 'wa-draft'
+    });
+    const draft = typeof out === 'string' ? out : (out && (out.text || out.reply || out.content)) || '';
+    if (!draft) return res.status(502).json({ error: 'AI returned an empty draft' });
+    res.json({ draft: String(draft).trim(), transcript: wasVoice ? instr : '', wasVoice });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
