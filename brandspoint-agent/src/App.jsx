@@ -437,6 +437,7 @@ function App() {
   const [refreshSourcePrices, setRefreshSourcePrices] = useState(true);
   const [catalogSources, setCatalogSources] = useState([]);
   const [priceSources, setPriceSources] = useState([]);
+  const [faqCount, setFaqCount] = useState(0);
 
   // Which catalogue websites can be used for price comparison. brandspoint.ae is
   // UAE-priced, so it starts unchecked (it can still be ticked manually).
@@ -472,6 +473,7 @@ function App() {
   const [suggestedTitle, setSuggestedTitle] = useState('');
   const [suggestedMetaDescription, setSuggestedMetaDescription] = useState('');
   const [suggestedDescription, setSuggestedDescription] = useState('');
+  const [suggestedFaqs, setSuggestedFaqs] = useState([]);
   const [suggestedTags, setSuggestedTags] = useState('');
   const [suggestedImages, setSuggestedImages] = useState([]);
   const [suggestedHandle, setSuggestedHandle] = useState('');
@@ -2482,7 +2484,8 @@ Brands Point AE
           brand: selectedProduct.vendor || '',
           enrichCatalogue,
           refreshSourcePrices,
-          priceSources
+          priceSources,
+          faqCount
         })
       });
       const data = await res.json();
@@ -2490,6 +2493,7 @@ Brands Point AE
         setSuggestedTitle(data.seoTitle || '');
         setSuggestedMetaDescription(data.seoDescription || '');
         setSuggestedDescription(data.optimizedDescription || selectedProduct.body_html);
+        setSuggestedFaqs(Array.isArray(data.faqs) ? data.faqs : []);
         setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedProduct.tags);
         
         const apiImages = data.images || [];
@@ -2609,6 +2613,7 @@ Brands Point AE
 
     if (selectedFields.title) payload.title = suggestedTitle;
     if (selectedFields.description) payload.description = suggestedDescription;
+    if (selectedFields.description && suggestedFaqs.length) payload.faqs = suggestedFaqs;
     if (selectedFields.tags) payload.tags = suggestedTags;
     if (selectedFields.seoTitle) payload.seoTitle = suggestedTitle;
     if (selectedFields.seoDescription) payload.seoDescription = suggestedMetaDescription;
@@ -2852,6 +2857,7 @@ Brands Point AE
     setSuggestedTitle('');
     setSuggestedMetaDescription('');
     setSuggestedDescription('');
+    setSuggestedFaqs([]);
     setSuggestedTags('');
     setSuggestedImages([]);
     setSuggestedHandle('');
@@ -11814,6 +11820,33 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             />
                           </div>
 
+                          {suggestedFaqs.length > 0 && (
+                            <div className="field-box" style={{ marginTop: '0.75rem' }}>
+                              <details>
+                                <summary style={{ cursor: 'pointer', fontSize: '0.85rem', color: 'var(--accent-cyan)' }}>
+                                  FAQs for the product page ({suggestedFaqs.length}) — added with the description
+                                </summary>
+                                <div style={{ marginTop: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                  {suggestedFaqs.map((f, i) => (
+                                    <div key={i}>
+                                      <input
+                                        className="editable-suggested"
+                                        value={f.question}
+                                        onChange={(e) => setSuggestedFaqs((prev) => prev.map((x, idx) => idx === i ? { ...x, question: e.target.value } : x))}
+                                      />
+                                      <textarea
+                                        rows={2}
+                                        className="editable-suggested"
+                                        value={f.answer}
+                                        onChange={(e) => setSuggestedFaqs((prev) => prev.map((x, idx) => idx === i ? { ...x, answer: e.target.value } : x))}
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                              </details>
+                            </div>
+                          )}
+
                           <div className="section-title-sm" style={{ marginTop: '1.5rem' }}>Product Identifiers</div>
                           <div className="grid-2col">
                             <div className="field-box">
@@ -12953,6 +12986,39 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   ))}
                 </div>
               )}
+            </div>
+
+            {/* Question 5: FAQs */}
+            <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+              <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                5. Generate FAQs for the product detail page?
+              </label>
+              <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={faqCount > 0}
+                    onChange={(e) => setFaqCount(e.target.checked ? 10 : 0)}
+                    style={{ accentColor: 'var(--accent-cyan)' }}
+                  /> Yes, generate FAQs
+                </label>
+                {faqCount > 0 && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem' }}>
+                    How many?
+                    <input
+                      type="number"
+                      min="5"
+                      max="15"
+                      value={faqCount}
+                      onChange={(e) => setFaqCount(Math.max(5, Math.min(15, parseInt(e.target.value, 10) || 5)))}
+                      style={{ width: '70px', padding: '0.35rem', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)', borderRadius: '6px' }}
+                    />
+                  </label>
+                )}
+              </div>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.4rem' }}>
+                Answers are generated from this product and the catalogue matches only — no competitor scraping. They are added to the description as an accessible FAQ block.
+              </span>
             </div>
 
             {/* Modal Actions */}

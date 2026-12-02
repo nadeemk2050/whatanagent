@@ -4190,7 +4190,7 @@ app.post('/api/generate-seo', async (req, res) => {
   const config = requestConfig(req);
   const {
     title, description, tags, images, model: clientModel, minEnglishWords, optimizeImages,
-    enrichCatalogue, refreshSourcePrices, sku, barcode, brand, priceSources
+    enrichCatalogue, refreshSourcePrices, sku, barcode, brand, priceSources, faqCount
   } = req.body;
   const selectedModel = clientModel || 'deepseek';
 
@@ -4244,6 +4244,11 @@ app.post('/api/generate-seo', async (req, res) => {
           return `${i + 1}. [${m.source}] ${m.title} | brand: ${m.vendor || '—'} | type: ${m.productType || '—'} | ${priceText} | images: ${(m.images || []).length} | url: ${m.productUrl || '—'}\n   description: ${desc || '(none)'}`;
         }).join('\n')
         + `\nUse this data to fill metafields accurately and enrich missing description details. Never change the price.`
+      : '';
+
+    const faqTotal = Math.max(0, Math.min(15, Number(faqCount) || 0));
+    const faqInstruction = faqTotal > 0
+      ? `\n\nAlso generate exactly ${faqTotal} FAQs for the product detail page. Ground every answer ONLY in the product details and the catalogue matches above; do not invent ingredients, certifications, medical claims, shipping or return policies. Keep each answer 1-3 sentences and cover practical questions (usage, skin/hair type, results, size/shades, authenticity, storage). Add them to the JSON as: "faqs": [{"question": "...", "answer": "..."}]`
       : '';
 
     const prompt = `You are a professional Shopify SEO Specialist and Copywriter.
@@ -4317,7 +4322,7 @@ Provide a response in strict JSON format. Do not write any markdown code blocks 
   ]
 }
 
-Ensure the suggested image alt texts are natural, descriptive of what the image likely is given the product title, and optimized with keywords. When generating Arabic keywords or translations, ensure they are written in Modern Standard Arabic (MSA), culturally aligned, and optimized for search terms used in the Middle Eastern e-commerce market.`;
+Ensure the suggested image alt texts are natural, descriptive of what the image likely is given the product title, and optimized with keywords. When generating Arabic keywords or translations, ensure they are written in Modern Standard Arabic (MSA), culturally aligned, and optimized for search terms used in the Middle Eastern e-commerce market.${faqInstruction}`;
 
     const out = await generateWithModel({
       prompt,
@@ -4347,7 +4352,7 @@ Ensure the suggested image alt texts are natural, descriptive of what the image 
           images: (m.images || []).slice(0, 3),
         })),
       };
-      res.json({ ...seoData, catalogue });
+      res.json({ ...seoData, catalogue, faqs: Array.isArray(seoData.faqs) ? seoData.faqs.slice(0, 15) : [] });
     } catch (parseError) {
       res.status(500).json({ error: 'AI returned invalid JSON format', raw: text });
     }
@@ -4684,6 +4689,17 @@ app.post('/api/update-inventory', async (req, res) => {
 });
 
 // Update Shopify Product
+function buildFaqHtml(faqs) {
+  const items = (Array.isArray(faqs) ? faqs : [])
+    .filter((f) => f && f.question && f.answer)
+    .slice(0, 15);
+  if (!items.length) return '';
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `\n<div data-ai-faq="true" class="product-faq"><h3>Frequently Asked Questions</h3>${
+    items.map((f) => `<details><summary>${esc(f.question)}</summary><p>${esc(f.answer)}</p></details>`).join('')
+  }</div>`;
+}
+
 app.post('/api/update-product', async (req, res) => {
   const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
@@ -4716,7 +4732,8 @@ app.post('/api/update-product', async (req, res) => {
     relatedProducts,
     customProduct,
     arabicTranslations,
-    arabicUploadMode
+    arabicUploadMode,
+    faqs
   } = req.body;
 
   // Price, compare-at price and inventory quantity are deliberately never read from the
@@ -4753,6 +4770,16 @@ app.post('/api/update-product', async (req, res) => {
         const combined = `${seoDescription} / ${arSeoDescription}`;
         finalSeoDescription = combined.length > 160 ? combined.substring(0, 157) + '...' : combined;
       }
+    }
+  }
+
+  // FAQs for the product page: appended as an accessible block, replacing any
+  // previous AI FAQ block so re-running optimization never duplicates it.
+  if (description !== undefined && Array.isArray(faqs) && faqs.length) {
+    const block = buildFaqHtml(faqs);
+    if (block) {
+      const base = String(finalDescription || '').replace(/\s*<div[^>]*data-ai-faq="true"[\s\S]*?<\/div>\s*$/i, '');
+      finalDescription = `${base}${block}`;
     }
   }
 
