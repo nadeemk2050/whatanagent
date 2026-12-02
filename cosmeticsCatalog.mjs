@@ -272,6 +272,11 @@ function buildSourcesMeta(products, previous = {}) {
   return map;
 }
 
+// Measured on this server: a 1200px WebP master averages ~41 KB and one 400px
+// product thumb ~7 KB. The card estimate is intentionally approximate.
+const WEBP_BYTES_PER_IMAGE = 41 * 1024;
+const WEBP_BYTES_PER_PRODUCT = 7 * 1024;
+
 function sourceList() {
   const { meta, products } = load();
   const previous = (meta && meta.sources) || {};
@@ -285,6 +290,7 @@ function sourceList() {
         collections: Number(prev.collectionCount) || 0,
         note: prev.note || '',
         imported: Number(prev.imported) || null,
+        estimatedBytes: Math.round((Number(s.images) || 0) * WEBP_BYTES_PER_IMAGE + (Number(s.products) || 0) * WEBP_BYTES_PER_PRODUCT),
       };
     })
     .sort((a, b) => String(a.key).localeCompare(String(b.key)));
@@ -519,10 +525,19 @@ export async function mirrorImages({ force = false, limit = 0, source = '' } = {
   let queue = products.filter((p) => p.images.length && (!source || sourceKeyOf(p) === source));
   if (limit > 0) queue = queue.slice(0, limit);
 
+  const imagesTotal = queue.reduce((n, p) => n + p.images.length, 0);
+  const thumbsTotal = queue.length;
+  const filesTotal = imagesTotal + thumbsTotal;
+
   mirrorState = {
     running: true, startedAt: now, finishedAt: 0,
-    done: 0, failed: 0, total: queue.reduce((n, p) => n + p.images.length + 1, 0),
-    bytes: 0, error: null,
+    source: source || '',
+    productsTotal: queue.length, productsDone: 0,
+    imagesTotal, imagesDone: 0,
+    thumbsTotal, thumbsDone: 0,
+    filesTotal, filesDone: 0,
+    total: filesTotal, done: 0,
+    failed: 0, bytes: 0, error: null,
   };
 
   (async () => {
@@ -532,14 +547,19 @@ export async function mirrorImages({ force = false, limit = 0, source = '' } = {
       const worker = async () => {
         while (cursor < queue.length) {
           const product = queue[cursor++];
+          const files = product.images.length + 1;
           try {
             const r = await mirrorProduct(sharp, product, { force });
             mirrorState.bytes += r.bytes;
             mirrorState.failed += r.failed;
           } catch (e) {
-            mirrorState.failed++;
+            mirrorState.failed += files;
           }
-          mirrorState.done++;
+          mirrorState.productsDone++;
+          mirrorState.imagesDone += product.images.length;
+          mirrorState.thumbsDone++;
+          mirrorState.filesDone += files;
+          mirrorState.done = mirrorState.filesDone;
         }
       };
       await Promise.all(Array.from({ length: Math.max(1, Math.min(IMAGE_CONCURRENCY, queue.length)) }, worker));
@@ -552,8 +572,8 @@ export async function mirrorImages({ force = false, limit = 0, source = '' } = {
         startedAt: new Date(mirrorState.startedAt).toISOString(),
         finishedAt: new Date(mirrorState.finishedAt).toISOString(),
         status: 'success',
-        products: mirrorState.done,
-        images: mirrorState.total,
+        products: mirrorState.productsDone,
+        images: mirrorState.imagesTotal,
         failed: mirrorState.failed,
         bytes: mirrorState.bytes,
         note: 'Images mirrored locally as WebP',
@@ -1160,9 +1180,24 @@ export function catalogStatus() {
     media: { ...getMediaSummary(), mirroring: mirrorState.running },
     sources: sourceList(),
     history: loadHistory().entries.slice(0, 20),
-    mirror: mirrorState.running
-      ? { running: true, done: mirrorState.done, total: mirrorState.total, failed: mirrorState.failed }
-      : { running: false, done: mirrorState.done, total: mirrorState.total, failed: mirrorState.failed, lastError: mirrorState.error },
+    mirror: {
+      running: mirrorState.running,
+      source: mirrorState.source || '',
+      done: mirrorState.filesDone,
+      total: mirrorState.filesTotal,
+      filesDone: mirrorState.filesDone,
+      filesTotal: mirrorState.filesTotal,
+      imagesDone: mirrorState.imagesDone,
+      imagesTotal: mirrorState.imagesTotal,
+      productsDone: mirrorState.productsDone,
+      productsTotal: mirrorState.productsTotal,
+      failed: mirrorState.failed,
+      bytes: mirrorState.bytes,
+      percent: mirrorState.filesTotal
+        ? Math.min(100, Math.round((mirrorState.filesDone / mirrorState.filesTotal) * 100))
+        : 0,
+      lastError: mirrorState.error,
+    },
   };
 }
 

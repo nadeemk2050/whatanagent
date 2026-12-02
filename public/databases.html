@@ -385,11 +385,34 @@ function mediaLine(st) {
   const m = (st && st.media) || {};
   const mir = (st && st.mirror) || {};
   if (mir.running) {
-    return `Downloading images… ${(mir.done || 0).toLocaleString()} / ${(mir.total || 0).toLocaleString()}` + (mir.failed ? ` · ${mir.failed} failed` : '');
+    const done = Number(mir.imagesDone != null ? mir.imagesDone : (mir.done || 0));
+    const total = Number(mir.imagesTotal != null ? mir.imagesTotal : (mir.total || 0));
+    const pct = mir.percent != null ? mir.percent : (total ? Math.round((done / total) * 100) : 0);
+    const left = Math.max(0, total - done);
+    const who = mir.source ? ' for ' + mir.source : '';
+    return `Downloading images${who}… ${done.toLocaleString()} / ${total.toLocaleString()} (${pct}%) · ${left.toLocaleString()} remaining`
+      + (mir.failed ? ` · ${mir.failed} failed` : '');
   }
   if (!m.files) return 'Images: not downloaded yet';
   const when = m.updatedAt ? new Date(m.updatedAt).toLocaleString('en-GB') : '';
   return `Images stored: ${Number(m.files).toLocaleString()} files · ${fmtBytes(m.bytes)} · ${Number(m.handles).toLocaleString()} products` + (when ? ` · ${when}` : '');
+}
+
+function updateSourceProgress(mirror) {
+  document.querySelectorAll('.db-card[data-source]').forEach((card) => {
+    const line = card.querySelector('.src-progress');
+    if (!line) return;
+    const key = card.getAttribute('data-source');
+    if (mirror && mirror.running && (!mirror.source || mirror.source === key)) {
+      const total = Number(mirror.imagesTotal != null ? mirror.imagesTotal : (mirror.total || 0));
+      const done = Number(mirror.imagesDone != null ? mirror.imagesDone : (mirror.done || 0));
+      const pct = mirror.percent != null ? mirror.percent : (total ? Math.round((done / total) * 100) : 0);
+      line.textContent = `Downloading: ${done.toLocaleString()} / ${total.toLocaleString()} images (${pct}%) · ${Math.max(0, total - done).toLocaleString()} remaining`
+        + (mirror.failed ? ` · ${mirror.failed} failed` : '');
+    } else if (line.textContent.startsWith('Downloading:')) {
+      line.textContent = '';
+    }
+  });
 }
 
 function paintStatus(st) {
@@ -409,6 +432,7 @@ function paintStatus(st) {
   }
   const prog = $('homeProgress');
   if (prog) prog.classList.toggle('hidden', !(st.syncing || state.mirroring));
+  updateSourceProgress(st.mirror);
 }
 async function refreshStatus() {
   try {
@@ -455,7 +479,7 @@ function renderSources(list) {
       ? `<button class="btn" onclick="event.stopPropagation();startSync('${esc(s.key)}', this)" title="Fetch the latest products from ${esc(s.key)}">⟳ Fetch products</button>`
       : `<button class="btn" disabled title="${esc(s.key)} is imported from its raw feed — refresh it with the server importer">⟳ Fetch products</button>`;
     return `
-    <div class="db-card" role="button" tabindex="0"
+    <div class="db-card" role="button" tabindex="0" data-source="${esc(s.key)}"
          onclick="openSource('${esc(s.key)}')"
          onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSource('${esc(s.key)}')}">
       <div class="db-icon">🌐</div>
@@ -463,12 +487,14 @@ function renderSources(list) {
       <p>${num(s.products)} products · ${num(s.variants)} variants · ${num(s.images)} images${s.collections ? ` · ${num(s.collections)} collections` : ''}</p>
       <div class="meta-line">First fetched: ${fmtWhen(s.firstFetchedAt)}</div>
       <div class="meta-line">Last fetched: ${fmtWhen(s.lastFetchedAt)}</div>
+      <div class="meta-line" title="Estimated storage for every image as 1200px WebP + one thumb per product">Estimated download: ≈ ${fmtBytes(s.estimatedBytes || 0)} as WebP</div>
       ${s.note ? `<div class="meta-line">${esc(s.note)}</div>` : ''}
       <div class="card-foot">
         <button class="btn primary" onclick="event.stopPropagation();openSource('${esc(s.key)}')">Open data →</button>
         ${fetchBtn}
         <button class="btn" onclick="event.stopPropagation();startImageSync('${esc(s.key)}', this)">⬇ Download images</button>
       </div>
+      <div class="meta-line src-progress"></div>
     </div>`;
   }).join('');
 }
