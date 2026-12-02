@@ -216,6 +216,17 @@ function sourceSlug(key) {
   return String(key).toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '') || 'source';
 }
 
+// Brandspoint and highfy already have images under images/<handle>. New sources
+// get their own folder so two shops selling the same product slug never overwrite
+// each other's photos.
+const HANDLE_MEDIA_SOURCES = new Set(['brandspoint.ae', 'highfy.pk']);
+function mediaKeyFor(product) {
+  const handle = String((product && product.handle) || '');
+  if (!handle) return '';
+  const key = sourceKeyOf(product);
+  return HANDLE_MEDIA_SOURCES.has(key) ? handle : `${sourceSlug(key)}--${handle}`;
+}
+
 function statsOf(products) {
   return {
     products: products.length,
@@ -329,8 +340,9 @@ function loadFromSources() {
     const key = (parsed.meta && parsed.meta.source) || file.replace(/\.json$/, '');
     const rows = parsed.products.filter((p) => p && p.handle);
     for (const p of rows) {
-      if (seen.has(p.handle)) continue;
-      seen.add(p.handle);
+      const dedupeKey = key + '\u0000' + p.handle;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
       if (!p.source) p.source = key;
       products.push(p);
     }
@@ -450,9 +462,9 @@ function loadLocalHandles() {
   return localHandles;
 }
 
-function mediaExists(handle, file) {
-  if (!slugOk(handle)) return false;
-  return fs.existsSync(path.join(MEDIA_DIR, handle, file));
+function mediaExists(mediaKey, file) {
+  if (!slugOk(mediaKey)) return false;
+  return fs.existsSync(path.join(MEDIA_DIR, mediaKey, file));
 }
 
 async function fetchWithRetry(url, { tries = 3, timeout = 45000 } = {}) {
@@ -482,7 +494,8 @@ async function storeImage(sharp, buf, dest, { width, height }) {
 }
 
 async function mirrorProduct(sharp, product, { force }) {
-  const dir = path.join(MEDIA_DIR, product.handle);
+  const mediaKey = mediaKeyFor(product);
+  const dir = path.join(MEDIA_DIR, mediaKey);
   ensureDir(dir);
   let bytes = 0;
   let failed = 0;
@@ -1065,7 +1078,8 @@ function facets() {
 
 function lite(p) {
   const locals = loadLocalHandles();
-  const hasLocal = locals.has(p.handle);
+  const mediaKey = mediaKeyFor(p);
+  const hasLocal = locals.has(mediaKey);
   return {
     handle: p.handle,
     title: p.title,
@@ -1085,7 +1099,7 @@ function lite(p) {
     inStock: p.inStock,
     image: p.images[0] ? '/' + p.images[0].path : null,
     imageSrc: p.images[0] ? p.images[0].src : null,
-    thumb: hasLocal ? `/catalog-media/${p.handle}/thumb.webp` : null,
+    thumb: hasLocal ? `/catalog-media/${mediaKey}/thumb.webp` : null,
     storedLocally: hasLocal,
     imageCount: p.imageCount,
     collections: p.collectionHandles,
@@ -1139,11 +1153,12 @@ export function getProduct(handle) {
   const p = products.find((x) => x.handle === handle);
   if (!p) return null;
   const images = p.images.map((img) => {
-    const stored = mediaExists(p.handle, `${img.position}.webp`);
+    const mediaKey = mediaKeyFor(p);
+    const stored = mediaExists(mediaKey, `${img.position}.webp`);
     return {
       ...img,
-      master: stored ? `/catalog-media/${p.handle}/${img.position}.webp` : null,
-      thumb: mediaExists(p.handle, 'thumb.webp') ? `/catalog-media/${p.handle}/thumb.webp` : null,
+      master: stored ? `/catalog-media/${mediaKey}/${img.position}.webp` : null,
+      thumb: mediaExists(mediaKey, 'thumb.webp') ? `/catalog-media/${mediaKey}/thumb.webp` : null,
       stored,
     };
   });
@@ -1224,7 +1239,7 @@ export function buildSkuIndex() {
         weight: v.weight,
         weightUnit: v.weightUnit,
         productUrl: p.productUrl,
-        image: firstImage ? `/catalog-media/${p.handle}/0.webp` : null,
+        image: firstImage ? `/catalog-media/${mediaKeyFor(p)}/0.webp` : null,
         imageSource: firstImage ? firstImage.src : null,
         collections: p.collectionHandles,
       });
