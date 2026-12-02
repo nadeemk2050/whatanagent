@@ -104,6 +104,20 @@ const saveSocialPost = (post) => {
 //                    "brandloversofficialpk.com":{"domain":"brandloversofficialpk.myshopify.com","token":"shpat_..."}}'
 //
 // The legacy SHOPIFY_STORE_URL / SHOPIFY_ACCESS_TOKEN pair stays the default store.
+// Per-store display metadata so each shop shows its own brand and money symbol.
+// SHOPIFY_STORES entries may override with {name, currency}; these defaults keep the
+// header and stock/price screens correct without a redeploy.
+const STORE_PROFILES = {
+  'brandspoint.ae': { name: 'BrandsPoint AI Agent', currency: 'AED' },
+  'brandloversofficialpk.com': { name: 'BRP AI Agent', currency: 'Rs' },
+  'brandloversofficial.myshopify.com': { name: 'BRP AI Agent', currency: 'Rs' },
+};
+function storeProfile(key, domain) {
+  const k = String(key || '').toLowerCase();
+  const d = String(domain || '').toLowerCase();
+  return STORE_PROFILES[k] || STORE_PROFILES[d] || { name: '', currency: '' };
+}
+
 function loadStoreRegistry() {
   const registry = new Map();
   const clean = (v) => String(v || '').replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
@@ -127,7 +141,10 @@ function loadStoreRegistry() {
     // Either a static Admin token (legacy) or Dev Dashboard client credentials
     // (client credentials grant — those tokens expire after 24 hours).
     if (!token && !(clientId && clientSecret)) continue;
-    registry.set(clean(key), { key: clean(key), domain, token, clientId, clientSecret });
+    const profile = storeProfile(key, domain);
+    const name = String(value.name || value.agentName || profile.name || '').trim();
+    const currency = String(value.currency || value.currencyCode || profile.currency || '').trim();
+    registry.set(clean(key), { key: clean(key), domain, token, clientId, clientSecret, name, currency });
   }
 
   // Default store from the original pair, unless the registry already has it.
@@ -136,7 +153,8 @@ function loadStoreRegistry() {
   if (defaultDomain && defaultToken) {
     const already = [...registry.values()].some((s) => s.domain === defaultDomain);
     if (!already) {
-      registry.set(defaultDomain, { key: defaultDomain, domain: defaultDomain, token: defaultToken });
+      const profile = storeProfile(defaultDomain, defaultDomain);
+      registry.set(defaultDomain, { key: defaultDomain, domain: defaultDomain, token: defaultToken, name: profile.name, currency: profile.currency });
     }
   }
   return registry;
@@ -263,6 +281,8 @@ export function storeStatus() {
     return {
       key: s.key,
       domain: s.domain,
+      name: s.name || '',
+      currency: s.currency || '',
       auth: s.token ? 'admin-token' : 'client-credentials',
       tokenReady: Boolean(s.token || (cached && cached.expiresAt > Date.now())),
       tokenExpiresAt: cached ? new Date(cached.expiresAt).toISOString() : null
@@ -281,6 +301,8 @@ app.get('/api/stores', (req, res) => {
         key: s.key,
         domain: s.domain,
         configured: true,
+        name: s.name || '',
+        currency: s.currency || '',
         auth: s.token ? 'admin-token' : 'client-credentials',
         tokenReady: Boolean(s.token || (cached && cached.expiresAt > Date.now()))
       };

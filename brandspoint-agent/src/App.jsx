@@ -129,6 +129,9 @@ function App() {
   const [storeOptions, setStoreOptions] = useState([]);
   const [activeStore, setActiveStore] = useState('');
   const [storeWarning, setStoreWarning] = useState('');
+  // Display metadata for the active store (server-owned, from /api/stores).
+  const [agentName, setAgentName] = useState('Shopify AI Brands Agent');
+  const [storeCurrency, setStoreCurrency] = useState('AED');
   const [accessToken, setAccessToken] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
   const [deepseekKey, setDeepseekKey] = useState('');
@@ -606,13 +609,16 @@ function App() {
         if (list.length) {
           setStoreOptions(list);
           const known = list.some((s) => s.key === requested);
+          const chosen = known ? requested : (data.default || list[0].key);
           if (!known) {
-            const fallback = data.default || list[0].key;
-            try { localStorage.setItem('wat_ecom_store', fallback); } catch (e) {}
-            setActiveStore(fallback);
+            try { localStorage.setItem('wat_ecom_store', chosen); } catch (e) {}
+            setActiveStore(chosen);
           } else {
             setActiveStore(requested);
           }
+          const info = list.find((s) => s.key === chosen) || {};
+          if (info.name) setAgentName(info.name);
+          if (info.currency) setStoreCurrency(info.currency);
         }
       } catch (e) {
         console.warn('Store list unavailable:', e.message);
@@ -640,7 +646,7 @@ function App() {
   };
 
   // Generate PDF report of stock inventory
-  const generateStockPDF = (JsPDF, filteredList, totalStock, totalValue, totalProducts) => {
+  const generateStockPDF = (JsPDF, filteredList, totalStock, totalValue, totalProducts, currency = 'AED') => {
     try {
       const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const pageWidth = doc.internal.pageSize.getWidth();
@@ -658,7 +664,7 @@ function App() {
       // Summary
       doc.setFontSize(11);
       doc.setTextColor(50);
-      doc.text(`Products: ${totalProducts}  |  Total Stock: ${totalStock.toLocaleString()} PCS  |  Total Value: AED ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`, pageWidth / 2, 30, { align: 'center' });
+      doc.text(`Products: ${totalProducts}  |  Total Stock: ${totalStock.toLocaleString()} PCS  |  Total Value: ${currency} ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`, pageWidth / 2, 30, { align: 'center' });
       
       // Filter info
       const filterText = `Filter: ${stockStatusFilter === 'all' ? 'All' : stockStatusFilter} | Search: "${searchTerm || 'none'}" | Sorted by: ${stockSortField} ${stockSortDir}`;
@@ -667,7 +673,7 @@ function App() {
       doc.text(filterText, pageWidth / 2, 36, { align: 'center' });
       
       // Table header
-      const headers = ['#', 'Product Name', 'Status', 'Stock (PCS)', 'Selling Price', 'Total Value (AED)'];
+      const headers = ['#', 'Product Name', 'Status', 'Stock (PCS)', 'Selling Price', `Total Value (${currency})`];
       const colWidths = [10, 120, 30, 30, 35, 40];
       let y = 42;
       
@@ -710,9 +716,9 @@ function App() {
         doc.setTextColor(qty <= 0 ? 220 : 50);
         doc.text(qty.toLocaleString(), x, y + 3); x += colWidths[3];
         doc.setTextColor(80);
-        doc.text(`AED ${price.toFixed(2)}`, x, y + 3); x += colWidths[4];
+        doc.text(`${currency} ${price.toFixed(2)}`, x, y + 3); x += colWidths[4];
         doc.setTextColor(139, 92, 246);
-        doc.text(`AED ${totalVal.toLocaleString(undefined, { minimumFractionDigits: 2 })}`, x, y + 3);
+        doc.text(`${currency} ${totalVal.toLocaleString(undefined, { minimumFractionDigits: 2 })}`, x, y + 3);
         
         y += 5;
       });
@@ -726,7 +732,7 @@ function App() {
       doc.setFont('helvetica', 'bold');
       doc.text(`TOTAL (${totalProducts} Products)`, 15, y + 5);
       doc.text(totalStock.toLocaleString(), 95, y + 5);
-      doc.text(`AED ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`, 160, y + 5);
+      doc.text(`${currency} ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`, 160, y + 5);
       
       doc.save(`stock-inventory-${new Date().toISOString().split('T')[0]}.pdf`);
       showToast('✅ PDF downloaded successfully!', 'success');
@@ -871,7 +877,7 @@ function App() {
     if (descLen >= 100) checks.push({ ok: true, label: `Description ${descLen} chars ✅` });
     else { score -= 10; checks.push({ ok: false, label: `Description only ${descLen} chars — too short`, fix: 'Add a detailed 100+ char description' }); }
 
-    if (price > 0 && inv > 0) checks.push({ ok: true, label: `Priced AED ${price} & in stock (${inv}) ✅` });
+    if (price > 0 && inv > 0) checks.push({ ok: true, label: `Priced ${storeCurrency} ${price} & in stock (${inv}) ✅` });
     else { score -= 10; checks.push({ ok: false, label: inv <= 0 ? 'Out of stock — won\'t appear in Shopping' : 'No price set', fix: 'Restock / set price' }); }
 
     // Optimized Shopping title: Brand + clean English title + Arabic (bilingual), ≤ ~150 chars
@@ -3442,8 +3448,8 @@ Brands Point AE
         <div className={`menu-drawer ${menuOpen ? 'open' : ''}`}>
           <div className="menu-drawer-header">
             <div className="menu-logo">
-              <div className="logo-icon">S</div>
-              <span className="logo-text">Shopify AI Brands</span>
+              <div className="logo-icon">{agentName.charAt(0).toUpperCase() || 'S'}</div>
+              <span className="logo-text">{agentName}</span>
             </div>
             <button className="menu-close-btn" onClick={() => setMenuOpen(false)} aria-label="Close Menu">
               &times;
@@ -3686,8 +3692,8 @@ Brands Point AE
               </svg>
             </button>
           )}
-          <div className="logo-icon">S</div>
-          <div className="logo-text">Shopify AI Brands Agent</div>
+          <div className="logo-icon">{agentName.charAt(0).toUpperCase() || 'S'}</div>
+          <div className="logo-text">{agentName}</div>
           <span className="logo-tag">Agent Beta</span>
           {storeOptions.length > 1 && (
             <select
@@ -5874,7 +5880,7 @@ document.getElementById('wishlist-signup-form')?.addEventListener('submit', asyn
                                 <thead>
                                   <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.01)' }}>
                                     <th style={{ padding: '0.5rem' }}>Retailer</th>
-                                    <th style={{ padding: '0.5rem', textAlign: 'center' }}>AED Price</th>
+                                    <th style={{ padding: '0.5rem', textAlign: 'center' }}>Price</th>
                                     <th style={{ padding: '0.5rem', textAlign: 'center' }}>Share</th>
                                     <th style={{ padding: '0.5rem' }}>Notes / Competitive Edge</th>
                                   </tr>
@@ -5886,7 +5892,7 @@ document.getElementById('wishlist-signup-form')?.addEventListener('submit', asyn
                                         {seller.sellerName} {seller.sellerName?.includes('Brands Point') && '⭐'}
                                       </td>
                                       <td style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-                                        AED {seller.approxPrice}
+                                        {storeCurrency} {seller.approxPrice}
                                       </td>
                                       <td style={{ padding: '0.5rem', textAlign: 'center', color: 'var(--accent-purple)', fontWeight: 600 }}>
                                         {seller.marketShare}
@@ -6284,8 +6290,8 @@ document.getElementById('wishlist-signup-form')?.addEventListener('submit', asyn
                             return (
                               <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
                                 <td style={{ padding: '0.75rem 0.5rem', fontWeight: 600, color: 'var(--text-primary)' }}>{item.title}</td>
-                                <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>AED {item.price}</td>
-                                <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>AED {item.benchmark}</td>
+                                <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>{storeCurrency} {item.price}</td>
+                                <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>{storeCurrency} {item.benchmark}</td>
                                 <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center', fontWeight: 700, color: isAbove ? 'var(--accent-error)' : 'var(--accent-success)' }}>
                                   {isAbove ? `+${item.deviation}%` : `${item.deviation}%`}
                                 </td>
@@ -6979,8 +6985,8 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </div>
                           </td>
                           <td style={{ padding: '0.75rem 0.5rem' }}>
-                            <strong>AED {p.price}</strong>
-                            {p.compareAtPrice && <span style={{ textDecoration: 'line-through', color: 'var(--text-muted)', marginLeft: '0.5rem', fontSize: '0.75rem' }}>AED {p.compareAtPrice}</span>}
+                            <strong>{storeCurrency} {p.price}</strong>
+                            {p.compareAtPrice && <span style={{ textDecoration: 'line-through', color: 'var(--text-muted)', marginLeft: '0.5rem', fontSize: '0.75rem' }}>{storeCurrency} {p.compareAtPrice}</span>}
                           </td>
                           <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
                             <span style={{
@@ -7007,7 +7013,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                               {p.roas || '3.5x'}
                             </span>
                             <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>
-                              AED {p.estimatedMonthlyRevenue || 0}/mo
+                              {storeCurrency} {p.estimatedMonthlyRevenue || 0}/mo
                             </div>
                           </td>
                           <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
@@ -7073,13 +7079,13 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   <div className="panel" style={{ padding: '1rem', textAlign: 'center' }}>
                     <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Avg. Price</div>
                     <div style={{ fontSize: '1.5rem', fontWeight: 700, marginTop: '0.25rem' }}>
-                      AED {heroProducts.length > 0 ? Math.round(heroProducts.reduce((s, p) => s + parseFloat(p.price || 0), 0) / heroProducts.length) : 0}
+                      {storeCurrency} {heroProducts.length > 0 ? Math.round(heroProducts.reduce((s, p) => s + parseFloat(p.price || 0), 0) / heroProducts.length) : 0}
                     </div>
                   </div>
                   <div className="panel" style={{ padding: '1rem', textAlign: 'center' }}>
                     <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Est. Monthly Rev</div>
                     <div style={{ fontSize: '1.3rem', fontWeight: 700, color: 'var(--accent-success)', marginTop: '0.25rem' }}>
-                      AED {analyticsData?.dashboard?.totalEstMonthlyRevenue?.toLocaleString() || heroProducts.reduce((s, p) => s + (p.estimatedMonthlyRevenue || 0), 0).toLocaleString()}
+                      {storeCurrency} {analyticsData?.dashboard?.totalEstMonthlyRevenue?.toLocaleString() || heroProducts.reduce((s, p) => s + (p.estimatedMonthlyRevenue || 0), 0).toLocaleString()}
                     </div>
                   </div>
                   <div className="panel" style={{ padding: '1rem', textAlign: 'center' }}>
@@ -8157,7 +8163,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <option value="">— Select a product —</option>
                     {products.map(p => (
                       <option key={p.id} value={p.id?.toString()}>
-                        {stripArabicFromTitle(p.title)} {p.variants?.[0]?.price ? `(AED ${p.variants[0].price})` : ''}
+                        {stripArabicFromTitle(p.title)} {p.variants?.[0]?.price ? `(${storeCurrency} ${p.variants[0].price})` : ''}
                       </option>
                     ))}
                   </select>
@@ -8167,9 +8173,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   <div id="price-compare-report">
                     {/* Our price card */}
                     <div style={{ padding: '1rem 1.1rem', borderRadius: '10px', background: 'linear-gradient(135deg, rgba(245,158,11,0.15), rgba(239,68,68,0.15))', border: '1px solid rgba(245,158,11,0.4)', marginBottom: '1rem' }}>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Our Price — Brands Point AE</div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Our Price — {activeStore || agentName}</div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem' }}>
-                        <div style={{ fontSize: '1.6rem', fontWeight: 800 }}>AED {ourPrice}</div>
+                        <div style={{ fontSize: '1.6rem', fontWeight: 800 }}>{storeCurrency} {ourPrice}</div>
                         <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
                           <a href={storeUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--accent-cyan)', fontSize: '0.85rem', fontWeight: 600 }}>🛍️ View on our store →</a>
                           <a href={`https://www.google.com/search?tbm=shop&q=${encodeURIComponent(query)}`} target="_blank" rel="noreferrer" style={{ color: '#34a853', fontSize: '0.85rem', fontWeight: 600 }}>🛒 View in Google Merchant →</a>
@@ -8208,7 +8214,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                               {ourPriceVal > 0 && lowest.price_value && (
                                 ourPriceVal <= lowest.price_value
                                   ? <span style={{ color: 'var(--accent-success)' }}> — we are competitive ✅</span>
-                                  : <span style={{ color: 'var(--accent-error)' }}> — we are AED {(ourPriceVal - lowest.price_value).toFixed(2)} higher ⚠️</span>
+                                  : <span style={{ color: 'var(--accent-error)' }}> — we are {storeCurrency} {(ourPriceVal - lowest.price_value).toFixed(2)} higher ⚠️</span>
                               )}
                             </>
                           )}
@@ -8242,7 +8248,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                     </td>
                                     <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{r.price}</td>
                                     <td style={{ padding: '0.5rem 0.75rem', color, fontWeight: 600, whiteSpace: 'nowrap' }}>
-                                      {diff === null ? '—' : diff < 0 ? `AED ${Math.abs(diff).toFixed(2)} cheaper` : diff > 0 ? `AED ${diff.toFixed(2)} more` : 'same'}
+                                      {diff === null ? '—' : diff < 0 ? `${storeCurrency} ${Math.abs(diff).toFixed(2)} cheaper` : diff > 0 ? `${storeCurrency} ${diff.toFixed(2)} more` : 'same'}
                                     </td>
                                     <td style={{ padding: '0.5rem 0.75rem' }}>
                                       {r.link && (
@@ -8450,7 +8456,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <option value="">— Select a product —</option>
                     {products.map(p => (
                       <option key={p.id} value={p.id?.toString()}>
-                        {stripArabicFromTitle(p.title)} {p.variants?.[0]?.price ? `(AED ${p.variants[0].price})` : ''}
+                        {stripArabicFromTitle(p.title)} {p.variants?.[0]?.price ? `(${storeCurrency} ${p.variants[0].price})` : ''}
                       </option>
                     ))}
                   </select>
@@ -10260,9 +10266,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </div>
                           </div>
                           <div className="stat-card" style={{ flex: 1, minWidth: '200px', padding: '1.2rem', background: 'rgba(139, 92, 246, 0.08)', borderRadius: '10px', border: '1px solid rgba(139, 92, 246, 0.2)' }}>
-                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>Total Inventory Value (AED)</div>
+                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>Total Inventory Value ({storeCurrency})</div>
                             <div style={{ fontSize: '1.8rem', fontWeight: 700, color: '#8b5cf6' }}>
-                              AED {totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              {storeCurrency} {totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </div>
                           </div>
                           {/* PDF Download Button */}
@@ -10275,12 +10281,12 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
                                 script.onload = () => {
                                   const { jsPDF: JsPDF } = window.jspdf;
-                                  generateStockPDF(JsPDF, filteredProductsList, totalStock, totalValue, totalProducts);
+                                  generateStockPDF(JsPDF, filteredProductsList, totalStock, totalValue, totalProducts, storeCurrency);
                                 };
                                 document.body.appendChild(script);
                                 return;
                               }
-                              generateStockPDF(jsPDF, filteredProductsList, totalStock, totalValue, totalProducts);
+                              generateStockPDF(jsPDF, filteredProductsList, totalStock, totalValue, totalProducts, storeCurrency);
                             }}
                             title="Download filtered report as PDF"
                           >
@@ -10355,7 +10361,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                   style={{ padding: '0.7rem 0.5rem', textAlign: 'right', fontWeight: 600, color: 'var(--text-secondary)', width: '150px', cursor: 'pointer', userSelect: 'none' }}
                                   onClick={() => { const dir = stockSortField === 'total' && stockSortDir === 'asc' ? 'desc' : 'asc'; setStockSortField('total'); setStockSortDir(dir); }}
                                 >
-                                  Total Value (AED) {stockSortField === 'total' ? (stockSortDir === 'asc' ? '▲' : '▼') : '↕'}
+                                  Total Value ({storeCurrency}) {stockSortField === 'total' ? (stockSortDir === 'asc' ? '▲' : '▼') : '↕'}
                                 </th>
                               </tr>
                             </thead>
@@ -10409,9 +10415,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                           {qty.toLocaleString()}
                                         </span>
                                       </td>
-                                      <td style={{ padding: '0.6rem 0.5rem', textAlign: 'right', fontWeight: 500 }}>AED {price.toFixed(2)}</td>
+                                      <td style={{ padding: '0.6rem 0.5rem', textAlign: 'right', fontWeight: 500 }}>{storeCurrency} {price.toFixed(2)}</td>
                                       <td style={{ padding: '0.6rem 0.5rem', textAlign: 'right', fontWeight: 600, color: '#8b5cf6' }}>
-                                        AED {totalVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        {storeCurrency} {totalVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </td>
                                     </tr>
                                   );
@@ -10426,7 +10432,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 <td style={{ padding: '0.8rem 0.5rem', textAlign: 'center', color: '#3b82f6', fontSize: '1rem' }}>{totalStock.toLocaleString()}</td>
                                 <td style={{ padding: '0.8rem 0.5rem', textAlign: 'right' }}></td>
                                 <td style={{ padding: '0.8rem 0.5rem', textAlign: 'right', color: '#8b5cf6', fontSize: '1rem' }}>
-                                  AED {totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {storeCurrency} {totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </td>
                               </tr>
                             </tfoot>
