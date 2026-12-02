@@ -1390,6 +1390,18 @@ export function registerCatalogRoutes(app) {
     res.json({ ok: true, job: importStatus() });
   });
 
+  // Product lookup for the e-commerce agent (SKU / barcode / title, with images).
+  app.get(api + '/match', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const matches = findCatalogueMatches({
+      sku: req.query.sku || '',
+      barcode: req.query.barcode || '',
+      title: req.query.title || '',
+      brand: req.query.brand || '',
+    }, Math.min(Number(req.query.limit) || 3, 10));
+    res.json({ ok: true, matches });
+  });
+
   app.post(api + '/sync', guard, async (req, res) => {
     try {
       const source = String(req.query.source || 'brandspoint.ae');

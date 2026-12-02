@@ -438,6 +438,14 @@ function App() {
   const [catalogSources, setCatalogSources] = useState([]);
   const [priceSources, setPriceSources] = useState([]);
   const [faqCount, setFaqCount] = useState(0);
+  const [runTasks, setRunTasks] = useState({ seo: true, organization: true, images: false, faqs: false, price: false });
+  const [catalogueMatches, setCatalogueMatches] = useState([]);
+  const [catalogueMatchBusy, setCatalogueMatchBusy] = useState(false);
+  const [selectedCatalogueMatches, setSelectedCatalogueMatches] = useState([]);
+  const [onlyMissingImages, setOnlyMissingImages] = useState(true);
+  const [priceResults, setPriceResults] = useState([]);
+  const [priceBusy, setPriceBusy] = useState(false);
+  const [priceMessage, setPriceMessage] = useState('');
 
   // Which catalogue websites can be used for price comparison. brandspoint.ae is
   // UAE-priced, so it starts unchecked (it can still be ticked manually).
@@ -2421,10 +2429,112 @@ Brands Point AE
   };
 
 
+  async function addCatalogueImagesToWorkspace() {
+    if (!selectedProduct) return 0;
+    if (onlyMissingImages && (selectedProduct.images || []).length) {
+      showToast('Product already has images — catalogue images skipped.', 'success');
+      return 0;
+    }
+    let matches = catalogueMatches;
+    if (!matches.length) {
+      try {
+        const sku = (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].sku) || '';
+        const barcode = (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].barcode) || '';
+        const params = new URLSearchParams({ title: selectedProduct.title || '', sku, barcode, brand: selectedProduct.vendor || '', limit: '3' });
+        const res = await fetch('/api/catalog/match?' + params.toString());
+        const data = await res.json();
+        matches = (data.matches || []).filter((m) => (m.images || []).length);
+        setCatalogueMatches(matches);
+      } catch (e) { matches = []; }
+    }
+    const chosen = matches.filter((m) => !selectedCatalogueMatches.length || selectedCatalogueMatches.includes(matchKey(m)));
+    const extra = [];
+    for (const m of chosen) {
+      for (const img of m.images || []) {
+        if (!img.src || extra.some((e) => e.src === img.src)) continue;
+        extra.push({ src: img.src, alt: `${selectedProduct.title} - ${m.source}`, filename: '', catalogueSource: m.source });
+      }
+    }
+    if (extra.length) {
+      setSuggestedImages((prev) => {
+        const seen = new Set((prev || []).map((i) => i.src));
+        return [...(prev || []), ...extra.filter((e) => !seen.has(e.src)).slice(0, 8)];
+      });
+      showToast(`${extra.length} catalogue image(s) added — review in the workspace.`, 'success');
+    } else {
+      showToast('No catalogue images available for this product.', 'error');
+    }
+    return extra.length;
+  }
+
   // Run AI Agent Optimization
+  const toggleRunTask = (key) => setRunTasks((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  const matchKey = (m) => `${m.source}::${m.handle}`;
+
+  async function checkCatalogueForImages() {
+    if (!selectedProduct) return;
+    setCatalogueMatchBusy(true);
+    setCatalogueMatches([]);
+    setSelectedCatalogueMatches([]);
+    try {
+      const sku = (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].sku) || '';
+      const barcode = (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].barcode) || '';
+      const params = new URLSearchParams({
+        title: selectedProduct.title || '', sku, barcode,
+        brand: selectedProduct.vendor || '', limit: '3',
+      });
+      const res = await fetch('/api/catalog/match?' + params.toString());
+      const data = await res.json();
+      const matches = (data.matches || []).filter((m) => (m.images || []).length);
+      setCatalogueMatches(matches);
+      setSelectedCatalogueMatches(matches.map(matchKey));
+      showToast(matches.length ? `${matches.length} catalogue match(es) with images` : 'No catalogue images found for this product', matches.length ? 'success' : 'error');
+    } catch (e) {
+      showToast('Catalogue check failed.', 'error');
+    } finally {
+      setCatalogueMatchBusy(false);
+    }
+  }
+
+  async function fetchTopPrices() {
+    if (!selectedProduct) return;
+    setPriceBusy(true);
+    setPriceMessage('');
+    setPriceResults([]);
+    try {
+      const q = buildSearchQuery(selectedProduct).slice(0, 100);
+      const res = await fetch('/api/price-compare?q=' + encodeURIComponent(q));
+      const data = await res.json();
+      if (data.mode === 'auto') {
+        setPriceResults((data.results || []).slice(0, 15));
+        setPriceMessage(`${(data.results || []).length} prices found (showing top 15)`);
+      } else {
+        setPriceMessage(data.message || data.error || 'Price service unavailable.');
+      }
+    } catch (e) {
+      setPriceMessage('Could not reach the price service.');
+    } finally {
+      setPriceBusy(false);
+    }
+  }
   const generateSeoDetails = async () => {
     if (!selectedProduct) return;
     setGenerating(true);
+
+    // Images-only / price-only runs never call the AI.
+    const needsAi = runTasks.seo || runTasks.organization || runTasks.faqs;
+    if (!needsAi) {
+      setGenerating(false);
+      if (runTasks.images) await addCatalogueImagesToWorkspace();
+      if (runTasks.price) {
+        await fetchTopPrices();
+        showToast('Prices loaded below — review them in this dialog.', 'success');
+      } else {
+        setShowOptimizeModal(false);
+      }
+      return;
+    }
 
     if (isDemoMode) {
       setTimeout(() => {
@@ -2457,6 +2567,7 @@ Brands Point AE
         
         setGenerating(false);
         showToast('AI suggestions generated (Demo Mode)!', 'success');
+        setShowOptimizeModal(false);
       }, 1200);
       return;
     }
@@ -2485,7 +2596,8 @@ Brands Point AE
           enrichCatalogue,
           refreshSourcePrices,
           priceSources,
-          faqCount
+          faqCount: runTasks.faqs ? faqCount : 0,
+          tasks: Object.entries(runTasks).filter(([k, v]) => v && ['seo', 'organization', 'faqs'].includes(k)).map(([k]) => k)
         })
       });
       const data = await res.json();
@@ -2493,7 +2605,7 @@ Brands Point AE
         setSuggestedTitle(data.seoTitle || '');
         setSuggestedMetaDescription(data.seoDescription || '');
         setSuggestedDescription(data.optimizedDescription || selectedProduct.body_html);
-        setSuggestedFaqs(Array.isArray(data.faqs) ? data.faqs : []);
+        setSuggestedFaqs(runTasks.faqs && Array.isArray(data.faqs) ? data.faqs : []);
         setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedProduct.tags);
         
         const apiImages = data.images || [];
@@ -2512,11 +2624,14 @@ Brands Point AE
         setSuggestedImages(mergedImages);
 
         // Catalogue enrichment: only fill the gaps. Images are added only when the
-        // Shopify product has none; existing product data always stays primary.
-        const catMatches = (data.catalogue && data.catalogue.matches) || [];
+        // product has none; existing product data always stays primary.
+        const catMatches = runTasks.images
+          ? ((data.catalogue && data.catalogue.matches) || []).filter((m) => !selectedCatalogueMatches.length
+            || selectedCatalogueMatches.some((k) => k.startsWith(m.source + '::')))
+          : [];
         if (catMatches.length) {
           const extra = [];
-          if (!(selectedProduct.images || []).length) {
+          if (!onlyMissingImages || !(selectedProduct.images || []).length) {
             for (const m of catMatches) {
               for (const img of (m.images || [])) {
                 if (!img || !img.src || extra.some((e) => e.src === img.src)) continue;
@@ -2541,6 +2656,7 @@ Brands Point AE
             'success',
           );
         }
+        setShowOptimizeModal(false);
         
         // New organization fields
         setSuggestedHandle(data.handle || '');
@@ -12835,6 +12951,27 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               🔒 Price and inventory quantity are never changed by optimization — they stay exactly as they are in Shopify / OTACCOUNT.
             </p>
             
+            {/* What to run */}
+            <div className="form-group" style={{ marginBottom: '1.25rem', padding: '0.75rem', background: 'rgba(20,184,166,0.06)', border: '1px solid rgba(20,184,166,0.25)', borderRadius: '8px' }}>
+              <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                What should this run do?
+              </label>
+              {[
+                ['seo', 'SEO text (title, meta, description, tags)'],
+                ['organization', 'Product organization (handle, type, vendor, metafields, SKU/barcode)'],
+                ['images', 'Images only (check catalogue, add/optimize)'],
+                ['faqs', 'FAQs for the product page'],
+                ['price', 'Price check (top websites)'],
+              ].map(([key, label]) => (
+                <label key={key} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', cursor: 'pointer', marginTop: '0.25rem' }}>
+                  <input type="checkbox" checked={runTasks[key]} onChange={() => toggleRunTask(key)} style={{ accentColor: 'var(--accent-cyan)' }} />
+                  {label}
+                </label>
+              ))}
+            </div>
+
+            {(runTasks.seo || runTasks.organization || runTasks.faqs) && (
+            <>
             {/* Question 1: WhatAnAgent catalogue enrichment */}
             <div className="form-group" style={{ marginBottom: '1.25rem' }}>
               <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
@@ -12891,7 +13028,11 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 Catalogue images are added only when this product has none. Existing product data stays primary.
               </span>
             </div>
+            </>
+            )}
 
+            {runTasks.seo && (
+            <>
             {/* Question 2: Word Count */}
             <div className="form-group" style={{ marginBottom: '1.25rem' }}>
               <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
@@ -12910,8 +13051,12 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 💡 Arabic translations will be generated automatically based on this.
               </span>
             </div>
+            </>
+            )}
 
-            {/* Question 2: Optimize Images */}
+            {runTasks.images && (
+            <>
+            {/* Question 3: Optimize Images */}
             <div className="form-group" style={{ marginBottom: '1.25rem' }}>
               <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
                 3. Need to optimize images also?
@@ -12988,6 +13133,61 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               )}
             </div>
 
+            {/* Catalogue images check */}
+            <div className="form-group" style={{ marginBottom: '1.25rem', padding: '0.75rem', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
+              <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                Check images in the WhatAnAgent Cosmetics Database?
+              </label>
+              <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: '0 0 0.5rem 0' }}>
+                Shows which website the images come from and how many are available before adding anything.
+              </p>
+              <button type="button" className="btn btn-secondary" onClick={checkCatalogueForImages} disabled={catalogueMatchBusy} style={{ padding: '0.4rem 0.9rem', fontSize: '0.8rem' }}>
+                {catalogueMatchBusy ? 'Checking catalogue…' : '🔎 Check catalogue images'}
+              </button>
+
+              {catalogueMatches.length > 0 && (
+                <div style={{ marginTop: '0.6rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {catalogueMatches.map((m) => {
+                    const key = matchKey(m);
+                    const checked = selectedCatalogueMatches.includes(key);
+                    return (
+                      <label key={key} style={{ display: 'flex', gap: '0.6rem', alignItems: 'flex-start', background: 'rgba(0,0,0,0.2)', borderRadius: '6px', padding: '0.5rem', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => setSelectedCatalogueMatches((prev) => checked ? prev.filter((k) => k !== key) : [...prev, key])}
+                          style={{ accentColor: 'var(--accent-cyan)', marginTop: '0.2rem' }}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>{m.source}{m.currency ? ` · ${m.currency}` : ''} · {m.images.length} image(s)</div>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.3rem' }}>{m.title}</div>
+                          <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                            {m.images.slice(0, 4).map((img, i) => (
+                              <img key={i} src={img.src} alt={img.alt || ''} style={{ width: '42px', height: '42px', objectFit: 'cover', borderRadius: '4px', border: '1px solid var(--border-color)' }} />
+                            ))}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.6rem', cursor: 'pointer' }}>
+                <input type="checkbox" checked={onlyMissingImages} onChange={(e) => setOnlyMissingImages(e.target.checked)} style={{ accentColor: 'var(--accent-cyan)' }} />
+                Only add these images if this product has none
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.4rem', opacity: 0.6, cursor: 'not-allowed' }} title="Random internet images are often the wrong product or unlicensed. Use the catalogue, upload your own, or the brand's official site.">
+                <input type="checkbox" disabled />
+                Search the internet for images (not recommended — wrong or unlicensed images)
+              </label>
+            </div>
+            </>
+            )}
+
+            {runTasks.faqs && (
+            <>
             {/* Question 5: FAQs */}
             <div className="form-group" style={{ marginBottom: '1.5rem' }}>
               <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
@@ -13020,6 +13220,41 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 Answers are generated from this product and the catalogue matches only — no competitor scraping. They are added to the description as an accessible FAQ block.
               </span>
             </div>
+            </>
+            )}
+
+            {runTasks.price && (
+            <div className="form-group" style={{ marginBottom: '1.5rem', padding: '0.75rem', background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '8px' }}>
+              <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                Price check across top websites (Google Shopping)
+              </label>
+              <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: '0 0 0.5rem 0' }}>
+                Fetches up to 15 competitor prices (Amazon, Noon, Sephora, Ounass and more). Prices are shown for reference only and never applied.
+              </p>
+              <button type="button" className="btn btn-secondary" onClick={fetchTopPrices} disabled={priceBusy} style={{ padding: '0.4rem 0.9rem', fontSize: '0.8rem' }}>
+                {priceBusy ? 'Fetching prices…' : '💰 Fetch top prices'}
+              </button>
+              {priceMessage && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.4rem' }}>{priceMessage}</div>}
+              {priceResults.length > 0 && (
+                <div style={{ marginTop: '0.5rem', maxHeight: '200px', overflowY: 'auto', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                    <tbody>
+                      {priceResults.map((r, i) => (
+                        <tr key={i} style={{ borderTop: i ? '1px solid var(--border-color)' : 'none' }}>
+                          <td style={{ padding: '0.35rem 0.5rem', color: 'var(--text-muted)' }}>{i + 1}</td>
+                          <td style={{ padding: '0.35rem 0.5rem', fontWeight: 600 }}>{r.source || '—'}</td>
+                          <td style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>{r.price || '—'}</td>
+                          <td style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>
+                            {r.link ? <a href={r.link} target="_blank" rel="noreferrer" style={{ color: 'var(--accent-cyan)' }}>open</a> : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            )}
 
             {/* Modal Actions */}
             <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
@@ -13027,7 +13262,6 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 className="btn btn-primary" 
                 style={{ flex: 1, padding: '0.6rem 1rem' }} 
                 onClick={() => {
-                  setShowOptimizeModal(false);
                   generateSeoDetails();
                 }}
               >

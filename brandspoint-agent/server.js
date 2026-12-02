@@ -4190,7 +4190,7 @@ app.post('/api/generate-seo', async (req, res) => {
   const config = requestConfig(req);
   const {
     title, description, tags, images, model: clientModel, minEnglishWords, optimizeImages,
-    enrichCatalogue, refreshSourcePrices, sku, barcode, brand, priceSources, faqCount
+    enrichCatalogue, refreshSourcePrices, sku, barcode, brand, priceSources, faqCount, tasks
   } = req.body;
   const selectedModel = clientModel || 'deepseek';
 
@@ -4246,6 +4246,9 @@ app.post('/api/generate-seo', async (req, res) => {
         + `\nUse this data to fill metafields accurately and enrich missing description details. Never change the price.`
       : '';
 
+    const taskSet = Array.isArray(tasks) && tasks.length ? tasks : ['seo', 'organization'];
+    const scopeLine = `Generate ONLY these sections: ${taskSet.join(', ')}. Return empty strings/arrays for every section not listed.`;
+
     const faqTotal = Math.max(0, Math.min(15, Number(faqCount) || 0));
     const faqInstruction = faqTotal > 0
       ? `\n\nAlso generate exactly ${faqTotal} FAQs for the product detail page. Ground every answer ONLY in the product details and the catalogue matches above; do not invent ingredients, certifications, medical claims, shipping or return policies. Keep each answer 1-3 sentences and cover practical questions (usage, skin/hair type, results, size/shades, authenticity, storage). Add them to the JSON as: "faqs": [{"question": "...", "answer": "..."}]`
@@ -4255,6 +4258,7 @@ app.post('/api/generate-seo', async (req, res) => {
 Analyze the following product details and generate optimized SEO, catalog elements, and translation equivalents.
 
 CRITICAL INSTRUCTIONS:
+0. ${scopeLine}
 1. The generated "optimizedDescription" (HTML format) MUST contain at least ${minWords} English words. Ensure it is rich, detailed, and meets this length.
 2. ${imageOptInstruction}
 3. Translate the optimized title and HTML description to Arabic automatically (Modern Standard Arabic).
