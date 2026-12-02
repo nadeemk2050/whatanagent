@@ -446,7 +446,7 @@ async function mirrorProduct(sharp, product, { force }) {
   return { bytes, failed };
 }
 
-export async function mirrorImages({ force = false, limit = 0 } = {}) {
+export async function mirrorImages({ force = false, limit = 0, source = '' } = {}) {
   if (mirrorState.running) return { started: false, alreadyRunning: true };
   const now = Date.now();
   if (!force && now - lastMirrorAttempt < SYNC_COOLDOWN_MS) {
@@ -455,7 +455,7 @@ export async function mirrorImages({ force = false, limit = 0 } = {}) {
   lastMirrorAttempt = now;
 
   const { products } = load();
-  let queue = products.filter((p) => p.images.length);
+  let queue = products.filter((p) => p.images.length && (!source || sourceKeyOf(p) === source));
   if (limit > 0) queue = queue.slice(0, limit);
 
   mirrorState = {
@@ -486,7 +486,7 @@ export async function mirrorImages({ force = false, limit = 0 } = {}) {
       mirrorState.finishedAt = Date.now();
       recordHistory({
         action: 'images',
-        source: 'all sources',
+        source: source || 'all sources',
         triggeredBy: 'dashboard',
         startedAt: new Date(mirrorState.startedAt).toISOString(),
         finishedAt: new Date(mirrorState.finishedAt).toISOString(),
@@ -502,7 +502,7 @@ export async function mirrorImages({ force = false, limit = 0 } = {}) {
       console.error('[CATALOG] image mirror failed:', mirrorState.error);
       recordHistory({
         action: 'images',
-        source: 'all sources',
+        source: source || 'all sources',
         triggeredBy: 'dashboard',
         startedAt: new Date(mirrorState.startedAt).toISOString(),
         finishedAt: new Date().toISOString(),
@@ -772,12 +772,13 @@ function matches(p, q) {
   return q.toLowerCase().split(/\s+/).filter(Boolean).every((tok) => hay.includes(tok));
 }
 
-export function queryCatalog({ q = '', brand = '', type = '', collection = '', inStock = false, page = 1, limit = 25, sort = 'title' } = {}) {
+export function queryCatalog({ q = '', brand = '', type = '', collection = '', source = '', inStock = false, page = 1, limit = 25, sort = 'title' } = {}) {
   const { products, meta } = load();
   let rows = products.filter((p) => matches(p, q));
   if (brand) rows = rows.filter((p) => p.vendor === brand);
   if (type) rows = rows.filter((p) => p.productType === type);
   if (collection) rows = rows.filter((p) => p.collectionHandles.includes(collection));
+  if (source) rows = rows.filter((p) => sourceKeyOf(p) === source);
   if (inStock) rows = rows.filter((p) => p.inStock);
 
   const sorters = {
@@ -939,6 +940,13 @@ export function registerCatalogRoutes(app) {
 
   app.post(api + '/sync', guard, async (req, res) => {
     try {
+      const source = String(req.query.source || 'brandspoint.ae');
+      if (source !== 'brandspoint.ae') {
+        return res.status(400).json({
+          ok: false,
+          error: `${source} is imported from its raw feed, not a Shopify sync. Re-run the importer on the server to refresh it.`,
+        });
+      }
       const out = await syncCatalog({ force: String(req.query.force || '') === '1' });
       if (out.alreadyRunning) return res.json({ ok: true, ...out, ...catalogStatus() });
       if (out.started === false) return res.status(429).json({ ok: false, error: `Wait ${out.cooldown}s before syncing again`, ...catalogStatus() });
@@ -951,6 +959,7 @@ export function registerCatalogRoutes(app) {
       const out = await mirrorImages({
         force: String(req.query.force || '') === '1',
         limit: Number(req.query.limit) || 0,
+        source: String(req.query.source || ''),
       });
       if (out.alreadyRunning) return res.json({ ok: true, ...out });
       if (out.started === false) return res.status(429).json({ ok: false, error: `Wait ${out.cooldown}s before starting again` });
@@ -985,6 +994,7 @@ export function registerCatalogRoutes(app) {
       inStock: String(req.query.inStock || '') === '1',
       page: req.query.page,
       limit: req.query.limit,
+      source: req.query.source || '',
       sort: req.query.sort || 'title',
     }));
   });

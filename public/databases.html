@@ -190,8 +190,6 @@
         <p>Skincare, makeup, haircare &amp; fragrance — brands, shades, SKUs, GTINs, prices, stock and images.</p>
         <div class="card-foot">
           <button class="btn primary" onclick="event.stopPropagation();openCosmetics()">Open database →</button>
-          <button class="btn" id="btnSyncHome" onclick="event.stopPropagation();startSync()">⟳ Fetch products</button>
-          <button class="btn" id="btnImagesHome" onclick="event.stopPropagation();startImageSync()">⬇ Download images</button>
         </div>
         <div class="meta-line" id="homeMeta">Loading…</div>
         <div class="meta-line" id="homeMedia"></div>
@@ -252,6 +250,7 @@
       <div class="spacer" style="flex:1"></div>
       <button class="btn" onclick="startSync()" id="btnSyncList">⟳ Sync</button>
       <button class="btn" onclick="startImageSync()" id="btnImagesList">⬇ Images</button>
+      <button class="btn" id="btnAllSources" onclick="openSource('')" style="display:none">✕ All sources</button>
       <button class="btn" onclick="exportDb('sku')">⬇ SKU index</button>
       <button class="btn" onclick="exportDb('csv')">⬇ CSV</button>
       <button class="btn" onclick="exportDb('json')">⬇ JSON</button>
@@ -329,7 +328,7 @@ const money = (n) => (n == null || n === '') ? '—' : Number(n).toLocaleString(
 const curOf = (p) => (p && p.currency) || 'AED';
 const withCur = (n, p) => (n == null || n === '') ? '—' : money(n) + ' ' + curOf(p);
 
-const state = { q: '', brand: '', type: '', collection: '', inStock: false, sort: 'title', page: 1, limit: 25, meta: null, syncing: false, mirroring: false };
+const state = { q: '', brand: '', type: '', collection: '', source: '', inStock: false, sort: 'title', page: 1, limit: 25, meta: null, syncing: false, mirroring: false };
 let pollTimer = null;
 let imgPollTimer = null;
 const fmtBytes = (n) => {
@@ -436,15 +435,28 @@ function renderSources(list) {
     wrap.innerHTML = '<div class="meta-line">No website has been fetched yet.</div>';
     return;
   }
-  wrap.innerHTML = list.map((s) => `
-    <div class="db-card">
+  wrap.innerHTML = list.map((s) => {
+    const canFetch = s.key === 'brandspoint.ae';
+    const fetchBtn = canFetch
+      ? `<button class="btn" onclick="event.stopPropagation();startSync('${esc(s.key)}', this)" title="Fetch the latest products from ${esc(s.key)}">⟳ Fetch products</button>`
+      : `<button class="btn" disabled title="${esc(s.key)} is imported from its raw feed — refresh it with the server importer">⟳ Fetch products</button>`;
+    return `
+    <div class="db-card" role="button" tabindex="0"
+         onclick="openSource('${esc(s.key)}')"
+         onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSource('${esc(s.key)}')}">
       <div class="db-icon">🌐</div>
       <h3>${esc(s.key)} <span class="pill gray" style="margin-left:6px">${esc(s.currency || '—')}</span></h3>
       <p>${num(s.products)} products · ${num(s.variants)} variants · ${num(s.images)} images${s.collections ? ` · ${num(s.collections)} collections` : ''}</p>
       <div class="meta-line">First fetched: ${fmtWhen(s.firstFetchedAt)}</div>
       <div class="meta-line">Last fetched: ${fmtWhen(s.lastFetchedAt)}</div>
       ${s.note ? `<div class="meta-line">${esc(s.note)}</div>` : ''}
-    </div>`).join('');
+      <div class="card-foot">
+        <button class="btn primary" onclick="event.stopPropagation();openSource('${esc(s.key)}')">Open data →</button>
+        ${fetchBtn}
+        <button class="btn" onclick="event.stopPropagation();startImageSync('${esc(s.key)}', this)">⬇ Download images</button>
+      </div>
+    </div>`;
+  }).join('');
 }
 
 function renderHistory(entries) {
@@ -485,15 +497,15 @@ async function loadOverview() {
 }
 
 /* ---------------- sync ---------------- */
-async function startSync() {
+async function startSync(source = 'brandspoint.ae', btn = null) {
   if (state.syncing) { toast('A sync is already running'); return; }
-  const btns = [$('btnSyncHome'), $('btnSyncList')];
+  const btns = [btn, $('btnSyncList')].filter(Boolean);
   btns.forEach((b) => { if (b) b.disabled = true; });
   try {
-    await api('/api/catalog/sync', { method: 'POST' });
+    await api('/api/catalog/sync?source=' + encodeURIComponent(source), { method: 'POST' });
     state.syncing = true;
     showProgress({});
-    toast('Fetching products from brandspoint.ae…');
+    toast('Fetching products from ' + source + '…');
     clearInterval(pollTimer);
     pollTimer = setInterval(async () => {
       const st = await refreshStatus();
@@ -515,14 +527,14 @@ async function startSync() {
   }
 }
 
-async function startImageSync() {
+async function startImageSync(source = '', btn = null) {
   if (state.mirroring) { toast('Images are already downloading'); return; }
-  const btns = [$('btnImagesHome'), $('btnImagesList')];
+  const btns = [btn, $('btnImagesList')].filter(Boolean);
   btns.forEach((b) => { if (b) b.disabled = true; });
   try {
-    await api('/api/catalog/images/sync', { method: 'POST' });
+    await api('/api/catalog/images/sync' + (source ? '?source=' + encodeURIComponent(source) : ''), { method: 'POST' });
     state.mirroring = true;
-    toast('Downloading every image as WebP…');
+    toast(source ? 'Downloading images for ' + source + '…' : 'Downloading every image as WebP…');
     clearInterval(imgPollTimer);
     imgPollTimer = setInterval(async () => {
       const st = await refreshStatus();
@@ -572,6 +584,7 @@ async function loadList() {
     page: String(state.page), limit: String(state.limit),
   });
   if (state.inStock) params.set('inStock', '1');
+  if (state.source) params.set('source', state.source);
   const tbody = $('rows');
   tbody.innerHTML = `<tr><td colspan="9"><div class="empty">Loading…</div></td></tr>`;
   try {
@@ -790,6 +803,14 @@ function closeDrawer() {
 
 /* ---------------- routing ---------------- */
 function openCosmetics() {
+  state.source = '';
+  if (location.hash !== '#/cosmetics') history.pushState(null, '', '#/cosmetics');
+  route();
+}
+
+function openSource(source) {
+  state.source = source || '';
+  state.q = ''; state.brand = ''; state.type = ''; state.collection = ''; state.inStock = false; state.page = 1;
   if (location.hash !== '#/cosmetics') history.pushState(null, '', '#/cosmetics');
   route();
 }
@@ -804,8 +825,12 @@ function route() {
   }
   if (hash.startsWith('/cosmetics')) {
     home.classList.add('hidden'); list.classList.remove('hidden');
-    $('pageTitle').textContent = 'Cosmetics Databases';
-    $('pageSub').textContent = 'English-only product data and reusable image links';
+    $('pageTitle').textContent = state.source ? 'Cosmetics · ' + state.source : 'Cosmetics Databases';
+    $('pageSub').textContent = state.source
+      ? 'Only products fetched from ' + state.source
+      : 'English-only product data and reusable image links';
+    const all = $('btnAllSources');
+    if (all) all.style.display = state.source ? '' : 'none';
     loadFacets();
     loadList();
     return;
