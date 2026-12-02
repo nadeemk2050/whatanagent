@@ -6,6 +6,7 @@ import path from 'path';
 import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { createStoreApi } from './storeApi.mjs';
+import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL } from '../aiProviders.mjs';
 
 dotenv.config();
 
@@ -312,6 +313,88 @@ const getEnvConfig = () => {
 // top. Every route that touches store data must use this, never getEnvConfig(), or
 // both agent addresses would read the default shop.
 const requestConfig = (req) => ({ ...getEnvConfig(), ...getRequestConfig(req) });
+
+// ---------------------------------------------------------------- AI routing
+// DeepSeek V4.1 Flash is the default engine; Qwen is the cheap second option;
+// Gemini is last (it costs several times more per token).
+const qwenBase = () => String(process.env.QWEN_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1').replace(/\/+$/, '');
+
+async function callQwen(prompt, { system = '', json = true } = {}) {
+  const key = process.env.QWEN_API_KEY || process.env.DASHSCOPE_API_KEY || '';
+  if (!key) throw new Error('Qwen key is not configured. Add QWEN_API_KEY (DashScope) to the server environment.');
+  const res = await fetch(`${qwenBase()}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: QWEN_TEXT_MODEL,
+      messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }],
+      temperature: 0.4,
+      max_tokens: 4096,
+      ...(json ? { response_format: { type: 'json_object' } } : {}),
+    }),
+    signal: AbortSignal.timeout(120000),
+  });
+  if (!res.ok) throw new Error(`Qwen API error (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  const data = await res.json();
+  return String(data.choices?.[0]?.message?.content || '').trim();
+}
+
+async function callDeepSeek(prompt, { system = '', config, json = true } = {}) {
+  const key = (config && config.DEEPSEEK_API_KEY) || process.env.DEEPSEEK_API_KEY || '';
+  if (!key) throw new Error('DeepSeek API key is not configured.');
+  const models = [...new Set([
+    'deepseek-v4.1-flash',
+    process.env.DEEPSEEK_MODEL,
+    'deepseek-v4-flash',
+    'deepseek-chat',
+  ].filter(Boolean))];
+  let lastErr = null;
+  for (const model of models) {
+    const res = await fetch('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model,
+        messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }],
+        temperature: 0.4,
+        ...(json ? { response_format: { type: 'json_object' } } : {}),
+      }),
+      signal: AbortSignal.timeout(120000),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return String(data.choices?.[0]?.message?.content || '').trim();
+    }
+    const body = await res.text().catch(() => '');
+    lastErr = new Error(`DeepSeek API error (${res.status}): ${body.slice(0, 200)}`);
+    if (!/model|not\s*found|invalid|does not exist/i.test(body)) break;
+  }
+  throw lastErr || new Error('DeepSeek request failed');
+}
+
+async function callGemini(prompt, { config, system = '' } = {}) {
+  const key = (config && config.GEMINI_API_KEY) || process.env.GEMINI_API_KEY || '';
+  if (!key) throw new Error('Gemini API key is not configured.');
+  const { GoogleGenerativeAI } = await import('@google/generative-ai');
+  const genAI = new GoogleGenerativeAI(key);
+  const model = genAI.getGenerativeModel({ model: GEMINI_TEXT_MODEL, ...(system ? { systemInstruction: system } : {}) });
+  const result = await model.generateContent(prompt);
+  return result.response.text().trim();
+}
+
+function modelFamily(selected) {
+  const m = String(selected || '').toLowerCase();
+  if (m.startsWith('qwen')) return 'qwen';
+  if (m.startsWith('deepseek')) return 'deepseek';
+  return 'gemini';
+}
+
+async function generateWithModel({ prompt, system = '', selectedModel, config, json = true }) {
+  const family = modelFamily(selectedModel);
+  if (family === 'qwen') return { text: await callQwen(prompt, { system, json }), provider: 'qwen' };
+  if (family === 'deepseek') return { text: await callDeepSeek(prompt, { system, config, json }), provider: 'deepseek' };
+  return { text: await callGemini(prompt, { config, system }), provider: 'gemini' };
+}
 
 // 🛒 Store API — the single write path from OTACCOUNT to a live shop. Every route is
 // listed in storeApiCatalog.mjs; nothing outside that catalogue is reachable.
@@ -1265,9 +1348,12 @@ app.post('/api/ai/chat', async (req, res) => {
     const fullPrompt = contextParts.join('\n');
 
     let reply = '';
+    const useQwen = selectedModel.startsWith('qwen');
     const useDeepseek = selectedModel.startsWith('deepseek') && config.DEEPSEEK_API_KEY;
 
-    if (useDeepseek) {
+    if (useQwen) {
+      reply = await callQwen(fullPrompt, { json: false });
+    } else if (useDeepseek) {
       const response = await fetch('https://api.deepseek.com/v1/chat/completions', {
         method: 'POST',
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${config.DEEPSEEK_API_KEY}` },
@@ -1960,9 +2046,12 @@ Do not return any markdown formatting outside of the JSON block. Do not include 
 
   try {
     let text = '';
+    const useQwen = selectedModel.startsWith('qwen');
     const useDeepseek = selectedModel.startsWith('deepseek') && config.DEEPSEEK_API_KEY;
 
-    if (useDeepseek) {
+    if (useQwen) {
+      text = await callQwen(prompt);
+    } else if (useDeepseek) {
       const dsModel = selectedModel === 'deepseek-pro' ? 'deepseek-chat' : 'deepseek-chat';
       const response = await fetch('https://api.deepseek.com/v1/chat/completions', {
         method: 'POST',
@@ -2148,9 +2237,12 @@ Return raw JSON only. Do not wrap in markdown code blocks.`;
 
   try {
     let text = '';
+    const useQwen = selectedModel.startsWith('qwen');
     const useDeepseek = selectedModel.startsWith('deepseek') && config.DEEPSEEK_API_KEY;
 
-    if (useDeepseek) {
+    if (useQwen) {
+      text = await callQwen(prompt);
+    } else if (useDeepseek) {
       const dsModel = selectedModel === 'deepseek-pro' ? 'deepseek-chat' : 'deepseek-chat';
       const response = await fetch('https://api.deepseek.com/v1/chat/completions', {
         method: 'POST',
@@ -4096,18 +4188,11 @@ Respond in strict JSON only, no markdown, no code fences. Structure:
 // Generate SEO suggestions using Gemini or DeepSeek API
 app.post('/api/generate-seo', async (req, res) => {
   const config = requestConfig(req);
-  const { title, description, tags, images, model: clientModel, minEnglishWords, optimizeImages } = req.body;
-  const selectedModel = clientModel || 'gemini';
-
-  if (selectedModel.startsWith('deepseek')) {
-    if (!config.DEEPSEEK_API_KEY) {
-      return res.status(400).json({ error: 'DeepSeek API key is not configured.' });
-    }
-  } else {
-    if (!config.GEMINI_API_KEY) {
-      return res.status(400).json({ error: 'Gemini API key is not configured.' });
-    }
-  }
+  const {
+    title, description, tags, images, model: clientModel, minEnglishWords, optimizeImages,
+    enrichCatalogue, refreshSourcePrices, sku, barcode
+  } = req.body;
+  const selectedModel = clientModel || 'deepseek';
 
   const minWords = minEnglishWords ? parseInt(minEnglishWords, 10) : 100;
   const imageOptInstruction = optimizeImages === false 
@@ -4115,6 +4200,46 @@ app.post('/api/generate-seo', async (req, res) => {
     : "Generate descriptive, keyword-rich alt texts for the images.";
 
   try {
+    // Optional enrichment: pull the same product from the WhatAnAgent catalogue
+    // (brandspoint / highfy / colorshow) and refresh live prices from its sources.
+    let catalogueMatches = [];
+    if (enrichCatalogue !== false) {
+      try {
+        const { findCatalogueMatches } = await import('../cosmeticsCatalog.mjs');
+        catalogueMatches = findCatalogueMatches({ sku, barcode, title }, 3);
+        if (refreshSourcePrices !== false) {
+          await Promise.all(catalogueMatches.map(async (m) => {
+            if (!m.productUrl) return;
+            try {
+              const res = await fetch(m.productUrl.replace(/\/+$/, '') + '.js', {
+                headers: { 'user-agent': 'Mozilla/5.0', accept: 'application/json' },
+                signal: AbortSignal.timeout(5000),
+              });
+              if (!res.ok) return;
+              const data = await res.json();
+              const cents = Number(data.price);
+              if (Number.isFinite(cents)) {
+                m.livePrice = cents / 100;
+                m.liveCheckedAt = new Date().toISOString();
+              }
+            } catch (e) { /* source unreachable — catalogue price stands */ }
+          }));
+        }
+      } catch (e) {
+        console.warn('[ECOM] catalogue enrichment failed:', e.message);
+      }
+    }
+
+    const catalogueBlock = catalogueMatches.length
+      ? `\n\nWHATANAGENT COSMETICS DATABASE MATCHES (authoritative data from our own catalogue — use for accurate attributes, keywords, images and description detail; never invent specs):\n`
+        + catalogueMatches.map((m, i) => {
+          const desc = String(m.descriptionHtml || m.description || '').replace(/\s+/g, ' ').slice(0, 1600);
+          const live = m.livePrice != null ? ` | live source price: ${m.livePrice} ${m.currency || ''}` : '';
+          return `${i + 1}. [${m.source}] ${m.title} | brand: ${m.vendor || '—'} | type: ${m.productType || '—'} | catalogue price: ${m.priceFrom ?? '—'} ${m.currency || ''}${live} | images: ${(m.images || []).length} | url: ${m.productUrl || '—'}\n   description: ${desc || '(none)'}`;
+        }).join('\n')
+        + `\nUse this data to fill metafields accurately and enrich the description. Never change the price.`
+      : '';
+
     const prompt = `You are a professional Shopify SEO Specialist and Copywriter.
 Analyze the following product details and generate optimized SEO, catalog elements, and translation equivalents.
 
@@ -4126,7 +4251,7 @@ CRITICAL INSTRUCTIONS:
 Product Title: "${title || ''}"
 Product Description: "${description || ''}"
 Current Tags: "${tags || ''}"
-Current Images: ${JSON.stringify(images || [])}
+Current Images: ${JSON.stringify(images || [])}${catalogueBlock}
 
 Provide a response in strict JSON format. Do not write any markdown code blocks (like \`\`\`json) or conversational text. Return only the raw JSON. The JSON structure must be:
 {
@@ -4188,43 +4313,13 @@ Provide a response in strict JSON format. Do not write any markdown code blocks 
 
 Ensure the suggested image alt texts are natural, descriptive of what the image likely is given the product title, and optimized with keywords. When generating Arabic keywords or translations, ensure they are written in Modern Standard Arabic (MSA), culturally aligned, and optimized for search terms used in the Middle Eastern e-commerce market.`;
 
-    let text = '';
-
-    if (selectedModel.startsWith('deepseek')) {
-      const dsModel = selectedModel === 'deepseek-pro' ? 'deepseek-v4-pro' : 'deepseek-v4-flash';
-      const response = await fetch("https://api.deepseek.com/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${config.DEEPSEEK_API_KEY}`
-        },
-        body: JSON.stringify({
-          model: dsModel,
-          messages: [
-            {
-              role: "user",
-              content: prompt
-            }
-          ],
-          response_format: { type: "json_object" }
-        })
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`DeepSeek API error (${response.status}): ${errorText}`);
-      }
-
-      const responseData = await response.json();
-      text = responseData.choices?.[0]?.message?.content?.trim() || '';
-    } else {
-      let apiKey = config.GEMINI_API_KEY;
-      const { GoogleGenerativeAI } = await import('@google/generative-ai');
-      const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
-      const result = await model.generateContent(prompt);
-      text = result.response.text().trim();
-    }
+    const out = await generateWithModel({
+      prompt,
+      system: 'You are a professional Shopify SEO specialist and copywriter. Return only the requested JSON, no markdown.',
+      selectedModel,
+      config,
+    });
+    const text = out.text;
     
     // Clean up potential markdown formatting in response
     let cleanedText = text;
@@ -4234,7 +4329,18 @@ Ensure the suggested image alt texts are natural, descriptive of what the image 
 
     try {
       const seoData = JSON.parse(cleanedText);
-      res.json(seoData);
+      const catalogue = {
+        matches: catalogueMatches.map((m) => ({
+          source: m.source,
+          title: m.title,
+          url: m.productUrl,
+          currency: m.currency,
+          price: m.livePrice != null ? m.livePrice : m.priceFrom,
+          live: m.livePrice != null,
+          images: (m.images || []).slice(0, 3),
+        })),
+      };
+      res.json({ ...seoData, catalogue });
     } catch (parseError) {
       res.status(500).json({ error: 'AI returned invalid JSON format', raw: text });
     }
@@ -5364,14 +5470,25 @@ app.post('/api/update-product', async (req, res) => {
             imageOverallSuccess = false;
             imageError = e.message;
           }
-        } else if (img.attachment || (img.src && img.src.startsWith('data:'))) {
-          // Upload a BRAND NEW image
+        } else if (img.attachment || img.src) {
+          // Upload a BRAND NEW image (base64 payload or a remote URL such as a
+          // catalogue image from WhatAnAgent).
           try {
             let attachment = img.attachment;
             let filename = img.filename || `product-new-image-${Date.now()}.webp`;
 
             if (!attachment && img.src && img.src.startsWith('data:')) {
               attachment = img.src.split('base64,')[1];
+            }
+            if (!attachment && img.src && /^https?:\/\//i.test(img.src)) {
+              try {
+                const dl = await fetch(img.src, { signal: AbortSignal.timeout(25000) });
+                if (dl.ok) {
+                  attachment = Buffer.from(await dl.arrayBuffer()).toString('base64');
+                  const ext = path.extname(new URL(img.src).pathname) || '.jpg';
+                  filename = filename.replace(/\.[^/.]+$/, '') + ext;
+                }
+              } catch (e) { /* unreachable source image */ }
             }
 
             if (attachment) {

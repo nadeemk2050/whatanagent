@@ -394,7 +394,7 @@ function App() {
   const [optimizeImageSize, setOptimizeImageSize] = useState(true);
   const [compSearch, setCompSearch] = useState('');
   const [relSearch, setRelSearch] = useState('');
-  const [selectedModel, setSelectedModel] = useState('gemini');
+  const [selectedModel, setSelectedModel] = useState('deepseek');
   const [arabicUploadMode, setArabicUploadMode] = useState('metafield');
 
   // Search & Pagination & Wishlist states
@@ -433,6 +433,8 @@ function App() {
   const [minEnglishWords, setMinEnglishWords] = useState(100);
   const [optimizeImagesOption, setOptimizeImagesOption] = useState(true);
   const [tempNewImages, setTempNewImages] = useState([]);
+  const [enrichCatalogue, setEnrichCatalogue] = useState(true);
+  const [refreshSourcePrices, setRefreshSourcePrices] = useState(true);
 
   // Add New Product Modal states
   const [showAddProductModal, setShowAddProductModal] = useState(false);
@@ -2455,7 +2457,12 @@ Brands Point AE
           images: originalRequestImages,
           model: selectedModel,
           minEnglishWords,
-          optimizeImages: optimizeImagesOption
+          optimizeImages: optimizeImagesOption,
+          handle: selectedProduct.handle || '',
+          sku: (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].sku) || '',
+          barcode: (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].barcode) || '',
+          enrichCatalogue,
+          refreshSourcePrices
         })
       });
       const data = await res.json();
@@ -2479,6 +2486,31 @@ Brands Point AE
           };
         });
         setSuggestedImages(mergedImages);
+
+        // Catalogue enrichment: add up to six unique source images as suggestions.
+        const catMatches = (data.catalogue && data.catalogue.matches) || [];
+        if (catMatches.length) {
+          const extra = [];
+          for (const m of catMatches) {
+            for (const img of (m.images || [])) {
+              if (!img || !img.src || extra.some((e) => e.src === img.src)) continue;
+              extra.push({
+                src: img.src,
+                alt: `${data.seoTitle || selectedProduct.title} - ${m.title}`,
+                filename: '',
+                catalogueSource: m.source,
+              });
+            }
+          }
+          if (extra.length) {
+            setSuggestedImages((prev) => {
+              const seen = new Set((prev || []).map((i) => i.src));
+              return [...(prev || []), ...extra.filter((e) => !seen.has(e.src)).slice(0, 6)];
+            });
+          }
+          const used = [...new Set(catMatches.map((m) => `${m.source}${m.live ? ' (live price)' : ''}`))];
+          showToast(`Catalogue data used: ${used.join(', ')}`, 'success');
+        }
         
         // New organization fields
         setSuggestedHandle(data.handle || '');
@@ -3553,9 +3585,9 @@ Brands Point AE
                 value={selectedModel}
                 onChange={(e) => setSelectedModel(e.target.value)}
               >
+                <option value="deepseek" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>DeepSeek V4.1 Flash</option>
+                <option value="qwen" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>Qwen 3.8 Flash</option>
                 <option value="gemini" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>Google Gemini</option>
-                <option value="deepseek-flash" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>DeepSeek V4 Flash</option>
-                <option value="deepseek-pro" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>DeepSeek V4 Pro</option>
               </select>
             </>
           )}
@@ -12744,10 +12776,47 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               🔒 Price and inventory quantity are never changed by optimization — they stay exactly as they are in Shopify / OTACCOUNT.
             </p>
             
-            {/* Question 1: Word Count */}
+            {/* Question 1: WhatAnAgent catalogue enrichment */}
             <div className="form-group" style={{ marginBottom: '1.25rem' }}>
               <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                1. How much minimum English words in HTML description needed?
+                1. Fetch product data from the WhatAnAgent Cosmetics Database?
+              </label>
+              <div style={{ display: 'flex', gap: '1.5rem', marginTop: '0.25rem', flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
+                  <input
+                    type="radio"
+                    name="enrichCatalogueRadio"
+                    checked={enrichCatalogue === true}
+                    onChange={() => setEnrichCatalogue(true)}
+                    style={{ accentColor: 'var(--accent-cyan)' }}
+                  /> Yes, use its images & full data
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
+                  <input
+                    type="radio"
+                    name="enrichCatalogueRadio"
+                    checked={enrichCatalogue === false}
+                    onChange={() => setEnrichCatalogue(false)}
+                    style={{ accentColor: 'var(--accent-cyan)' }}
+                  /> No, use this product only
+                </label>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: enrichCatalogue ? 'pointer' : 'not-allowed', fontSize: '0.82rem', marginTop: '0.5rem', color: 'var(--text-muted)', opacity: enrichCatalogue ? 1 : 0.5 }}>
+                <input
+                  type="checkbox"
+                  checked={refreshSourcePrices}
+                  disabled={!enrichCatalogue}
+                  onChange={(e) => setRefreshSourcePrices(e.target.checked)}
+                  style={{ accentColor: 'var(--accent-cyan)' }}
+                />
+                Also fetch fresh prices from brandspoint.ae / highfy.pk / colorshow.pk (price is never changed)
+              </label>
+            </div>
+
+            {/* Question 2: Word Count */}
+            <div className="form-group" style={{ marginBottom: '1.25rem' }}>
+              <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                2. How much minimum English words in HTML description needed?
               </label>
               <input
                 type="number"
@@ -12766,7 +12835,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
             {/* Question 2: Optimize Images */}
             <div className="form-group" style={{ marginBottom: '1.25rem' }}>
               <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                2. Need to optimize images also?
+                3. Need to optimize images also?
               </label>
               <div style={{ display: 'flex', gap: '1.5rem', marginTop: '0.25rem' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
@@ -12793,7 +12862,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
             {/* Question 3: Add More Images */}
             <div className="form-group" style={{ marginBottom: '1.5rem' }}>
               <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                3. Want to add more images to this product?
+                4. Want to add more images to this product?
               </label>
               <input
                 type="file"

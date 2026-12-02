@@ -1173,6 +1173,41 @@ export function getProduct(handle) {
   return { ok: true, meta, product: { ...p, images, collectionsDetail } };
 }
 
+/**
+ * Cross-source lookup used by the e-commerce agent: exact SKU, barcode, then exact
+ * cleaned title. Returns full product data (description, tags, images, prices).
+ */
+export function findCatalogueMatches({ sku = '', barcode = '', title = '' } = {}, limit = 5) {
+  const { products } = load();
+  const clean = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const wantSku = String(sku || '').trim().toLowerCase();
+  const wantBarcode = String(barcode || '').trim();
+  const wantTitle = clean(title);
+  const rows = products.filter((p) => {
+    if (wantSku && (p.skus || []).some((s) => String(s).toLowerCase() === wantSku)) return true;
+    if (wantBarcode && (p.barcodes || []).includes(wantBarcode)) return true;
+    if (wantTitle && clean(p.title) === wantTitle) return true;
+    return false;
+  }).slice(0, limit);
+  return rows.map((p) => ({
+    source: p.source || '',
+    handle: p.handle,
+    title: p.title,
+    vendor: p.vendor,
+    productType: p.productType,
+    tags: p.tags || [],
+    description: p.description || '',
+    descriptionHtml: p.descriptionHtml || '',
+    skus: p.skus || [],
+    barcodes: p.barcodes || [],
+    priceFrom: p.priceFrom,
+    priceTo: p.priceTo,
+    currency: p.currency,
+    productUrl: p.productUrl,
+    images: (p.images || []).map((i) => ({ src: i.src, alt: i.alt })),
+  }));
+}
+
 export function getImageTarget(handle, index) {
   const { products } = load();
   const p = products.find((x) => x.handle === handle);
