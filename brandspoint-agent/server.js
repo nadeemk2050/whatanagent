@@ -7,6 +7,7 @@ import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { createStoreApi } from './storeApi.mjs';
 import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL } from '../aiProviders.mjs';
+import { sourceList, findCatalogueMatches } from '../cosmeticsCatalog.mjs';
 
 dotenv.config();
 
@@ -3458,6 +3459,24 @@ app.get('/api/abandoned-checkouts', async (req, res) => {
     console.error("Error in /api/abandoned-checkouts:", err);
     res.status(500).json({ error: err.message });
   }
+});
+
+// Catalogue read-only routes for the SPA. The page bundle remaps /api/… to
+// /ecommerce/api/… so these must exist on this app, not only on the root app.
+app.get('/api/catalog/sources', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true, sources: sourceList() });
+});
+
+app.get('/api/catalog/match', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const matches = findCatalogueMatches({
+    sku: req.query.sku || '',
+    barcode: req.query.barcode || '',
+    title: req.query.title || '',
+    brand: req.query.brand || '',
+  }, Math.min(Number(req.query.limit) || 3, 10));
+  res.json({ ok: true, matches });
 });
 
 // GET Price Compare — live competitor prices via Google Shopping (SerpAPI)

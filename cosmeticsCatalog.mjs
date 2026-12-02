@@ -293,7 +293,7 @@ function buildSourcesMeta(products, previous = {}) {
 const WEBP_BYTES_PER_IMAGE = 41 * 1024;
 const WEBP_BYTES_PER_PRODUCT = 7 * 1024;
 
-function sourceList() {
+export function sourceList() {
   const { meta, products } = load();
   const previous = (meta && meta.sources) || {};
   const computed = buildSourcesMeta(products, previous);
