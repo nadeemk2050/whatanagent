@@ -493,6 +493,12 @@ if (typeof window !== 'undefined') {
       method: 'POST',
       body: { docs, replace: true, replacePaths: replacePaths || [], override: true },
     }).then((r) => { refreshListeners(); return r; }),
+    // Destructive, password-gated stock wipe. Only the server decides whether the
+    // password is right; the browser never stores it.
+    cleanStock: (password, paths) => call('/clean', {
+      method: 'POST',
+      body: { password, paths: paths || [] },
+    }).then((r) => { refreshListeners(); return r; }),
     connectivity: {
       status: () => call('/connectivity/status'),
       connect: () => call('/connectivity/connect', { method: 'POST', body: {} }),

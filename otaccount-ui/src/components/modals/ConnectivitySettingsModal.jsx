@@ -261,6 +261,47 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
     }
   }
 
+  // Password-gated wipe of the stock side only. Team members, roles, settings and
+  // the website connection are never part of the paths sent below.
+  function askCleanStock() {
+    const password = window.prompt("Enter the clean password to delete all OTACCOUNT stock data");
+    if (password === null) return;
+    showMessageBox(
+      "Clean OTACCOUNT stock?",
+      "Every product, purchase invoice, sales voucher, sales order and pending sync note is deleted. "
+      + "Team members, roles, settings and the website connection stay untouched. "
+      + "A backup is saved on the server first. Continue?",
+      "confirm",
+      () => runCleanStock(password.trim()),
+      null,
+      true,
+    );
+  }
+
+  async function runCleanStock(password) {
+    if (!appId || !dataScopeId) return showMessageBox("Not signed in", "Sign in before cleaning stock.");
+    if (!password) return showMessageBox("Password required", "Type the clean password.");
+    setLoading(true);
+    try {
+      const paths = ["products", "purchaseInvoices", "salesVouchers", "salesOrders", "solutionCentre"]
+        .map((name) => `artifacts/${appId}/users/${dataScopeId}/${name}`);
+      const result = await window.OT.cleanStock(password, paths);
+      setReport(null);
+      setWebsiteProducts([]);
+      setInventoryChecked(false);
+      showMessageBox(
+        "OTACCOUNT cleaned",
+        `${result.removed} record(s) removed. Team members, roles and settings were not touched.`,
+        "alert",
+        () => window.location.reload(),
+      );
+    } catch (error) {
+      showMessageBox("Clean failed", error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   // The reverse of the button above: throw away the OTACCOUNT side and rebuild it
   // from the live website, with one opening purchase invoice per in-stock item.
   function askOverrideOtaccount() {
@@ -757,6 +798,20 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
                   </p>
                 </div>
               )}
+            </div>
+            <div style={{ marginTop: 18, borderTop: "1px dashed #fca5a5", paddingTop: 14 }}>
+              <h4 style={{ margin: 0 }}>🧹 Clean OTACCOUNT stock for fresh data</h4>
+              <p style={{ margin: "4px 0 10px", fontSize: ".85rem", color: "#607d8b" }}>
+                Deletes every product, purchase invoice, sales voucher, sales order and pending sync note. Team members, roles, settings and the website connection are not touched. A backup is saved on the server first.
+              </p>
+              <button
+                className="btn"
+                onClick={askCleanStock}
+                disabled={loading}
+                style={{ background: "#b91c1c", color: "#fff", border: "none" }}
+              >
+                {loading ? "Working…" : "Clean stock…"}
+              </button>
             </div>
             {inventoryChecked && <button className="btn" style={{ marginTop: 16 }} onClick={() => setTab("correct")}>Open Stock Correction →</button>}
           </section>

@@ -964,6 +964,51 @@ export function registerOtAccountRoutes(app) {
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
   });
 
+  // ---- password-gated stock wipe ("clean for fresh data") ----------------
+  // Only the stock collections can ever be named here: team members, profiles,
+  // roles/settings and the website binding are refused by construction.
+  const CLEAN_COLLECTIONS = new Set(['products', 'purchaseInvoices', 'salesVouchers', 'salesOrders', 'solutionCentre']);
+  app.post(base + '/clean', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    try {
+      const body = await readJsonBody(req);
+      const expected = String(process.env.OT_CLEAN_PASSWORD || 'abcd');
+      if (String(body.password || '').trim() !== expected) {
+        return res.status(403).json({ ok: false, error: 'Wrong clean password.' });
+      }
+      const paths = (Array.isArray(body.paths) ? body.paths : [])
+        .map((p) => String(p || '').split('/').filter(Boolean))
+        .filter((parts) => parts.length > 0 && CLEAN_COLLECTIONS.has(parts[parts.length - 1]));
+      if (!paths.length) return res.status(400).json({ ok: false, error: 'No stock collections to clean.' });
+
+      const state = load(ctx.site);
+      // Always keep a rollback copy of the whole workspace first.
+      try {
+        const dir = path.join(DATA_DIR, 'backups');
+        fs.mkdirSync(dir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        fs.writeFileSync(path.join(dir, `${ctx.site}-pre-clean-${stamp}.json`), JSON.stringify(state));
+      } catch (err) {
+        console.warn('[OTACCOUNT] clean backup failed:', err.message);
+      }
+
+      let removed = 0;
+      for (const parts of paths) {
+        const prefix = parts.join('/') + '\u0000';
+        for (const key of Object.keys(state.docs)) {
+          if (!key.startsWith(prefix)) continue;
+          delete state.docs[key];
+          removed++;
+        }
+      }
+      touch(ctx.site);
+      res.json({ ok: true, removed });
+    } catch (e) {
+      res.status(400).json({ ok: false, error: e.message });
+    }
+  });
+
   // A tiny status page so the owner can see the storage is local and working.
   app.get(base + '/status', (req, res) => {
     const rows = [];
