@@ -308,14 +308,74 @@ function backupCatalog() {
   }
 }
 
+/** Rebuild the merged view from sources/*.json when they are present. */
+function loadFromSources() {
+  let files = [];
+  try { files = fs.readdirSync(SOURCES_DIR).filter((f) => f.endsWith('.json')); } catch (e) { return null; }
+  if (!files.length) return null;
+  const products = [];
+  const sources = {};
+  const seen = new Set();
+  for (const file of files.sort()) {
+    const parsed = readJson(path.join(SOURCES_DIR, file), null);
+    if (!parsed || !Array.isArray(parsed.products)) continue;
+    const key = (parsed.meta && parsed.meta.source) || file.replace(/\.json$/, '');
+    const rows = parsed.products.filter((p) => p && p.handle);
+    for (const p of rows) {
+      if (seen.has(p.handle)) continue;
+      seen.add(p.handle);
+      if (!p.source) p.source = key;
+      products.push(p);
+    }
+    sources[key] = {
+      key,
+      ...statsOf(rows),
+      currency: (parsed.meta && parsed.meta.currency) || '',
+      collectionCount: Number(parsed.meta && parsed.meta.collectionCount) || 0,
+      firstFetchedAt: (parsed.meta && parsed.meta.fetchedAt) || null,
+      lastFetchedAt: (parsed.meta && parsed.meta.fetchedAt) || null,
+      note: (parsed.meta && parsed.meta.note) || '',
+      imported: (parsed.meta && parsed.meta.imported) || null,
+    };
+  }
+  if (!products.length) return null;
+  return { products, sources };
+}
+
 function load() {
   if (CATALOG) return CATALOG;
   const parsed = readJson(DATA_FILE, null);
-  const products = parsed && Array.isArray(parsed.products) ? parsed.products : [];
+  const fromSources = loadFromSources();
+  const products = fromSources
+    ? fromSources.products
+    : ((parsed && Array.isArray(parsed.products)) ? parsed.products : []);
   // Rows written before multi-source storage came from the brandspoint sync.
   for (const p of products) if (!p.source) p.source = DEFAULT_SOURCE;
+
+  const meta = { ...((parsed && parsed.meta) || { source: DEFAULT_SOURCE, fetchedAt: null }) };
+  if (fromSources) {
+    const previous = (parsed && parsed.meta && parsed.meta.sources) || {};
+    for (const key of Object.keys(fromSources.sources)) {
+      const prev = previous[key] || {};
+      const next = fromSources.sources[key];
+      fromSources.sources[key] = {
+        ...next,
+        firstFetchedAt: prev.firstFetchedAt || prev.at || next.firstFetchedAt,
+        lastFetchedAt: prev.lastFetchedAt || next.lastFetchedAt,
+        currency: prev.currency || next.currency,
+        collectionCount: prev.collectionCount != null ? prev.collectionCount : next.collectionCount,
+        note: prev.note || next.note,
+        imported: prev.imported || next.imported,
+      };
+    }
+    meta.sources = fromSources.sources;
+    meta.productCount = products.length;
+    meta.variantCount = products.reduce((n, p) => n + (Number(p.variantCount) || 0), 0);
+    meta.imageCount = products.reduce((n, p) => n + (Number(p.imageCount) || 0), 0);
+  }
+
   CATALOG = {
-    meta: (parsed && parsed.meta) || { source: DEFAULT_SOURCE, fetchedAt: null },
+    meta,
     products,
     collections: parsed && Array.isArray(parsed.collections) ? parsed.collections : [],
   };
