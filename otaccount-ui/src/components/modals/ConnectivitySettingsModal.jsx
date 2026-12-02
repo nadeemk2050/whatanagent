@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { deleteDoc, doc, setDoc, updateDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { useData } from "../../context/DataContext";
+import { useAuth } from "../../context/AuthContext";
+import { usePermissions } from "../../context/PermissionsContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import InventorySyncPanel from "../connectivity/InventorySyncPanel";
 import { linkLocalProducts, pushLocalProducts, summarisePush } from "../../connectivity/syncToWebsite";
-import { compareInventories } from "../../connectivity/inventorySync";
+import { compareInventories, buildWebsiteSeedDocs } from "../../connectivity/inventorySync";
 
 const NEAR_LABEL = {
   spacing: "Space or punctuation only",
@@ -23,7 +25,10 @@ const cleanSku = (value) => String(value || "").trim().toUpperCase();
 
 export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const { products: localProducts, appId, dataScopeId } = useData();
+  const { userProfile } = useAuth();
+  const { can } = usePermissions();
   const { showMessageBox } = useMessageBox();
+  const canOverride = can("stock.override");
   const [tab, setTab] = useState("agent");
   const [status, setStatus] = useState(null);
   const [apiInfo, setApiInfo] = useState(null);
@@ -248,6 +253,63 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
             + (link.linked.length ? ` ${link.linked.length} newly linked.` : "")
             + (results.failed.length ? ` ${results.failed.length} failed (${results.failed[0].error}).` : "")
           : `No quantities were written.${results.failed.length ? ` ${results.failed.length} failed: ${results.failed[0].error}.` : " Link or match the items first."}`,
+      );
+    } catch (error) {
+      showMessageBox("Override failed", error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // The reverse of the button above: throw away the OTACCOUNT side and rebuild it
+  // from the live website, with one opening purchase invoice per in-stock item.
+  function askOverrideOtaccount() {
+    showMessageBox(
+      "Override OTACCOUNT from website?",
+      "This DELETES every product, purchase invoice, sales voucher and sales order in OTACCOUNT, then rebuilds the catalogue from the live website. "
+      + "In-stock items get one opening purchase invoice each, with the website price as the sell price. "
+      + "A backup of the current data is saved on the server first. Continue?",
+      "confirm",
+      runOverrideOtaccount,
+      null,
+      true,
+    );
+  }
+
+  async function runOverrideOtaccount() {
+    if (!appId || !dataScopeId) return showMessageBox("Not signed in", "Sign in before overriding stock.");
+    setLoading(true);
+    try {
+      const list = await window.OT.connectivity.products(true);
+      const website = list.products || [];
+      if (!website.length) return showMessageBox("Nothing to import", "The connected website returned no products.");
+      const base = (typeof window !== "undefined" && (
+        window.OT_BINDING?.url
+        || window.OT?.url
+        || (window.OT?.site ? "https://" + window.OT.site : "")
+      )) || "";
+      const date = new Date().toISOString().slice(0, 10);
+      const { docs, created, invoices } = buildWebsiteSeedDocs({
+        websiteProducts: website,
+        localProducts: [],
+        appId,
+        scope: dataScopeId,
+        date,
+        createInvoices: true,
+        actor: userProfile?.name || "OTACCOUNT",
+        siteBase: base,
+      });
+      const paths = ["products", "purchaseInvoices", "salesVouchers", "salesOrders", "solutionCentre"]
+        .map((name) => `artifacts/${appId}/users/${dataScopeId}/${name}`);
+      await window.OT.overrideStock(docs, paths);
+      const fresh = await window.OT.connectivity.products(true);
+      setWebsiteProducts(fresh.products || []);
+      setInventoryChecked(true);
+      showMessageBox(
+        "OTACCOUNT rebuilt",
+        `${created} product(s) created with ${invoices} opening purchase invoice(s) dated ${date}.`,
+        "alert",
+        () => window.location.reload(),
       );
     } catch (error) {
       showMessageBox("Override failed", error.message);
@@ -725,6 +787,24 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
               </p>
             )}
             <InventorySyncPanel websiteProducts={websiteProducts} onWebsiteProducts={setWebsiteProducts} />
+            {canOverride && (
+              <div style={{ border: "1px solid #fecaca", background: "#fff1f2", borderRadius: 10, padding: 12, margin: "4px 0 16px", display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+                <div style={{ minWidth: 220, flex: 1 }}>
+                  <strong style={{ color: "#991b1b" }}>⟲ Override OTACCOUNT stock from website</strong>
+                  <p style={{ margin: "4px 0 0", fontSize: ".82rem", color: "#7f1d1d" }}>
+                    Deletes all products, purchases, sales and orders, then rebuilds them from the live website — one opening purchase invoice per in-stock item, priced at the website price. A backup is saved on the server first.
+                  </p>
+                </div>
+                <button
+                  className="btn"
+                  onClick={askOverrideOtaccount}
+                  disabled={loading}
+                  style={{ background: "#b91c1c", color: "#fff", border: "none" }}
+                >
+                  {loading ? "Working…" : "Override OTACCOUNT"}
+                </button>
+              </div>
+            )}
             <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
               <div><h3 style={{ margin: 0 }}>✏️ Show and Correct Stock & Quantity</h3><p>Viewing is always safe. Press Edit only when a correction is needed.</p></div>
               <input className="form-input" placeholder="Search name or SKU..." value={search} onChange={(event) => setSearch(event.target.value)} style={{ maxWidth: 320 }} />

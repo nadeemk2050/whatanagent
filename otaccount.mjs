@@ -881,13 +881,27 @@ export function registerOtAccountRoutes(app) {
     try {
       const body = await readJsonBody(req);
       const docs = Array.isArray(body.docs) ? body.docs : [];
-      const replace = !!body.replace;
       const state = load(ctx.site);
-      // Two different features share this endpoint: the app's full Backup restore
-      // (replace/binding/profiles) and the stock sync's additive import. Only the
-      // first is a backup.restore; the second is ordinary stock.sync work.
+      // Three different features share this endpoint:
+      //   • the app's full Backup restore (replace/binding/profiles) -> backup.restore
+      //   • "Override stock from website" (override)                 -> stock.override
+      //   • the stock sync's additive import                          -> stock.sync
+      const isOverride = body.override === true;
+      const replace = !!body.replace || isOverride;
       const isFullRestore = replace || body.binding !== undefined || Array.isArray(body.profiles);
-      if (!requireCapability(state, ctx.sess.uid, isFullRestore ? 'backup.restore' : 'stock.sync', res)) return;
+      const needed = isOverride ? 'stock.override' : (isFullRestore ? 'backup.restore' : 'stock.sync');
+      if (!requireCapability(state, ctx.sess.uid, needed, res)) return;
+      if (isOverride) {
+        // Keep a rollback copy of the whole workspace on the server before wiping it.
+        try {
+          const dir = path.join(DATA_DIR, 'backups');
+          fs.mkdirSync(dir, { recursive: true });
+          const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+          fs.writeFileSync(path.join(dir, `${ctx.site}-pre-override-${stamp}.json`), JSON.stringify(state));
+        } catch (err) {
+          console.warn('[OTACCOUNT] override backup failed:', err.message);
+        }
+      }
       const wanted = new Map();
       for (const p of Array.isArray(body.replacePaths) ? body.replacePaths : []) {
         if (typeof p === 'string' && p) wanted.set(p, new Set());

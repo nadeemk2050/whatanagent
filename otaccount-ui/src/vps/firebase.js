@@ -487,6 +487,12 @@ if (typeof window !== 'undefined') {
     // One request per chunk keeps the 12 MB body cap safe on a large catalogue.
     importDocs: (docs) => call('/import', { method: 'POST', body: { docs } })
       .then((r) => { refreshListeners(); return r; }),
+    // Destructive rebuild from the live website: clears the listed collections and
+    // writes the fresh catalogue. The server saves a rollback copy first.
+    overrideStock: (docs, replacePaths) => call('/import', {
+      method: 'POST',
+      body: { docs, replace: true, replacePaths: replacePaths || [], override: true },
+    }).then((r) => { refreshListeners(); return r; }),
     connectivity: {
       status: () => call('/connectivity/status'),
       connect: () => call('/connectivity/connect', { method: 'POST', body: {} }),

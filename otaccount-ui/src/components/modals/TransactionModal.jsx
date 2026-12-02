@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
+import { usePermissions } from "../../context/PermissionsContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { collection, doc, runTransaction } from "firebase/firestore";
 import { FaTrash, FaPlus, FaSave } from "react-icons/fa";
@@ -12,23 +13,25 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
     const { products, appId, dataScopeId, ownerId } = useData();
     const { currentUser, userProfile } = useAuth();
     const { showMessageBox } = useMessageBox();
+    const { can } = usePermissions();
 
     const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
     const [refOrBuyer, setRefOrBuyer] = useState("");
     const [narration, setNarration] = useState("");
-    const [items, setItems] = useState([{ productId: "", quantity: 1, key: Date.now() }]);
+    const [items, setItems] = useState([{ productId: "", quantity: 1, sellPrice: "", key: Date.now() }]);
     const [loading, setLoading] = useState(false);
 
     if (!isOpen) return null;
 
     const targetScope = dataScopeId || ownerId || currentUser?.uid;
     const isPurchase = type === 'purchase';
+    const showSellPrice = isPurchase && can('products.sellPrice');
     const title = isPurchase ? "Purchase Invoice" : "Sales Voucher";
     const refLabel = isPurchase ? "Reference No.:" : "Buyer Name:";
     const collectionName = isPurchase ? "purchaseInvoices" : "salesVouchers";
 
     function handleAddItem() {
-        setItems([...items, { productId: "", quantity: 1, key: Date.now() + Math.random() }]);
+        setItems([...items, { productId: "", quantity: 1, sellPrice: "", key: Date.now() + Math.random() }]);
     }
 
     function handleRemoveItem(index) {
@@ -39,6 +42,13 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
     function handleItemChange(index, field, value) {
         const newItems = [...items];
         newItems[index][field] = value;
+        // Picking a product fills its sell price from the stored (website) price.
+        if (field === 'productId' && showSellPrice) {
+            const product = products.find(p => p.id === value);
+            newItems[index].sellPrice = product && product.price !== undefined && product.price !== null
+                ? String(product.price)
+                : "";
+        }
         setItems(newItems);
     }
 
@@ -51,6 +61,10 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
         if (!refOrBuyer.trim()) return showMessageBox("Input Error", `Please enter ${isPurchase ? "Reference No." : "Buyer Name"}.`);
         if (items.some(item => !item.productId || item.quantity <= 0)) {
             return showMessageBox("Input Error", "Please ensure all items have a valid product and quantity > 0.");
+        }
+        if (showSellPrice && items.some(item => item.sellPrice !== "" && item.sellPrice !== undefined && item.sellPrice !== null
+            && (!Number.isFinite(Number(item.sellPrice)) || Number(item.sellPrice) < 0))) {
+            return showMessageBox("Input Error", "Sell price must be zero or more, or left empty.");
         }
 
         if (!isPurchase) {
@@ -96,7 +110,12 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                         throw new Error(`Stock would become negative for product ${item.productId}`);
                     }
 
-                    transaction.update(productReads[index].ref, { stock: newStock });
+                    const rawPrice = showSellPrice ? item.sellPrice : "";
+                    const sellPrice = rawPrice === "" || rawPrice === undefined || rawPrice === null ? null : Number(rawPrice);
+                    transaction.update(productReads[index].ref, {
+                        stock: newStock,
+                        ...(sellPrice !== null && Number.isFinite(sellPrice) ? { price: sellPrice } : {}),
+                    });
                 });
 
                 // User name for audit log
@@ -109,7 +128,12 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                     date,
                     [isPurchase ? 'refNo' : 'buyerName']: refOrBuyer,
                     narration,
-                    items: items.map(({ productId, quantity }) => ({ productId, quantity: Number(quantity) })),
+                    items: items.map(({ productId, quantity, sellPrice }) => ({
+                        productId,
+                        quantity: Number(quantity),
+                        ...(showSellPrice && sellPrice !== "" && sellPrice !== undefined && sellPrice !== null
+                            ? { sellPrice: Number(sellPrice) } : {}),
+                    })),
                     timestamp: new Date().toISOString(),
                     // Audit fields
                     createdBy: auditUserName,
@@ -135,7 +159,7 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
             setDate(new Date().toISOString().split('T')[0]);
             setRefOrBuyer("");
             setNarration("");
-            setItems([{ productId: "", quantity: 1, key: Date.now() }]);
+            setItems([{ productId: "", quantity: 1, sellPrice: "", key: Date.now() }]);
         } catch (error) {
             showMessageBox("Error", "Failed to save transaction: " + error.message);
         } finally {
@@ -205,6 +229,18 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                                         required
                                         className="txn-qty-input"
                                     />
+                                    {showSellPrice && (
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            value={item.sellPrice ?? ""}
+                                            onChange={e => handleItemChange(index, 'sellPrice', e.target.value)}
+                                            title="Sell price for this product"
+                                            placeholder="Sell"
+                                            className="txn-qty-input txn-sell-input"
+                                        />
+                                    )}
                                     <button type="button" onClick={() => handleRemoveItem(index)} title="Remove item" className="txn-remove-btn">
                                         <FaTrash size={14} />
                                     </button>

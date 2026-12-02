@@ -19,6 +19,8 @@
 .txn-qty-input { width:62px !important; min-width:62px !important; max-width:62px !important; flex:0 0 62px; height:38px; min-height:38px !important; padding:4px 6px !important; font-size:1rem !important; font-weight:600; text-align:center; box-sizing:border-box; }
 .txn-qty-input::-webkit-outer-spin-button,
 .modal-content input[type=number].txn-qty-input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+/* Sell price on a purchase line: money, so a little wider and quieter than qty */
+.txn-qty-input.txn-sell-input { width:84px !important; min-width:84px !important; max-width:84px !important; flex:0 0 84px; font-weight:500; font-size:.88rem !important; }
 .txn-remove-btn { flex-shrink:0; border:none; background:transparent; color:#dc3545; cursor:pointer; padding:6px; display:flex; align-items:center; justify-content:center; border-radius:6px; min-height:0 !important; }
 .txn-remove-btn:hover { background-color:#fee2e2; }
 .txn-add-item-btn { display:inline-flex; align-items:center; gap:5px; padding:6px 12px !important; min-height:34px !important; font-size:.85rem !important; border-radius:6px; box-shadow:none; }

@@ -63,6 +63,10 @@ export const CAPABILITIES = [
     hint: 'Manual stock corrections and the opening-stock capture.', defaults: matrix('manager') },
   { id: 'stock.sync', group: 'inventory', label: 'Import stock files (Inventory Sync)',
     hint: 'Upload a website/stock file and apply the matched quantities.', defaults: matrix('manager') },
+  { id: 'stock.override', group: 'inventory', label: 'Override stock from website',
+    hint: 'Wipe OTACCOUNTS stock, sales and vouchers, then rebuild the catalogue and opening purchase invoices from the live website. A server backup is taken first.', defaults: matrix('manager') },
+  { id: 'products.sellPrice', group: 'inventory', label: 'Set & see sell price',
+    hint: 'The price a product is sold at, added on purchase invoices and started from the website price.', defaults: matrix('manager') },
 
   // ---------------------------------------------------------------- purchases
   { id: 'purchase.create', group: 'purchases', label: 'Create purchase invoices',

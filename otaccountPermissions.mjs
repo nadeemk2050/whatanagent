@@ -103,6 +103,22 @@ export function sanitizeWrite(state, pathName, id, data, uid) {
     // the workspace that owns the data. Role and owner flags are not.
     return strip(['role', 'isOwner', 'isTeamMember', 'uid']);
   }
+  if (collection === 'products') {
+    // Sell price is a money field: only roles allowed to see it may write it.
+    return can(state, uid, 'products.sellPrice') ? data : strip(['price', 'sellPrice']);
+  }
+  if (collection === 'purchaseInvoices' && !can(state, uid, 'products.sellPrice') && Array.isArray(data.items)) {
+    // Keep the line items intact but never let a role without the price right
+    // write a sell price into a voucher.
+    return {
+      ...data,
+      items: data.items.map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const { sellPrice, ...rest } = item;
+        return rest;
+      }),
+    };
+  }
   if (collection === 'team_members') return strip(['role']);
   return data;
 }
@@ -164,7 +180,13 @@ export function capabilityForWrite(state, pathName, id, method, uid, data) {
   const collection = parts[parts.length - 1] || '';
   const verb = method === 'POST' ? 'create' : method === 'DELETE' ? 'delete' : 'update';
 
-  if (collection === 'products' && verb === 'update' && isStockOnly(data)) return 'stock.voucher';
+  if (collection === 'products' && verb === 'update') {
+    const keys = Object.keys(data || {});
+    if (keys.length && keys.every(k => STOCK_ONLY_FIELDS.has(k))) return 'stock.voucher';
+    // A purchase invoice can also carry the sell price for the product.
+    if (keys.length && keys.every(k => STOCK_ONLY_FIELDS.has(k) || k === 'price' || k === 'sellPrice')
+      && can(state, uid, 'products.sellPrice')) return 'products.sellPrice';
+  }
 
   if (collection === 'users') {
     if (String(id) === String(uid)) return 'profile.edit';

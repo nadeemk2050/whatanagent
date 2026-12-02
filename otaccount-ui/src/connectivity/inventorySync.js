@@ -535,12 +535,17 @@ function localIndex(localProducts = []) {
   return { bySku, byName };
 }
 
-export function openingInvoice({ date, productId, quantity, actor }) {
+export function openingInvoice({ date, productId, quantity, actor, sellPrice }) {
+  const price = Number(sellPrice);
   return {
     date,
     refNo: `OPENING-${date}`,
     narration: "Opening stock captured from the live website",
-    items: [{ productId, quantity: Number(quantity) }],
+    items: [{
+      productId,
+      quantity: Number(quantity),
+      ...(sellPrice !== undefined && sellPrice !== null && sellPrice !== '' && Number.isFinite(price) ? { sellPrice: price } : {}),
+    }],
     timestamp: new Date().toISOString(),
     createdBy: actor || "OTACCOUNT",
     lastEditedBy: actor || "OTACCOUNT",
@@ -652,7 +657,7 @@ export function buildWebsiteSeedDocs({ websiteProducts = [], localProducts = [],
       docs.push({
         path: invoicesPath(appId, scope),
         id: `open-${id}-${date}`,
-        data: openingInvoice({ date, productId: id, quantity: stock, actor }),
+        data: openingInvoice({ date, productId: id, quantity: stock, actor, sellPrice: product.price }),
       });
       invoices += 1;
     }
