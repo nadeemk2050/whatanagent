@@ -162,7 +162,7 @@
 
 <header class="top">
   <div class="top-inner">
-    <a class="back" href="/admin.html">← Dashboard</a>
+    <a class="back" id="backLink" href="/admin.html">← Dashboard</a>
     <div>
       <h1 id="pageTitle">Databases for Websites</h1>
       <div class="sub" id="pageSub">Product data and images our websites can reuse at any time</div>
@@ -834,6 +834,13 @@ function goHomeDatabases() {
 function route() {
   const hash = location.hash.replace(/^#/, '');
   const home = $('viewHome'), list = $('viewList');
+  const back = $('backLink');
+  const inDatabase = hash.startsWith('/cosmetics');
+  if (back) {
+    back.textContent = inDatabase ? '← All databases' : '← Dashboard';
+    back.setAttribute('href', inDatabase ? '#/' : '/admin.html');
+    back.title = inDatabase ? 'Back to all website databases' : 'Back to the dashboard';
+  }
   if (hash.startsWith('/cosmetics/')) {
     home.classList.add('hidden'); list.classList.add('hidden');
     openProduct(decodeURIComponent(hash.replace('/cosmetics/', '')));
