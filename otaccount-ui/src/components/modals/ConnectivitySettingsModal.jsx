@@ -274,7 +274,7 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
       "confirm",
       () => runCleanStock(password.trim()),
       null,
-      true,
+      false,
     );
   }
 
@@ -286,6 +286,12 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
       const paths = ["products", "purchaseInvoices", "salesVouchers", "salesOrders", "solutionCentre"]
         .map((name) => `artifacts/${appId}/users/${dataScopeId}/${name}`);
       const result = await window.OT.cleanStock(password, paths);
+      if (!result.removed) {
+        return showMessageBox(
+          "Nothing removed",
+          "The server found no stock records in this workspace. Check that you are signed in to the account that owns the data.",
+        );
+      }
       setReport(null);
       setWebsiteProducts([]);
       setInventoryChecked(false);
@@ -313,7 +319,7 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
       "confirm",
       runOverrideOtaccount,
       null,
-      true,
+      false,
     );
   }
 
