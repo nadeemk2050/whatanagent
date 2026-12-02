@@ -2461,6 +2461,7 @@ Brands Point AE
           handle: selectedProduct.handle || '',
           sku: (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].sku) || '',
           barcode: (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].barcode) || '',
+          brand: selectedProduct.vendor || '',
           enrichCatalogue,
           refreshSourcePrices
         })

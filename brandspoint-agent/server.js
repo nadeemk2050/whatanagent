@@ -4190,7 +4190,7 @@ app.post('/api/generate-seo', async (req, res) => {
   const config = requestConfig(req);
   const {
     title, description, tags, images, model: clientModel, minEnglishWords, optimizeImages,
-    enrichCatalogue, refreshSourcePrices, sku, barcode
+    enrichCatalogue, refreshSourcePrices, sku, barcode, brand
   } = req.body;
   const selectedModel = clientModel || 'deepseek';
 
@@ -4206,7 +4206,7 @@ app.post('/api/generate-seo', async (req, res) => {
     if (enrichCatalogue !== false) {
       try {
         const { findCatalogueMatches } = await import('../cosmeticsCatalog.mjs');
-        catalogueMatches = findCatalogueMatches({ sku, barcode, title }, 3);
+        catalogueMatches = findCatalogueMatches({ sku, barcode, title, brand }, 3);
         if (refreshSourcePrices !== false) {
           await Promise.all(catalogueMatches.map(async (m) => {
             if (!m.productUrl) return;

@@ -1174,22 +1174,56 @@ export function getProduct(handle) {
 }
 
 /**
- * Cross-source lookup used by the e-commerce agent: exact SKU, barcode, then exact
- * cleaned title. Returns full product data (description, tags, images, prices).
+ * Cross-source lookup used by the e-commerce agent: exact SKU, barcode or cleaned
+ * title first, then a conservative token-overlap match (spelling and size-safe).
+ * Returns full product data (description, tags, images, prices).
  */
-export function findCatalogueMatches({ sku = '', barcode = '', title = '' } = {}, limit = 5) {
+export function findCatalogueMatches({ sku = '', barcode = '', title = '', brand = '' } = {}, limit = 5) {
   const { products } = load();
   const clean = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const norm = (s) => clean(s)
+    .replace(/moisturis/g, 'moisturiz')
+    .replace(/colour/g, 'color')
+    .replace(/favour/g, 'favor')
+    .replace(/serum/g, 'serum');
+  const STOP = new Set(['and', 'for', 'the', 'with', 'to', 'of', 'in', 'a', 'an', 'by', 'skin', 'new', 'pcs', 'pc', 'size', 'oz', 'ml', 'gm', 'gram', 'grams', 'kg', 'ltr']);
+  const tokens = (s) => norm(s).split(' ').filter((t) => t
+    && !STOP.has(t)
+    && !/^\d+$/.test(t)
+    && !/^\d+(ml|g|oz|kg|l|pcs?|x\d+)$/.test(t)
+    && t.length >= 3);
+
   const wantSku = String(sku || '').trim().toLowerCase();
   const wantBarcode = String(barcode || '').trim();
   const wantTitle = clean(title);
-  const rows = products.filter((p) => {
+
+  let rows = products.filter((p) => {
     if (wantSku && (p.skus || []).some((s) => String(s).toLowerCase() === wantSku)) return true;
     if (wantBarcode && (p.barcodes || []).includes(wantBarcode)) return true;
     if (wantTitle && clean(p.title) === wantTitle) return true;
     return false;
-  }).slice(0, limit);
-  return rows.map((p) => ({
+  });
+
+  if (!rows.length) {
+    const query = tokens(title);
+    if (query.length >= 3) {
+      const brandKey = tokens(brand)[0] || '';
+      const scored = [];
+      for (const p of products) {
+        const pt = new Set(tokens(p.title));
+        let overlap = 0;
+        for (const t of query) if (pt.has(t)) overlap++;
+        const ratio = overlap / query.length;
+        if (overlap < 3 || ratio < 0.7) continue;
+        const vendorHit = brandKey && norm(p.vendor).includes(brandKey) ? 1 : 0;
+        scored.push({ p, overlap, ratio, vendorHit });
+      }
+      scored.sort((a, b) => (b.vendorHit - a.vendorHit) || (b.overlap - a.overlap) || (a.p.handle.length - b.p.handle.length));
+      rows = scored.slice(0, limit).map((x) => x.p);
+    }
+  }
+
+  return rows.slice(0, limit).map((p) => ({
     source: p.source || '',
     handle: p.handle,
     title: p.title,
