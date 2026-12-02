@@ -12,6 +12,7 @@ import {
     updateProfile
 } from "firebase/auth";
 import { doc, getDoc, setDoc, onSnapshot, serverTimestamp, collection, query, where, getDocs, updateDoc } from "firebase/firestore";
+import { roleLabel, roleIdFromName } from "../permissions";
 
 const AuthContext = createContext();
 
@@ -194,32 +195,44 @@ export function AuthProvider({ children }) {
                 unsubscribeUserDoc = onSnapshot(userDocRef, (docSnap) => {
                     if (docSnap.exists()) {
                         const data = docSnap.data();
-                        const isOwner = !data.ownerId || data.ownerId === user.uid;
+                        // The server knows who owns the workspace; fall back to the profile
+                        // only when an older token did not carry the flags.
+                        const isOwner = typeof user.isOwner === 'boolean'
+                            ? user.isOwner
+                            : (!data.ownerId || data.ownerId === user.uid);
+                        const serverRoleId = user.roleId || '';
+                        const roleId = serverRoleId || roleIdFromName(data.role);
+                        const role = serverRoleId ? roleLabel(serverRoleId) : (data.role || (isOwner ? "Owner" : "Team Member"));
                         setUserProfile({
                             uid: user.uid,
                             email: user.email,
                             name: data.name || user.displayName || "",
                             companyName: data.companyName || "",
                             nameLocked: Boolean(data.name && data.name.trim() !== ""),
-                            role: data.role || (isOwner ? "Owner" : "Team Member"),
                             ownerId: data.ownerId || user.uid,
-                            isOwner: isOwner,
                             isTeamMember: Boolean(data.isTeamMember),
                             phone: data.phone || "",
                             address: data.address || "",
-                            ...data
+                            ...data,
+                            role,
+                            roleId,
+                            isOwner,
                         });
                     } else {
-                        // User document doesn't exist yet -> Default to Owner
+                        // No profile document yet. Trust the server: a brand-new account
+                        // is NOT the owner unless the server says so.
+                        const serverRoleId = user.roleId || '';
+                        const isOwner = Boolean(user.isOwner);
                         setUserProfile({
                             uid: user.uid,
                             email: user.email,
                             name: user.displayName || "",
                             companyName: "",
                             nameLocked: Boolean(user.displayName && user.displayName.trim() !== ""),
-                            role: "Owner",
-                            ownerId: user.uid,
-                            isOwner: true,
+                            role: serverRoleId ? roleLabel(serverRoleId) : "",
+                            roleId: serverRoleId,
+                            ownerId: isOwner ? user.uid : "",
+                            isOwner,
                             isTeamMember: false,
                             phone: "",
                             address: ""
@@ -234,9 +247,10 @@ export function AuthProvider({ children }) {
                         email: user.email,
                         name: user.displayName || "",
                         companyName: "",
-                        role: "Owner",
-                        ownerId: user.uid,
-                        isOwner: true
+                        role: user.roleId ? roleLabel(user.roleId) : "",
+                        roleId: user.roleId || "",
+                        ownerId: user.isOwner ? user.uid : "",
+                        isOwner: Boolean(user.isOwner)
                     });
                     setLoading(false);
                 });

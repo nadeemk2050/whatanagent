@@ -120,6 +120,16 @@ function publicUser(u) {
   return { uid: u.uid, email: u.email, displayName: u.displayName || '', createdAt: u.createdAt };
 }
 
+// The browser gets the authoritative owner/role flags with every session, so the
+// UI never has to guess (a new account with no profile used to look like an owner).
+function sessionUser(state, user, sess) {
+  const base = user
+    ? publicUser(user)
+    : { uid: sess?.uid, email: sess?.email, displayName: '', createdAt: null };
+  const info = base.uid ? rolePowersFor(state, base.uid) : { owner: false, roleId: '' };
+  return { ...base, shared: !!(sess && sess.shared), isOwner: info.owner, roleId: info.roleId };
+}
+
 /* ---------------------------------------------------------------- middleware */
 function cors(req, res, next) {
   res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
@@ -253,7 +263,7 @@ export function registerOtAccountRoutes(app) {
       const token = newToken();
       state.sessions[token] = { uid, email: mail, at: Date.now() };
       touch(site);
-      res.json({ ok: true, token, user: publicUser(state.users[uid]) });
+      res.json({ ok: true, token, user: sessionUser(state, state.users[uid], state.sessions[token]) });
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
   });
 
@@ -271,7 +281,7 @@ export function registerOtAccountRoutes(app) {
       const token = newToken();
       state.sessions[token] = { uid: user.uid, email: user.email, at: Date.now() };
       touch(site);
-      res.json({ ok: true, token, user: publicUser(user) });
+      res.json({ ok: true, token, user: sessionUser(state, user, state.sessions[token]) });
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
   });
 
@@ -340,7 +350,7 @@ export function registerOtAccountRoutes(app) {
     const token = newToken();
     state.sessions[token] = { uid, email: 'Shared workspace', shared: true, at: Date.now() };
     touch(site);
-    res.json({ ok: true, token, user: publicUser(state.users[uid]) });
+    res.json({ ok: true, token, user: sessionUser(state, state.users[uid], state.sessions[token]) });
   });
 
   app.get(base + '/auth/session', (req, res) => {
@@ -349,8 +359,7 @@ export function registerOtAccountRoutes(app) {
     const sess = sessionOf(req, site);
     if (!sess) return res.status(401).json({ ok: false, error: 'no session' });
     const user = load(site).users[sess.uid];
-    res.json({ ok: true, user: user ? { ...publicUser(user), shared: !!sess.shared }
-      : { uid: sess.uid, email: sess.email, displayName: '', shared: !!sess.shared } });
+    res.json({ ok: true, user: sessionUser(load(site), user, sess) });
   });
 
   app.post(base + '/auth/logout', async (req, res) => {
@@ -874,7 +883,11 @@ export function registerOtAccountRoutes(app) {
       const docs = Array.isArray(body.docs) ? body.docs : [];
       const replace = !!body.replace;
       const state = load(ctx.site);
-      if (!requireCapability(state, ctx.sess.uid, 'backup.restore', res)) return;
+      // Two different features share this endpoint: the app's full Backup restore
+      // (replace/binding/profiles) and the stock sync's additive import. Only the
+      // first is a backup.restore; the second is ordinary stock.sync work.
+      const isFullRestore = replace || body.binding !== undefined || Array.isArray(body.profiles);
+      if (!requireCapability(state, ctx.sess.uid, isFullRestore ? 'backup.restore' : 'stock.sync', res)) return;
       const wanted = new Map();
       for (const p of Array.isArray(body.replacePaths) ? body.replacePaths : []) {
         if (typeof p === 'string' && p) wanted.set(p, new Set());

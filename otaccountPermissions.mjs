@@ -99,7 +99,9 @@ export function sanitizeWrite(state, pathName, id, data, uid) {
     return out;
   };
   if (collection === 'users' && String(id) === String(uid)) {
-    return strip(['role', 'isOwner', 'ownerId', 'isTeamMember', 'uid']);
+    // ownerId stays writable: the login flow uses it to link a new team member to
+    // the workspace that owns the data. Role and owner flags are not.
+    return strip(['role', 'isOwner', 'isTeamMember', 'uid']);
   }
   if (collection === 'team_members') return strip(['role']);
   return data;
@@ -186,11 +188,18 @@ export function capabilityForWrite(state, pathName, id, method, uid, data) {
 /** Express-style guard. Returns true when allowed; otherwise answers 403. */
 export function requireCapability(state, uid, capabilityId, res) {
   if (can(state, uid, capabilityId)) return true;
-  const { roleId } = rolePowersFor(state, uid);
-  const role = roleId || 'this account';
+  const info = rolePowersFor(state, uid);
+  const ownerEmail = state?.users?.[ownerUidOf(state)]?.email || '';
+  if (!info.roleId) {
+    res.status(403).json({
+      ok: false,
+      error: `This account has no role yet. Ask the site owner${ownerEmail ? ' (' + ownerEmail + ')' : ''} to add you in Manage Team / Users.`,
+    });
+    return false;
+  }
   res.status(403).json({
     ok: false,
-    error: `Not allowed: ${capabilityLabel(capabilityId)} (role: ${role}). Ask the owner in Roles & Capabilities.`,
+    error: `Not allowed: ${capabilityLabel(capabilityId)} (role: ${info.roleId}). Ask the owner in Roles & Capabilities.`,
   });
   return false;
 }

@@ -35,7 +35,7 @@ export default function App() {
   const { currentUser } = useAuth();
   const { showMessageBox } = useMessageBox();
   const { products } = useData();
-  const { can, shared } = usePermissions();
+  const { can, shared, roleId } = usePermissions();
   const canManageProducts = can('products.create') || can('products.edit');
   const anyQuickAction = can('purchase.create') || can('sales.create') || can('sales.onDemand') || canManageProducts || can('reports.invoices');
 
@@ -260,6 +260,15 @@ export default function App() {
             fontSize: '0.85rem', fontWeight: 600,
           }}>
             Read-only workspace — log in to add purchases, sales or products.
+          </div>
+        )}
+        {!shared && currentUser && !roleId && (
+          <div style={{
+            margin: '10px 0', padding: '10px 12px', borderRadius: '8px',
+            background: '#e0e7ff', border: '1px solid #c7d2fe', color: '#3730a3',
+            fontSize: '0.85rem', fontWeight: 600,
+          }}>
+            This account has no role yet. Ask the site owner to add you in Manage Team / Users.
           </div>
         )}
         {activeView === 'inventory' && (

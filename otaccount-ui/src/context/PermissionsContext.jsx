@@ -41,15 +41,21 @@ export function PermissionsProvider({ children }) {
 
     const value = useMemo(() => {
         const shared = !uid || uid === "shared";
-        const isOwner = !shared && Boolean(userProfile?.isOwner);
-        const roleId = shared ? "shared" : isOwner ? "owner" : roleIdFromName(userProfile?.role);
+        const isOwner = !shared && (typeof userProfile?.isOwner === "boolean"
+            ? userProfile.isOwner
+            : Boolean(currentUser?.isOwner));
+        const roleId = shared
+            ? "shared"
+            : isOwner
+                ? "owner"
+                : (userProfile?.roleId || currentUser?.roleId || roleIdFromName(userProfile?.role));
 
         const resolved = resolveRolePowers(overrides);
         const powers = shared ? { "inventory.view": true } : (roleId && resolved[roleId]) || {};
         const can = (capabilityId) => Boolean(powers[capabilityId]);
 
         return { can, roleId, isOwner, shared, powers };
-    }, [uid, userProfile?.isOwner, userProfile?.role, overrides]);
+    }, [uid, currentUser?.isOwner, currentUser?.roleId, userProfile?.isOwner, userProfile?.roleId, userProfile?.role, overrides]);
 
     return (
         <PermissionsContext.Provider value={value}>
