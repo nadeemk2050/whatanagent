@@ -29,6 +29,11 @@ const DATA_DIR = process.env.CATALOG_DATA_DIR || path.join(__dirname, 'data', 'c
 const DATA_FILE = path.join(DATA_DIR, 'cosmetics.json');
 const MEDIA_DIR = path.join(DATA_DIR, 'images');
 const MEDIA_FILE = path.join(DATA_DIR, 'media.json');
+const SOURCES_DIR = path.join(DATA_DIR, 'sources');
+const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const DEFAULT_SOURCE = 'brandspoint.ae';
+const HISTORY_LIMIT = 300;
 const API_VERSION = process.env.SHOPIFY_API_VERSION || '2024-04';
 const PER_PAGE = 250;
 const SYNC_COOLDOWN_MS = 60 * 1000;
@@ -199,12 +204,119 @@ function writeJson(file, value) {
   fs.renameSync(tmp, file);
 }
 
+// ---------------------------------------------------------------- sources + history
+// The catalogue is a merge of several websites; each keeps its own file under
+// sources/<slug>.json, and cosmetics.json stays the merged view the API serves.
+function sourceKeyOf(product) {
+  return String((product && product.source) || DEFAULT_SOURCE);
+}
+
+function sourceSlug(key) {
+  return String(key).toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '') || 'source';
+}
+
+function statsOf(products) {
+  return {
+    products: products.length,
+    variants: products.reduce((n, p) => n + (Number(p.variantCount) || 0), 0),
+    images: products.reduce((n, p) => n + (Number(p.imageCount) || 0), 0),
+  };
+}
+
+function loadHistory() {
+  const parsed = readJson(HISTORY_FILE, null);
+  return { entries: parsed && Array.isArray(parsed.entries) ? parsed.entries : [] };
+}
+
+/** Append one entry to the permanent sync log (newest first, capped). */
+export function recordHistory(entry) {
+  const file = loadHistory();
+  file.entries.unshift({
+    id: 'h-' + Date.now().toString(36) + '-' + Math.random().toString(16).slice(2, 6),
+    at: new Date().toISOString(),
+    ...entry,
+  });
+  while (file.entries.length > HISTORY_LIMIT) file.entries.pop();
+  writeJson(HISTORY_FILE, file);
+  return file.entries[0];
+}
+
+function writeSourceFile(key, products, extra = {}) {
+  writeJson(path.join(SOURCES_DIR, sourceSlug(key) + '.json'), {
+    meta: { source: key, ...statsOf(products), ...extra },
+    products,
+  });
+}
+
+/** Per-source stats for the UI, rebuilt from the products themselves. */
+function buildSourcesMeta(products, previous = {}) {
+  const now = new Date().toISOString();
+  const map = {};
+  for (const p of products) {
+    const key = sourceKeyOf(p);
+    if (!map[key]) {
+      const prev = previous[key] || {};
+      map[key] = {
+        key,
+        firstFetchedAt: prev.firstFetchedAt || prev.at || now,
+        lastFetchedAt: prev.lastFetchedAt || prev.at || now,
+        ...(prev.currency ? { currency: prev.currency } : {}),
+        ...(prev.note ? { note: prev.note } : {}),
+      };
+    }
+    map[key].products = (map[key].products || 0) + 1;
+    map[key].variants = (map[key].variants || 0) + (Number(p.variantCount) || 0);
+    map[key].images = (map[key].images || 0) + (Number(p.imageCount) || 0);
+  }
+  return map;
+}
+
+function sourceList() {
+  const { meta, products } = load();
+  const previous = (meta && meta.sources) || {};
+  const computed = buildSourcesMeta(products, previous);
+  return Object.values(computed)
+    .map((s) => {
+      const prev = previous[s.key] || {};
+      return {
+        ...s,
+        currency: prev.currency || '',
+        collections: Number(prev.collectionCount) || 0,
+        note: prev.note || '',
+        imported: Number(prev.imported) || null,
+      };
+    })
+    .sort((a, b) => String(a.key).localeCompare(String(b.key)));
+}
+
+/** Keep the last few whole-catalogue copies next to the data. */
+function backupCatalog() {
+  try {
+    if (!fs.existsSync(DATA_FILE)) return null;
+    ensureDir(BACKUP_DIR);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const dest = path.join(BACKUP_DIR, `cosmetics-${stamp}.json`);
+    fs.copyFileSync(DATA_FILE, dest);
+    const files = fs.readdirSync(BACKUP_DIR).filter((f) => /^cosmetics-.*\.json$/.test(f)).sort();
+    while (files.length > 8) {
+      try { fs.unlinkSync(path.join(BACKUP_DIR, files.shift())); } catch (e) { /* ignore */ }
+    }
+    return dest;
+  } catch (e) {
+    console.warn('[CATALOG] pre-sync backup failed:', e.message);
+    return null;
+  }
+}
+
 function load() {
   if (CATALOG) return CATALOG;
   const parsed = readJson(DATA_FILE, null);
+  const products = parsed && Array.isArray(parsed.products) ? parsed.products : [];
+  // Rows written before multi-source storage came from the brandspoint sync.
+  for (const p of products) if (!p.source) p.source = DEFAULT_SOURCE;
   CATALOG = {
-    meta: (parsed && parsed.meta) || { source: 'brandspoint.ae', fetchedAt: null },
-    products: parsed && Array.isArray(parsed.products) ? parsed.products : [],
+    meta: (parsed && parsed.meta) || { source: DEFAULT_SOURCE, fetchedAt: null },
+    products,
     collections: parsed && Array.isArray(parsed.collections) ? parsed.collections : [],
   };
   FACETS = null;
@@ -372,9 +484,31 @@ export async function mirrorImages({ force = false, limit = 0 } = {}) {
       await Promise.all(Array.from({ length: Math.max(1, Math.min(IMAGE_CONCURRENCY, queue.length)) }, worker));
       refreshMediaSummary();
       mirrorState.finishedAt = Date.now();
+      recordHistory({
+        action: 'images',
+        source: 'all sources',
+        triggeredBy: 'dashboard',
+        startedAt: new Date(mirrorState.startedAt).toISOString(),
+        finishedAt: new Date(mirrorState.finishedAt).toISOString(),
+        status: 'success',
+        products: mirrorState.done,
+        images: mirrorState.total,
+        failed: mirrorState.failed,
+        bytes: mirrorState.bytes,
+        note: 'Images mirrored locally as WebP',
+      });
     } catch (e) {
       mirrorState.error = e.message || String(e);
       console.error('[CATALOG] image mirror failed:', mirrorState.error);
+      recordHistory({
+        action: 'images',
+        source: 'all sources',
+        triggeredBy: 'dashboard',
+        startedAt: new Date(mirrorState.startedAt).toISOString(),
+        finishedAt: new Date().toISOString(),
+        status: 'error',
+        error: mirrorState.error,
+      });
     } finally {
       mirrorState.running = false;
     }
@@ -459,6 +593,7 @@ export async function syncCatalog({ force = false } = {}) {
 
   lastSyncAttempt = now;
   syncState = { running: true, startedAt: now, finishedAt: 0, page: 0, products: 0, error: null, collections: 0 };
+  const startedAtIso = new Date(now).toISOString();
 
   (async () => {
     try {
@@ -490,26 +625,82 @@ export async function syncCatalog({ force = false } = {}) {
           if (p) p.collectionHandles.push(c.handle);
         }
       }
+      // Tag every row so a later sync replaces only this website's products and
+      // never the other sources already stored.
+      for (const p of products) {
+        p.source = 'brandspoint.ae';
+        if (!p.sourceUrl) p.sourceUrl = p.productUrl;
+      }
       products.sort((a, b) => a.title.localeCompare(b.title));
+
+      const finishedAt = new Date().toISOString();
+      const previous = load();
+      const previousMeta = previous.meta || {};
+      const previousSources = previousMeta.sources || {};
+      const backupFile = backupCatalog();
+
+      writeSourceFile('brandspoint.ae', products, {
+        locale: 'en',
+        currency: 'AED',
+        fetchedAt: finishedAt,
+        collectionCount: collections.length,
+        apiVersion: API_VERSION,
+      });
+
+      const merged = [
+        ...products,
+        ...previous.products.filter((p) => sourceKeyOf(p) !== 'brandspoint.ae'),
+      ].sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+
+      const sources = buildSourcesMeta(merged, previousSources);
+      if (sources['brandspoint.ae']) {
+        sources['brandspoint.ae'].lastFetchedAt = finishedAt;
+        sources['brandspoint.ae'].collectionCount = collections.length;
+        sources['brandspoint.ae'].currency = 'AED';
+      }
 
       save({
         meta: {
-          source: 'brandspoint.ae',
           locale: 'en',
-          fetchedAt: new Date().toISOString(),
-          productCount: products.length,
-          variantCount: products.reduce((n, p) => n + p.variantCount, 0),
-          imageCount: products.reduce((n, p) => n + p.imageCount, 0),
+          fetchedAt: finishedAt,
+          productCount: merged.length,
+          variantCount: merged.reduce((n, p) => n + (Number(p.variantCount) || 0), 0),
+          imageCount: merged.reduce((n, p) => n + (Number(p.imageCount) || 0), 0),
           collectionCount: collections.length,
           apiVersion: API_VERSION,
+          sources,
+          lastSync: { source: 'brandspoint.ae', at: finishedAt, products: products.length },
         },
-        products,
+        products: merged,
         collections: collections.map(({ productIds, ...rest }) => rest),
       });
       syncState.finishedAt = Date.now();
+      recordHistory({
+        action: 'sync',
+        source: 'brandspoint.ae',
+        triggeredBy: 'dashboard',
+        startedAt: startedAtIso,
+        finishedAt,
+        status: 'success',
+        products: products.length,
+        variants: sources['brandspoint.ae'] ? sources['brandspoint.ae'].variants : 0,
+        images: sources['brandspoint.ae'] ? sources['brandspoint.ae'].images : 0,
+        collections: collections.length,
+        totalProducts: merged.length,
+        backup: backupFile ? path.basename(backupFile) : null,
+      });
     } catch (e) {
       syncState.error = e.message || String(e);
       console.error('[CATALOG] sync failed:', syncState.error);
+      recordHistory({
+        action: 'sync',
+        source: 'brandspoint.ae',
+        triggeredBy: 'dashboard',
+        startedAt: startedAtIso,
+        finishedAt: new Date().toISOString(),
+        status: 'error',
+        error: syncState.error,
+      });
     } finally {
       syncState.running = false;
     }
@@ -654,6 +845,8 @@ export function catalogStatus() {
       collections: (collections || []).length,
     },
     media: { ...getMediaSummary(), mirroring: mirrorState.running },
+    sources: sourceList(),
+    history: loadHistory().entries.slice(0, 20),
     mirror: mirrorState.running
       ? { running: true, done: mirrorState.done, total: mirrorState.total, failed: mirrorState.failed }
       : { running: false, done: mirrorState.done, total: mirrorState.total, failed: mirrorState.failed, lastError: mirrorState.error },
@@ -732,6 +925,16 @@ export function registerCatalogRoutes(app) {
   app.get(api + '/status', (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json(catalogStatus());
+  });
+
+  // Every website the catalogue was fetched from, plus the permanent sync log.
+  app.get(api + '/sources', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      sources: sourceList(),
+      history: loadHistory().entries.slice(0, Number(req.query.limit) || 100),
+    });
   });
 
   app.post(api + '/sync', guard, async (req, res) => {

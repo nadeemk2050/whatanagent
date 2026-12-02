@@ -208,6 +208,30 @@
         <div class="meta-line">Planned: supplier sheets, marketplace exports, competitor catalogues.</div>
       </div>
     </div>
+
+    <div class="section-title" style="margin-top:28px">Fetched from</div>
+    <div class="cards" id="sourceCards"><div class="meta-line">Loading…</div></div>
+
+    <div class="section-title" style="margin-top:28px">Sync history</div>
+    <div class="panel">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Website</th>
+              <th>Action</th>
+              <th style="text-align:right">Products</th>
+              <th style="text-align:right">Variants</th>
+              <th style="text-align:right">Images</th>
+              <th>Status</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="historyRows"><tr><td colspan="8">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
   </section>
 
   <!-- ================= LIST ================= -->
@@ -397,6 +421,69 @@ function showProgress(progress) {
 }
 function hideProgress() { $('homeProgress').classList.add('hidden'); }
 
+/* ---------------- sources + sync history ---------------- */
+const fmtWhen = (iso) => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('en-GB');
+};
+const num = (n) => Number(n || 0).toLocaleString();
+
+function renderSources(list) {
+  const wrap = $('sourceCards');
+  if (!wrap) return;
+  if (!list || !list.length) {
+    wrap.innerHTML = '<div class="meta-line">No website has been fetched yet.</div>';
+    return;
+  }
+  wrap.innerHTML = list.map((s) => `
+    <div class="db-card">
+      <div class="db-icon">🌐</div>
+      <h3>${esc(s.key)} <span class="pill gray" style="margin-left:6px">${esc(s.currency || '—')}</span></h3>
+      <p>${num(s.products)} products · ${num(s.variants)} variants · ${num(s.images)} images${s.collections ? ` · ${num(s.collections)} collections` : ''}</p>
+      <div class="meta-line">First fetched: ${fmtWhen(s.firstFetchedAt)}</div>
+      <div class="meta-line">Last fetched: ${fmtWhen(s.lastFetchedAt)}</div>
+      ${s.note ? `<div class="meta-line">${esc(s.note)}</div>` : ''}
+    </div>`).join('');
+}
+
+function renderHistory(entries) {
+  const body = $('historyRows');
+  if (!body) return;
+  if (!entries || !entries.length) {
+    body.innerHTML = '<tr><td colspan="8">No sync history yet.</td></tr>';
+    return;
+  }
+  body.innerHTML = entries.map((e) => {
+    const ok = e.status !== 'error';
+    const badge = ok
+      ? '<span class="pill" style="background:#dcfce7;color:#166534">saved</span>'
+      : '<span class="pill" style="background:#fee2e2;color:#b91c1c">error</span>';
+    const detail = e.note || e.error || (e.backup ? 'backup: ' + e.backup : '');
+    return `<tr>
+      <td style="white-space:nowrap">${fmtWhen(e.finishedAt || e.startedAt || e.at)}</td>
+      <td>${esc(e.source || '—')}</td>
+      <td>${esc(e.action || 'sync')}</td>
+      <td style="text-align:right">${num(e.products)}</td>
+      <td style="text-align:right">${num(e.variants)}</td>
+      <td style="text-align:right">${num(e.images)}</td>
+      <td>${badge}</td>
+      <td class="fade">${esc(detail)}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function loadOverview() {
+  try {
+    const data = await api('/api/catalog/sources');
+    renderSources(data.sources || []);
+    renderHistory(data.history || []);
+  } catch (e) {
+    const wrap = $('sourceCards');
+    if (wrap) wrap.innerHTML = '<div class="meta-line">Source list unavailable: ' + esc(e.message) + '</div>';
+  }
+}
+
 /* ---------------- sync ---------------- */
 async function startSync() {
   if (state.syncing) { toast('A sync is already running'); return; }
@@ -417,6 +504,7 @@ async function startSync() {
         if (st.lastError) toast('Sync failed: ' + st.lastError);
         else toast('Database updated');
         await loadFacets();
+        loadOverview();
         if (!location.hash.includes('/cosmetics/')) loadList();
       }
     }, 1500);
@@ -445,6 +533,7 @@ async function startImageSync() {
         btns.forEach((b) => { if (b) b.disabled = false; });
         toast(st.media && st.media.files ? 'Images stored: ' + Number(st.media.files).toLocaleString() + ' files · ' + fmtBytes(st.media.bytes) : 'Image download finished');
         if (!location.hash.includes('/cosmetics/')) loadList();
+        loadOverview();
       }
     }, 2000);
   } catch (e) {
@@ -727,6 +816,7 @@ function route() {
   $('pageTitle').textContent = 'Databases for Websites';
   $('pageSub').textContent = 'Product data and images our websites can reuse at any time';
   refreshStatus();
+  loadOverview();
 }
 function closeDrawerIfOpen() {
   if ($('drawer').classList.contains('open')) {
