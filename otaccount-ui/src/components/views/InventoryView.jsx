@@ -53,7 +53,7 @@ export default function InventoryView({ isActive, data, totalStock, onRowClick }
                             <tr><td colSpan="2" style={{ textAlign: 'center', padding: '20px', color: '#888' }}>No products found.</td></tr>
                         ) : (
                             itemsToShow.map(p => (
-                                <tr key={p.id} onClick={() => onRowClick && onRowClick(p.id)} style={{ cursor: 'pointer' }}>
+                                <tr key={p.id} onClick={onRowClick ? () => onRowClick(p.id) : undefined} style={{ cursor: onRowClick ? 'pointer' : 'default' }}>
                                     <td>
                                         <WebsiteLinkButton product={p} />
                                         {p.name}

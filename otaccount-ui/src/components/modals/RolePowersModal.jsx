@@ -96,6 +96,7 @@ export default function RolePowersModal({ isOpen, onClose }) {
             });
             setSavedPowers(draft);
             setUpdatedAt(new Date().toISOString());
+            try { window.dispatchEvent(new Event("ot:powers-changed")); } catch { /* non-browser */ }
             showMessageBox("Saved", "Role powers updated. New features will appear here automatically.");
         } catch (err) {
             showMessageBox("Save failed", err?.message || "Could not save the role powers.");

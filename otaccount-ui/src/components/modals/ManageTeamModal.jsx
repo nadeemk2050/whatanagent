@@ -3,6 +3,7 @@ import { initializeApp, deleteApp } from "firebase/app";
 import { getAuth, createUserWithEmailAndPassword } from "firebase/auth";
 import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, setDoc, onSnapshot, query, orderBy, serverTimestamp } from "firebase/firestore";
 import { useAuth } from "../../context/AuthContext";
+import { ROLES, roleIdFromName } from "../../permissions";
 import { useData } from "../../context/DataContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { db } from "../../firebase";
@@ -24,15 +25,8 @@ export default function ManageTeamModal({ isOpen, onClose }) {
     const [role, setRole] = useState("Sales Person");
     const [editingId, setEditingId] = useState(null);
 
-    const roles = [
-        "Sales Person",
-        "Accountant",
-        "Purchaser",
-        "Partner (View Only)",
-        "Data Entry 1",
-        "Data Entry 2",
-        "Data Entry 3"
-    ];
+    const roles = ROLES.filter(r => !r.fixed).map(r => r.label);
+    const legacyRole = role && !roles.includes(role) ? role : null;
 
     useEffect(() => {
         if (!isOpen || !currentUser) return;
@@ -146,7 +140,9 @@ export default function ManageTeamModal({ isOpen, onClose }) {
         setName(member.name || "");
         setEmail(member.email || "");
         setPassword(member.password || "");
-        setRole(member.role || "Sales Person");
+        const saved = member.role || "Sales Person";
+        const canonical = ROLES.find(r => r.id === roleIdFromName(saved));
+        setRole(roles.includes(saved) ? saved : (canonical ? canonical.label : "Sales Person"));
         setActiveTab("form"); // Switch to form tab so user can immediately edit on mobile
     }
 
@@ -425,6 +421,7 @@ export default function ManageTeamModal({ isOpen, onClose }) {
                                         }}
                                     >
                                         {roles.map(r => <option key={r} value={r}>{r}</option>)}
+                                        {legacyRole && <option value={legacyRole}>{legacyRole} (legacy)</option>}
                                     </select>
                                 </div>
 

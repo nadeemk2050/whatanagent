@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
+import { usePermissions } from "../context/PermissionsContext";
 import { useMessageBox } from "../context/MessageBoxContext";
 import { useData } from "../context/DataContext";
 import { APP_ID, describeBackup, normalizeBackup, safeLocalCache } from "../connectivity/backupFormat";
@@ -179,6 +180,9 @@ export default function Header({
         }
     }
 
+    const { can } = usePermissions();
+    const showProducts = can("products.create") || can("products.edit");
+
     // Determine current user display name
     const isOwner = userProfile?.isOwner;
     const profileDisplayName = (userProfile?.name && userProfile.name.trim() !== "")
@@ -269,43 +273,67 @@ export default function Header({
                             <FaUserCircle className="menu-icon" /> My Profile & Security
                         </button>
 
-                        <button onClick={() => { if (currentUser) onOpenManageProducts(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
-                            <FaBoxOpen className="menu-icon" /> Manage Products
-                        </button>
-                        <button onClick={() => { if (currentUser) onOpenProductLedger(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
-                            <FaBook className="menu-icon" /> Product Ledgers
-                        </button>
-                        <button onClick={() => { if (currentUser) onOpenManageTeam(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
-                            <FaUsers className="menu-icon" /> Manage Team / Users
-                        </button>
-                        <button onClick={() => { if (currentUser) onOpenRolePowers(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
-                            <FaUserShield className="menu-icon" /> Roles &amp; Capabilities
-                        </button>
-                        <button onClick={() => { if (currentUser) onOpenLogHistory(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
-                            <FaHistory className="menu-icon" /> Log History
-                        </button>
-                        <button onClick={() => { if (currentUser) onOpenConnectivitySettings(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
-                            <FaLink className="menu-icon" /> Connectivity Settings
-                        </button>
-                        <button onClick={() => { if (currentUser) onOpenAllInvoices(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
-                            <FaFileInvoice className="menu-icon" /> All Invoice Details
-                        </button>
-                        <button onClick={() => { if (currentUser) onOpenPurchaseRegister(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
-                            <FaFileInvoice className="menu-icon" /> Purchase Register
-                        </button>
-                        <button onClick={() => { if (currentUser) onOpenSalesRegister(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
-                            <FaFileInvoice className="menu-icon" /> Sales Register
-                        </button>
-                        <button onClick={() => { if (currentUser) onOpenStatistics(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
-                            <FaChartBar className="menu-icon" /> Statistics
-                        </button>
+                        {showProducts && (
+                            <button onClick={() => { if (currentUser) onOpenManageProducts(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaBoxOpen className="menu-icon" /> Manage Products
+                            </button>
+                        )}
+                        {can("reports.ledger") && (
+                            <button onClick={() => { if (currentUser) onOpenProductLedger(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaBook className="menu-icon" /> Product Ledgers
+                            </button>
+                        )}
+                        {can("team.manage") && (
+                            <button onClick={() => { if (currentUser) onOpenManageTeam(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaUsers className="menu-icon" /> Manage Team / Users
+                            </button>
+                        )}
+                        {can("roles.manage") && (
+                            <button onClick={() => { if (currentUser) onOpenRolePowers(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaUserShield className="menu-icon" /> Roles &amp; Capabilities
+                            </button>
+                        )}
+                        {can("reports.logHistory") && (
+                            <button onClick={() => { if (currentUser) onOpenLogHistory(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaHistory className="menu-icon" /> Log History
+                            </button>
+                        )}
+                        {can("connectivity.manage") && (
+                            <button onClick={() => { if (currentUser) onOpenConnectivitySettings(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaLink className="menu-icon" /> Connectivity Settings
+                            </button>
+                        )}
+                        {can("reports.invoices") && (
+                            <button onClick={() => { if (currentUser) onOpenAllInvoices(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaFileInvoice className="menu-icon" /> All Invoice Details
+                            </button>
+                        )}
+                        {can("reports.purchaseRegister") && (
+                            <button onClick={() => { if (currentUser) onOpenPurchaseRegister(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaFileInvoice className="menu-icon" /> Purchase Register
+                            </button>
+                        )}
+                        {can("reports.salesRegister") && (
+                            <button onClick={() => { if (currentUser) onOpenSalesRegister(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaFileInvoice className="menu-icon" /> Sales Register
+                            </button>
+                        )}
+                        {can("reports.statistics") && (
+                            <button onClick={() => { if (currentUser) onOpenStatistics(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaChartBar className="menu-icon" /> Statistics
+                            </button>
+                        )}
                         <div className="dropdown-divider"></div>
-                        <button onClick={handleBackup}>
-                            <FaDatabase className="menu-icon" /> Full Backup Data
-                        </button>
-                        <button onClick={() => restoreInputRef.current?.click()}>
-                            <FiUpload className="menu-icon" /> Restore Full Backup
-                        </button>
+                        {can("backup.export") && (
+                            <button onClick={handleBackup}>
+                                <FaDatabase className="menu-icon" /> Full Backup Data
+                            </button>
+                        )}
+                        {can("backup.restore") && (
+                            <button onClick={() => restoreInputRef.current?.click()}>
+                                <FiUpload className="menu-icon" /> Restore Full Backup
+                            </button>
+                        )}
                         <input
                             ref={restoreInputRef}
                             type="file"

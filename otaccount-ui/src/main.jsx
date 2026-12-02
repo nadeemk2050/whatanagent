@@ -7,13 +7,16 @@ import App from './App.jsx';
 import { AuthProvider } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
 import { MessageBoxProvider } from './context/MessageBoxContext';
+import { PermissionsProvider } from './context/PermissionsContext';
 
 createRoot(document.getElementById('root')).render(
   <AuthProvider>
     <DataProvider>
-      <MessageBoxProvider>
-        <App />
-      </MessageBoxProvider>
+      <PermissionsProvider>
+        <MessageBoxProvider>
+          <App />
+        </MessageBoxProvider>
+      </PermissionsProvider>
     </DataProvider>
   </AuthProvider>,
 );

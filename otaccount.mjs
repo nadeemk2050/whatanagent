@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { STORE_PROVIDERS, storeApiCatalogFor, storeApiPathAllowed } from './storeApiCatalog.mjs';
 import { buildManifest, normaliseSite, pwaIconSvg, pwaProfile } from './pwaProfile.mjs';
+import { capabilityForWrite, requireCapability, rolePowersFor, sanitizeWrite } from './otaccountPermissions.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.OT_DATA_DIR || path.join(__dirname, 'data', 'otaccount');
@@ -393,7 +394,13 @@ export function registerOtAccountRoutes(app) {
       const id = body.id || (Date.now().toString(36) + crypto.randomBytes(4).toString('hex'));
       const data = body.data || {};
       const state = load(ctx.site);
-      state.docs[docKey(pathName, id)] = { id, data, updatedAt: new Date().toISOString() };
+      const cap = capabilityForWrite(state, pathName, id, 'POST', ctx.sess.uid, body.data);
+      if (cap ? !requireCapability(state, ctx.sess.uid, cap, res) : !rolePowersFor(state, ctx.sess.uid).owner) {
+        if (!cap) res.status(403).json({ ok: false, error: 'Not allowed: this data type is owner-only.' });
+        return;
+      }
+      const safe = sanitizeWrite(state, pathName, id, data, ctx.sess.uid);
+      state.docs[docKey(pathName, id)] = { id, data: safe, updatedAt: new Date().toISOString() };
       touch(ctx.site);
       res.json({ ok: true, id });
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
@@ -408,7 +415,12 @@ export function registerOtAccountRoutes(app) {
       if (!pathName || !id) return res.status(400).json({ ok: false, error: 'path and id required' });
       const body = await readJsonBody(req);
       const state = load(ctx.site);
-      state.docs[docKey(pathName, id)] = { id, data: body.data || {}, updatedAt: new Date().toISOString() };
+      const cap = capabilityForWrite(state, pathName, id, 'PUT', ctx.sess.uid, body.data);
+      if (cap ? !requireCapability(state, ctx.sess.uid, cap, res) : !rolePowersFor(state, ctx.sess.uid).owner) {
+        if (!cap) res.status(403).json({ ok: false, error: 'Not allowed: this data type is owner-only.' });
+        return;
+      }
+      state.docs[docKey(pathName, id)] = { id, data: sanitizeWrite(state, pathName, id, body.data || {}, ctx.sess.uid), updatedAt: new Date().toISOString() };
       touch(ctx.site);
       res.json({ ok: true, id });
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
@@ -423,9 +435,15 @@ export function registerOtAccountRoutes(app) {
       if (!pathName || !id) return res.status(400).json({ ok: false, error: 'path and id required' });
       const body = await readJsonBody(req);
       const state = load(ctx.site);
+      const cap = capabilityForWrite(state, pathName, id, 'PATCH', ctx.sess.uid, body.data);
+      if (cap ? !requireCapability(state, ctx.sess.uid, cap, res) : !rolePowersFor(state, ctx.sess.uid).owner) {
+        if (!cap) res.status(403).json({ ok: false, error: 'Not allowed: this data type is owner-only.' });
+        return;
+      }
       const key = docKey(pathName, id);
       const cur = state.docs[key];
-      state.docs[key] = { id, data: { ...(cur ? cur.data : {}), ...(body.data || {}) }, updatedAt: new Date().toISOString() };
+      const safe = sanitizeWrite(state, pathName, id, body.data || {}, ctx.sess.uid);
+      state.docs[key] = { id, data: { ...(cur ? cur.data : {}), ...safe }, updatedAt: new Date().toISOString() };
       touch(ctx.site);
       res.json({ ok: true, id });
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
@@ -438,6 +456,11 @@ export function registerOtAccountRoutes(app) {
     const id = String(req.query.id || '');
     if (!pathName || !id) return res.status(400).json({ ok: false, error: 'path and id required' });
     const state = load(ctx.site);
+    const cap = capabilityForWrite(state, pathName, id, 'DELETE', ctx.sess.uid);
+    if (cap ? !requireCapability(state, ctx.sess.uid, cap, res) : !rolePowersFor(state, ctx.sess.uid).owner) {
+      if (!cap) res.status(403).json({ ok: false, error: 'Not allowed: this data type is owner-only.' });
+      return;
+    }
     delete state.docs[docKey(pathName, id)];
     touch(ctx.site);
     res.json({ ok: true });
@@ -799,6 +822,7 @@ export function registerOtAccountRoutes(app) {
     const ctx = requireSession(req, res);
     if (!ctx) return;
     const state = load(ctx.site);
+    if (!requireCapability(state, ctx.sess.uid, 'backup.export', res)) return;
     const stamp = new Date().toISOString().slice(0, 10);
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="otaccount-${ctx.site}-${stamp}.json"`);
@@ -850,6 +874,7 @@ export function registerOtAccountRoutes(app) {
       const docs = Array.isArray(body.docs) ? body.docs : [];
       const replace = !!body.replace;
       const state = load(ctx.site);
+      if (!requireCapability(state, ctx.sess.uid, 'backup.restore', res)) return;
       const wanted = new Map();
       for (const p of Array.isArray(body.replacePaths) ? body.replacePaths : []) {
         if (typeof p === 'string' && p) wanted.set(p, new Set());

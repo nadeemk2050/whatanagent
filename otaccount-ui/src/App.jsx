@@ -24,6 +24,7 @@ import EditSalesModal from "./components/modals/EditSalesModal";
 import PasswordModal from "./components/modals/PasswordModal";
 
 import { useAuth } from "./context/AuthContext";
+import { usePermissions } from "./context/PermissionsContext";
 import { useMessageBox } from "./context/MessageBoxContext";
 import { useData } from "./context/DataContext";
 import jsPDF from "jspdf";
@@ -34,6 +35,9 @@ export default function App() {
   const { currentUser } = useAuth();
   const { showMessageBox } = useMessageBox();
   const { products } = useData();
+  const { can, shared } = usePermissions();
+  const canManageProducts = can('products.create') || can('products.edit');
+  const anyQuickAction = can('purchase.create') || can('sales.create') || can('sales.onDemand') || canManageProducts || can('reports.invoices');
 
   const [activeView, setActiveView] = useState('inventory'); // 'inventory', 'invoices', 'sales-on-demand'
   const [activeModal, setActiveModal] = useState(null); // 'auth', 'profile', 'manage-products', 'purchase', 'sales', 'ledger', 'edit-purchase', 'statistics', 'sales-order'
@@ -171,18 +175,18 @@ export default function App() {
         isOpen={activeModal === 'profile'}
         onClose={handleCloseModal}
       />
-      <ManageProductsModal isOpen={activeModal === 'manage-products'} onClose={handleCloseModal} />
+      <ManageProductsModal isOpen={activeModal === 'manage-products' && canManageProducts} onClose={handleCloseModal} />
       <TransactionModal
         isOpen={activeModal === 'purchase'}
         onClose={handleCloseModal}
         type="purchase"
-        onAddNewProduct={() => setShowProductManagerOverlay(true)}
+        onAddNewProduct={canManageProducts ? () => setShowProductManagerOverlay(true) : undefined}
       />
       <TransactionModal
         isOpen={activeModal === 'sales'}
         onClose={handleCloseModal}
         type="sales"
-        onAddNewProduct={() => setShowProductManagerOverlay(true)}
+        onAddNewProduct={canManageProducts ? () => setShowProductManagerOverlay(true) : undefined}
       />
       <ProductLedgerModal
         isOpen={activeModal === 'ledger'}
@@ -249,6 +253,15 @@ export default function App() {
       />
 
       <div className="container">
+        {shared && (
+          <div style={{
+            margin: '10px 0', padding: '10px 12px', borderRadius: '8px',
+            background: '#fef3c7', border: '1px solid #fde68a', color: '#92400e',
+            fontSize: '0.85rem', fontWeight: 600,
+          }}>
+            Read-only workspace — log in to add purchases, sales or products.
+          </div>
+        )}
         {activeView === 'inventory' && (
           <div id="inventory-overview">
             {isSearchOpen && (
@@ -263,28 +276,30 @@ export default function App() {
               isActive={true}
               data={filteredProducts}
               totalStock={totalStock}
-              onRowClick={(productId) => {
+              onRowClick={can('reports.ledger') ? (productId) => {
                 setLedgerProductId(productId);
                 handleOpenModal('ledger');
-              }}
+              } : undefined}
             />
 
             <div style={{ marginTop: '20px', marginBottom: '20px' }}>
-              <button
-                className="btn btn-secondary"
-                onClick={() => setShowQuickActions(!showQuickActions)}
-                style={{ width: '100%', marginBottom: '10px' }}
-              >
-                {showQuickActions ? 'Hide Quick Actions' : 'Show Quick Actions'}
-              </button>
+              {anyQuickAction && (
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => setShowQuickActions(!showQuickActions)}
+                  style={{ width: '100%', marginBottom: '10px' }}
+                >
+                  {showQuickActions ? 'Hide Quick Actions' : 'Show Quick Actions'}
+                </button>
+              )}
 
               {showQuickActions && (
                 <div className="main-actions" style={{ padding: '15px', backgroundColor: '#f9f9f9', borderRadius: '8px', border: '1px solid #ddd' }}>
-                  <button className="btn" onClick={() => handleOpenModal('purchase')}>Purchase Invoice</button>
-                  <button className="btn" onClick={() => handleOpenModal('sales')}>Sales Voucher</button>
-                  <button className="btn" onClick={handleAccessSalesOnDemand}>Sales on Demand</button>
-                  <button className="btn btn-secondary" onClick={() => handleOpenModal('manage-products')}>Manage Products</button>
-                  <button className="btn btn-secondary" onClick={() => setActiveView('invoices')}>All Invoices Details</button>
+                  {can('purchase.create') && <button className="btn" onClick={() => handleOpenModal('purchase')}>Purchase Invoice</button>}
+                  {can('sales.create') && <button className="btn" onClick={() => handleOpenModal('sales')}>Sales Voucher</button>}
+                  {can('sales.onDemand') && <button className="btn" onClick={handleAccessSalesOnDemand}>Sales on Demand</button>}
+                  {canManageProducts && <button className="btn btn-secondary" onClick={() => handleOpenModal('manage-products')}>Manage Products</button>}
+                  {can('reports.invoices') && <button className="btn btn-secondary" onClick={() => setActiveView('invoices')}>All Invoices Details</button>}
                 </div>
               )}
             </div>
@@ -338,7 +353,7 @@ export default function App() {
             isOpen={activeModal === 'edit-purchase' || activeModal === 'view-purchase'}
             onClose={() => { handleCloseModal(); setSelectedInvoice(null); }}
             invoiceToEdit={selectedInvoice}
-            onAddNewProduct={() => setShowProductManagerOverlay(true)}
+            onAddNewProduct={canManageProducts ? () => setShowProductManagerOverlay(true) : undefined}
             isReadOnly={activeModal === 'view-purchase'}
           />
         )
@@ -349,14 +364,14 @@ export default function App() {
             isOpen={activeModal === 'edit-sales' || activeModal === 'view-sales'}
             onClose={() => { handleCloseModal(); setSelectedInvoice(null); }}
             voucherToEdit={selectedInvoice}
-            onAddNewProduct={() => setShowProductManagerOverlay(true)}
+            onAddNewProduct={canManageProducts ? () => setShowProductManagerOverlay(true) : undefined}
             isReadOnly={activeModal === 'view-sales'}
           />
         )
       }
 
       {/* Overlay Product Manager */}
-      {showProductManagerOverlay && (
+      {showProductManagerOverlay && canManageProducts && (
         <ManageProductsModal
           isOpen={true}
           onClose={() => setShowProductManagerOverlay(false)}
