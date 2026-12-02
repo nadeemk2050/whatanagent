@@ -435,6 +435,24 @@ function App() {
   const [tempNewImages, setTempNewImages] = useState([]);
   const [enrichCatalogue, setEnrichCatalogue] = useState(true);
   const [refreshSourcePrices, setRefreshSourcePrices] = useState(true);
+  const [catalogSources, setCatalogSources] = useState([]);
+  const [priceSources, setPriceSources] = useState([]);
+
+  // Which catalogue websites can be used for price comparison. brandspoint.ae is
+  // UAE-priced, so it starts unchecked (it can still be ticked manually).
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/catalog/sources')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!alive || !data) return;
+        const list = Array.isArray(data.sources) ? data.sources : [];
+        setCatalogSources(list);
+        setPriceSources(list.map((s) => s.key).filter((k) => k !== 'brandspoint.ae'));
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   // Add New Product Modal states
   const [showAddProductModal, setShowAddProductModal] = useState(false);
@@ -2463,7 +2481,8 @@ Brands Point AE
           barcode: (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].barcode) || '',
           brand: selectedProduct.vendor || '',
           enrichCatalogue,
-          refreshSourcePrices
+          refreshSourcePrices,
+          priceSources
         })
       });
       const data = await res.json();
@@ -2488,19 +2507,22 @@ Brands Point AE
         });
         setSuggestedImages(mergedImages);
 
-        // Catalogue enrichment: add up to six unique source images as suggestions.
+        // Catalogue enrichment: only fill the gaps. Images are added only when the
+        // Shopify product has none; existing product data always stays primary.
         const catMatches = (data.catalogue && data.catalogue.matches) || [];
         if (catMatches.length) {
           const extra = [];
-          for (const m of catMatches) {
-            for (const img of (m.images || [])) {
-              if (!img || !img.src || extra.some((e) => e.src === img.src)) continue;
-              extra.push({
-                src: img.src,
-                alt: `${data.seoTitle || selectedProduct.title} - ${m.title}`,
-                filename: '',
-                catalogueSource: m.source,
-              });
+          if (!(selectedProduct.images || []).length) {
+            for (const m of catMatches) {
+              for (const img of (m.images || [])) {
+                if (!img || !img.src || extra.some((e) => e.src === img.src)) continue;
+                extra.push({
+                  src: img.src,
+                  alt: `${data.seoTitle || selectedProduct.title} - ${m.title}`,
+                  filename: '',
+                  catalogueSource: m.source,
+                });
+              }
             }
           }
           if (extra.length) {
@@ -2509,8 +2531,11 @@ Brands Point AE
               return [...(prev || []), ...extra.filter((e) => !seen.has(e.src)).slice(0, 6)];
             });
           }
-          const used = [...new Set(catMatches.map((m) => `${m.source}${m.live ? ' (live price)' : ''}`))];
-          showToast(`Catalogue data used: ${used.join(', ')}`, 'success');
+          const used = [...new Set(catMatches.filter((m) => m.priceIncluded).map((m) => `${m.source}${m.live ? ' (live price)' : ''}`))];
+          showToast(
+            used.length ? `Catalogue data used · prices: ${used.join(', ')}` : 'Catalogue data used (prices skipped)',
+            'success',
+          );
         }
         
         // New organization fields
@@ -12790,7 +12815,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     checked={enrichCatalogue === true}
                     onChange={() => setEnrichCatalogue(true)}
                     style={{ accentColor: 'var(--accent-cyan)' }}
-                  /> Yes, use its images & full data
+                  /> Yes, use its data & fill missing images
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
                   <input
@@ -12812,6 +12837,26 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 />
                 Also fetch fresh prices from brandspoint.ae / highfy.pk / colorshow.pk (price is never changed)
               </label>
+              {enrichCatalogue && refreshSourcePrices && catalogSources.length > 0 && (
+                <div style={{ marginTop: '0.5rem', paddingLeft: '1.4rem', display: 'flex', gap: '0.9rem', flexWrap: 'wrap' }}>
+                  {catalogSources.map((s) => (
+                    <label key={s.key} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={priceSources.includes(s.key)}
+                        onChange={(e) => setPriceSources((prev) => e.target.checked
+                          ? [...new Set([...prev, s.key])]
+                          : prev.filter((k) => k !== s.key))}
+                        style={{ accentColor: 'var(--accent-cyan)' }}
+                      />
+                      {s.key}{s.currency ? ` (${s.currency})` : ''}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.4rem' }}>
+                Catalogue images are added only when this product has none. Existing product data stays primary.
+              </span>
             </div>
 
             {/* Question 2: Word Count */}

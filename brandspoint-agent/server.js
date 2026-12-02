@@ -4190,7 +4190,7 @@ app.post('/api/generate-seo', async (req, res) => {
   const config = requestConfig(req);
   const {
     title, description, tags, images, model: clientModel, minEnglishWords, optimizeImages,
-    enrichCatalogue, refreshSourcePrices, sku, barcode, brand
+    enrichCatalogue, refreshSourcePrices, sku, barcode, brand, priceSources
   } = req.body;
   const selectedModel = clientModel || 'deepseek';
 
@@ -4208,8 +4208,12 @@ app.post('/api/generate-seo', async (req, res) => {
         const { findCatalogueMatches } = await import('../cosmeticsCatalog.mjs');
         catalogueMatches = findCatalogueMatches({ sku, barcode, title, brand }, 3);
         if (refreshSourcePrices !== false) {
+          const chosen = Array.isArray(priceSources) ? priceSources : null;
           await Promise.all(catalogueMatches.map(async (m) => {
-            if (!m.productUrl) return;
+            // brandspoint.ae is UAE-priced and not useful for PK comparisons, so
+            // it is excluded unless the operator ticks it.
+            m.priceIncluded = chosen ? chosen.includes(m.source) : m.source !== 'brandspoint.ae';
+            if (!m.priceIncluded || !m.productUrl) return;
             try {
               const res = await fetch(m.productUrl.replace(/\/+$/, '') + '.js', {
                 headers: { 'user-agent': 'Mozilla/5.0', accept: 'application/json' },
@@ -4231,13 +4235,15 @@ app.post('/api/generate-seo', async (req, res) => {
     }
 
     const catalogueBlock = catalogueMatches.length
-      ? `\n\nWHATANAGENT COSMETICS DATABASE MATCHES (authoritative data from our own catalogue — use for accurate attributes, keywords, images and description detail; never invent specs):\n`
+      ? `\n\nWHATANAGENT COSMETICS DATABASE MATCHES (supplementary only. The Shopify product data above is the primary source. Use these matches ONLY to fill missing details, verify attributes and images; never replace accurate existing content, never contradict the product, and never change the price):\n`
         + catalogueMatches.map((m, i) => {
           const desc = String(m.descriptionHtml || m.description || '').replace(/\s+/g, ' ').slice(0, 1600);
-          const live = m.livePrice != null ? ` | live source price: ${m.livePrice} ${m.currency || ''}` : '';
-          return `${i + 1}. [${m.source}] ${m.title} | brand: ${m.vendor || '—'} | type: ${m.productType || '—'} | catalogue price: ${m.priceFrom ?? '—'} ${m.currency || ''}${live} | images: ${(m.images || []).length} | url: ${m.productUrl || '—'}\n   description: ${desc || '(none)'}`;
+          const priceText = m.priceIncluded
+            ? (m.livePrice != null ? `live source price: ${m.livePrice} ${m.currency || ''}` : `catalogue price: ${m.priceFrom ?? '—'} ${m.currency || ''}`)
+            : 'price not used';
+          return `${i + 1}. [${m.source}] ${m.title} | brand: ${m.vendor || '—'} | type: ${m.productType || '—'} | ${priceText} | images: ${(m.images || []).length} | url: ${m.productUrl || '—'}\n   description: ${desc || '(none)'}`;
         }).join('\n')
-        + `\nUse this data to fill metafields accurately and enrich the description. Never change the price.`
+        + `\nUse this data to fill metafields accurately and enrich missing description details. Never change the price.`
       : '';
 
     const prompt = `You are a professional Shopify SEO Specialist and Copywriter.
@@ -4335,8 +4341,9 @@ Ensure the suggested image alt texts are natural, descriptive of what the image 
           title: m.title,
           url: m.productUrl,
           currency: m.currency,
-          price: m.livePrice != null ? m.livePrice : m.priceFrom,
-          live: m.livePrice != null,
+          price: m.priceIncluded ? (m.livePrice != null ? m.livePrice : m.priceFrom) : null,
+          live: !!m.livePrice && m.priceIncluded,
+          priceIncluded: !!m.priceIncluded,
           images: (m.images || []).slice(0, 3),
         })),
       };
