@@ -11,6 +11,7 @@ import ProductLedgerModal from "./components/modals/ProductLedgerModal";
 import SalesOrderModal from "./components/modals/SalesOrderModal";
 import StatisticsModal from "./components/modals/StatisticsModal";
 import ManageTeamModal from "./components/modals/ManageTeamModal";
+import RolePowersModal from "./components/modals/RolePowersModal";
 import LogHistoryModal from "./components/modals/LogHistoryModal";
 import ConnectivitySettingsModal from "./components/modals/ConnectivitySettingsModal";
 import InventoryFilterBar from "./components/inventory/InventoryFilterBar";
@@ -139,6 +140,7 @@ export default function App() {
         onOpenSalesRegister={() => handleOpenModal('sales-register')}
         onOpenStatistics={() => handleOpenModal('statistics')}
         onOpenManageTeam={() => handleOpenModal('manage-team')}
+        onOpenRolePowers={() => handleOpenModal('role-powers')}
         onOpenLogHistory={() => handleOpenModal('log-history')}
         onOpenConnectivitySettings={() => handleOpenModal('connectivity-settings')}
 
@@ -203,6 +205,7 @@ export default function App() {
       />
       <StatisticsModal isOpen={activeModal === 'statistics'} onClose={handleCloseModal} />
       <ManageTeamModal isOpen={activeModal === 'manage-team'} onClose={handleCloseModal} />
+      <RolePowersModal isOpen={activeModal === 'role-powers'} onClose={handleCloseModal} />
       <LogHistoryModal isOpen={activeModal === 'log-history'} onClose={handleCloseModal} />
       <ConnectivitySettingsModal isOpen={activeModal === 'connectivity-settings'} onClose={handleCloseModal} />
 

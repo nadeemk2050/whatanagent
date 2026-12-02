@@ -5,7 +5,7 @@ import { useData } from "../context/DataContext";
 import { APP_ID, describeBackup, normalizeBackup, safeLocalCache } from "../connectivity/backupFormat";
 
 import { FiMenu, FiHome, FiLogOut, FiLogIn, FiDownload, FiUpload, FiSearch, FiX } from "react-icons/fi";
-import { FaBoxOpen, FaBook, FaFileInvoice, FaDatabase, FaChartBar, FaFilePdf, FaFileExcel, FaArrowLeft, FaSortAmountDown, FaUsers, FaHistory, FaUserCircle, FaLink } from "react-icons/fa";
+import { FaBoxOpen, FaBook, FaFileInvoice, FaDatabase, FaChartBar, FaFilePdf, FaFileExcel, FaArrowLeft, FaSortAmountDown, FaUsers, FaHistory, FaUserCircle, FaLink, FaUserShield } from "react-icons/fa";
 
 export default function Header({
     activeView,
@@ -15,6 +15,7 @@ export default function Header({
     onOpenManageProducts,
     onOpenProductLedger,
     onOpenManageTeam,
+    onOpenRolePowers,
     onOpenLogHistory,
     onOpenConnectivitySettings,
 
@@ -276,6 +277,9 @@ export default function Header({
                         </button>
                         <button onClick={() => { if (currentUser) onOpenManageTeam(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
                             <FaUsers className="menu-icon" /> Manage Team / Users
+                        </button>
+                        <button onClick={() => { if (currentUser) onOpenRolePowers(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                            <FaUserShield className="menu-icon" /> Roles &amp; Capabilities
                         </button>
                         <button onClick={() => { if (currentUser) onOpenLogHistory(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
                             <FaHistory className="menu-icon" /> Log History
