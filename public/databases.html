@@ -169,6 +169,7 @@
     </div>
     <div class="spacer"></div>
     <span class="pill en" title="Arabic text is stripped before saving">ENGLISH ONLY</span>
+    <span class="pill gray" id="countPill" style="display:none"></span>
     <span class="pill gray" id="syncPill">Not synced</span>
   </div>
 </header>
@@ -235,6 +236,7 @@
   <!-- ================= LIST ================= -->
   <section id="viewList" class="hidden">
     <div class="toolbar">
+      <button class="btn" onclick="goHomeDatabases()" title="Back to all website databases">← All databases</button>
       <div class="field">🔎 <input id="q" type="search" placeholder="Search name, SKU, GTIN, shade, brand…" autocomplete="off"></div>
       <div class="field">🏷️ <select id="brand"><option value="">All brands</option></select></div>
       <div class="field">📦 <select id="type"><option value="">All types</option></select></div>
@@ -590,6 +592,14 @@ async function loadList() {
   try {
     const data = await api('/api/catalog/cosmetics?' + params.toString());
     paintStatus({ meta: data.meta, syncing: false });
+    const srcInfo = state.source && data.meta && data.meta.sources ? data.meta.sources[state.source] : null;
+    const imageTotal = srcInfo ? Number(srcInfo.images) || 0 : Number(data.meta && data.meta.imageCount) || 0;
+    const pill = $('countPill');
+    if (pill) {
+      pill.textContent = Number(data.total || 0).toLocaleString() + ' products · ' + imageTotal.toLocaleString() + ' images';
+      pill.title = state.source ? 'Totals for ' + state.source : 'Totals across every fetched website';
+      pill.style.display = '';
+    }
     if (!data.total) {
       tbody.innerHTML = `<tr><td colspan="9"><div class="empty"><div class="big">🧴</div>
         ${data.meta && data.meta.fetchedAt ? 'No products match this filter.' : 'No data yet — run “Fetch from brandspoint.ae”.'}
@@ -815,6 +825,12 @@ function openSource(source) {
   route();
 }
 
+function goHomeDatabases() {
+  state.source = '';
+  history.pushState(null, '', location.pathname + location.search);
+  route();
+}
+
 function route() {
   const hash = location.hash.replace(/^#/, '');
   const home = $('viewHome'), list = $('viewList');
@@ -840,6 +856,8 @@ function route() {
   home.classList.remove('hidden'); list.classList.add('hidden');
   $('pageTitle').textContent = 'Databases for Websites';
   $('pageSub').textContent = 'Product data and images our websites can reuse at any time';
+  const pill = $('countPill');
+  if (pill) pill.style.display = 'none';
   refreshStatus();
   loadOverview();
 }
