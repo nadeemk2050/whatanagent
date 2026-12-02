@@ -1221,7 +1221,7 @@ export async function runDashboardBossCommand(text, opts = {}) {
     // Text paths no longer force a specific Gemini model: the knowledge-base engine (currently
     // qwen3.8-flash) is used, and the health-aware chain still falls back across every provider.
     // Gemini's free tier only allows 20 requests/day/model, so forcing it caused daily outages.
-    const replyTextRaw = await generateWaWebAutoBotReply(getSelfChatJid(), command, bossExecPrompt, null);
+    const replyTextRaw = await generateWaWebAutoBotReply(getSelfChatJid(), command, bossExecPrompt, opts.model || null);
     const { summaryText, cleanedReply } = await executeBossActionBlocks(replyTextRaw || '');
     let finalMsg = ((wasVoice ? '🎙️ *[Voice Order Understood]*\n\n' : '') + summaryText + (cleanedReply ? cleanedReply.trim() : '')).trim();
     if (!finalMsg) return { ok: false, error: 'The AI could not generate a reply (provider quota / temporary error). Try again in a moment.' };

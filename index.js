@@ -42,6 +42,7 @@ import { attachPersonaDb, registerPersonaRoutes, getGlobalPersonaText } from './
 import { cachedTokensFrom } from './promptCache.mjs';
 import { resolveDeepSeek, deepseekOpenAIOptions, hasDeepSeek, GEMINI_TEXT_MODEL, GEMINI_TEXT_CHAIN, normaliseModelId, ZAI_COMPAT_BASE, GLM_PAID_MODELS, GLM_REASONING_EFFORT, OPENROUTER_BASE, OPENAI_BASE, LUNA_TEXT_MODEL } from './aiProviders.mjs';
 import { makeAdminGuard } from './adminGuard.mjs';
+import { QWEN_TEXT_MODEL, DEFAULT_TEXT_MODEL, DEEPSEEK_DASHSCOPE_MODEL, GLM_TEXT_MODEL, GLM_FLAGSHIP_MODEL } from './aiProviders.mjs';
 // The BrandsPoint e-commerce agent is optional: if its own node_modules is missing or it
 // fails to load, WhatAnAgent must still boot. A crash here would take the WhatsApp bot down.
 let brandspointAgent = null;
@@ -514,7 +515,7 @@ app.get('/api/wa-web/messages', async (req, res) => {
 // --- BOSS AI: LIVE ORDERS from the dashboard (same brain as the WhatsApp boss flow) ---
 app.post('/api/boss-chat', async (req, res) => {
   try {
-    const { text, audioBase64, mimeType } = req.body || {};
+    const { text, audioBase64, mimeType, model } = req.body || {};
     let command = String(text || '').trim();
     let wasVoice = false;
     if (!command && audioBase64) {
@@ -527,12 +528,25 @@ app.post('/api/boss-chat', async (req, res) => {
     }
     if (!command) return res.status(400).json({ error: 'Missing text or audio' });
     const { runDashboardBossCommand } = await import('./waWebClient.js');
-    const result = await runDashboardBossCommand(command, { wasVoice });
+    const result = await runDashboardBossCommand(command, { wasVoice, model });
     if (!result.ok) return res.status(500).json({ error: result.error });
     res.json({ reply: result.reply, wasVoice: result.wasVoice, transcript: wasVoice ? command : '' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// --- 🧠 Boss AI model catalogue (owner-only via the /api/boss-chat guard) ---
+app.get('/api/boss-chat/models', (req, res) => {
+  const models = [
+    // Gemini stays media-only (repo rule), so it is deliberately not offered here.
+    { id: QWEN_TEXT_MODEL, label: 'Qwen 3.8 Flash — fastest, cheapest (default)' },
+    { id: DEEPSEEK_DASHSCOPE_MODEL, label: 'DeepSeek V4.1 Flash' },
+    { id: GLM_TEXT_MODEL, label: 'GLM 5.3 Flash' },
+    { id: GLM_FLAGSHIP_MODEL, label: 'GLM 5.3 — flagship (pricier)' },
+    { id: LUNA_TEXT_MODEL, label: 'GPT-6 Luna (OpenRouter)' }
+  ];
+  res.json({ models, default: DEFAULT_TEXT_MODEL });
 });
 
 // --- ✨ Draft a WhatsApp reply from the boss instruction (or voice) WITHOUT sending it ---
@@ -556,7 +570,7 @@ app.post('/api/wa-web/draft-reply', async (req, res) => {
     const out = await callAgentModel({
       system: "You are Mr. Zaheer, the boss's WhatsApp assistant. Using the chat context and the boss's instruction, write ONE ready-to-send WhatsApp reply. Output only the message text - no quotes, labels or preamble. Match the person's language (English / Roman Urdu / Urdu).",
       messages: [{ role: 'user', content: 'Recent chat context (may be empty):\n' + String(ctx || '(none)').slice(0, 4000) + '\n\nBoss instruction: ' + instr }],
-      temperature: 0.4, maxTokens: 600, purpose: 'wa-draft'
+      temperature: 0.4, maxTokens: 600, purpose: 'wa-draft', model: b.model || undefined
     });
     const draft = typeof out === 'string' ? out : (out && (out.text || out.reply || out.content)) || '';
     if (!draft) return res.status(502).json({ error: 'AI returned an empty draft' });
