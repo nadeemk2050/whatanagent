@@ -22,6 +22,7 @@
 // ============================================================================
 import fs from 'node:fs';
 import path from 'node:path';
+import dns from 'node:dns/promises';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -110,7 +111,7 @@ const isAvailable = (variant) => {
 const slugOk = (s) => /^[a-z0-9][a-z0-9-]*$/i.test(String(s || ''));
 
 // ---------------------------------------------------------------- normalise
-function normaliseProduct(p) {
+function normaliseProduct(p, { currency = 'AED', baseUrl = 'https://brandspoint.ae' } = {}) {
   const images = (p.images || [])
     .slice()
     .sort((a, b) => (a.position || 0) - (b.position || 0))
@@ -178,13 +179,13 @@ function normaliseProduct(p) {
     priceFrom,
     priceTo,
     compareAtPrice: compareAts.length ? Math.max(...compareAts) : null,
-    currency: 'AED',
+    currency,
     inventory: trackedQty,
     inStock: variants.some((v) => v.available),
     images,
     imageCount: images.length,
     collectionHandles: [],
-    productUrl: `https://brandspoint.ae/products/${p.handle}`,
+    productUrl: `${String(baseUrl).replace(/\/+$/, '')}/products/${p.handle}`,
     updatedAt: p.updated_at || null,
     publishedAt: p.published_at || null,
   };
@@ -769,6 +770,257 @@ export async function syncCatalog({ force = false } = {}) {
   return { started: true };
 }
 
+// ---------------------------------------------------------------- website import
+// Paste a store address; we look for a public product feed. Only Shopify's
+// products.json and the WooCommerce Store API are supported — anything else needs
+// a custom scraper. The server rejects private/internal addresses (SSRF guard).
+const IMPORT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let importState = { running: false, startedAt: 0, finishedAt: 0, source: '', phase: '', page: 0, products: 0, error: null, kind: '', added: 0 };
+
+export function importStatus() { return { ...importState }; }
+
+function isPrivateAddress(host) {
+  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (h.includes(':')) return h === '::1' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80');
+  return false;
+}
+
+async function assertPublicUrl(raw) {
+  let u;
+  try { u = new URL(String(raw || '').trim()); } catch (e) { throw new Error('Enter a full address like https://store.com'); }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Only http and https links are supported.');
+  if (u.username || u.password) throw new Error('Remove the username and password from the address.');
+  if (isPrivateAddress(u.hostname)) throw new Error('That address is not reachable from the server.');
+  try {
+    const { address } = await dns.lookup(u.hostname);
+    if (isPrivateAddress(address)) throw new Error('That address is not reachable from the server.');
+  } catch (e) {
+    if (/not reachable/.test(e.message)) throw e;
+    throw new Error('Could not resolve that website: ' + u.hostname);
+  }
+  return u;
+}
+
+async function safeFetch(url, hops = 0) {
+  const res = await fetch(url, {
+    redirect: 'manual',
+    headers: { 'user-agent': IMPORT_UA, accept: 'application/json, text/plain, */*' },
+    signal: AbortSignal.timeout(30000),
+  });
+  if ([301, 302, 303, 307, 308].includes(res.status) && hops < 5) {
+    const loc = res.headers.get('location');
+    if (!loc) return res;
+    const next = new URL(loc, url).href;
+    await assertPublicUrl(next);
+    return safeFetch(next, hops + 1);
+  }
+  return res;
+}
+
+async function fetchJsonSafe(url) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await safeFetch(url);
+    if (res.status === 429 || res.status === 503) {
+      const wait = Number(res.headers.get('retry-after')) * 1000 || 3000;
+      await sleep(Math.min(wait, 15000));
+      continue;
+    }
+    if (!res.ok) return { ok: false, status: res.status };
+    try { return { ok: true, data: await res.json() }; } catch (e) { return { ok: false, status: res.status, error: 'not json' }; }
+  }
+  return { ok: false, status: 0 };
+}
+
+function guessCurrency(host) {
+  const h = String(host || '').toLowerCase();
+  if (h.endsWith('.pk')) return 'PKR';
+  if (h.endsWith('.ae')) return 'AED';
+  if (h.endsWith('.in')) return 'INR';
+  if (h.endsWith('.sa')) return 'SAR';
+  if (h.endsWith('.uk')) return 'GBP';
+  if (h.endsWith('.eu')) return 'EUR';
+  return 'USD';
+}
+
+async function fetchShopifyFeed(origin, job) {
+  const rows = [];
+  for (let page = 1; page <= 120; page++) {
+    job.phase = 'Shopify products.json';
+    job.page = page;
+    const r = await fetchJsonSafe(`${origin}/products.json?limit=250&page=${page}`);
+    if (!r.ok) return page === 1 ? null : rows;
+    const batch = Array.isArray(r.data && r.data.products) ? r.data.products : null;
+    if (!batch) return page === 1 ? null : rows;
+    if (!batch.length) break;
+    rows.push(...batch);
+    job.products = rows.length;
+    if (batch.length < 250) break;
+    await sleep(1200);
+  }
+  return rows.length ? rows : null;
+}
+
+function currencyOfWoo(p) {
+  return (p && p.prices && (p.prices.currency_code || p.prices.currencyCode)) || '';
+}
+
+function wooToShopifyLike(p, currency) {
+  const minor = p.prices && p.prices.currency_minor_unit != null ? Number(p.prices.currency_minor_unit) : 2;
+  const range = p.prices && p.prices.price_range;
+  const rawPrice = Number((range && range.min_amount) || (p.prices && p.prices.price));
+  const price = Number.isFinite(rawPrice) ? rawPrice / (10 ** minor) : null;
+  const inStock = p.is_in_stock !== false;
+  return {
+    id: p.id,
+    handle: p.slug || String(p.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+    title: p.name || '',
+    vendor: '',
+    product_type: (p.categories && p.categories[0] && p.categories[0].name) || '',
+    tags: (p.tags || []).map((t) => t.name).join(', '),
+    status: 'active',
+    body_html: p.description || p.short_description || '',
+    options: [],
+    variants: [{
+      id: p.id, title: 'Default', sku: p.sku || '', barcode: '',
+      price, compare_at_price: null, option1: null,
+      inventory_quantity: inStock ? 1 : 0,
+      inventory_management: 'woo',
+      weight: 0, weight_unit: 'kg',
+    }],
+    images: (p.images || []).map((im, i) => ({ src: im.src, alt: im.alt || '', position: i })),
+    updated_at: null,
+    published_at: null,
+  };
+}
+
+async function fetchWooFeed(origin, job) {
+  const rows = [];
+  for (let page = 1; page <= 200; page++) {
+    job.phase = 'WooCommerce Store API';
+    job.page = page;
+    const r = await fetchJsonSafe(`${origin}/wp-json/wc/store/products?per_page=100&page=${page}`);
+    if (!r.ok) return page === 1 ? null : { rows, currency: currencyOfWoo(rows[0]) };
+    if (!Array.isArray(r.data)) return page === 1 ? null : { rows, currency: currencyOfWoo(rows[0]) };
+    if (!r.data.length) break;
+    rows.push(...r.data);
+    job.products = rows.length;
+    if (r.data.length < 100) break;
+    await sleep(400);
+  }
+  return rows.length ? { rows, currency: currencyOfWoo(rows[0]) } : null;
+}
+
+/** Fetch a store by URL and merge it in as a new source. Runs in the background. */
+export async function importSourceFromUrl({ url } = {}) {
+  if (importState.running) return { started: false, alreadyRunning: true, job: importStatus() };
+  const u = await assertPublicUrl(url);
+  const origin = u.origin;
+  const sourceKey = u.hostname.replace(/^www\./i, '').toLowerCase();
+  if (sourceKey === 'brandspoint.ae') {
+    throw new Error('brandspoint.ae already has its own Shopify sync — use Fetch products on its card.');
+  }
+  const startedAt = new Date().toISOString();
+  importState = { running: true, startedAt: Date.now(), finishedAt: 0, source: sourceKey, phase: 'Detecting the product feed', page: 0, products: 0, error: null, kind: '', added: 0 };
+
+  (async () => {
+    try {
+      let kind = '';
+      let raw = [];
+      let currency = guessCurrency(sourceKey);
+
+      const shopify = await fetchShopifyFeed(origin, importState);
+      if (shopify) {
+        kind = 'shopify';
+        raw = shopify;
+      } else {
+        const woo = await fetchWooFeed(origin, importState);
+        if (woo) {
+          kind = 'woocommerce';
+          currency = woo.currency || currency;
+          raw = woo.rows.map((p) => wooToShopifyLike(p));
+        }
+      }
+      if (!raw.length) {
+        throw new Error('No public product feed found. Supported: Shopify /products.json and WooCommerce Store API. Other sites need a custom scraper.');
+      }
+
+      importState.phase = 'Saving';
+      const list = raw
+        .map((p) => normaliseProduct(p, { currency, baseUrl: origin }))
+        .filter((p) => p.handle);
+      if (!list.length) throw new Error('The feed returned products but none had a usable handle.');
+      for (const p of list) { p.source = sourceKey; p.sourceUrl = p.productUrl; }
+
+      const finishedAt = new Date().toISOString();
+      const previous = load();
+      const merged = [...list, ...previous.products.filter((p) => sourceKeyOf(p) !== sourceKey)]
+        .sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+      const sources = buildSourcesMeta(merged, previous.meta.sources || {});
+      if (sources[sourceKey]) {
+        sources[sourceKey].lastFetchedAt = finishedAt;
+        sources[sourceKey].currency = currency;
+      }
+      writeSourceFile(sourceKey, list, { fetchedAt: finishedAt, currency, kind, origin });
+      save({
+        meta: {
+          ...previous.meta,
+          productCount: merged.length,
+          variantCount: merged.reduce((n, p) => n + (Number(p.variantCount) || 0), 0),
+          imageCount: merged.reduce((n, p) => n + (Number(p.imageCount) || 0), 0),
+          sources,
+          lastSync: { source: sourceKey, at: finishedAt, products: list.length },
+        },
+        products: merged,
+        collections: previous.collections || [],
+      });
+      importState.kind = kind;
+      importState.added = list.length;
+      importState.products = list.length;
+      importState.finishedAt = Date.now();
+      recordHistory({
+        action: 'import',
+        source: sourceKey,
+        triggeredBy: 'dashboard',
+        startedAt,
+        finishedAt,
+        status: 'success',
+        products: list.length,
+        variants: list.reduce((n, p) => n + (Number(p.variantCount) || 0), 0),
+        images: list.reduce((n, p) => n + (Number(p.imageCount) || 0), 0),
+        totalProducts: merged.length,
+        note: `Imported from ${origin} (${kind}).`,
+      });
+    } catch (e) {
+      importState.error = e.message || String(e);
+      recordHistory({
+        action: 'import', source: sourceKey, triggeredBy: 'dashboard',
+        startedAt, finishedAt: new Date().toISOString(), status: 'error',
+        error: importState.error,
+      });
+    } finally {
+      importState.running = false;
+      if (!importState.finishedAt) importState.finishedAt = Date.now();
+    }
+  })();
+
+  return { started: true, source: sourceKey };
+}
+
 // ---------------------------------------------------------------- query
 function facets() {
   if (FACETS) return FACETS;
@@ -996,6 +1248,22 @@ export function registerCatalogRoutes(app) {
       sources: sourceList(),
       history: loadHistory().entries.slice(0, Number(req.query.limit) || 100),
     });
+  });
+
+  // Add a website by URL (Shopify products.json or WooCommerce Store API).
+  app.post(api + '/sources/import', guard, async (req, res) => {
+    try {
+      const out = await importSourceFromUrl({ url: (req.body && req.body.url) || req.query.url });
+      if (out.alreadyRunning) return res.json({ ok: true, ...out });
+      res.status(202).json({ ok: true, ...out });
+    } catch (e) {
+      res.status(400).json({ ok: false, error: e.message || String(e) });
+    }
+  });
+
+  app.get(api + '/sources/import/status', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, job: importStatus() });
   });
 
   app.post(api + '/sync', guard, async (req, res) => {
