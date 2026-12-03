@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import html2pdf from 'html2pdf.js';
 
 // Mock data for Demo Mode
@@ -216,8 +217,8 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
   const thumbOf = (im) => im?.src || im?.url || im?.originalSrc || im?.original_src || im?.image_url || im?.imageUrl || '';
   const count = images.length;
 
-  return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
+  const modal = (
+    <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', background: 'rgba(0,0,0,0.72)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box', overflow: 'hidden' }}
       onClick={onClose}>
       <div style={{ background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', width: '100%', maxWidth: '860px', maxHeight: '88vh', overflow: 'auto', padding: '1.2rem' }}
         onClick={(e) => e.stopPropagation()}>
@@ -350,6 +351,8 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
       </div>
     </div>
   );
+
+  return createPortal(modal, document.body);
 }
 
 function App() {
