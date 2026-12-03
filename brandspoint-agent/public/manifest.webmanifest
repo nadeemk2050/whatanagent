@@ -1,8 +1,20 @@
 {
-  "name": "Shopify Brands AI Agent",
-  "short_name": "Brands AI",
-  "start_url": "/",
+  "id": "/ecommerce/",
+  "name": "E-COMMERCE AI — all stores",
+  "short_name": "E-COMMERCE",
+  "description": "Store agent picker. Each store installs separately from /ecommerce/s/<store>.",
+  "start_url": "/ecommerce/",
+  "scope": "/ecommerce/",
   "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0a1a",
   "theme_color": "#0a0a1a",
-  "background_color": "#0a0a1a"
+  "icons": [
+    {
+      "src": "/ecommerce/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
 }

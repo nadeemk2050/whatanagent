@@ -122,6 +122,225 @@ const MOCK_AI_SUGGESTIONS = {
   }
 };
 
+// ── Image manager ──────────────────────────────────────────────────────────────
+// Opens from the Images count in the Stock Inventory Summary. Shows every image a
+// product already has and adds one more, either from the device (optimised to WebP on
+// the server) or from the WhatAnAgent cosmetics database, which is searched live.
+function ImageManagerModal({ product, onClose, onUpdated }) {
+  const [images, setImages] = useState(() => product.images || []);
+  const [tab, setTab] = useState('upload');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [matches, setMatches] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const fileRef = useRef(null);
+
+  const sku = (product.variants && product.variants[0] && product.variants[0].sku) || '';
+  const barcode = (product.variants && product.variants[0] && product.variants[0].barcode) || '';
+
+  // Auto-match this product against the catalogue as soon as the picker opens, so the
+  // most likely images are one click away without typing anything.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const params = new URLSearchParams({
+          title: product.title || '', sku, barcode,
+          brand: product.vendor || '', limit: '3',
+        });
+        const res = await fetch('/api/catalog/match?' + params.toString());
+        const data = await res.json();
+        if (!cancelled) setMatches((data.matches || []).filter((m) => (m.images || []).length));
+      } catch (e) { /* the search tab still works */ }
+    })();
+    return () => { cancelled = true; };
+  }, [product.id]);
+
+  async function addImage(payload) {
+    setBusy(true); setError(''); setNote('');
+    try {
+      const res = await fetch('/api/products/add-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId: product.id, ...payload }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not add the image.');
+      const next = data.images && data.images.length ? data.images : images;
+      setImages(next);
+      onUpdated && onUpdated(product.id, next);
+      setNote(data.optimised
+        ? `Added and optimised to WebP${data.savedBytes ? ` — saved ${Math.round(data.savedBytes / 1024)} KB` : ''}.`
+        : 'Added. (Optimiser unavailable on the server, so the original was uploaded.)');
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onFilePicked(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { setError('Please choose an image file.'); return; }
+    if (file.size > 12 * 1024 * 1024) { setError('That file is larger than 12 MB.'); return; }
+    const reader = new FileReader();
+    reader.onload = () => addImage({ imageData: String(reader.result), alt: product.title });
+    reader.onerror = () => setError('Could not read that file.');
+    reader.readAsDataURL(file);
+    event.target.value = '';
+  }
+
+  async function searchCatalogue(term) {
+    setSearching(true); setError('');
+    try {
+      const params = new URLSearchParams({ q: term || '', limit: '12' });
+      const res = await fetch('/api/catalog/search?' + params.toString());
+      const data = await res.json();
+      setResults(data.products || []);
+      if (!(data.products || []).length) setNote('No catalogue products matched that search.');
+    } catch (e) {
+      setError('Catalogue search failed.');
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  const thumbOf = (im) => im.src || im.url || '';
+  const count = images.length;
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
+      onClick={onClose}>
+      <div style={{ background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', width: '100%', maxWidth: '860px', maxHeight: '88vh', overflow: 'auto', padding: '1.2rem' }}
+        onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
+          <div>
+            <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>🖼 Images — {product.title}</div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+              {count} image{count === 1 ? '' : 's'} on the store · new uploads are converted to WebP (max 1200×1600)
+            </div>
+          </div>
+          <button onClick={onClose} style={{ background: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-secondary)', borderRadius: '8px', padding: '0.35rem 0.7rem', cursor: 'pointer' }}>Close</button>
+        </div>
+
+        {(note || error) && (
+          <div style={{ marginTop: '0.8rem', fontSize: '0.8rem', color: error ? 'var(--accent-error)' : 'var(--accent-success)' }}>
+            {error || note}
+          </div>
+        )}
+
+        {/* Existing thumbnails, plus the add tile */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.6rem', marginTop: '1rem' }}>
+          {images.map((im, i) => (
+            <a key={im.id || i} href={thumbOf(im)} target="_blank" rel="noopener"
+              style={{ display: 'block', border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', background: '#0b0d1a', aspectRatio: '1 / 1' }}
+              title={im.alt || ''}>
+              <img src={thumbOf(im)} alt={im.alt || ''} loading="lazy"
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            </a>
+          ))}
+          <button onClick={() => { setTab(tab === 'upload' ? 'catalogue' : 'upload'); setError(''); setNote(''); }}
+            style={{ border: '2px dashed var(--border-color)', borderRadius: '8px', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', aspectRatio: '1 / 1', fontSize: '1.6rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            title="Add an image">+</button>
+        </div>
+
+        {/* Add panel */}
+        <div style={{ marginTop: '1.1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.8rem' }}>
+            {[
+              { id: 'upload', label: '⬆ Upload from device' },
+              { id: 'catalogue', label: '🗄 From cosmetics database' },
+            ].map((t) => (
+              <button key={t.id} onClick={() => { setTab(t.id); setError(''); setNote(''); }}
+                style={{
+                  padding: '0.45rem 0.85rem', borderRadius: '999px', cursor: 'pointer', fontSize: '0.8rem',
+                  background: tab === t.id ? 'var(--accent-primary, #6366f1)' : 'transparent',
+                  color: tab === t.id ? '#fff' : 'var(--text-secondary)',
+                  border: '1px solid var(--border-color)'
+                }}>{t.label}</button>
+            ))}
+          </div>
+
+          {tab === 'upload' && (
+            <div>
+              <input ref={fileRef} type="file" accept="image/*" onChange={onFilePicked} style={{ display: 'none' }} />
+              <button onClick={() => fileRef.current && fileRef.current.click()} disabled={busy}
+                style={{ padding: '0.6rem 1.1rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(99,102,241,0.15)', color: 'var(--text-primary)', cursor: busy ? 'wait' : 'pointer', fontWeight: 600 }}>
+                {busy ? 'Uploading…' : '＋ Choose an image'}
+              </button>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.5rem' }}>
+                The image is resized and converted to WebP before it reaches Shopify, so the gallery stays fast.
+              </div>
+            </div>
+          )}
+
+          {tab === 'catalogue' && (
+            <div>
+              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.8rem' }}>
+                <input value={query} onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') searchCatalogue(query); }}
+                  placeholder="Search the cosmetics database (e.g. sheglam blush)…"
+                  style={{ flex: 1, padding: '0.55rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.04)', color: 'var(--text-primary)' }} />
+                <button onClick={() => searchCatalogue(query)} disabled={searching}
+                  style={{ padding: '0.55rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)', cursor: searching ? 'wait' : 'pointer' }}>
+                  {searching ? 'Searching…' : 'Search'}
+                </button>
+              </div>
+
+              {matches.length > 0 && (
+                <div style={{ marginBottom: '0.9rem' }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.4rem' }}>Likely matches for this product</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: '0.5rem' }}>
+                    {matches.flatMap((m) => (m.images || []).map((im, i) => (
+                      <button key={m.source + ':' + m.handle + ':' + i}
+                        onClick={() => addImage({ imageUrl: im.src, alt: product.title })}
+                        disabled={busy}
+                        title={`${m.source} · ${m.title || m.handle}`}
+                        style={{ padding: 0, border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', cursor: busy ? 'wait' : 'pointer', background: '#0b0d1a', aspectRatio: '1 / 1' }}>
+                        <img src={im.src} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      </button>
+                    )))}
+                  </div>
+                </div>
+              )}
+
+              {results.length > 0 && (
+                <div>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.4rem' }}>Search results</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    {results.filter((r) => r.imageCount > 0).map((r) => (
+                      <div key={r.handle} style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.45rem' }}>
+                        <img src={`/catalog-img/${encodeURIComponent(r.handle)}/0?w=160`} alt="" loading="lazy"
+                          style={{ width: '44px', height: '44px', objectFit: 'cover', borderRadius: '6px', background: '#0b0d1a' }} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: '0.8rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title}</div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{r.vendor || ''} · {r.imageCount} image{r.imageCount === 1 ? '' : 's'}</div>
+                        </div>
+                        <button disabled={busy || !r.imageSrc} onClick={() => addImage({ imageUrl: r.imageSrc, alt: product.title })}
+                          style={{ padding: '0.35rem 0.7rem', borderRadius: '6px', border: '1px solid var(--border-color)', cursor: busy ? 'wait' : 'pointer', fontSize: '0.75rem' }}>
+                          Use image
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.7rem' }}>
+                Images come from the WhatAnAgent cosmetics database. Picking one copies it onto this product — the catalogue is not changed.
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function App() {
   // Credentials
   const [storeUrl, setStoreUrl] = useState('');
@@ -236,6 +455,14 @@ function App() {
 
   const [products, setProducts] = useState([]);
   const [selectedProduct, setSelectedProduct] = useState(null);
+  // Image manager: which product's gallery is open in the Stock Inventory Summary.
+  const [imageModalProduct, setImageModalProduct] = useState(null);
+  // Keep the table row, the open modal and the workspace in step after an image is added.
+  const handleImagesUpdated = (productId, images) => {
+    setProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, images } : p)));
+    setSelectedProduct((prev) => (prev && prev.id === productId ? { ...prev, images } : prev));
+    setImageModalProduct((prev) => (prev && prev.id === productId ? { ...prev, images } : prev));
+  };
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -10346,6 +10573,13 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 </th>
                                 <th style={{ padding: '0.7rem 0.5rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '80px' }}>Status</th>
                                 <th
+                                  style={{ padding: '0.7rem 0.5rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '90px', cursor: 'pointer', userSelect: 'none' }}
+                                  onClick={() => { const dir = stockSortField === 'images' && stockSortDir === 'asc' ? 'desc' : 'asc'; setStockSortField('images'); setStockSortDir(dir); }}
+                                  title="Images on the product — click a count to view or add one"
+                                >
+                                  Images {stockSortField === 'images' ? (stockSortDir === 'asc' ? '▲' : '▼') : '↕'}
+                                </th>
+                                <th
                                   style={{ padding: '0.7rem 0.5rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '100px', cursor: 'pointer', userSelect: 'none' }}
                                   onClick={() => { const dir = stockSortField === 'stock' && stockSortDir === 'asc' ? 'desc' : 'asc'; setStockSortField('stock'); setStockSortDir(dir); }}
                                 >
@@ -10372,6 +10606,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                   const dir = stockSortDir === 'asc' ? 1 : -1;
                                   if (stockSortField === 'name') return a.title.localeCompare(b.title) * dir;
                                   if (stockSortField === 'stock') return ((a.variants?.[0]?.inventory_quantity ?? 0) - (b.variants?.[0]?.inventory_quantity ?? 0)) * dir;
+                                  if (stockSortField === 'images') return (((a.images || []).length) - ((b.images || []).length)) * dir;
                                   if (stockSortField === 'price') return ((parseFloat(a.variants?.[0]?.price) || 0) - (parseFloat(b.variants?.[0]?.price) || 0)) * dir;
                                   if (stockSortField === 'total') return (((a.variants?.[0]?.inventory_quantity ?? 0) * (parseFloat(a.variants?.[0]?.price) || 0)) - ((b.variants?.[0]?.inventory_quantity ?? 0) * (parseFloat(b.variants?.[0]?.price) || 0))) * dir;
                                   return 0;
@@ -10411,6 +10646,24 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                         <span style={{ fontSize: '0.75rem', color: status.color, fontWeight: 500 }}>{status.icon} {status.label}</span>
                                       </td>
                                       <td style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>
+                                        {(() => {
+                                          const imageCount = (p.images || []).length;
+                                          return (
+                                            <button
+                                              onClick={(e) => { e.stopPropagation(); setImageModalProduct(p); }}
+                                              title={imageCount ? `View ${imageCount} image${imageCount === 1 ? '' : 's'} or add one` : 'No images — click to add one'}
+                                              style={{
+                                                cursor: 'pointer', border: '1px solid var(--border-color)', borderRadius: '999px',
+                                                padding: '0.15rem 0.55rem', fontSize: '0.75rem', fontWeight: 700,
+                                                background: imageCount ? 'rgba(139,92,246,0.16)' : 'rgba(245,158,11,0.16)',
+                                                color: imageCount ? '#a78bfa' : '#f59e0b'
+                                              }}>
+                                              🖼 {imageCount || '＋'}
+                                            </button>
+                                          );
+                                        })()}
+                                      </td>
+                                      <td style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>
                                         <span style={{ fontWeight: 700, color: qty <= 0 ? 'var(--accent-error)' : qty < 10 ? '#f59e0b' : 'var(--accent-success)' }}>
                                           {qty.toLocaleString()}
                                         </span>
@@ -10429,6 +10682,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 <td style={{ padding: '0.8rem 0.5rem', textAlign: 'center' }}></td>
                                 <td style={{ padding: '0.8rem 0.5rem' }}>TOTAL ({totalProducts} Products)</td>
                                 <td style={{ padding: '0.8rem 0.5rem', textAlign: 'center' }}></td>
+                                <td style={{ padding: '0.8rem 0.5rem', textAlign: 'center', color: '#a78bfa', fontSize: '1rem' }}>
+                                  {(filteredProductsList.reduce((n, p) => n + (p.images || []).length, 0)).toLocaleString()}
+                                </td>
                                 <td style={{ padding: '0.8rem 0.5rem', textAlign: 'center', color: '#3b82f6', fontSize: '1rem' }}>{totalStock.toLocaleString()}</td>
                                 <td style={{ padding: '0.8rem 0.5rem', textAlign: 'right' }}></td>
                                 <td style={{ padding: '0.8rem 0.5rem', textAlign: 'right', color: '#8b5cf6', fontSize: '1rem' }}>
@@ -10438,6 +10694,13 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </tfoot>
                           </table>
                         </div>
+                        {imageModalProduct && (
+                          <ImageManagerModal
+                            product={imageModalProduct}
+                            onClose={() => setImageModalProduct(null)}
+                            onUpdated={handleImagesUpdated}
+                          />
+                        )}
                       </>
                     );
                   })()}

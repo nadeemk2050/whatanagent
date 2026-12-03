@@ -7,7 +7,8 @@ import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { createStoreApi } from './storeApi.mjs';
 import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL } from '../aiProviders.mjs';
-import { sourceList, findCatalogueMatches } from '../cosmeticsCatalog.mjs';
+import { sourceList, findCatalogueMatches, queryCatalog } from '../cosmeticsCatalog.mjs';
+import { MAX_IMAGE_BYTES, optimiseImageBuffer, guessImageExt } from './imageOptimise.mjs';
 
 dotenv.config();
 
@@ -3501,6 +3502,27 @@ app.get('/api/catalog/match', (req, res) => {
   res.json({ ok: true, matches });
 });
 
+// Free-text browse of the WhatAnAgent cosmetics database, used by the image picker.
+// Returns the same lite rows the /databases page uses, so every row carries an
+// imageCount and a thumbnail the picker can offer as a one-click "add this image".
+app.get('/api/catalog/search', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const limit = Math.min(Math.max(Number(req.query.limit) || 12, 1), 40);
+  try {
+    const out = queryCatalog({
+      q: req.query.q || '',
+      brand: req.query.brand || '',
+      limit,
+      page: req.query.page || 1,
+      sort: 'title',
+    });
+    res.json({ ok: true, total: out.total, page: out.page, pages: out.pages, products: out.products || [] });
+  } catch (err) {
+    console.error('Error in /api/catalog/search:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // GET Price Compare — live competitor prices via Google Shopping (SerpAPI)
 app.get('/api/price-compare', async (req, res) => {
   const q = (req.query.q || '').trim();
@@ -3978,6 +4000,92 @@ app.post('/api/products/replace-image', async (req, res) => {
     res.json({ success: true, image: newImage, images: updatedImages });
   } catch (err) {
     console.error("Error in /api/products/replace-image:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/products/add-image - add ONE image to a product, optimised before upload.
+// Accepts either an uploaded file as a data URL (imageData) or a remote image URL
+// (imageUrl), which is how a picture is reused from the WhatAnAgent cosmetics database.
+// Every stored image is normalised to WebP inside 1200x1600 so a gallery stays fast and
+// Google Shopping keeps accepting the feed.
+app.post('/api/products/add-image', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+
+  const { productId, imageData, imageUrl, alt } = req.body || {};
+  if (!productId) return res.status(400).json({ error: 'productId is required.' });
+  if (!imageData && !imageUrl) return res.status(400).json({ error: 'Send imageData or imageUrl.' });
+
+  try {
+    let raw;
+    if (imageData) {
+      const base64 = String(imageData).includes('base64,')
+        ? String(imageData).split('base64,')[1]
+        : String(imageData);
+      raw = Buffer.from(base64, 'base64');
+    } else {
+      const url = String(imageUrl);
+      if (!/^https?:\/\//i.test(url)) return res.status(400).json({ error: 'imageUrl must be http(s).' });
+      const upstream = await fetch(url, { signal: AbortSignal.timeout(20000) });
+      if (!upstream.ok) return res.status(400).json({ error: `Could not fetch that image (HTTP ${upstream.status}).` });
+      const type = upstream.headers.get('content-type') || '';
+      if (!type.startsWith('image/')) return res.status(400).json({ error: `That link is not an image (${type || 'unknown type'}).` });
+      raw = Buffer.from(await upstream.arrayBuffer());
+    }
+
+    if (!raw || !raw.length) return res.status(400).json({ error: 'The image was empty.' });
+    if (raw.length > MAX_IMAGE_BYTES) {
+      return res.status(413).json({ error: `Image is too large (${Math.round(raw.length / 1048576)} MB). Maximum is 12 MB.` });
+    }
+    const sourceExt = guessImageExt(raw);
+    if (!sourceExt) {
+      return res.status(400).json({ error: 'That file is not an image (PNG, JPEG, WebP, GIF or AVIF).' });
+    }
+
+    const { buffer, optimised } = await optimiseImageBuffer(raw);
+    const ext = optimised ? 'webp' : (guessImageExt(buffer) || sourceExt);
+    const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+    const headers = {
+      'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+      'Content-Type': 'application/json'
+    };
+
+    const uploadRes = await fetch(`${baseUrl}/products/${productId}/images.json`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        image: {
+          attachment: buffer.toString('base64'),
+          filename: `${String(productId)}-${Date.now()}.${ext}`,
+          alt: String(alt || '').slice(0, 512) || 'Product image'
+        }
+      })
+    });
+    const uploadData = await uploadRes.json().catch(() => ({}));
+    if (!uploadRes.ok) {
+      return res.status(uploadRes.status).json({ error: `Shopify upload error: ${JSON.stringify(uploadData).slice(0, 300)}` });
+    }
+
+    // Return the refreshed list so the table's image count updates without a reload.
+    let images = [];
+    const prodRes = await fetch(`${baseUrl}/products/${productId}.json?fields=id,images`, { headers });
+    if (prodRes.ok) {
+      const prodData = await prodRes.json();
+      images = prodData.product?.images || [];
+    }
+
+    res.json({
+      success: true,
+      optimised,
+      savedBytes: optimised ? Math.max(0, raw.length - buffer.length) : 0,
+      image: uploadData.image || null,
+      images
+    });
+  } catch (err) {
+    console.error('Error in /api/products/add-image:', err);
     res.status(500).json({ error: err.message });
   }
 });

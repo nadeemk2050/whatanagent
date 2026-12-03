@@ -1,6 +1,6 @@
 {
   "id": "/ecommerce/",
-  "name": "E-COMMERCE AI ? all stores",
+  "name": "E-COMMERCE AI — all stores",
   "short_name": "E-COMMERCE",
   "description": "Store agent picker. Each store installs separately from /ecommerce/s/<store>.",
   "start_url": "/ecommerce/",
