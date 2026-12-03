@@ -28,7 +28,7 @@ import { attachReminderDeps, registerReminderRoutes, reminderTick } from './remi
 import { registerContactIntelRoutes } from './contactIntel.mjs';
 import { initContactStore, listContacts, getContact, setContact, deleteContact, bulkSetContacts, contactPhones, getContactStoreInfo } from './contactStore.mjs';
 import { registerOfficeRoutes, maybeStaffDailyReport } from './officeApi.mjs';
-import { registerWorkshopRoutes } from './workshopApi.mjs';
+import { registerWorkshopRoutes, hydrateAppNames } from './workshopApi.mjs';
 import { registerAppProcessRoutes } from './appProcessApi.mjs';
 import { registerPricesRoutes } from './pricesApi.mjs';
 import { registerRuleBookRoutes } from './ruleBookApi.mjs';
@@ -58,6 +58,8 @@ import { registerCatalogRoutes } from './cosmeticsCatalog.mjs';
 // 📦 OTACCOUNT — inventory/accounts workspace per website, stored on this VPS
 import { registerOtAccountRoutes, sitePwaProfile } from './otaccount.mjs';
 import { injectOtaccountShell } from './otaccountShell.mjs';
+import { namesFor } from './appNames.mjs';
+import { registerEcommercePwaRoutes } from './ecommercePwa.mjs';
 import { 
   initWaWeb, 
   getWaWebStatus, 
@@ -235,6 +237,9 @@ registerContactIntelRoutes(app, db);
 registerOfficeRoutes(app, db);
 // Ã°Å¸Ââ€”Ã¯Â¸Â Websites Workshop (site takeover inspection, manager + engineers, health checks)
 registerWorkshopRoutes(app, db);
+// Mirror the Workshop's fixed app names onto the VPS so manifests and PWA shells can
+// read them without a Firestore round trip. Fire-and-forget: boot never waits on it.
+hydrateAppNames(db);
 // 📋 WhatAnAgent App Processes (app to-do, completed, owner/AI suggestions)
 registerAppProcessRoutes(app, db);
 registerPricesRoutes(app, db);
@@ -280,16 +285,13 @@ app.get('/ecommerce/healthz', (req, res) => {
     }
   });
 });
-app.get(['/ecommerce', '/ecommerce/'], (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-  res.sendFile(ecomShell);
-});
-// One permanent address per store, e.g. /ecommerce/s/brandloversofficialpk.com
-// The shell reads the trailing segment and preselects that store, so each Shopify
-// app can point its "App URL" at its own page instead of the shared root.
-app.get('/ecommerce/s/:store', (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-  res.sendFile(ecomShell);
+// 📱 Every store's e-commerce agent installs as its own app.
+// The page, manifest, icon and install name all carry the store, so a phone can hold
+// one agent app per shop and each opens straight to its own store. The per-store
+// identity lives in ecommercePwa.mjs so it can be tested without booting the server.
+registerEcommercePwaRoutes(app, {
+  shellPath: ecomShell,
+  staticManifestPath: path.join(__dirname, 'public', 'ecommerce', 'manifest.webmanifest'),
 });
 app.use('/ecommerce', (req, res, next) => {
   if (!req.path.startsWith('/api')) return next();
@@ -321,10 +323,14 @@ app.get(['/otaccount', '/otaccount/'], (req, res) => {
   const site = String(req.query.site || '').trim();
   if (!/^[a-z0-9.-]{3,80}$/i.test(site)) return res.type('html').send(html);
   try {
+    // The Workshop's "OTACCOUNT name" is authoritative; the stored binding is only a
+    // fallback, so a name saved in the Workshop is what appears under the icon.
+    const fixed = namesFor(site);
     return res.type('html').send(injectOtaccountShell(html, sitePwaProfile({
       site,
       name: req.query.name,
       url: req.query.url,
+      shortName: fixed.otName || undefined,
     })));
   } catch (e) {
     console.warn('[OTACCOUNT] PWA shell injection failed:', e.message);

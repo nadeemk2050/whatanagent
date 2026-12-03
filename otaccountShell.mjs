@@ -21,7 +21,9 @@ function ensureMeta(html, name, content) {
 
 export function injectOtaccountShell(html, profile) {
   let out = String(html || "");
-  const title = `${profile.shortName} — OTACCOUNTS`;
+  const suffix = profile.titleSuffix || "OTACCOUNTS";
+  const touchIcon = profile.touchIconHref || "/otaccount/pwa-192x192.png";
+  const title = `${profile.shortName} — ${suffix}`;
 
   out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escape(title)}</title>`);
 
@@ -36,9 +38,11 @@ export function injectOtaccountShell(html, profile) {
 
   out = ensureMeta(out, "application-name", profile.shortName);
   out = ensureMeta(out, "apple-mobile-web-app-title", profile.shortName);
-  // iOS ignores SVG manifest icons, so keep a PNG touch icon.
+  // iOS ignores SVG manifest icons, so keep a PNG touch icon. The e-commerce shell has no
+  // PNG of its own, so it keeps the SVG it ships with instead of a 404 route.
   if (!/<link\b[^>]*rel=["']apple-touch-icon["']/i.test(out)) {
-    out = out.replace(/<\/head>/i, `    <link rel="apple-touch-icon" href="/otaccount/pwa-192x192.png">\n  </head>`);
+    const type = /\.png$/i.test(touchIcon) ? "" : ' type="image/svg+xml"';
+    out = out.replace(/<\/head>/i, `    <link rel="apple-touch-icon" href="${escape(touchIcon)}"${type}>\n  </head>`);
   }
   out = out.replace(
     /<meta\s+name=["']theme-color["'][^>]*>/i,

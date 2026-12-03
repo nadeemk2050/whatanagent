@@ -35,6 +35,7 @@ import { makeAdminGuard } from './adminGuard.mjs';
 import crypto from 'node:crypto';
 import { attachAgentsDb, listAgents, getAgent, createAgent } from './agentsStore.mjs';
 import { runSerpAudit } from './serpAudit.mjs';
+import { saveNames as saveAppNames, saveMany as saveManyAppNames } from './appNames.mjs';
 
 const WORKSHOP = 'websitesWorkshop';
 const SEO = 'seoAgent';
@@ -574,6 +575,31 @@ function staffCard(a) {
     role: sstr(a.role, 80), status: a.status, model: a.model,
     confidence: a.confidence, updatedAt: a.updatedAt || 0
   };
+}
+
+/**
+ * Seed the VPS name mirror from the names already stored in the Workshop.
+ * Firestore stays the source of truth; this only makes a fresh deploy serve the
+ * right app names immediately. Safe to call on every boot: unchanged names write
+ * nothing. Never throws.
+ */
+export async function hydrateAppNames(db) {
+  try {
+    const meta = await readMeta(db);
+    const sites = meta.sites || {};
+    const map = {};
+    for (const [key, site] of Object.entries(sites)) {
+      if (!site || typeof site !== 'object') continue;
+      if (!site.agentName && !site.otName) continue;
+      map[key] = { agentName: site.agentName, otName: site.otName };
+    }
+    const changed = saveManyAppNames(map);
+    if (changed) console.log(`[WORKSHOP] app-name mirror hydrated for ${changed} site(s)`);
+    return changed;
+  } catch (e) {
+    console.warn('[WORKSHOP] app-name hydrate skipped:', e.message);
+    return 0;
+  }
 }
 
 export function registerWorkshopRoutes(app, db) {
@@ -1583,7 +1609,17 @@ export function registerWorkshopRoutes(app, db) {
         updatedAt: Date.now()
       };
       await writeMeta(db, { sites });
-      res.json({ ok: true, key, agentName: sites[key].agentName, otName: sites[key].otName });
+      // Mirror the names onto the VPS so manifest and shell requests can read them
+      // without a Firestore round trip. A failure here must not fail the save: the
+      // Firestore copy is the source of truth and the file is only a fast mirror.
+      let mirrored = false;
+      try {
+        saveAppNames(key, { agentName: sites[key].agentName, otName: sites[key].otName });
+        mirrored = true;
+      } catch (mirrorErr) {
+        console.warn('[WORKSHOP] app-name mirror not written:', mirrorErr.message);
+      }
+      res.json({ ok: true, key, agentName: sites[key].agentName, otName: sites[key].otName, mirrored });
     } catch (e) {
       console.error('[WORKSHOP] save app names failed:', e.message);
       bad(res, e.message);

@@ -17,6 +17,36 @@ const DEFAULT_NAMES = {
   "brandspoint.ae": "BRANDSACC",
 };
 
+// Each installable app family gets its own address space. A phone can hold one
+// OTACCOUNT app and one e-commerce agent app per shop, and the browser keeps them
+// apart because both `id` and `start_url` differ for every site.
+const APP_KINDS = {
+  ot: {
+    base: "/otaccount",
+    scope: "/otaccount/",
+    appLabel: "OTACCOUNTS",
+    titleSuffix: "OTACCOUNTS",
+    manifestPath: "/api/ot/manifest",
+    iconPath: "/api/ot/icon",
+    touchIcon: "/otaccount/pwa-192x192.png",
+    description: (displayName) => `Inventory and accounts for ${displayName}`,
+  },
+  eco: {
+    base: "/ecommerce/s",
+    scope: "/ecommerce/",
+    appLabel: "ECOMMERCE",
+    titleSuffix: "E-COMMERCE AI",
+    manifestPath: "/ecommerce/manifest.webmanifest",
+    iconPath: "/ecommerce/icon.svg",
+    touchIcon: "/ecommerce/icon.svg",
+    description: (displayName) => `E-commerce AI agent for ${displayName}`,
+  },
+};
+
+export function appKind(kind) {
+  return APP_KINDS[kind === "eco" ? "eco" : "ot"];
+}
+
 export function normaliseSite(site) {
   return String(site || "").trim().toLowerCase().replace(/^www\./, "");
 }
@@ -63,7 +93,8 @@ function hostOf(site, url) {
   return `https://${normaliseSite(site)}`;
 }
 
-export function pwaProfile({ site, name, url, shortName } = {}) {
+export function pwaProfile({ site, name, url, shortName, kind } = {}) {
+  const family = appKind(kind);
   const key = normaliseSite(site);
   const displayName = String(name || "").trim() || key;
   const chosen = pwaShortName(key, displayName, shortName);
@@ -71,17 +102,22 @@ export function pwaProfile({ site, name, url, shortName } = {}) {
   const params = new URLSearchParams({ site: key, name: displayName, url: home });
   const query = params.toString();
   const hue = Math.round(hueOf(key));
+  const isEco = family === APP_KINDS.eco;
   return {
     site: key,
+    kind: isEco ? "eco" : "ot",
     displayName,
     shortName: chosen,
     hue,
     themeColor: `hsl(${hue}, 62%, 42%)`,
-    id: `/otaccount/?site=${encodeURIComponent(key)}`,
-    startUrl: `/otaccount/?${query}`,
-    scope: "/otaccount/",
-    manifestUrl: `/api/ot/manifest?${query}`,
-    iconUrl: (size = 512) => `/api/ot/icon?site=${encodeURIComponent(key)}&size=${size}`,
+    id: isEco ? `${family.base}/${encodeURIComponent(key)}` : `/otaccount/?site=${encodeURIComponent(key)}`,
+    startUrl: isEco ? `${family.base}/${encodeURIComponent(key)}` : `/otaccount/?${query}`,
+    scope: family.scope,
+    manifestUrl: `${family.manifestPath}?${query}`,
+    iconUrl: (size = 512) => `${family.iconPath}?site=${encodeURIComponent(key)}&size=${size}`,
+    appLabel: family.appLabel,
+    titleSuffix: family.titleSuffix,
+    touchIconHref: family.touchIcon,
     pwaName: chosen,
   };
 }
@@ -93,6 +129,7 @@ const xml = (value) => String(value)
 /** Branded square icon: gradient unique per site + the short name as text. */
 export function pwaIconSvg(profile, size = 512) {
   const name = profile.shortName || "OTACC";
+  const label = profile.appLabel || "OTACCOUNTS";
   const length = Math.max(3, name.length);
   const fontSize = length <= 4 ? 150 : length <= 6 ? 126 : length <= 8 ? 104
     : length <= 10 ? 88 : length <= 12 ? 74 : 64;
@@ -107,16 +144,20 @@ export function pwaIconSvg(profile, size = 512) {
   </defs>
   <rect width="512" height="512" rx="104" fill="url(#g)"/>
   <text x="256" y="286" text-anchor="middle" font-family="Arial Black, Arial, Helvetica, sans-serif" font-weight="800" font-size="${fontSize}" fill="#ffffff" letter-spacing="2">${xml(name)}</text>
-  <text x="256" y="382" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="600" font-size="34" fill="#ffffff" fill-opacity="0.82" letter-spacing="3">OTACCOUNTS</text>
+  <text x="256" y="382" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="600" font-size="34" fill="#ffffff" fill-opacity="0.82" letter-spacing="3">${xml(label)}</text>
 </svg>`;
 }
 
 export function buildManifest(profile) {
+  const suffix = profile.titleSuffix || "OTACCOUNTS";
+  const description = profile.kind === "eco"
+    ? `E-commerce AI agent for ${profile.displayName}`
+    : `Inventory and accounts for ${profile.displayName}`;
   return {
     id: profile.id,
-    name: `${profile.shortName} — OTACCOUNTS`,
+    name: `${profile.shortName} — ${suffix}`,
     short_name: profile.shortName,
-    description: `Inventory and accounts for ${profile.displayName}`,
+    description,
     start_url: profile.startUrl,
     scope: profile.scope,
     display: "standalone",

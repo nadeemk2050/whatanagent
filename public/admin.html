@@ -3456,8 +3456,7 @@
                                 </label>
                                 <label style="font-size:11px; font-weight:700; color:#64748b;">OTACCOUNT name
                                     <input id="wsOtName" class="ws-input" maxlength="60" placeholder="e.g. BRANDS OTACCOUNT" style="width:220px; margin-top:4px;">
-                                </label>
-                                <button class="ws-btn dark" onclick="wshopSaveNames()">Save names</button>
+                                </label>                                <button class="ws-btn dark" onclick="wshopSaveNames()">Save names</button>
                                 <span id="wsNamesMsg" style="font-size:12px; color:#64748b;"></span>
                             </div>
                         </div>
@@ -14057,7 +14056,9 @@
             var r = await api('/site/names', { method: 'POST', body: { key: s.key, agentName: agentName, otName: otName } });
             s.agentName = r.agentName || '';
             s.otName = r.otName || '';
-            if (msg) msg.textContent = '✅ Saved — fixed for this website.';
+            if (msg) msg.textContent = r.mirrored === false
+                ? '⚠️ Saved in the Workshop, but the server copy did not update — the installed app names may lag.'
+                : '✅ Saved — now used as the name of this website\'s two installed apps.';
             renderSitePage();
         } catch (e) {
             if (msg) msg.textContent = '❌ ' + e.message;
@@ -14117,6 +14118,8 @@
             '<a href="' + esc(ecomAgentUrl(s)) + '" target="_blank" rel="noopener" style="display:inline-block; padding:12px 22px; border-radius:10px; background:#fff; color:#0f766e; font-weight:700; text-decoration:none;">' +
             '⚡ Open the agent</a>' +
             '<div style="font-size:12px; opacity:.9; margin-top:10px;">Each store has its own agent address: <code style="background:rgba(0,0,0,.22);padding:2px 6px;border-radius:4px;">' + esc(ecomAgentUrl(s)) + '</code> — the store switcher still moves between stores.</div>' +
+            '<div style="font-size:12px; opacity:.95; margin-top:8px;">📲 Installs as its own app on a phone, named <b>' + esc(agentName) + '</b>, opening straight to this store. ' +
+            'The OTACCOUNT app for this store installs separately, as <b>' + esc(otAppName(s)) + '</b> — two icons, two apps, one store.</div>' +
             '</div>' +
             '<ul class="ws-muted" style="margin:10px 0 0 18px; line-height:1.9;">' +
             '<li><b>Products &amp; customers</b> \u2014 read, create, update, replace images.</li>' +

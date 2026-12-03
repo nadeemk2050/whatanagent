@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { STORE_PROVIDERS, storeApiCatalogFor, storeApiPathAllowed } from './storeApiCatalog.mjs';
 import { buildManifest, normaliseSite, pwaIconSvg, pwaProfile } from './pwaProfile.mjs';
+import { namesFor } from './appNames.mjs';
 import { capabilityForWrite, requireCapability, rolePowersFor, sanitizeWrite } from './otaccountPermissions.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -47,14 +48,14 @@ function emptyState() {
  * Shared by the manifest/icon routes and by index.js, which injects the same
  * profile into the shell HTML.
  */
-export function sitePwaProfile({ site, name, url } = {}) {
+export function sitePwaProfile({ site, name, url, shortName } = {}) {
   const key = normaliseSite(site);
   const binding = load(key).binding || {};
   return pwaProfile({
     site: key,
     name: name || binding.name,
     url: url || binding.url,
-    shortName: binding.pwaName,
+    shortName: String(shortName || "").trim() || binding.pwaName,
   });
 }
 
@@ -211,7 +212,11 @@ export function registerOtAccountRoutes(app) {
   app.get(base + '/manifest', (req, res) => {
     const site = siteOf(req);
     if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
-    const profile = sitePwaProfile({ site, name: req.query.name, url: req.query.url });
+    const fixed = namesFor(site);
+    const profile = sitePwaProfile({
+      site, name: req.query.name, url: req.query.url,
+      shortName: fixed.otName || req.query.brand,
+    });
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.type('application/manifest+json').send(JSON.stringify(buildManifest(profile)));
   });
@@ -220,7 +225,7 @@ export function registerOtAccountRoutes(app) {
     const site = siteOf(req);
     if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
     const size = Math.min(1024, Math.max(48, Number(req.query.size) || 512));
-    const profile = sitePwaProfile({ site });
+    const profile = sitePwaProfile({ site, shortName: namesFor(site).otName || req.query.brand });
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.type('image/svg+xml').send(pwaIconSvg(profile, size));
   });
