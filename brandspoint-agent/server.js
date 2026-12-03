@@ -4422,8 +4422,9 @@ function computeSeoAudit({ seo, input, faqTotal, minWords }) {
   const title = String(seo.seoTitle || '');
   const meta = String(seo.seoDescription || '');
   const descWords = seoWordCount(seo.optimizedDescription || '');
-  const imgs = asArray(input.images);
-  const alts = imgs.map((i) => String(i.alt || '').trim());
+  const generatedImages = asArray(seo.images);
+  const imgs = generatedImages.length ? generatedImages : asArray(input.images);
+  const alts = imgs.map((i) => String(i && typeof i === 'object' ? (i.alt || '') : (i || '')).trim());
   const emptyAlts = alts.filter((a) => !a).length;
   const dupAlts = alts.length - new Set(alts.filter(Boolean)).size;
   const tags = asArray(seo.optimizedTags).length ? asArray(seo.optimizedTags) : String(input.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
