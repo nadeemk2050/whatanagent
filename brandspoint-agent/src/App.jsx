@@ -243,7 +243,7 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             </a>
           ))}
-          <button onClick={() => { setTab(tab === 'upload' ? 'catalogue' : 'upload'); setError(''); setNote(''); }}
+          <button onClick={() => { setTab('upload'); setError(''); setNote(''); setTimeout(() => fileRef.current && fileRef.current.click(), 0); }}
             style={{ border: '2px dashed var(--border-color)', borderRadius: '8px', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', aspectRatio: '1 / 1', fontSize: '1.6rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             title="Add an image">+</button>
         </div>
@@ -714,6 +714,8 @@ function App() {
   const [suggestedFaqs, setSuggestedFaqs] = useState([]);
   const [suggestedTags, setSuggestedTags] = useState('');
   const [suggestedImages, setSuggestedImages] = useState([]);
+  const [seoAudit, setSeoAudit] = useState(null);
+  const [seoJsonLd, setSeoJsonLd] = useState(null);
   const [suggestedHandle, setSuggestedHandle] = useState('');
   const [suggestedProductType, setSuggestedProductType] = useState('');
   const [suggestedVendor, setSuggestedVendor] = useState('');
@@ -2830,6 +2832,10 @@ Brands Point AE
           refreshSourcePrices,
           priceSources,
           faqCount: runTasks.faqs ? faqCount : 0,
+          price: (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].price) || '',
+          currency: storeCurrency,
+          productUrl: selectedProduct.handle && activeStore ? `https://${activeStore}/products/${selectedProduct.handle}` : '',
+          availability: ((selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].inventory_quantity) ?? 0) > 0 ? 'InStock' : 'OutOfStock',
           tasks: Object.entries(runTasks).filter(([k, v]) => v && ['seo', 'organization', 'faqs'].includes(k)).map(([k]) => k)
         })
       });
@@ -2840,6 +2846,8 @@ Brands Point AE
         setSuggestedDescription(data.optimizedDescription || selectedProduct.body_html);
         setSuggestedFaqs(runTasks.faqs && Array.isArray(data.faqs) ? data.faqs : []);
         setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedProduct.tags);
+        setSeoAudit(data.seoAudit || null);
+        setSeoJsonLd(Array.isArray(data.jsonLd) ? data.jsonLd : null);
         
         const apiImages = data.images || [];
         const mergedImages = apiImages.map((img, idx) => {
@@ -3209,6 +3217,8 @@ Brands Point AE
     setSuggestedFaqs([]);
     setSuggestedTags('');
     setSuggestedImages([]);
+    setSeoAudit(null);
+    setSeoJsonLd(null);
     setSuggestedHandle('');
     setSuggestedProductType('');
     setSuggestedVendor('');
@@ -12041,6 +12051,56 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         </div>
                       ) : (
                         <>
+                          {seoAudit && (
+                            <div style={{ marginBottom: '1.2rem', padding: '0.85rem', borderRadius: '10px', border: '1px solid var(--border-color)', background: 'rgba(59,130,246,0.06)' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                <strong style={{ fontSize: '0.9rem' }}>🔬 Advanced SEO Audit</strong>
+                                <span style={{ fontSize: '0.8rem', fontWeight: 700, color: seoAudit.score >= 85 ? 'var(--accent-success)' : seoAudit.score >= 70 ? '#f59e0b' : 'var(--accent-error)' }}>
+                                  {seoAudit.grade} · {seoAudit.score}/100
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: '0.25rem 0 0.6rem' }}>{seoAudit.summary}</div>
+                              {Array.isArray(seoAudit.issues) && seoAudit.issues.length > 0 && (
+                                <details open style={{ marginBottom: '0.5rem' }}>
+                                  <summary style={{ cursor: 'pointer', fontSize: '0.8rem' }}>{seoAudit.issues.length} thing(s) to improve</summary>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.4rem' }}>
+                                    {seoAudit.issues.map((it, i) => (
+                                      <div key={i} style={{ fontSize: '0.75rem', lineHeight: 1.4 }}>
+                                        <span style={{ fontWeight: 600, color: it.severity === 'high' ? 'var(--accent-error)' : it.severity === 'medium' ? '#f59e0b' : 'var(--text-muted)' }}>[{it.severity}] {it.field}:</span>{' '}
+                                        {it.issue} <span style={{ color: 'var(--text-muted)' }}>→ {it.fix}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </details>
+                              )}
+                              {seoAudit.keywordPlan && (
+                                <div style={{ fontSize: '0.75rem', marginTop: '0.35rem', lineHeight: 1.5 }}>
+                                  <div><strong>Primary:</strong> {seoAudit.keywordPlan.primary || '—'}{seoAudit.keywordPlan.intent ? ` · ${seoAudit.keywordPlan.intent}` : ''}</div>
+                                  {seoAudit.keywordPlan.longTail && seoAudit.keywordPlan.longTail.length > 0 && <div><strong>Long-tail:</strong> {seoAudit.keywordPlan.longTail.join(', ')}</div>}
+                                  {seoAudit.keywordPlan.entities && seoAudit.keywordPlan.entities.length > 0 && <div><strong>Entities:</strong> {seoAudit.keywordPlan.entities.join(', ')}</div>}
+                                </div>
+                              )}
+                              {seoAudit.aeo && seoAudit.aeo.answer && (
+                                <div style={{ fontSize: '0.75rem', marginTop: '0.35rem' }}><strong>AEO answer:</strong> {seoAudit.aeo.answer}</div>
+                              )}
+                              {seoAudit.contentGaps && seoAudit.contentGaps.length > 0 && (
+                                <div style={{ fontSize: '0.75rem', marginTop: '0.35rem' }}><strong>Content gaps:</strong> {seoAudit.contentGaps.join(' · ')}</div>
+                              )}
+                              {Array.isArray(seoJsonLd) && seoJsonLd.length > 0 && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  style={{ marginTop: '0.55rem', padding: '0.3rem 0.7rem', fontSize: '0.75rem' }}
+                                  onClick={() => {
+                                    try { navigator.clipboard.writeText(JSON.stringify(seoJsonLd, null, 2)); showToast('JSON-LD copied — paste it into your theme structured-data block.', 'success'); }
+                                    catch (e) { showToast('Could not copy JSON-LD.', 'error'); }
+                                  }}
+                                >
+                                  📋 Copy JSON-LD ({seoJsonLd.length} blocks)
+                                </button>
+                              )}
+                            </div>
+                          )}
                           <div className="section-title-sm">Product Organization</div>
                           
                           <div className="field-box">
