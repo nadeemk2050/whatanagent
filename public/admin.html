@@ -6459,7 +6459,9 @@
                     '<img src="' + a.dataUrl + '" title="' + wsEsc(a.name) + '" style="width:56px; height:56px; object-fit:cover; border-radius:8px; border:1px solid var(--border); display:block;">' +
                     '<button onclick="wsRemoveAttach(' + i + ')" title="Remove" style="position:absolute; top:-6px; right:-6px; width:20px; height:20px; border-radius:50%; border:none; background:#c62828; color:#fff; cursor:pointer; font-size:11px; line-height:1; padding:0;">✕</button>' +
                     '</div>';
-            }).join('') + '<span style="font-size:12px; color:#667781;">' + wsAttachments.length + ' image(s) ready — they upload to the site media library when you press Send</span>';
+            }).join('') +
+                '<button type="button" onclick="wsPickImages()" title="Add more images" aria-label="Add more images" style="width:56px;height:56px;border-radius:8px;border:2px dashed var(--border);background:#eef4f8;color:#44546a;cursor:pointer;font-size:24px;line-height:1;">+</button>' +
+                '<span style="font-size:12px; color:#667781;">' + wsAttachments.length + ' image(s) ready — they upload to the site media library when you press Send</span>';
         }
         function wsRemoveAttach(i) { wsAttachments.splice(i, 1); wsRenderAttachBar(); }
 

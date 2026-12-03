@@ -127,7 +127,11 @@ const MOCK_AI_SUGGESTIONS = {
 // product already has and adds one more, either from the device (optimised to WebP on
 // the server) or from the WhatAnAgent cosmetics database, which is searched live.
 function ImageManagerModal({ product, onClose, onUpdated }) {
-  const [images, setImages] = useState(() => product.images || []);
+  const [images, setImages] = useState(() => {
+    if (Array.isArray(product.images) && product.images.length) return product.images;
+    if (product.image) return [{ id: 'primary', src: product.image, alt: product.title || '' }];
+    return [];
+  });
   const [tab, setTab] = useState('upload');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -209,7 +213,7 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
     }
   }
 
-  const thumbOf = (im) => im.src || im.url || '';
+  const thumbOf = (im) => im?.src || im?.url || im?.originalSrc || im?.original_src || im?.image_url || im?.imageUrl || '';
   const count = images.length;
 
   return (
@@ -235,15 +239,22 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
 
         {/* Existing thumbnails, plus the add tile */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.6rem', marginTop: '1rem' }}>
-          {images.map((im, i) => (
-            <a key={im.id || i} href={thumbOf(im)} target="_blank" rel="noopener"
+          {images.map((im, i) => {
+            const src = thumbOf(im);
+            return src ? (
+              <a key={im.id || im.src || i} href={src} target="_blank" rel="noopener noreferrer"
               style={{ display: 'block', border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', background: '#0b0d1a', aspectRatio: '1 / 1' }}
               title={im.alt || ''}>
-              <img src={thumbOf(im)} alt={im.alt || ''} loading="lazy"
+              <img src={src} alt={im.alt || ''} loading="eager"
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            </a>
-          ))}
-          <button onClick={() => { setTab('upload'); setError(''); setNote(''); setTimeout(() => fileRef.current && fileRef.current.click(), 0); }}
+              </a>
+            ) : (
+              <div key={i} style={{ aspectRatio: '1 / 1', border: '1px solid var(--border-color)', borderRadius: '8px', background: '#0b0d1a', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                Image unavailable
+              </div>
+            );
+          })}
+          <button type="button" onClick={() => { setTab('upload'); setError(''); setNote(''); setTimeout(() => fileRef.current && fileRef.current.click(), 0); }}
             style={{ border: '2px dashed var(--border-color)', borderRadius: '8px', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', aspectRatio: '1 / 1', fontSize: '1.6rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             title="Add an image">+</button>
         </div>
@@ -10660,6 +10671,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                           const imageCount = (p.images || []).length;
                                           return (
                                             <button
+                                              type="button"
                                               onClick={(e) => { e.stopPropagation(); setImageModalProduct(p); }}
                                               title={imageCount ? `View ${imageCount} image${imageCount === 1 ? '' : 's'} or add one` : 'No images — click to add one'}
                                               style={{
