@@ -5077,6 +5077,120 @@ app.post('/api/update-inventory', async (req, res) => {
   }
 });
 
+// Update editable Stock Inventory Summary fields only. Untouched fields are omitted
+// from Shopify requests so a partial edit never overwrites unrelated values.
+app.post('/api/update-stock-fields', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+
+  const { productId, variantId, title, quantity, price, compareAtPrice, taxable } = req.body;
+  if (!productId || !variantId) {
+    return res.status(400).json({ error: 'Missing productId or variantId.' });
+  }
+
+  const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+  const headers = {
+    'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+    'Content-Type': 'application/json'
+  };
+  const errors = [];
+
+  try {
+    if (title !== undefined) {
+      const titleRes = await fetch(`${baseUrl}/products/${productId}.json`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ product: { id: productId, title: String(title).trim() } })
+      });
+      if (!titleRes.ok) errors.push(`Title: ${await titleRes.text()}`);
+    }
+
+    const variantPayload = { id: variantId };
+    if (price !== undefined) variantPayload.price = String(Number(price).toFixed(2));
+    if (compareAtPrice !== undefined) {
+      variantPayload.compare_at_price = compareAtPrice === '' ? null : String(Number(compareAtPrice).toFixed(2));
+    }
+    if (taxable !== undefined) variantPayload.taxable = Boolean(taxable);
+
+    if (Object.keys(variantPayload).length > 1) {
+      const variantRes = await fetch(`${baseUrl}/variants/${variantId}.json`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ variant: variantPayload })
+      });
+      if (!variantRes.ok) errors.push(`Variant: ${await variantRes.text()}`);
+    }
+
+    if (quantity !== undefined) {
+      const qty = parseInt(quantity);
+      if (!Number.isFinite(qty) || qty < 0) {
+        return res.status(400).json({ error: 'Quantity must be zero or a positive number.' });
+      }
+
+      const variantRes = await fetch(`${baseUrl}/variants/${variantId}.json`, {
+        headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN }
+      });
+      const variantData = variantRes.ok ? await variantRes.json() : null;
+      const inventoryItemId = variantData?.variant?.inventory_item_id;
+
+      if (!inventoryItemId) {
+        errors.push('Inventory: Could not find inventory_item_id');
+      } else {
+        let locationId = null;
+        const levelsRes = await fetch(`${baseUrl}/inventory_levels.json?inventory_item_ids=${inventoryItemId}`, {
+          headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN }
+        });
+        if (levelsRes.ok) {
+          const levelsData = await levelsRes.json();
+          locationId = levelsData.inventory_levels?.[0]?.location_id || null;
+        }
+
+        if (!locationId) {
+          const locationsRes = await fetch(`${baseUrl}/locations.json`, {
+            headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN }
+          });
+          if (locationsRes.ok) {
+            const locationsData = await locationsRes.json();
+            locationId = locationsData.locations?.[0]?.id || null;
+          }
+        }
+
+        if (locationId) {
+          const setRes = await fetch(`${baseUrl}/inventory_levels/set.json`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              location_id: locationId,
+              inventory_item_id: inventoryItemId,
+              available: qty
+            })
+          });
+          if (!setRes.ok) errors.push(`Inventory: ${await setRes.text()}`);
+        } else {
+          const fallbackRes = await fetch(`${baseUrl}/variants/${variantId}.json`, {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify({ variant: { id: variantId, inventory_quantity: qty } })
+          });
+          if (!fallbackRes.ok) errors.push(`Inventory: ${await fallbackRes.text()}`);
+        }
+      }
+    }
+
+    if (errors.length) {
+      return res.status(500).json({ error: 'Some Shopify updates failed.', errors });
+    }
+
+    PRODUCT_CACHE.delete(cacheKeyFor(req));
+    res.json({ success: true, message: 'Product updated successfully.' });
+  } catch (err) {
+    console.error('[Update Stock Fields] error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Update Shopify Product
 function buildFaqHtml(faqs) {
   const items = (Array.isArray(faqs) ? faqs : [])

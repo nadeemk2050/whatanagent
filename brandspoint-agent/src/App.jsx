@@ -499,6 +499,10 @@ function App() {
   const [stockSortField, setStockSortField] = useState('name');
   const [stockSortDir, setStockSortDir] = useState('asc');
   const [stockStatusFilter, setStockStatusFilter] = useState('all');
+  const [stockEditProduct, setStockEditProduct] = useState(null);
+  const [stockEditForm, setStockEditForm] = useState(null);
+  const [stockEditSaving, setStockEditSaving] = useState(false);
+  const stockLongPressTimerRef = useRef(null);
   const [purchaseTab, setPurchaseTab] = useState('single');
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split('T')[0]);
   const [purchaseInvNo, setPurchaseInvNo] = useState('');
@@ -887,6 +891,97 @@ function App() {
     setTimeout(() => {
       setToast(null);
     }, 4000);
+  };
+
+  const openStockEdit = (product) => {
+    const variant = product?.variants?.[0] || {};
+    setStockEditProduct(product);
+    setStockEditForm({
+      title: product.title || '',
+      quantity: String(variant.inventory_quantity ?? 0),
+      price: String(variant.price ?? ''),
+      compareAtPrice: String(variant.compare_at_price ?? ''),
+      taxable: variant.taxable !== false,
+    });
+  };
+
+  const closeStockEdit = () => {
+    if (stockEditSaving) return;
+    setStockEditProduct(null);
+    setStockEditForm(null);
+  };
+
+  const saveStockEdit = async () => {
+    if (!stockEditProduct || !stockEditForm) return;
+    const originalVariant = stockEditProduct.variants?.[0] || {};
+    const payload = {
+      productId: stockEditProduct.id,
+      variantId: originalVariant.id,
+    };
+
+    if (stockEditForm.title.trim() !== String(stockEditProduct.title || '').trim()) {
+      payload.title = stockEditForm.title.trim();
+    }
+    if (String(stockEditForm.quantity) !== String(originalVariant.inventory_quantity ?? 0)) {
+      payload.quantity = Number(stockEditForm.quantity);
+    }
+    if (stockEditForm.price !== String(originalVariant.price ?? '')) {
+      payload.price = Number(stockEditForm.price);
+    }
+    if (stockEditForm.compareAtPrice !== String(originalVariant.compare_at_price ?? '')) {
+      payload.compareAtPrice = stockEditForm.compareAtPrice.trim();
+    }
+    if (stockEditForm.taxable !== (originalVariant.taxable !== false)) {
+      payload.taxable = stockEditForm.taxable;
+    }
+
+    if (Object.keys(payload).length === 2) {
+      closeStockEdit();
+      return;
+    }
+    if (!stockEditForm.title.trim()) {
+      showToast('Product name cannot be empty.', 'error');
+      return;
+    }
+    if (payload.quantity !== undefined && (!Number.isInteger(payload.quantity) || payload.quantity < 0)) {
+      showToast('Quantity must be zero or a positive whole number.', 'error');
+      return;
+    }
+    if (payload.price !== undefined && (!Number.isFinite(payload.price) || payload.price < 0)) {
+      showToast('Price must be zero or a positive number.', 'error');
+      return;
+    }
+    if (payload.compareAtPrice !== undefined && payload.compareAtPrice !== '' &&
+      (!Number.isFinite(Number(payload.compareAtPrice)) || Number(payload.compareAtPrice) < 0)) {
+      showToast('Compare-at price must be zero or a positive number.', 'error');
+      return;
+    }
+
+    setStockEditSaving(true);
+    try {
+      const res = await fetch('/api/update-stock-fields', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || data.error || 'Could not update product.');
+
+      const refreshed = await fetch('/api/products?refresh=true');
+      const refreshedData = await refreshed.json();
+      if (refreshedData.products) {
+        setProducts(refreshedData.products);
+        const updated = refreshedData.products.find((p) => String(p.id) === String(stockEditProduct.id));
+        if (updated) setSelectedProduct(updated);
+      }
+      showToast('✅ Product updated directly on Shopify!', 'success');
+      setStockEditProduct(null);
+      setStockEditForm(null);
+    } catch (err) {
+      showToast(err.message || 'Could not update product.', 'error');
+    } finally {
+      setStockEditSaving(false);
+    }
   };
 
   // Generate PDF report of stock inventory
@@ -10732,7 +10827,30 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                                           <img src={p.images?.[0]?.src || 'https://placehold.co/30x30?text=N'} alt="" style={{ width: '28px', height: '28px', borderRadius: '4px', objectFit: 'cover' }} />
                                           <div>
-                                            <div style={{ fontWeight: 500, maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</div>
+                                            <div
+                                              onPointerDown={(e) => {
+                                                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                                                if (stockLongPressTimerRef.current) clearTimeout(stockLongPressTimerRef.current);
+                                                stockLongPressTimerRef.current = setTimeout(() => {
+                                                  if (navigator.vibrate) navigator.vibrate(30);
+                                                  openStockEdit(p);
+                                                }, 600);
+                                              }}
+                                              onPointerUp={() => {
+                                                if (stockLongPressTimerRef.current) clearTimeout(stockLongPressTimerRef.current);
+                                              }}
+                                              onPointerLeave={() => {
+                                                if (stockLongPressTimerRef.current) clearTimeout(stockLongPressTimerRef.current);
+                                              }}
+                                              onContextMenu={(e) => {
+                                                e.preventDefault();
+                                                openStockEdit(p);
+                                              }}
+                                              title="Long press to edit name, quantity, price, compare-at price and tax"
+                                              style={{ fontWeight: 500, maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer', touchAction: 'pan-y' }}
+                                            >
+                                              {p.title}
+                                            </div>
                                             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{p.vendor || ''}</div>
                                           </div>
                                         </div>
@@ -10790,6 +10908,97 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </tfoot>
                           </table>
                         </div>
+                        {stockEditProduct && stockEditForm && createPortal(
+                          <div
+                            onClick={closeStockEdit}
+                            style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box' }}
+                          >
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ width: '100%', maxWidth: '480px', maxHeight: '88vh', overflowY: 'auto', background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.25rem', boxShadow: '0 18px 60px rgba(0,0,0,0.45)' }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', marginBottom: '1rem' }}>
+                                <h3 style={{ margin: 0, fontSize: '1rem' }}>Edit Product</h3>
+                                <button type="button" onClick={closeStockEdit} disabled={stockEditSaving}
+                                  style={{ background: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-secondary)', borderRadius: '7px', padding: '0.35rem 0.65rem', cursor: 'pointer' }}>
+                                  Close
+                                </button>
+                              </div>
+
+                              <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
+                                Product Name
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  value={stockEditForm.title}
+                                  onChange={(e) => setStockEditForm((prev) => ({ ...prev, title: e.target.value }))}
+                                  style={{ marginTop: '0.35rem', width: '100%' }}
+                                />
+                              </label>
+
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.75rem', marginBottom: '0.9rem' }}>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  Quantity
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    className="form-input"
+                                    value={stockEditForm.quantity}
+                                    onChange={(e) => setStockEditForm((prev) => ({ ...prev, quantity: e.target.value }))}
+                                    style={{ marginTop: '0.35rem', width: '100%' }}
+                                  />
+                                </label>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  Price ({storeCurrency})
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    className="form-input"
+                                    value={stockEditForm.price}
+                                    onChange={(e) => setStockEditForm((prev) => ({ ...prev, price: e.target.value }))}
+                                    style={{ marginTop: '0.35rem', width: '100%' }}
+                                  />
+                                </label>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  Compare-at Price
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    className="form-input"
+                                    value={stockEditForm.compareAtPrice}
+                                    onChange={(e) => setStockEditForm((prev) => ({ ...prev, compareAtPrice: e.target.value }))}
+                                    style={{ marginTop: '0.35rem', width: '100%' }}
+                                  />
+                                </label>
+                              </div>
+
+                              <fieldset style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.75rem', margin: '0 0 1rem' }}>
+                                <legend style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', padding: '0 0.35rem' }}>Charge Tax</legend>
+                                <div style={{ display: 'flex', gap: '1.25rem' }}>
+                                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.85rem' }}>
+                                    <input type="radio" name="stockChargeTax" checked={stockEditForm.taxable === true}
+                                      onChange={() => setStockEditForm((prev) => ({ ...prev, taxable: true }))} />
+                                    Yes
+                                  </label>
+                                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.85rem' }}>
+                                    <input type="radio" name="stockChargeTax" checked={stockEditForm.taxable === false}
+                                      onChange={() => setStockEditForm((prev) => ({ ...prev, taxable: false }))} />
+                                    No
+                                  </label>
+                                </div>
+                              </fieldset>
+
+                              <button type="button" className="btn btn-primary" onClick={saveStockEdit} disabled={stockEditSaving}
+                                style={{ width: '100%', padding: '0.75rem', fontWeight: 700 }}>
+                                {stockEditSaving ? 'Saving…' : 'Update and Save'}
+                              </button>
+                            </div>
+                          </div>,
+                          document.body
+                        )}
                         {imageModalProduct && (
                           <ImageManagerModal
                             product={imageModalProduct}
