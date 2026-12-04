@@ -4527,6 +4527,123 @@ function buildSeoJsonLd({ seo, input }) {
   return blocks;
 }
 
+app.post('/api/reconcile-product-name', async (req, res) => {
+  const config = requestConfig(req);
+  const { title, brand, sku, barcode, description, model: clientModel } = req.body;
+  if (!String(title || '').trim()) {
+    return res.status(400).json({ error: 'Product title is required.' });
+  }
+
+  const selectedModel = clientModel || 'deepseek';
+  const cleanTitle = String(title || '').trim();
+  const evidence = [];
+  const queries = [
+    cleanTitle,
+    `${brand || ''} ${cleanTitle}`.trim(),
+    `${cleanTitle} UAE`,
+  ].filter((value, index, list) => value && list.indexOf(value) === index);
+
+  await Promise.all(queries.map(async (query) => {
+    try {
+      const suggestUrl = `https://suggestqueries.google.com/complete/search?client=firefox&hl=en&gl=ae&q=${encodeURIComponent(query)}`;
+      const suggestRes = await fetch(suggestUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (suggestRes.ok) {
+        const parsed = JSON.parse(await suggestRes.text());
+        evidence.push({
+          query,
+          googleSuggestions: Array.isArray(parsed?.[1]) ? parsed[1].slice(0, 10) : [],
+        });
+      }
+    } catch (e) {
+      console.warn('[Name Reconciliation] Google Suggest failed:', e.message);
+    }
+  }));
+
+  if (config.SERPAPI_KEY) {
+    try {
+      const serpUrl = `https://serpapi.com/search.json?engine=google&q=${encodeURIComponent(cleanTitle)}&api_key=${encodeURIComponent(config.SERPAPI_KEY)}&hl=en&gl=ae`;
+      const serpRes = await fetch(serpUrl);
+      if (serpRes.ok) {
+        const serpData = await serpRes.json();
+        evidence.push({
+          query: cleanTitle,
+          organicResults: (serpData.organic_results || []).slice(0, 8).map((item) => ({
+            title: item.title || '',
+            link: item.link || '',
+            snippet: item.snippet || '',
+          })),
+        });
+      }
+    } catch (e) {
+      console.warn('[Name Reconciliation] SERP search failed:', e.message);
+    }
+  }
+
+  const prompt = `You reconcile a cosmetics product title for a real UAE Shopify catalogue.
+
+CURRENT TITLE:
+"${cleanTitle}"
+BRAND: "${brand || ''}"
+SKU: "${sku || ''}"
+BARCODE: "${barcode || ''}"
+DESCRIPTION: "${String(description || '').slice(0, 1800)}"
+
+SEARCH EVIDENCE:
+${JSON.stringify(evidence)}
+
+Rules:
+1. Never invent a product name, shade, size, variant, ingredient or marketing term not supported by the current title or evidence.
+2. Keep the genuine brand and product identity.
+3. Put the highest-intent, searchable hierarchy in the title: brand, trending/primary ingredient or line, product type, benefit, size.
+4. Correct misspellings such as "Hyalironic", "HYALIRONIC" or "Hylauronic" to "Hyaluronic".
+5. Prefer natural title case, not all caps.
+6. Keep under 150 characters for a storefront title and under 60 characters for the SEO title when practical.
+7. Return 3 to 5 distinct candidates.
+8. Rank the best candidate first.
+9. Explain each candidate in plain language and name the SEO cause.
+
+Return ONLY raw JSON:
+{
+  "bestTitle": "candidate",
+  "seoTitle": "60 character or shorter candidate",
+  "candidates": [
+    {"title":"candidate","seoTitle":"short candidate","cause":"why this is better","rank":1,"confidence":"high"}
+  ],
+  "keywords": ["primary and supporting search phrases"],
+  "warnings": ["important evidence caveats"]
+}`;
+
+  try {
+    const out = await generateWithModel({
+      prompt,
+      system: 'You are a Shopify ecommerce naming and SEO specialist. Use evidence, correct misspellings, and never hallucinate product facts.',
+      selectedModel,
+      config,
+    });
+    let cleaned = String(out.text || '').trim();
+    if (cleaned.startsWith('```')) cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+    const parsed = JSON.parse(cleaned);
+    const candidates = (Array.isArray(parsed.candidates) ? parsed.candidates : []).slice(0, 5).map((item, index) => ({
+      title: String(item.title || '').trim(),
+      seoTitle: String(item.seoTitle || item.title || '').trim(),
+      cause: String(item.cause || '').trim(),
+      rank: Number(item.rank || index + 1),
+      confidence: String(item.confidence || 'medium'),
+    })).filter((item) => item.title);
+    res.json({
+      bestTitle: String(parsed.bestTitle || candidates[0]?.title || cleanTitle).trim(),
+      seoTitle: String(parsed.seoTitle || candidates[0]?.seoTitle || candidates[0]?.title || cleanTitle).trim(),
+      candidates,
+      keywords: Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 12) : [],
+      warnings: Array.isArray(parsed.warnings) ? parsed.warnings.slice(0, 8) : [],
+      evidence,
+    });
+  } catch (err) {
+    console.error('[Name Reconciliation] failed:', err);
+    res.status(500).json({ error: err.message || 'Could not reconcile product name.' });
+  }
+});
+
 app.post('/api/generate-seo', async (req, res) => {
   const config = requestConfig(req);
   const {

@@ -502,6 +502,8 @@ function App() {
   const [stockEditProduct, setStockEditProduct] = useState(null);
   const [stockEditForm, setStockEditForm] = useState(null);
   const [stockEditSaving, setStockEditSaving] = useState(false);
+  const [nameReconcileLoading, setNameReconcileLoading] = useState(false);
+  const [nameReconcileResults, setNameReconcileResults] = useState(null);
   const stockLongPressTimerRef = useRef(null);
   const [purchaseTab, setPurchaseTab] = useState('single');
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split('T')[0]);
@@ -687,7 +689,7 @@ function App() {
   const [catalogSources, setCatalogSources] = useState([]);
   const [priceSources, setPriceSources] = useState([]);
   const [faqCount, setFaqCount] = useState(0);
-  const [runTasks, setRunTasks] = useState({ seo: true, organization: true, images: false, faqs: false, price: false });
+  const [runTasks, setRunTasks] = useState({ name: true, seo: true, organization: true, images: false, faqs: false, price: false });
   const [catalogueMatches, setCatalogueMatches] = useState([]);
   const [catalogueMatchBusy, setCatalogueMatchBusy] = useState(false);
   const [selectedCatalogueMatches, setSelectedCatalogueMatches] = useState([]);
@@ -895,6 +897,8 @@ function App() {
 
   const openStockEdit = (product) => {
     const variant = product?.variants?.[0] || {};
+    setNameReconcileResults(null);
+    setNameReconcileLoading(false);
     setStockEditProduct(product);
     setStockEditForm({
       title: product.title || '',
@@ -909,6 +913,42 @@ function App() {
     if (stockEditSaving) return;
     setStockEditProduct(null);
     setStockEditForm(null);
+    setNameReconcileResults(null);
+    setNameReconcileLoading(false);
+  };
+
+  const reconcileProductName = async (product, applyBest = false) => {
+    if (!product) return null;
+    setNameReconcileLoading(true);
+    setNameReconcileResults(null);
+    try {
+      const variant = product.variants?.[0] || {};
+      const res = await fetch('/api/reconcile-product-name', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: product.title || '',
+          brand: product.vendor || '',
+          sku: variant.sku || '',
+          barcode: variant.barcode || '',
+          description: product.body_html || '',
+          model: selectedModel,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not reconcile product name.');
+      setNameReconcileResults(data);
+      if (applyBest && data.bestTitle) {
+        setStockEditForm((prev) => prev ? { ...prev, title: data.bestTitle } : prev);
+        showToast('Best reconciled name applied to the form. Review and save.', 'success');
+      }
+      return data;
+    } catch (err) {
+      showToast(err.message || 'Product name reconciliation failed.', 'error');
+      return null;
+    } finally {
+      setNameReconcileLoading(false);
+    }
   };
 
   const saveStockEdit = async () => {
@@ -2931,6 +2971,22 @@ Brands Point AE
 
     // Images-only / price-only runs never call the AI.
     const needsAi = runTasks.seo || runTasks.organization || runTasks.faqs;
+    if (runTasks.name && !runTasks.seo && !runTasks.organization && !runTasks.faqs) {
+      try {
+        const reconciliation = await reconcileProductName(selectedProduct, true);
+        if (reconciliation) {
+          setSuggestedTitle(reconciliation.seoTitle || reconciliation.bestTitle || selectedProduct.title);
+          setNameReconcileResults(reconciliation);
+        }
+      } finally {
+        setGenerating(false);
+        setShowOptimizeModal(false);
+        showToast('Product name reconciliation completed.', 'success');
+      }
+      if (runTasks.images) await addCatalogueImagesToWorkspace();
+      if (runTasks.price) await fetchTopPrices();
+      return;
+    }
     if (!needsAi) {
       setGenerating(false);
       if (runTasks.images) await addCatalogueImagesToWorkspace();
@@ -2985,11 +3041,37 @@ Brands Point AE
     ];
 
     try {
+      let reconciledName = selectedProduct.title || '';
+      let reconciliationData = null;
+      if (runTasks.name || runTasks.seo) {
+        try {
+          const reconcileRes = await fetch('/api/reconcile-product-name', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title: selectedProduct.title || '',
+              brand: selectedProduct.vendor || '',
+              sku: (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].sku) || '',
+              barcode: (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].barcode) || '',
+              description: selectedProduct.body_html || '',
+              model: selectedModel,
+            }),
+          });
+          const reconcileData = await reconcileRes.json();
+          if (reconcileRes.ok) {
+            reconciliationData = reconcileData;
+            reconciledName = reconcileData.bestTitle || reconcileData.seoTitle || reconciledName;
+          }
+        } catch (reconcileError) {
+          console.warn('[SEO] Product name reconciliation skipped:', reconcileError.message);
+        }
+      }
+
       const res = await fetch('/api/generate-seo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: selectedProduct.title,
+          title: reconciledName,
           description: selectedProduct.body_html,
           tags: selectedProduct.tags,
           images: originalRequestImages,
@@ -3013,7 +3095,8 @@ Brands Point AE
       });
       const data = await res.json();
       if (res.ok) {
-        setSuggestedTitle(data.seoTitle || '');
+        setNameReconcileResults(reconciliationData);
+        setSuggestedTitle(data.seoTitle || reconciliationData?.seoTitle || reconciliationData?.bestTitle || reconciledName || '');
         setSuggestedMetaDescription(data.seoDescription || '');
         setSuggestedDescription(data.optimizedDescription || selectedProduct.body_html);
         setSuggestedFaqs(runTasks.faqs && Array.isArray(data.faqs) ? data.faqs : []);
@@ -10926,7 +11009,14 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                               </div>
 
                               <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
-                                Product Name
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
+                                  <span>Product Name</span>
+                                  <button type="button" onClick={() => reconcileProductName(stockEditProduct)}
+                                    disabled={nameReconcileLoading}
+                                    style={{ border: '1px solid rgba(99,102,241,0.45)', borderRadius: '999px', background: 'rgba(99,102,241,0.12)', color: 'var(--text-primary)', cursor: nameReconcileLoading ? 'wait' : 'pointer', padding: '0.28rem 0.65rem', fontSize: '0.72rem', fontWeight: 700 }}>
+                                    {nameReconcileLoading ? 'Reconciling…' : 'Product Name Reconciliation'}
+                                  </button>
+                                </div>
                                 <input
                                   type="text"
                                   className="form-input"
@@ -10935,6 +11025,37 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                   style={{ marginTop: '0.35rem', width: '100%' }}
                                 />
                               </label>
+
+                              {nameReconcileResults && (
+                                <div style={{ margin: '-0.25rem 0 0.9rem', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.65rem', background: 'rgba(99,102,241,0.06)' }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                                    <strong style={{ fontSize: '0.78rem' }}>Suggested SEO names</strong>
+                                    <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                                      {nameReconcileResults.candidates?.length || 0} suggestions
+                                    </span>
+                                  </div>
+                                  {(nameReconcileResults.candidates || []).map((candidate, idx) => (
+                                    <button type="button" key={`${candidate.title}-${idx}`}
+                                      onClick={() => setStockEditForm((prev) => ({ ...prev, title: candidate.title }))}
+                                      style={{ width: '100%', textAlign: 'left', border: idx === 0 ? '1px solid rgba(16,185,129,0.55)' : '1px solid var(--border-color)', borderRadius: '7px', background: idx === 0 ? 'rgba(16,185,129,0.08)' : 'rgba(255,255,255,0.025)', color: 'var(--text-primary)', cursor: 'pointer', padding: '0.55rem', marginBottom: '0.45rem' }}>
+                                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.25rem' }}>
+                                        <strong style={{ fontSize: '0.78rem' }}>{candidate.title}</strong>
+                                        <span style={{ fontSize: '0.68rem', color: idx === 0 ? '#10b981' : 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                          {candidate.confidence || 'medium'} confidence
+                                        </span>
+                                      </div>
+                                      <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                                        {candidate.cause || 'Search-oriented wording based on product evidence.'}
+                                      </div>
+                                    </button>
+                                  ))}
+                                  {nameReconcileResults.warnings?.length > 0 && (
+                                    <div style={{ fontSize: '0.68rem', color: '#f59e0b', lineHeight: 1.4, marginTop: '0.25rem' }}>
+                                      ⚠️ {nameReconcileResults.warnings.join(' ')}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
 
                               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.75rem', marginBottom: '0.9rem' }}>
                                 <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
@@ -13581,6 +13702,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 What should this run do?
               </label>
               {[
+                ['name', 'Product Name Reconciliation (world / SEO name)'],
                 ['seo', 'SEO text (title, meta, description, tags)'],
                 ['organization', 'Product organization (handle, type, vendor, metafields, SKU/barcode)'],
                 ['images', 'Images only (check catalogue, add/optimize)'],
