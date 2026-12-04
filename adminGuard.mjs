@@ -46,11 +46,19 @@ function safeEqual(a, b) {
   try { return crypto.timingSafeEqual(ab, bb); } catch (e) { return false; }
 }
 
-export function makeAdminGuard({ adminToken, label = 'admin' } = {}) {
+export function makeAdminGuard({ adminToken, label = 'admin', allowWhenUnconfigured = false } = {}) {
   const token = String(adminToken || '');
 
   return function adminGuard(req, res, next) {
     if (!token) {
+      // Operational endpoints (WhatsApp Web reads/writes, Boss chat) must keep working on a
+      // server where ADMIN_TOKEN was never set — otherwise the entire dashboard goes dark and
+      // nobody notices (the status probe is open, so it still looks "connected"). When this flag
+      // is set we allow the request but say loudly in the log how to lock it down.
+      if (allowWhenUnconfigured) {
+        console.warn('[admin:' + label + '] ADMIN_TOKEN is not set — the admin gate is OFF for this endpoint. Set ADMIN_TOKEN in the server environment to lock it.');
+        return next();
+      }
       return res.status(503).json({
         error: 'Admin token is not configured on the server. Set ADMIN_TOKEN in the hosting environment.',
         code: 'ADMIN_TOKEN_MISSING'

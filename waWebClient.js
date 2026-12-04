@@ -1221,7 +1221,9 @@ export async function runDashboardBossCommand(text, opts = {}) {
     // Text paths no longer force a specific Gemini model: the knowledge-base engine (currently
     // qwen3.8-flash) is used, and the health-aware chain still falls back across every provider.
     // Gemini's free tier only allows 20 requests/day/model, so forcing it caused daily outages.
-    const replyTextRaw = await generateWaWebAutoBotReply(getSelfChatJid(), command, bossExecPrompt, opts.model || null);
+    // The 4th positional arg is mediaData and the 5th is targetModel — pass the chosen model in
+    // the model slot, otherwise the model picker is silently ignored.
+    const replyTextRaw = await generateWaWebAutoBotReply(getSelfChatJid(), command, bossExecPrompt, null, opts.model || null);
     const { summaryText, cleanedReply } = await executeBossActionBlocks(replyTextRaw || '');
     let finalMsg = ((wasVoice ? '🎙️ *[Voice Order Understood]*\n\n' : '') + summaryText + (cleanedReply ? cleanedReply.trim() : '')).trim();
     if (!finalMsg) return { ok: false, error: 'The AI could not generate a reply (provider quota / temporary error). Try again in a moment.' };
@@ -5175,6 +5177,10 @@ export async function initWaWeb(db = null) {
       try {
         if (!m.messages || m.messages.length === 0) return;
         m.messages.forEach(msg => {
+          try {
+            const _j = msg && msg.key ? msg.key.remoteJid : '?';
+            console.log('[WA-WEB LIVE] in: ' + _j + ' fromMe=' + !!(msg && msg.key && msg.key.fromMe) + ' type=' + m.type);
+          } catch (e) { /* diagnostic only */ }
           upsertMessageToChat(msg, false);
           autoTranscribeMessageAudio(msg);
         });
@@ -5196,8 +5202,9 @@ export async function initWaWeb(db = null) {
             }
           });
         }
-                // Auto-Pilot AI Bot check for incoming customer messages
-        if (waWebKnowledgeBase && waWebKnowledgeBase.autoReplyEnabled) {
+                // Auto-Pilot AI Bot check for incoming customer messages.
+                // The BOSS is always handled (see the isBossNumber gate inside) even when customer
+                // auto-reply is switched off — a switched-off bot must never lock the boss out.
           m.messages.forEach(async (msg) => {
             try {
               const remoteJid = msg.key ? msg.key.remoteJid : null;
@@ -5209,8 +5216,9 @@ export async function initWaWeb(db = null) {
               const ownPhone = sock?.user?.id ? sock.user.id.split('@')[0].split(':')[0].replace(/[^0-9]/g, '') : '971529244592';
               const resolvedRemotePhone = (resolveRealPhoneNumber(remoteJid) || '').replace(/[^0-9]/g, '');
               // Self-chat detection MUST be LID-aware: "message yourself" / boss self-chat arrives as
-              // <ownLid>@lid - comparing only the phone number is why the boss's own messages were ignored.
-              const isSelfChat = (cleanRemotePhone && (cleanRemotePhone === ownPhone || cleanRemotePhone === '971529244592')) ||
+              // <ownLid>@lid or the boss's own LID - comparing only the phone number is why the boss's
+              // own messages were ignored. The known boss LIDs are accepted directly too.
+              const isSelfChat = (cleanRemotePhone && (cleanRemotePhone === ownPhone || cleanRemotePhone === '971529244592' || cleanRemotePhone === '128046178803746')) ||
                                  (resolvedRemotePhone && (resolvedRemotePhone === ownPhone || resolvedRemotePhone === '971529244592'));
 
               if (msg.key && msg.key.fromMe) {
@@ -5261,6 +5269,10 @@ export async function initWaWeb(db = null) {
               if (isBossNumber && text === '[Message]' && !mediaType) {
                 try { await appendBossBrain('sys', 'UNPARSED TYPE from Boss', { rawKeys: Object.keys(msg.message || {}).join('|'), jid: remoteJid || '', fromMe: !!(msg.key && msg.key.fromMe) }); } catch (e) { /* ignore */ }
               }
+
+              // 🔒 Customer auto-reply OFF: skip non-boss messages here, but ALWAYS let the BOSS
+              // through — switching the bot off must never lock the boss out of voice/text orders.
+              if (!isBossNumber && !(waWebKnowledgeBase && waWebKnowledgeBase.autoReplyEnabled)) return;
 
               // Check if AI is paused for this specific contact
               const aiState = getContactAiState(remoteJid);
@@ -5597,15 +5609,11 @@ export async function initWaWeb(db = null) {
               console.warn('[WA-WEB AUTO-REPLY] Error processing message:', e.message);
             }
           });
-        }
 
       } catch (err) {
         console.error('[WA-WEB] Error in messages.upsert:', err);
       }
     });
-
-  } catch (err) {
-    console.error('[WA-WEB] Initialization error:', err); 
 
     // 5. Real-time Live Deletion from Mobile WhatsApp (Sync mobile deletions instantly)
     sock.ev.on('messages.delete', (item) => {
@@ -5683,6 +5691,9 @@ export async function initWaWeb(db = null) {
         console.error('[WA-WEB] Error handling chats.update:', err);
       }
     });
+
+  } catch (err) {
+    console.error('[WA-WEB] Initialization error:', err);
 
     waWebState.status = 'disconnected';
     waWebState.error = err.message;
@@ -5786,9 +5797,41 @@ export function getWaWebStatus() {
   };
 }
 
+// One display key per real person: LID and phone-number chats that resolve to the same number
+// collapse into a single row, so a message stored under either id is never hidden.
+function waChatAliasKey(jid) {
+  if (!jid) return '';
+  if (String(jid).endsWith('@g.us')) return 'jid:' + jid;   // groups never merge
+  const real = resolveRealPhoneNumber(jid);
+  if (real) return 'real:' + real;
+  return 'jid:' + jid;
+}
+
 // Helper: Get chat list sorted by latest activity (STABLE - rows never jump around)
 export function getWaWebChats() {
-  const list = Array.from(waWebState.chats.values()).map(c => {
+  // Collapse LID/phone duplicates of the same person into ONE row: the newest copy is the face of
+  // the row (phone-number id wins on a tie) and unread counts are summed. Without this, a message
+  // arriving under the LID id hides from the phone-number chat the owner actually has open.
+  const groups = new Map();
+  for (const c of waWebState.chats.values()) {
+    const key = waChatAliasKey(c.id);
+    let g = groups.get(key);
+    if (!g) { g = []; groups.set(key, g); }
+    g.push(c);
+  }
+  const rows = [];
+  for (const members of groups.values()) {
+    let rep = members[0];
+    let unread = 0;
+    for (const c of members) {
+      unread += (c.unreadCount || 0);
+      const t = c.timestamp || 0, rt = rep.timestamp || 0;
+      if (t > rt || (t === rt && isLidJid(rep.id) && !isLidJid(c.id))) rep = c;
+    }
+    rows.push({ c: rep, unreadCount: unread });
+  }
+
+  const list = rows.map(({ c, unreadCount }) => {
     const cleanId = jidUser(c.id);
     const realPhone = resolveRealPhoneNumber(c.id);
     const isLid = isLidJid(c.id) && !realPhone;
@@ -5813,7 +5856,7 @@ export function getWaWebChats() {
       isGroup: c.isGroup || false,
       lastMessage: c.lastMessage || '',
       timestamp: c.timestamp || 0,   // STABLE: never Date.now() (that made rows jump on every sync)
-      unreadCount: c.unreadCount || 0,
+      unreadCount: unreadCount,
       aiStatus: st.status,
       aiSource: st.source
     };
@@ -5936,13 +5979,29 @@ export async function getWaWebChatTranscriptByPhone(phone, maxMessages = 80) {
 // older pages are fetched on demand with beforeTs = the oldest timestamp the browser already has.
 // getWaWebMessages() above stays 100% unchanged (notebooks, backups, imports keep full access).
 export async function getWaWebMessagesPage(jid, beforeTs = 0, limit = 500) {
-  const chat = waWebState.chats.get(jid);
-  if (!chat) return { messages: [], hasMore: false, oldestTs: 0, total: 0 };
-  chat.unreadCount = 0;
-  if (chat._messagesLoaded === false) {
-    await hydrateChatFromVault(jid);
+  // Gather every LID/phone copy of this chat so messages stored under either id are returned.
+  const aliasKey = waChatAliasKey(jid);
+  const siblings = [];
+  for (const c of waWebState.chats.values()) {
+    if (waChatAliasKey(c.id) === aliasKey) siblings.push(c);
   }
-  const all = (chat.messages || []).slice().sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+  if (!siblings.length) return { messages: [], hasMore: false, oldestTs: 0, total: 0 };
+  for (const s of siblings) {
+    s.unreadCount = 0;
+    if (s._messagesLoaded === false) {
+      try { await hydrateChatFromVault(s.id); } catch (e) { /* keep whatever we have */ }
+    }
+  }
+  // Merge across the copies, de-duplicated by message id (a message may exist in both).
+  const byId = new Map();
+  for (const s of siblings) {
+    for (const m of (s.messages || [])) {
+      if (!m || !m.id) continue;
+      const prior = byId.get(m.id);
+      if (!prior || (m.timestamp || 0) >= (prior.timestamp || 0)) byId.set(m.id, m);
+    }
+  }
+  const all = Array.from(byId.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
   const total = all.length;
   let sliceStart = 0;
   let sliceEnd = all.length;
