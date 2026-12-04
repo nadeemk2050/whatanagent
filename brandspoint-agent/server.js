@@ -3542,7 +3542,8 @@ app.get('/api/images/search', async (req, res) => {
     return res.status(503).json({
       ok: false,
       mode: 'missing-key',
-      error: 'Google Images search is not configured. Add SERPAPI_KEY on the server to enable this feature.',
+      searchUrl: `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(query)}&hl=en&gl=ae`,
+      error: 'Embedded Google Images results require SERPAPI_KEY. You can still open Google Images directly below.',
     });
   }
 

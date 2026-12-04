@@ -145,6 +145,7 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
   const [googleResults, setGoogleResults] = useState([]);
   const [googleSearching, setGoogleSearching] = useState(false);
   const [googleSearchError, setGoogleSearchError] = useState('');
+  const [googleSearchUrl, setGoogleSearchUrl] = useState('');
   const fileRef = useRef(null);
 
   const sku = (product.variants && product.variants[0] && product.variants[0].sku) || '';
@@ -227,10 +228,12 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
     setGoogleSearching(true);
     setGoogleSearchError('');
     setGoogleResults([]);
+    setGoogleSearchUrl('');
     try {
       const params = new URLSearchParams({ q: searchQuery, limit: '24' });
       const res = await fetch('/api/images/search?' + params.toString());
       const data = await res.json();
+      if (data.searchUrl) setGoogleSearchUrl(data.searchUrl);
       if (!res.ok) throw new Error(data.error || 'Google Images search failed.');
       setGoogleResults(data.results || []);
       if (!(data.results || []).length) setGoogleSearchError('No Google Images results were found.');
@@ -400,6 +403,13 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
                 <div style={{ fontSize: '0.78rem', color: 'var(--accent-error)', marginBottom: '0.65rem' }}>
                   {googleSearchError}
                 </div>
+              )}
+
+              {googleSearchUrl && (
+                <a href={googleSearchUrl} target="_blank" rel="noopener noreferrer"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.65rem', padding: '0.55rem 0.85rem', borderRadius: '8px', border: '1px solid rgba(66,133,244,0.55)', background: 'rgba(66,133,244,0.12)', color: 'var(--text-primary)', textDecoration: 'none', fontSize: '0.78rem', fontWeight: 700 }}>
+                  🔗 Open Google Images Search
+                </a>
               )}
 
               {googleResults.length > 0 && (
