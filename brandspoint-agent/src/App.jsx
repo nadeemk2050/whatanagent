@@ -589,6 +589,10 @@ function App() {
   const [stockEditSaving, setStockEditSaving] = useState(false);
   const [nameReconcileLoading, setNameReconcileLoading] = useState(false);
   const [nameReconcileResults, setNameReconcileResults] = useState(null);
+  const [stockActionProduct, setStockActionProduct] = useState(null);
+  const [stockDeletePassword, setStockDeletePassword] = useState('');
+  const [stockDeleteConfirm, setStockDeleteConfirm] = useState(false);
+  const [stockDeleting, setStockDeleting] = useState(false);
   const stockLongPressTimerRef = useRef(null);
   const [purchaseTab, setPurchaseTab] = useState('single');
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split('T')[0]);
@@ -978,6 +982,56 @@ function App() {
     setTimeout(() => {
       setToast(null);
     }, 4000);
+  };
+
+  const openStockActionMenu = (product) => {
+    setStockActionProduct(product);
+    setStockDeletePassword('');
+    setStockDeleteConfirm(false);
+  };
+
+  const closeStockActionMenu = () => {
+    if (stockDeleting) return;
+    setStockActionProduct(null);
+    setStockDeletePassword('');
+    setStockDeleteConfirm(false);
+  };
+
+  const deleteStockProduct = async () => {
+    if (!stockActionProduct) return;
+    if (!stockDeletePassword) {
+      showToast('Enter the delete password.', 'error');
+      return;
+    }
+    setStockDeleting(true);
+    try {
+      const res = await fetch('/api/delete-stock-product', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productId: stockActionProduct.id,
+          password: stockDeletePassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not delete product.');
+
+      setProducts((prev) => prev.filter((p) => String(p.id) !== String(stockActionProduct.id)));
+      if (String(selectedProduct?.id) === String(stockActionProduct.id)) setSelectedProduct(null);
+      setStockActionProduct(null);
+      setStockDeletePassword('');
+      setStockDeleteConfirm(false);
+      const googleMessage = data.google?.success
+        ? ' Google deletion notice sent.'
+        : data.google?.configured
+          ? ` Google notice pending: ${data.google.message}`
+          : ' The old Shopify URL was redirected; Google will remove it after crawling.';
+      showToast(`✅ Product deleted.${googleMessage}`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not delete product.', 'error');
+    } finally {
+      setStockDeleting(false);
+    }
   };
 
   const openStockEdit = (product) => {
@@ -11001,7 +11055,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                                 if (stockLongPressTimerRef.current) clearTimeout(stockLongPressTimerRef.current);
                                                 stockLongPressTimerRef.current = setTimeout(() => {
                                                   if (navigator.vibrate) navigator.vibrate(30);
-                                                  openStockEdit(p);
+                                                  openStockActionMenu(p);
                                                 }, 600);
                                               }}
                                               onPointerUp={() => {
@@ -11012,9 +11066,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                               }}
                                               onContextMenu={(e) => {
                                                 e.preventDefault();
-                                                openStockEdit(p);
+                                                openStockActionMenu(p);
                                               }}
-                                              title="Long press to edit name, quantity, price, compare-at price and tax"
+                                              title="Long press for Edit or Delete"
                                               style={{ fontWeight: 500, maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer', touchAction: 'pan-y' }}
                                             >
                                               {p.title}
@@ -11076,6 +11130,73 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </tfoot>
                           </table>
                         </div>
+                        {stockActionProduct && createPortal(
+                          <div
+                            onClick={closeStockActionMenu}
+                            style={{ position: 'fixed', inset: 0, zIndex: 3100, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box' }}
+                          >
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ width: '100%', maxWidth: '420px', background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.25rem', boxShadow: '0 18px 60px rgba(0,0,0,0.45)' }}
+                            >
+                              {!stockDeleteConfirm ? (
+                                <>
+                                  <div style={{ marginBottom: '1rem' }}>
+                                    <h3 style={{ margin: '0 0 0.35rem', fontSize: '1rem' }}>Product Action</h3>
+                                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {stockActionProduct.title}
+                                    </div>
+                                  </div>
+                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                                    <button type="button" onClick={() => {
+                                      const product = stockActionProduct;
+                                      setStockActionProduct(null);
+                                      setStockDeleteConfirm(false);
+                                      openStockEdit(product);
+                                    }}
+                                      style={{ padding: '0.85rem', borderRadius: '8px', border: '1px solid rgba(99,102,241,0.45)', background: 'rgba(99,102,241,0.12)', color: 'var(--text-primary)', cursor: 'pointer', fontWeight: 700 }}>
+                                      ✏️ Edit
+                                    </button>
+                                    <button type="button" onClick={() => setStockDeleteConfirm(true)}
+                                      style={{ padding: '0.85rem', borderRadius: '8px', border: '1px solid rgba(239,68,68,0.45)', background: 'rgba(239,68,68,0.12)', color: '#ef4444', cursor: 'pointer', fontWeight: 700 }}>
+                                      🗑️ Delete
+                                    </button>
+                                  </div>
+                                  <button type="button" onClick={closeStockActionMenu}
+                                    style={{ width: '100%', marginTop: '0.75rem', padding: '0.55rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                                    Close
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <h3 style={{ margin: '0 0 0.45rem', fontSize: '1rem', color: '#ef4444' }}>Delete Product</h3>
+                                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: '0.75rem' }}>
+                                    This removes the product from Shopify, redirects its old product URL, and attempts Google deletion notification.
+                                  </div>
+                                  <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
+                                    Delete Password
+                                    <input type="password" className="form-input" value={stockDeletePassword}
+                                      onChange={(e) => setStockDeletePassword(e.target.value)}
+                                      onKeyDown={(e) => { if (e.key === 'Enter') deleteStockProduct(); }}
+                                      placeholder="Enter password"
+                                      style={{ marginTop: '0.35rem', width: '100%' }} />
+                                  </label>
+                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                                    <button type="button" onClick={() => setStockDeleteConfirm(false)} disabled={stockDeleting}
+                                      style={{ padding: '0.65rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                                      Back
+                                    </button>
+                                    <button type="button" onClick={deleteStockProduct} disabled={stockDeleting}
+                                      style={{ padding: '0.65rem', borderRadius: '8px', border: '1px solid rgba(239,68,68,0.55)', background: '#dc2626', color: '#fff', cursor: stockDeleting ? 'wait' : 'pointer', fontWeight: 700 }}>
+                                      {stockDeleting ? 'Deleting…' : 'Delete Now'}
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          </div>,
+                          document.body
+                        )}
                         {stockEditProduct && stockEditForm && createPortal(
                           <div
                             onClick={closeStockEdit}

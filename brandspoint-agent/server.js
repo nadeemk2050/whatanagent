@@ -3,6 +3,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { createStoreApi } from './storeApi.mjs';
@@ -329,7 +330,8 @@ const getEnvConfig = () => {
     GOOGLE_ADS_CLIENT_SECRET: process.env.GOOGLE_ADS_CLIENT_SECRET || '',
     GOOGLE_ADS_REFRESH_TOKEN: process.env.GOOGLE_ADS_REFRESH_TOKEN || '',
     GOOGLE_ADS_CUSTOMER_ID: process.env.GOOGLE_ADS_CUSTOMER_ID || '',
-    SERPAPI_KEY: process.env.SERPAPI_KEY || ''
+    SERPAPI_KEY: process.env.SERPAPI_KEY || '',
+    GOOGLE_SERVICE_ACCOUNT_JSON: process.env.GOOGLE_SERVICE_ACCOUNT_JSON || ''
   };
 };
 
@@ -5376,6 +5378,131 @@ app.post('/api/update-stock-fields', async (req, res) => {
     res.json({ success: true, message: 'Product updated successfully.' });
   } catch (err) {
     console.error('[Update Stock Fields] error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+async function googleNotifyDeletedUrl(url, config) {
+  const raw = config.GOOGLE_SERVICE_ACCOUNT_JSON || '';
+  if (!raw) return { configured: false, success: false, message: 'Google service account is not configured.' };
+  let serviceAccount;
+  try {
+    serviceAccount = JSON.parse(raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8'));
+  } catch (err) {
+    return { configured: true, success: false, message: 'Google service account JSON is invalid.' };
+  }
+  if (!serviceAccount.client_email || !serviceAccount.private_key) {
+    return { configured: true, success: false, message: 'Google service account credentials are incomplete.' };
+  }
+
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const claims = Buffer.from(JSON.stringify({
+      iss: serviceAccount.client_email,
+      scope: 'https://www.googleapis.com/auth/indexing',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    })).toString('base64url');
+    const unsigned = `${header}.${claims}`;
+    const signature = crypto.createSign('RSA-SHA256').update(unsigned).sign(serviceAccount.private_key, 'base64url');
+
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion: `${unsigned}.${signature}`,
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const tokenData = await tokenRes.json();
+    if (!tokenRes.ok || !tokenData.access_token) {
+      return { configured: true, success: false, message: tokenData.error_description || 'Google OAuth token failed.' };
+    }
+
+    const notifyRes = await fetch('https://indexing.googleapis.com/v3/urlNotifications:publish', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenData.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ url, type: 'URL_DELETED' }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const notifyData = await notifyRes.json();
+    if (!notifyRes.ok) {
+      return { configured: true, success: false, message: notifyData.error?.message || 'Google removal notification failed.' };
+    }
+    return { configured: true, success: true, message: 'Google deletion notification sent.' };
+  } catch (err) {
+    return { configured: true, success: false, message: err.message };
+  }
+}
+
+app.post('/api/delete-stock-product', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+
+  const { productId, password } = req.body || {};
+  if (!productId) return res.status(400).json({ error: 'Product ID is required.' });
+  const configuredPassword = process.env.STOCK_DELETE_PASSWORD || 'abcd';
+  if (String(password || '') !== configuredPassword) {
+    return res.status(403).json({ error: 'Incorrect delete password.' });
+  }
+
+  const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+  const headers = {
+    'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+    'Content-Type': 'application/json'
+  };
+
+  try {
+    const productRes = await fetch(`${baseUrl}/products/${productId}.json?fields=id,title,handle`, { headers });
+    if (!productRes.ok) {
+      return res.status(productRes.status).json({ error: `Could not read product before deletion: ${await productRes.text()}` });
+    }
+    const productData = await productRes.json();
+    const product = productData.product || {};
+    const handle = String(product.handle || '').replace(/^\/+|\/+$/g, '');
+
+    if (handle) {
+      await fetch(`${baseUrl}/redirects.json`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ redirect: { path: `/products/${handle}`, target: '/collections/all' } })
+      }).catch(() => null);
+    }
+
+    const deleteRes = await fetch(`${baseUrl}/products/${productId}.json`, {
+      method: 'DELETE',
+      headers
+    });
+    if (!deleteRes.ok && deleteRes.status !== 404) {
+      return res.status(deleteRes.status).json({ error: `Shopify deletion failed: ${await deleteRes.text()}` });
+    }
+
+    const store = resolveStore(req);
+    const publicDomain = store?.key && /\./.test(store.key) ? store.key : (store?.domain || '');
+    const publicUrl = publicDomain && handle ? `https://${publicDomain.replace(/^https?:\/\//, '')}/products/${handle}` : '';
+    const google = publicUrl ? await googleNotifyDeletedUrl(publicUrl, config) : {
+      configured: Boolean(config.GOOGLE_SERVICE_ACCOUNT_JSON),
+      success: false,
+      message: 'Public product URL was unavailable.'
+    };
+
+    PRODUCT_CACHE.delete(cacheKeyFor(req));
+    res.json({
+      success: true,
+      message: 'Product deleted from Shopify.',
+      publicUrl,
+      google
+    });
+  } catch (err) {
+    console.error('[Delete Stock Product] error:', err);
     res.status(500).json({ error: err.message });
   }
 });
