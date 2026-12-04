@@ -3523,6 +3523,78 @@ app.get('/api/catalog/search', (req, res) => {
   }
 });
 
+const IMAGE_SEARCH_CACHE = new Map();
+
+app.get('/api/images/search', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const query = String(req.query.q || '').trim();
+  if (!query) return res.status(400).json({ ok: false, error: 'Search query is required.' });
+
+  const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 40);
+  const cacheKey = `${query.toLowerCase()}::${limit}`;
+  const cached = IMAGE_SEARCH_CACHE.get(cacheKey);
+  if (cached) return res.json(cached);
+
+  const config = requestConfig(req);
+  if (!config.SERPAPI_KEY) {
+    return res.status(503).json({
+      ok: false,
+      mode: 'missing-key',
+      error: 'Google Images search is not configured. Add SERPAPI_KEY on the server to enable this feature.',
+    });
+  }
+
+  try {
+    const params = new URLSearchParams({
+      engine: 'google_images',
+      q: query,
+      api_key: config.SERPAPI_KEY,
+      hl: 'en',
+      gl: 'ae',
+      num: String(limit),
+    });
+    const response = await fetch(`https://serpapi.com/search.json?${params.toString()}`, {
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      return res.status(response.status).json({
+        ok: false,
+        error: `Google Images search failed: ${text.slice(0, 300)}`,
+      });
+    }
+
+    const data = await response.json();
+    const results = (data.images_results || [])
+      .slice(0, limit)
+      .map((item, index) => ({
+        id: `${index}-${String(item.original || item.thumbnail || '')}`,
+        title: item.title || item.alt || query,
+        thumbnail: item.thumbnail || '',
+        original: item.original || '',
+        source: item.source || '',
+        link: item.link || '',
+        position: item.position || index + 1,
+      }))
+      .filter((item) => /^https?:\/\//i.test(item.original || item.thumbnail));
+
+    const payload = {
+      ok: true,
+      mode: 'serpapi',
+      query,
+      total: results.length,
+      results,
+      notice: 'Use only images you have permission to publish. Prefer official brand/store, distributor, or licensed catalogue images.',
+    };
+    IMAGE_SEARCH_CACHE.set(cacheKey, payload);
+    setTimeout(() => IMAGE_SEARCH_CACHE.delete(cacheKey), 30 * 60 * 1000);
+    res.json(payload);
+  } catch (err) {
+    console.error('Error in /api/images/search:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // GET Price Compare — live competitor prices via Google Shopping (SerpAPI)
 app.get('/api/price-compare', async (req, res) => {
   const q = (req.query.q || '').trim();

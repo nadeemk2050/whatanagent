@@ -138,10 +138,13 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(product.title || '');
   const [results, setResults] = useState([]);
   const [matches, setMatches] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [googleResults, setGoogleResults] = useState([]);
+  const [googleSearching, setGoogleSearching] = useState(false);
+  const [googleSearchError, setGoogleSearchError] = useState('');
   const fileRef = useRef(null);
 
   const sku = (product.variants && product.variants[0] && product.variants[0].sku) || '';
@@ -215,6 +218,29 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
     }
   }
 
+  async function searchGoogleImages(term) {
+    const searchQuery = String(term || query || product.title || '').trim();
+    if (!searchQuery) {
+      setGoogleSearchError('Enter a product name to search Google Images.');
+      return;
+    }
+    setGoogleSearching(true);
+    setGoogleSearchError('');
+    setGoogleResults([]);
+    try {
+      const params = new URLSearchParams({ q: searchQuery, limit: '24' });
+      const res = await fetch('/api/images/search?' + params.toString());
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Google Images search failed.');
+      setGoogleResults(data.results || []);
+      if (!(data.results || []).length) setGoogleSearchError('No Google Images results were found.');
+    } catch (err) {
+      setGoogleSearchError(err.message || 'Google Images search failed.');
+    } finally {
+      setGoogleSearching(false);
+    }
+  }
+
   const thumbOf = (im) => im?.src || im?.url || im?.originalSrc || im?.original_src || im?.image_url || im?.imageUrl || '';
   const count = images.length;
 
@@ -267,8 +293,12 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
             {[
               { id: 'upload', label: '⬆ Upload from device' },
               { id: 'catalogue', label: '🗄 From cosmetics database' },
+              { id: 'google', label: '🔍 Google Images' },
             ].map((t) => (
-              <button key={t.id} onClick={() => { setTab(t.id); setError(''); setNote(''); }}
+              <button key={t.id} onClick={() => {
+                setTab(t.id); setError(''); setNote('');
+                if (t.id === 'google' && googleResults.length === 0 && !googleSearching) searchGoogleImages(query);
+              }}
                 style={{
                   padding: '0.45rem 0.85rem', borderRadius: '999px', cursor: 'pointer', fontSize: '0.8rem',
                   background: tab === t.id ? 'var(--accent-primary, #6366f1)' : 'transparent',
@@ -346,6 +376,61 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
               <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.7rem' }}>
                 Images come from the WhatAnAgent cosmetics database. Picking one copies it onto this product — the catalogue is not changed.
               </div>
+            </div>
+          )}
+
+          {tab === 'google' && (
+            <div>
+              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.65rem' }}>
+                <input value={query} onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') searchGoogleImages(query); }}
+                  placeholder="Search Google Images for this product..."
+                  style={{ flex: 1, minWidth: 0, padding: '0.55rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.04)', color: 'var(--text-primary)' }} />
+                <button onClick={() => searchGoogleImages(query)} disabled={googleSearching}
+                  style={{ padding: '0.55rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)', cursor: googleSearching ? 'wait' : 'pointer' }}>
+                  {googleSearching ? 'Searching…' : 'Search'}
+                </button>
+              </div>
+
+              <div style={{ fontSize: '0.68rem', lineHeight: 1.45, color: '#f59e0b', marginBottom: '0.65rem' }}>
+                Google Images can contain copyrighted or unofficial material. Prefer official brand/distributor listings and only add images you have permission to publish.
+              </div>
+
+              {googleSearchError && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--accent-error)', marginBottom: '0.65rem' }}>
+                  {googleSearchError}
+                </div>
+              )}
+
+              {googleResults.length > 0 && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))', gap: '0.65rem', maxHeight: '360px', overflowY: 'auto' }}>
+                  {googleResults.map((result) => (
+                    <div key={result.id} style={{ border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', background: '#0b0d1a' }}>
+                      <a href={result.link || result.original} target="_blank" rel="noopener noreferrer"
+                        style={{ display: 'block', height: '118px', background: '#11131f' }}>
+                        <img src={result.thumbnail || result.original} alt={result.title}
+                          loading="lazy" referrerPolicy="no-referrer"
+                          style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                      </a>
+                      <div style={{ padding: '0.45rem' }}>
+                        <div style={{ fontSize: '0.68rem', lineHeight: 1.25, height: '34px', overflow: 'hidden', color: 'var(--text-secondary)' }}>
+                          {result.title}
+                        </div>
+                        {result.source && (
+                          <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', marginTop: '0.25rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {result.source}
+                          </div>
+                        )}
+                        <button type="button" onClick={() => addImage({ imageUrl: result.original || result.thumbnail, alt: `${product.title} - ${result.source || 'Google Images'}` })}
+                          disabled={busy || !(result.original || result.thumbnail)}
+                          style={{ width: '100%', marginTop: '0.45rem', padding: '0.38rem', borderRadius: '6px', border: '1px solid var(--border-color)', cursor: busy ? 'wait' : 'pointer', fontSize: '0.72rem', background: 'rgba(99,102,241,0.12)' }}>
+                          {busy ? 'Adding…' : 'Optimise & Add'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
