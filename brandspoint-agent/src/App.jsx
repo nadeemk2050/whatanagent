@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import html2pdf from 'html2pdf.js';
+import * as XLSX from 'xlsx';
 
 // Mock data for Demo Mode
 const MOCK_PRODUCTS = [
@@ -982,6 +983,68 @@ function App() {
     } catch (err) {
       console.error('PDF generation error:', err);
       showToast('Error generating PDF: ' + err.message, 'error');
+    }
+  };
+
+  const generateStockExcel = (filteredList, totalStock, totalValue, totalProducts, currency = 'AED') => {
+    try {
+      const dir = stockSortDir === 'asc' ? 1 : -1;
+      const sorted = [...filteredList].sort((a, b) => {
+        if (stockSortField === 'name') return a.title.localeCompare(b.title) * dir;
+        if (stockSortField === 'stock') return ((a.variants?.[0]?.inventory_quantity ?? 0) - (b.variants?.[0]?.inventory_quantity ?? 0)) * dir;
+        if (stockSortField === 'images') return (((a.images || []).length) - ((b.images || []).length)) * dir;
+        if (stockSortField === 'price') return ((parseFloat(a.variants?.[0]?.price) || 0) - (parseFloat(b.variants?.[0]?.price) || 0)) * dir;
+        if (stockSortField === 'total') return (
+          (((a.variants?.[0]?.inventory_quantity ?? 0) * (parseFloat(a.variants?.[0]?.price) || 0)) -
+            ((b.variants?.[0]?.inventory_quantity ?? 0) * (parseFloat(b.variants?.[0]?.price) || 0))) * dir
+        );
+        return 0;
+      });
+
+      const rows = [
+        ['Stock Inventory Summary'],
+        [`Generated: ${new Date().toLocaleString()}`],
+        [`Products: ${totalProducts}`, `Total Stock: ${totalStock} PCS`, `Total Inventory Value: ${currency} ${totalValue.toFixed(2)}`],
+        [`Filter: ${stockStatusFilter === 'all' ? 'All' : stockStatusFilter}`, `Search: ${searchTerm || 'none'}`, `Sorted by: ${stockSortField} ${stockSortDir}`],
+        [],
+        ['#', 'Product Name', 'Vendor', 'SKU', 'Status', 'Images', 'Stock (PCS)', `Selling Price (${currency})`, `Total Value (${currency})`],
+        ...sorted.map((p, idx) => {
+          const qty = p.variants?.[0]?.inventory_quantity ?? 0;
+          const price = parseFloat(p.variants?.[0]?.price) || 0;
+          const status = qty <= 0 ? 'Out of Stock' : p.status !== 'active' ? 'Draft' : 'Active';
+          return [
+            idx + 1,
+            p.title || '',
+            p.vendor || '',
+            p.variants?.[0]?.sku || '',
+            status,
+            (p.images || []).length,
+            qty,
+            price,
+            qty * price,
+          ];
+        }),
+        [],
+        ['TOTAL', `${totalProducts} Products`, '', '', '', (filteredList.reduce((n, p) => n + (p.images || []).length, 0)), totalStock, '', totalValue],
+      ];
+
+      const worksheet = XLSX.utils.aoa_to_sheet(rows);
+      worksheet['!cols'] = [
+        { wch: 6 }, { wch: 48 }, { wch: 24 }, { wch: 18 }, { wch: 14 },
+        { wch: 10 }, { wch: 12 }, { wch: 18 }, { wch: 18 },
+      ];
+      worksheet['!merges'] = [
+        { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
+        { s: { r: 1, c: 0 }, e: { r: 1, c: 8 } },
+      ];
+
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Stock Inventory');
+      XLSX.writeFile(workbook, `stock-inventory-${new Date().toISOString().split('T')[0]}.xlsx`);
+      showToast('✅ Excel downloaded successfully!', 'success');
+    } catch (err) {
+      console.error('Excel generation error:', err);
+      showToast('Error generating Excel: ' + err.message, 'error');
     }
   };
 
@@ -10543,6 +10606,14 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           >
                             <div style={{ fontSize: '1.8rem', marginBottom: '0.2rem' }}>📄</div>
                             <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 500 }}>Download PDF</div>
+                          </div>
+                          {/* Excel Download Button */}
+                          <div className="stat-card" style={{ flex: 1, minWidth: '160px', padding: '1.2rem', background: 'rgba(16, 185, 129, 0.08)', borderRadius: '10px', border: '1px solid rgba(16, 185, 129, 0.2)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                            onClick={() => generateStockExcel(filteredProductsList, totalStock, totalValue, totalProducts, storeCurrency)}
+                            title="Download filtered report as Excel"
+                          >
+                            <div style={{ fontSize: '1.8rem', marginBottom: '0.2rem' }}>📊</div>
+                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 500 }}>Download Excel</div>
                           </div>
                         </div>
 
