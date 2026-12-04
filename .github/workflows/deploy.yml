@@ -130,6 +130,23 @@ jobs:
               "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
               "bash /opt/whatanagent/deploy/set-wordpress-env.sh"
 
+      # Google URL-removal notifications (Indexing API) and Google Images search.
+      # Both live in repository secrets; the script validates the service-account
+      # key before writing it, and leaves .env untouched when a secret is absent.
+      - name: Sync Google credentials into .env
+        continue-on-error: true
+        env:
+          GSA: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SERP: ${{ secrets.SERPAPI_KEY }}
+        run: |
+          if [ -z "$GSA" ] && [ -z "$SERP" ]; then
+            echo "::notice::No Google/SERP secrets set - leaving .env untouched"
+            exit 0
+          fi
+          printf '%s\n%s\n' "$GSA" "$SERP" | ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=20 \
+              "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
+              "read -r GSA; read -r SERP; bash /opt/whatanagent/deploy/set-google-env.sh \"\$GSA\" \"\$SERP\" && sudo systemctl restart whatanagent"
+
       - name: Public health check
         if: success()
         continue-on-error: true
