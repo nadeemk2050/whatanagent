@@ -273,7 +273,7 @@
     <div class="banner info">
       <span>🔗</span>
       <div>
-        Images are stored on this server (WebP, 1200px + 400px thumb):
+        Thumbnails (400px) stay on this server; full-size masters (1200px WebP) live on Google Drive and stream on demand:
       <span class="mono" id="imgBase">/catalog-media/{handle}/{index}.webp</span>
         <button class="btn sm ghost" onclick="copyText(ORIGIN + '/catalog-media/{handle}/0.webp')">Copy pattern</button>
         <div class="fade" style="margin-top:4px">Click any row for full details, all images and a copy-ready enquiry.</div>
@@ -393,9 +393,12 @@ function mediaLine(st) {
     return `Downloading images${who}… ${done.toLocaleString()} / ${total.toLocaleString()} (${pct}%) · ${left.toLocaleString()} remaining`
       + (mir.failed ? ` · ${mir.failed} failed` : '');
   }
-  if (!m.files) return 'Images: not downloaded yet';
+  if (!m.files && !Number(m.driveMasters)) return 'Images: not downloaded yet';
   const when = m.updatedAt ? new Date(m.updatedAt).toLocaleString('en-GB') : '';
-  return `Images stored: ${Number(m.files).toLocaleString()} files · ${fmtBytes(m.bytes)} · ${Number(m.handles).toLocaleString()} products` + (when ? ` · ${when}` : '');
+  const drive = Number(m.driveMasters) || 0;
+  return `Thumbnails on VPS: ${Number(m.files).toLocaleString()} files · ${fmtBytes(m.bytes)} · ${Number(m.handles).toLocaleString()} products`
+    + (drive ? ` · ${drive.toLocaleString()} full-size masters on Google Drive` : '')
+    + (when ? ` · ${when}` : '');
 }
 
 function updateSourceProgress(mirror) {

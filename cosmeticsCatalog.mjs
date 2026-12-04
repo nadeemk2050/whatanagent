@@ -11,14 +11,15 @@
 //
 // Layout on disk (all under data/catalog, which is gitignored):
 //   cosmetics.json          — the catalogue document
-//   media.json              — image storage summary
-//   images/<handle>/0.webp  — master, max 1200×1600, WebP q82
-//   images/<handle>/1.webp  — …
-//   images/<handle>/thumb.webp
+//   media.json               — local (VPS) image storage summary
+//   drive-media.json         — "<mediaKey>/<n>" -> Google Drive file id (full-size masters)
+//   images/<handle>/0.webp   — full-size master (temporary: moved to Drive, then deleted)
+//   images/<handle>/1.webp   — …
+//   images/<handle>/thumb.webp — 400px thumbnail (ALWAYS kept on the VPS for a fast picker)
 //
 // Serving:
-//   /catalog-media/<handle>/<n>.webp  → local file (immutable cache)
-//   /catalog-img/<handle>/<n>?w=1200  → 302 to the Shopify CDN (fallback)
+//   /catalog-media/<handle>/<n>.webp  → local file, or streamed from Google Drive on demand
+//   /catalog-img/<handle>/<n>?w=1200  → our mirror first (local/Drive), else 302 to the source CDN
 // ============================================================================
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,6 +36,17 @@ const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const DEFAULT_SOURCE = 'brandspoint.ae';
 const HISTORY_LIMIT = 300;
+
+// ☁️ Hybrid image storage: the small 400px thumbnail stays on the VPS (fast product picker),
+// the full-size master goes to Google Drive and is streamed back on demand through gdriveService
+// (driveFor refreshes the access token from the stored refresh token automatically).
+const DRIVE_MAP_FILE = path.join(DATA_DIR, 'drive-media.json');   // "<mediaKey>/<position>" -> Drive file id
+const DRIVE_FOLDER_NAME = String(process.env.CATALOG_GDRIVE_FOLDER || 'whatanagent-catalog').trim() || 'whatanagent-catalog';
+const DRIVE_ACCOUNT_ID = Number(process.env.CATALOG_GDRIVE_ACCOUNT_ID) || 0;
+// Drive throttles bursts; retry transient 429/5xx errors with exponential backoff.
+const DRIVE_UPLOAD_TRIES = Math.max(1, Math.min(Number(process.env.CATALOG_DRIVE_UPLOAD_TRIES) || 5, 10));
+// The source already treats each size / colour variant as its own product, so 5 photos is enough.
+const MAX_IMAGES_PER_PRODUCT = Math.max(1, Math.min(Number(process.env.CATALOG_MAX_IMAGES) || 5, 20));
 const API_VERSION = process.env.SHOPIFY_API_VERSION || '2024-04';
 const PER_PAGE = 250;
 const SYNC_COOLDOWN_MS = 60 * 1000;
@@ -472,6 +484,137 @@ function mediaExists(mediaKey, file) {
   return fs.existsSync(path.join(MEDIA_DIR, mediaKey, file));
 }
 
+// ---------------------------------------------------------------- Google Drive masters
+// undefined = not resolved yet, null = unavailable (no account / module missing).
+let driveStoreMod;
+let driveStorePromise = null;
+let driveStoreRetryAt = 0;
+let driveFolderCache = '';
+let driveFolderPromise = null;
+let driveMapCache = null;
+
+function loadDriveMap() {
+  if (driveMapCache) return driveMapCache;
+  driveMapCache = readJson(DRIVE_MAP_FILE, {}) || {};
+  return driveMapCache;
+}
+function saveDriveMap() {
+  try { writeJson(DRIVE_MAP_FILE, driveMapCache || {}); } catch (e) { /* disk issue - ids stay in memory */ }
+}
+function driveKey(mediaKey, position) { return mediaKey + '/' + Number(position); }
+function driveIdFor(mediaKey, position) { return loadDriveMap()[driveKey(mediaKey, position)] || ''; }
+
+async function getDriveStore() {
+  if (driveStoreMod !== undefined) return driveStoreMod;
+  if (Date.now() < driveStoreRetryAt) return null;   // no account yet / transient error - retry later
+  if (!driveStorePromise) {
+    driveStorePromise = (async () => {
+      try {
+        const [dbMod, driveMod] = await Promise.all([
+          import('./gdriveService/db.mjs'),
+          import('./gdriveService/drive.mjs'),
+        ]);
+        const accounts = dbMod.listAccounts();
+        let account = null;
+        if (DRIVE_ACCOUNT_ID) account = dbMod.getAccount(DRIVE_ACCOUNT_ID);
+        if (!account) account = accounts.find((a) => a && a.status !== 'inactive') || accounts[0] || null;
+        if (account) {
+          driveStoreMod = { account, ...driveMod };
+          console.log('[CATALOG GDRIVE] ☁️ full-size images -> Google Drive account #' + account.id + ' <' + (account.email || '') + '>');
+        } else {
+          // The gdriveService seeds its first account ~8s after boot; retry soon instead of caching "none".
+          console.log('[CATALOG GDRIVE] no Drive account configured yet — full-size images stay on the VPS (will retry)');
+          driveStoreRetryAt = Date.now() + 30000;
+        }
+      } catch (e) {
+        console.warn('[CATALOG GDRIVE] not available (' + ((e && e.message) || e) + ') — full-size images stay on the VPS (will retry)');
+        driveStoreRetryAt = Date.now() + 30000;
+      }
+      driveStorePromise = null;
+      return driveStoreMod === undefined ? null : driveStoreMod;
+    })();
+  }
+  return driveStorePromise;
+}
+
+async function ensureCatalogFolder(store) {
+  if (driveFolderCache) return driveFolderCache;
+  if (!driveFolderPromise) {
+    driveFolderPromise = store.ensureClientFolder(store.account, DRIVE_FOLDER_NAME)
+      .then((id) => {
+        driveFolderCache = id;
+        console.log('[CATALOG GDRIVE] using Drive folder ' + id + ' ("' + DRIVE_FOLDER_NAME + '")');
+        return id;
+      })
+      .finally(() => { driveFolderPromise = null; });
+  }
+  return driveFolderPromise;
+}
+
+// Upload one master (if not already on Drive), then delete the VPS copy. The thumbnail is a
+// separate file and is never touched. If the upload fails we keep the local master so nothing
+// is lost and the next sync retries it. Transient Drive errors (rate limit / 5xx) are retried
+// with exponential backoff so a big catalogue does not lose images to throttling.
+function isTransientDriveError(e) {
+  const msg = String((e && (e.message || (e.response && e.response.data && e.response.data.error && e.response.data.error.message))) || e || '');
+  const code = Number(e && (e.code || e.status || (e.response && e.response.status)));
+  return [429, 500, 502, 503, 504].includes(code)
+    || /rate.?limit|quota|userRateLimitExceeded|backendError|internalError|timeout|ETIMEDOUT|ECONNRESET|EAI_AGAIN|socket hang up/i.test(msg);
+}
+
+async function uploadMasterAndEvict(store, mediaKey, position, localPath) {
+  if (!store) return false;
+  const key = driveKey(mediaKey, position);
+  const map = loadDriveMap();
+  if (!map[key]) {
+    let folderId;
+    try { folderId = await ensureCatalogFolder(store); }
+    catch (e) {
+      console.warn('[CATALOG GDRIVE] folder unavailable for ' + key + ': ' + ((e && e.message) || e));
+      return false;
+    }
+    const name = mediaKey + '__' + Number(position) + '.webp';
+    let lastErr = null;
+    for (let attempt = 1; attempt <= DRIVE_UPLOAD_TRIES; attempt++) {
+      try {
+        const r = await store.uploadLocalFile(store.account, localPath, name, 'image/webp', folderId);
+        if (!r || !r.id) throw new Error('upload returned no file id');
+        map[key] = r.id;
+        saveDriveMap();
+        lastErr = null;
+        if (mirrorState && mirrorState.running) mirrorState.driveUploaded = (mirrorState.driveUploaded || 0) + 1;
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (attempt >= DRIVE_UPLOAD_TRIES || !isTransientDriveError(e)) break;
+        const wait = Math.min(30000, 800 * Math.pow(2, attempt - 1)) + Math.floor(Math.random() * 400);
+        console.warn('[CATALOG GDRIVE] upload retry ' + attempt + '/' + DRIVE_UPLOAD_TRIES + ' for ' + key + ' in ' + wait + 'ms: ' + ((e && e.message) || e));
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+    if (lastErr) {
+      console.warn('[CATALOG GDRIVE] upload failed for ' + key + ': ' + ((lastErr && lastErr.message) || lastErr));
+      if (mirrorState && mirrorState.running) mirrorState.driveFailed = (mirrorState.driveFailed || 0) + 1;
+      return false;
+    }
+  }
+  try { fs.unlinkSync(localPath); } catch (e) { /* already gone */ }
+  return true;
+}
+
+// Read a master buffer from the local disk, or from Drive when the local copy was evicted.
+async function masterBuffer(store, mediaKey, position, localPath) {
+  if (fs.existsSync(localPath)) return fs.readFileSync(localPath);
+  const id = store && driveIdFor(mediaKey, position);
+  if (store && id) {
+    const stream = await store.downloadRemote(store.account, id);
+    const chunks = [];
+    for await (const c of stream) chunks.push(c);
+    return Buffer.concat(chunks);
+  }
+  return null;
+}
+
 async function fetchWithRetry(url, { tries = 3, timeout = 45000 } = {}) {
   let lastErr;
   for (let i = 0; i < tries; i++) {
@@ -502,11 +645,15 @@ async function mirrorProduct(sharp, product, { force }) {
   const mediaKey = mediaKeyFor(product);
   const dir = path.join(MEDIA_DIR, mediaKey);
   ensureDir(dir);
+  const store = await getDriveStore();
+  const images = product.images.slice(0, MAX_IMAGES_PER_PRODUCT);
   let bytes = 0;
   let failed = 0;
 
-  for (const img of product.images) {
+  for (const img of images) {
     const dest = path.join(dir, `${img.position}.webp`);
+    // Already safely in Drive -> nothing to download (never re-fetch a master we moved away).
+    if (!force && store && driveIdFor(mediaKey, img.position)) continue;
     if (!force && fs.existsSync(dest)) { try { bytes += fs.statSync(dest).size; } catch (e) { /* ignore */ } continue; }
     try {
       const buf = await fetchWithRetry(img.src);
@@ -517,15 +664,23 @@ async function mirrorProduct(sharp, product, { force }) {
   const thumbDest = path.join(dir, 'thumb.webp');
   if (force || !fs.existsSync(thumbDest)) {
     try {
-      const first = product.images[0];
+      const first = images[0] || product.images[0];
       if (first) {
-        const source = path.join(dir, '0.webp');
-        const buf = fs.existsSync(source) ? fs.readFileSync(source) : await fetchWithRetry(first.src);
+        const buf = await masterBuffer(store, mediaKey, first.position, path.join(dir, `${first.position}.webp`))
+          || await fetchWithRetry(first.src);
         bytes += await storeImage(sharp, buf, thumbDest, { width: THUMB_W, height: THUMB_W * 2 });
       }
     } catch (e) { failed++; }
   } else {
     try { bytes += fs.statSync(thumbDest).size; } catch (e) { /* ignore */ }
+  }
+
+  // Move the full-size masters to Drive and free the VPS copy (thumbnail stays local).
+  if (store) {
+    for (const img of images) {
+      const dest = path.join(dir, `${img.position}.webp`);
+      if (fs.existsSync(dest)) await uploadMasterAndEvict(store, mediaKey, img.position, dest);
+    }
   }
 
   return { bytes, failed };
@@ -543,7 +698,7 @@ export async function mirrorImages({ force = false, limit = 0, source = '' } = {
   let queue = products.filter((p) => p.images.length && (!source || sourceKeyOf(p) === source));
   if (limit > 0) queue = queue.slice(0, limit);
 
-  const imagesTotal = queue.reduce((n, p) => n + p.images.length, 0);
+  const imagesTotal = queue.reduce((n, p) => n + Math.min(p.images.length, MAX_IMAGES_PER_PRODUCT), 0);
   const thumbsTotal = queue.length;
   const filesTotal = imagesTotal + thumbsTotal;
 
@@ -555,7 +710,7 @@ export async function mirrorImages({ force = false, limit = 0, source = '' } = {
     thumbsTotal, thumbsDone: 0,
     filesTotal, filesDone: 0,
     total: filesTotal, done: 0,
-    failed: 0, bytes: 0, error: null,
+    failed: 0, bytes: 0, driveUploaded: 0, driveFailed: 0, error: null,
   };
 
   (async () => {
@@ -565,7 +720,7 @@ export async function mirrorImages({ force = false, limit = 0, source = '' } = {
       const worker = async () => {
         while (cursor < queue.length) {
           const product = queue[cursor++];
-          const files = product.images.length + 1;
+          const files = Math.min(product.images.length, MAX_IMAGES_PER_PRODUCT) + 1;
           try {
             const r = await mirrorProduct(sharp, product, { force });
             mirrorState.bytes += r.bytes;
@@ -574,7 +729,7 @@ export async function mirrorImages({ force = false, limit = 0, source = '' } = {
             mirrorState.failed += files;
           }
           mirrorState.productsDone++;
-          mirrorState.imagesDone += product.images.length;
+          mirrorState.imagesDone += Math.min(product.images.length, MAX_IMAGES_PER_PRODUCT);
           mirrorState.thumbsDone++;
           mirrorState.filesDone += files;
           mirrorState.done = mirrorState.filesDone;
@@ -594,7 +749,7 @@ export async function mirrorImages({ force = false, limit = 0, source = '' } = {
         images: mirrorState.imagesTotal,
         failed: mirrorState.failed,
         bytes: mirrorState.bytes,
-        note: 'Images mirrored locally as WebP',
+        note: 'Images mirrored as WebP (thumbnails on the VPS, full-size masters on Google Drive when configured)',
       });
     } catch (e) {
       mirrorState.error = e.message || String(e);
@@ -1159,12 +1314,15 @@ export function getProduct(handle) {
   if (!p) return null;
   const images = p.images.map((img) => {
     const mediaKey = mediaKeyFor(p);
-    const stored = mediaExists(mediaKey, `${img.position}.webp`);
+    const storedLocal = mediaExists(mediaKey, `${img.position}.webp`);
+    const driveId = driveIdFor(mediaKey, img.position);
+    const stored = storedLocal || !!driveId;
     return {
       ...img,
       master: stored ? `/catalog-media/${mediaKey}/${img.position}.webp` : null,
       thumb: mediaExists(mediaKey, 'thumb.webp') ? `/catalog-media/${mediaKey}/thumb.webp` : null,
       stored,
+      drive: !!driveId,
     };
   });
   const collectionsDetail = (collections || [])
@@ -1266,7 +1424,7 @@ export function catalogStatus() {
       images: products.reduce((n, p) => n + p.imageCount, 0),
       collections: (collections || []).length,
     },
-    media: { ...getMediaSummary(), mirroring: mirrorState.running },
+    media: { ...getMediaSummary(), mirroring: mirrorState.running, driveMasters: Object.keys(loadDriveMap()).length },
     sources: sourceList(),
     history: loadHistory().entries.slice(0, 20),
     mirror: {
@@ -1282,6 +1440,8 @@ export function catalogStatus() {
       productsTotal: mirrorState.productsTotal,
       failed: mirrorState.failed,
       bytes: mirrorState.bytes,
+      driveUploaded: mirrorState.driveUploaded || 0,
+      driveFailed: mirrorState.driveFailed || 0,
       percent: mirrorState.filesTotal
         ? Math.min(100, Math.round((mirrorState.filesDone / mirrorState.filesTotal) * 100))
         : 0,
@@ -1359,9 +1519,16 @@ export function registerCatalogRoutes(app) {
 
   load();
 
-  app.get(api + '/status', (req, res) => {
+  app.get(api + '/status', async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json(catalogStatus());
+    const st = catalogStatus();
+    try {
+      const store = await getDriveStore();
+      st.drive = store
+        ? { enabled: true, accountId: store.account.id, email: store.account.email || '' }
+        : { enabled: false };
+    } catch (e) { st.drive = { enabled: false, error: (e && e.message) || String(e) }; }
+    res.json(st);
   });
 
   // Every website the catalogue was fetched from, plus the permanent sync log.
@@ -1489,8 +1656,9 @@ export function registerCatalogRoutes(app) {
     res.send(JSON.stringify({ meta, products }, null, 1));
   });
 
-  // Local mirrored image.
-  app.get('/catalog-media/:handle/:file', (req, res) => {
+  // Mirrored image: served from the VPS when present (thumbnail/not-yet-moved master), otherwise
+  // streamed from Google Drive on demand. Immutable so browsers and any CDN cache it for good.
+  app.get('/catalog-media/:handle/:file', async (req, res) => {
     const { handle, file } = req.params;
     if (!slugOk(handle) || !/^(thumb|\d+)\.webp$/.test(file)) return res.status(400).send('Bad image path');
     const abs = path.join(MEDIA_DIR, handle, file);
@@ -1499,14 +1667,53 @@ export function registerCatalogRoutes(app) {
       res.setHeader('Content-Type', 'image/webp');
       return res.sendFile(abs);
     }
+    // Full-size master moved to Drive -> stream it back (rare: only when actually opened).
+    const m = /^(\d+)\.webp$/.exec(file);
+    if (m) {
+      try {
+        const store = await getDriveStore();
+        const id = store && driveIdFor(handle, Number(m[1]));
+        if (store && id) {
+          const stream = await store.downloadRemote(store.account, id);
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          res.setHeader('Content-Type', 'image/webp');
+          stream.on('error', (e) => {
+            console.warn('[CATALOG GDRIVE] stream error for ' + handle + '/' + file + ': ' + ((e && e.message) || e));
+            try { res.destroy(); } catch (_) { /* ignore */ }
+          });
+          return stream.pipe(res);
+        }
+      } catch (e) {
+        console.warn('[CATALOG GDRIVE] download failed for ' + handle + '/' + file + ': ' + ((e && e.message) || e));
+        if (!res.headersSent) return res.status(502).send('Image is unavailable from Drive right now');
+        return;
+      }
+    }
     return res.status(404).send('Not mirrored yet');
   });
 
-  // CDN passthrough (fallback until images are mirrored, and for other widths).
+  // Image passthrough. Prefer our own mirror (local or Drive) so the full image still works even
+  // if the source CDN is gone; small width requests get the local thumbnail so pickers stay fast.
   app.get('/catalog-img/:handle/:index', (req, res) => {
+    const { products } = load();
+    const p = products.find((x) => x.handle === req.params.handle);
+    const width = Number(req.query.w);
+    const wantsSmall = Number.isFinite(width) && width > 0 && width <= 480;
+    if (p) {
+      const mediaKey = mediaKeyFor(p);
+      const pos = req.params.index === 'main' || req.params.index == null ? 0 : Number(req.params.index);
+      if (Number.isFinite(pos) && pos >= 0) {
+        if (wantsSmall && mediaExists(mediaKey, 'thumb.webp')) {
+          return res.redirect(302, '/catalog-media/' + mediaKey + '/thumb.webp');
+        }
+        if (mediaExists(mediaKey, pos + '.webp') || driveIdFor(mediaKey, pos)) {
+          return res.redirect(302, '/catalog-media/' + mediaKey + '/' + pos + '.webp');
+        }
+      }
+    }
+    // Not mirrored yet -> fall back to the source CDN exactly as before.
     const src = getImageTarget(req.params.handle, req.params.index);
     if (!src) return res.status(404).send('Image not found');
-    const width = Number(req.query.w);
     const target = Number.isFinite(width) && width > 0
       ? src + (src.includes('?') ? '&' : '?') + `width=${Math.min(width, 4000)}`
       : src;
@@ -1518,7 +1725,7 @@ export function registerCatalogRoutes(app) {
 }
 
 export const catalogInternals = {
-  DATA_FILE, MEDIA_DIR, MEDIA_FILE,
+  DATA_FILE, MEDIA_DIR, MEDIA_FILE, DRIVE_MAP_FILE,
   englishOnly, htmlToText, normaliseProduct,
   scanMedia, buildSkuIndex,
 };
