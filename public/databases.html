@@ -486,7 +486,7 @@ function renderSources(list) {
          onclick="openSource('${esc(s.key)}')"
          onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSource('${esc(s.key)}')}">
       <div class="db-icon">🌐</div>
-      <h3>${esc(s.key)} <span class="pill gray" style="margin-left:6px">${esc(s.currency || '—')}</span></h3>
+      <h3>${esc(s.key)} <span class="pill gray" style="margin-left:6px">${esc(s.currency || '—')}</span> <span class="pill ${s.cosmetic ? '' : 'gray'}" style="margin-left:6px" title="${s.cosmetic ? 'Included in the Cosmetics database' : 'General store — kept out of the Cosmetics database'}">${s.cosmetic ? '💄 Cosmetics' : '🛒 General'}</span></h3>
       <p>${num(s.products)} products · ${num(s.variants)} variants · ${num(s.images)} images${s.collections ? ` · ${num(s.collections)} collections` : ''}</p>
       <div class="meta-line">First fetched: ${fmtWhen(s.firstFetchedAt)}</div>
       <div class="meta-line">Last fetched: ${fmtWhen(s.lastFetchedAt)}</div>
@@ -773,6 +773,7 @@ async function openProduct(handle) {
 
   try {
     const { product: p, meta } = await api('/api/catalog/cosmetics/' + encodeURIComponent(handle));
+    window.__currentProduct = p;
     document.title = p.title + ' — Databases';
     $('dTitle').textContent = p.title || '(untitled)';
     $('dSub').innerHTML = [p.vendor, p.productType, p.skus[0]].filter(Boolean).map(esc).join(' · ');
@@ -846,6 +847,14 @@ function detailHtml(p) {
   </div>
 
   <div class="card">
+    <h4>Verified photo by barcode</h4>
+    <div id="obfBox" class="meta-line">${p.barcodes && p.barcodes.length
+      ? 'Fetch the exact product photo for GTIN ' + esc(p.barcodes[0]) + ' from Open Beauty Facts — matched by barcode, not a keyword guess.'
+      : 'No barcode/GTIN is saved for this product, so an exact barcode lookup is not possible.'}</div>
+    ${p.barcodes && p.barcodes.length ? `<div style="margin-top:8px"><button class="btn" onclick="lookupBarcodeImage('${esc(String(p.barcodes[0]).replace(/[^0-9Xx]/g, ''))}')">🔎 Find verified image</button></div>` : ''}
+  </div>
+
+  <div class="card">
     <h4>Description (English)</h4>
     ${p.description
       ? `<div class="desc clamped" id="descBox">${esc(p.description)}</div>
@@ -888,6 +897,32 @@ function detailHtml(p) {
       <button class="btn" onclick="copyText(${esc(JSON.stringify(p.skus.join(', ')))})">🔢 Copy SKUs</button>
     </div>
   </div>`;
+}
+
+async function lookupBarcodeImage(barcode) {
+  const box = $('obfBox');
+  if (!box) return;
+  const code = String(barcode || '').replace(/[^0-9Xx]/g, '');
+  if (!code) { box.textContent = 'No barcode to look up.'; return; }
+  box.innerHTML = 'Searching Open Beauty Facts for barcode ' + esc(code) + '…';
+  try {
+    const p = window.__currentProduct || {};
+    const params = new URLSearchParams({ barcode: code, brand: p.vendor || '', title: p.title || '' });
+    const data = await api('/api/catalog/image-by-barcode?' + params.toString());
+    if (!data.found) {
+      box.innerHTML = 'No verified photo found for barcode ' + esc(code) + '. Keep the product’s own images above, or add one in the store.';
+      return;
+    }
+    const from = [data.brand, data.name].filter(Boolean).map(esc).join(' · ') || 'barcode match';
+    const warn = data.brandMatch === false ? ' <span class="stock-out">brand differs — double-check before publishing</span>' : '';
+    const cells = (data.images || []).map((u) => `<div class="img-cell" title="Click to copy image link">
+      <img loading="lazy" src="${esc(u)}" alt="${esc(p.title || '')}" data-copy="${esc(u)}">
+      <span class="tag">Open Beauty Facts</span><span class="copy">Copy link</span>
+    </div>`).join('');
+    box.innerHTML = `<div class="meta-line">Verified by barcode · ${from}${warn}</div><div class="img-grid" style="margin-top:8px">${cells}</div>`;
+  } catch (e) {
+    box.innerHTML = 'Lookup failed: ' + esc(e.message);
+  }
 }
 
 function toggleDesc(btn) {

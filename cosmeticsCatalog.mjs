@@ -59,6 +59,7 @@ const IMAGE_CONCURRENCY = Number(process.env.CATALOG_IMAGE_CONCURRENCY || 5);
 // ---------------------------------------------------------------- state
 let CATALOG = null;
 let FACETS = null;
+let FACETS_ALL = null;
 let syncState = { running: false, startedAt: 0, finishedAt: 0, page: 0, products: 0, error: null, collections: 0 };
 let mirrorState = { running: false, startedAt: 0, finishedAt: 0, done: 0, failed: 0, total: 0, bytes: 0, error: null };
 let lastSyncAttempt = 0;
@@ -244,6 +245,49 @@ function mediaKeyFor(product) {
   return HANDLE_MEDIA_SOURCES.has(key) ? handle : `${mediaSlug(key)}--${handle}`;
 }
 
+// ---------------------------------------------------------------- cosmetics scope
+// The catalogue can be merged from many websites, including general-merchandise
+// stores (groceries, stationery, footwear) imported for sourcing. Those must not
+// appear in the Cosmetics database or in image matching — otherwise searching
+// "CeraVe cleanser" can surface a supermarket's "Nimco" snacks and shoes.
+//
+// A source counts as cosmetics when most of its products look like beauty items.
+// Override the automatic guess with CATALOG_COSMETICS_SOURCES (comma-separated
+// source keys), e.g. "brandspoint.ae,highfy.pk,colorshow.pk".
+const BEAUTY_RE = /(cosmetic|beaut|cleans|toner|serum|moistur|makeup|make-up|make up|lipstick|\blips?\b|\beyes?\b|eyeliner|eyeshadow|mascara|foundation|concealer|blush|bronzer|highlighter|primer|\bpowder\b|palette|\bbrows?\b|\blash|\bnails?\b|fragrance|perfum|\bhair\b|shampoo|conditioner|skincare|skin care|sunscreen|\bspf\b|acne|exfolia|\bbalms?\b|lotion|shade|complexion|contour|setting spray|essence|ampoule|retinol|niacinamide|hyaluronic|ceramide|glycolic|salicylic)/i;
+
+let cosmeticSourceCache = null;
+
+function looksCosmeticProduct(p) {
+  const hay = `${p.productType || ''} ${p.title || ''}`;
+  return BEAUTY_RE.test(hay);
+}
+
+/** Source keys that belong in the Cosmetics database (env override, else detected). */
+export function cosmeticSourceKeys() {
+  const forced = String(process.env.CATALOG_COSMETICS_SOURCES || '').trim();
+  if (forced) {
+    return new Set(forced.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+  }
+  if (cosmeticSourceCache) return cosmeticSourceCache;
+  const { products } = load();
+  const counts = new Map();
+  for (const p of products) {
+    const key = sourceKeyOf(p);
+    const c = counts.get(key) || { total: 0, beauty: 0 };
+    c.total += 1;
+    if (looksCosmeticProduct(p)) c.beauty += 1;
+    counts.set(key, c);
+  }
+  const set = new Set();
+  for (const [key, c] of counts) {
+    if (key === DEFAULT_SOURCE) { set.add(key); continue; } // our own store is always cosmetics
+    if (c.total > 0 && c.beauty / c.total >= 0.5) set.add(key);
+  }
+  cosmeticSourceCache = set;
+  return set;
+}
+
 function statsOf(products) {
   return {
     products: products.length,
@@ -309,11 +353,13 @@ export function sourceList() {
   const { meta, products } = load();
   const previous = (meta && meta.sources) || {};
   const computed = buildSourcesMeta(products, previous);
+  const cosmetics = cosmeticSourceKeys();
   return Object.values(computed)
     .map((s) => {
       const prev = previous[s.key] || {};
       return {
         ...s,
+        cosmetic: cosmetics.has(s.key),
         currency: prev.currency || '',
         collections: Number(prev.collectionCount) || 0,
         note: prev.note || '',
@@ -416,6 +462,8 @@ function load() {
     collections: parsed && Array.isArray(parsed.collections) ? parsed.collections : [],
   };
   FACETS = null;
+  FACETS_ALL = null;
+  cosmeticSourceCache = null;
   return CATALOG;
 }
 
@@ -423,6 +471,8 @@ function save(catalog) {
   writeJson(DATA_FILE, catalog);
   CATALOG = catalog;
   FACETS = null;
+  FACETS_ALL = null;
+  cosmeticSourceCache = null;
 }
 
 // ---------------------------------------------------------------- image storage
@@ -1215,25 +1265,29 @@ export async function importSourceFromUrl({ url } = {}) {
 }
 
 // ---------------------------------------------------------------- query
-function facets() {
-  if (FACETS) return FACETS;
+function facets(all = false) {
+  if (all && FACETS_ALL) return FACETS_ALL;
+  if (!all && FACETS) return FACETS;
   const { products, collections } = load();
+  const scopeKeys = all ? null : cosmeticSourceKeys();
+  const scoped = scopeKeys ? products.filter((p) => scopeKeys.has(sourceKeyOf(p))) : products;
   const count = (key) => {
     const map = new Map();
-    for (const p of products) {
+    for (const p of scoped) {
       const v = p[key];
       if (!v) continue;
       map.set(v, (map.get(v) || 0) + 1);
     }
     return [...map.entries()].map(([name, n]) => ({ name, count: n })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   };
-  FACETS = {
+  const out = {
     brands: count('vendor'),
     types: count('productType'),
     collections: (collections || []).filter((c) => c.productCount > 0).map((c) => ({ name: c.handle, label: c.title, count: c.productCount })),
-    total: products.length,
+    total: scoped.length,
   };
-  return FACETS;
+  if (all) FACETS_ALL = out; else FACETS = out;
+  return out;
 }
 
 function lite(p) {
@@ -1278,9 +1332,14 @@ function matches(p, q) {
   return q.toLowerCase().split(/\s+/).filter(Boolean).every((tok) => hay.includes(tok));
 }
 
-export function queryCatalog({ q = '', brand = '', type = '', collection = '', source = '', inStock = false, page = 1, limit = 25, sort = 'title' } = {}) {
+export function queryCatalog({ q = '', brand = '', type = '', collection = '', source = '', inStock = false, page = 1, limit = 25, sort = 'title', all = false } = {}) {
   const { products, meta } = load();
-  let rows = products.filter((p) => matches(p, q));
+  // Browsing one specific source, or all=1, shows everything. Otherwise the
+  // Cosmetics database is limited to beauty sources so general stores cannot
+  // pollute it with groceries, stationery or footwear.
+  const scopeKeys = (all || source) ? null : cosmeticSourceKeys();
+  let rows = products.filter((p) => !scopeKeys || scopeKeys.has(sourceKeyOf(p)));
+  rows = rows.filter((p) => matches(p, q));
   if (brand) rows = rows.filter((p) => p.vendor === brand);
   if (type) rows = rows.filter((p) => p.productType === type);
   if (collection) rows = rows.filter((p) => p.collectionHandles.includes(collection));
@@ -1336,8 +1395,10 @@ export function getProduct(handle) {
  * title first, then a conservative token-overlap match (spelling and size-safe).
  * Returns full product data (description, tags, images, prices).
  */
-export function findCatalogueMatches({ sku = '', barcode = '', title = '', brand = '' } = {}, limit = 5) {
-  const { products } = load();
+export function findCatalogueMatches({ sku = '', barcode = '', title = '', brand = '' } = {}, limit = 5, opts = {}) {
+  const { products: allProducts } = load();
+  const scopeKeys = opts.all ? null : cosmeticSourceKeys();
+  const products = scopeKeys ? allProducts.filter((p) => scopeKeys.has(sourceKeyOf(p))) : allProducts;
   const clean = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const norm = (s) => clean(s)
     .replace(/moisturis/g, 'moisturiz')
@@ -1508,6 +1569,55 @@ export function exportCsv() {
 }
 
 // ---------------------------------------------------------------- routes
+// ---------------------------------------------------------------- verified image by barcode
+// Open Beauty Facts is barcode-exact and open (ODbL), so a photo it returns belongs
+// to the same GTIN as the product — far safer than a keyword image search. Disable
+// with CATALOG_OBF_ENRICH=0.
+const OBF_DISABLED = String(process.env.CATALOG_OBF_ENRICH || '1') === '0';
+const OBF_CACHE = new Map();
+
+async function lookupBarcodeImage(barcode) {
+  const code = String(barcode || '').replace(/[^0-9]/g, '');
+  if (code.length < 8 || code.length > 14) return null;
+  if (OBF_CACHE.has(code)) return OBF_CACHE.get(code);
+  const fields = 'code,product_name,product_name_en,brands,brands_tags,image_front_url,image_url,selected_images,categories_tags,product_type';
+  const url = `https://world.openbeautyfacts.org/api/v2/product/${code}.json?fields=${encodeURIComponent(fields)}`;
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'WhatAnAgent/1.0 (product image lookup)' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) { OBF_CACHE.set(code, null); return null; }
+    const data = await res.json();
+    const p = data && data.product;
+    if (!p) { OBF_CACHE.set(code, null); return null; }
+    const images = [];
+    const add = (u) => { if (u && !images.includes(u)) images.push(u); };
+    const sel = p.selected_images && p.selected_images.front;
+    if (sel) {
+      if (sel.display && sel.display.en) add(sel.display.en);
+      if (sel.small && sel.small.en) add(sel.small.en);
+      if (sel.thumb && sel.thumb.en) add(sel.thumb.en);
+    }
+    add(p.image_front_url);
+    add(p.image_url);
+    if (!images.length) { OBF_CACHE.set(code, null); return null; }
+    const out = {
+      source: 'openbeautyfacts',
+      barcode: code,
+      brand: String(p.brands || '').trim(),
+      name: String(p.product_name || p.product_name_en || '').trim(),
+      categories: (p.categories_tags || []).map((c) => String(c).replace(/^[a-z]{2}:/, '')),
+      images: images.slice(0, 4),
+    };
+    OBF_CACHE.set(code, out);
+    return out;
+  } catch (e) {
+    OBF_CACHE.set(code, null);
+    return null;
+  }
+}
+
 export function registerCatalogRoutes(app) {
   const api = '/api/catalog';
   const syncToken = String(process.env.CATALOG_SYNC_TOKEN || '');
@@ -1565,8 +1675,41 @@ export function registerCatalogRoutes(app) {
       barcode: req.query.barcode || '',
       title: req.query.title || '',
       brand: req.query.brand || '',
-    }, Math.min(Number(req.query.limit) || 3, 10));
+    }, Math.min(Number(req.query.limit) || 3, 10), { all: String(req.query.all || '') === '1' });
     res.json({ ok: true, matches });
+  });
+
+  // Verified product photo by GTIN/EAN via Open Beauty Facts (barcode-exact).
+  app.get(api + '/image-by-barcode', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (OBF_DISABLED) {
+      return res.status(503).json({ ok: false, error: 'Barcode image lookup is disabled (set CATALOG_OBF_ENRICH=1).' });
+    }
+    const barcode = String(req.query.barcode || '').trim();
+    if (!barcode) return res.status(400).json({ ok: false, error: 'barcode is required' });
+    const found = await lookupBarcodeImage(barcode);
+    if (!found) return res.json({ ok: true, found: false, barcode });
+    const wantBrand = String(req.query.brand || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ')[0] || '';
+    const hay = `${found.brand} ${found.name}`.toLowerCase();
+    const brandMatch = !wantBrand || !found.brand || hay.includes(wantBrand);
+    res.json({ ok: true, found: true, barcode, brandMatch, ...found });
+  });
+
+  // Lightweight search used by the agent's image picker. Scoped to cosmetics
+  // sources by default; pass all=1 to search every imported website.
+  app.get(api + '/search', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(queryCatalog({
+      q: req.query.q || '',
+      brand: req.query.brand || '',
+      type: req.query.type || '',
+      source: req.query.source || '',
+      inStock: String(req.query.inStock || '') === '1',
+      page: req.query.page,
+      limit: req.query.limit,
+      sort: req.query.sort || 'title',
+      all: String(req.query.all || '') === '1',
+    }));
   });
 
   app.post(api + '/sync', guard, async (req, res) => {
@@ -1606,7 +1749,7 @@ export function registerCatalogRoutes(app) {
 
   app.get(api + '/facets', (req, res) => {
     res.set('Cache-Control', 'public, max-age=300');
-    res.json({ ok: true, ...facets() });
+    res.json({ ok: true, ...facets(String(req.query.all || '') === '1') });
   });
 
   app.get(api + '/collections', (req, res) => {
@@ -1627,6 +1770,7 @@ export function registerCatalogRoutes(app) {
       limit: req.query.limit,
       source: req.query.source || '',
       sort: req.query.sort || 'title',
+      all: String(req.query.all || '') === '1',
     }));
   });
 
