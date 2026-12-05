@@ -168,6 +168,10 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
   const [googleSearching, setGoogleSearching] = useState(false);
   const [googleSearchError, setGoogleSearchError] = useState('');
   const [googleSearchUrl, setGoogleSearchUrl] = useState('');
+  const [barcodeImages, setBarcodeImages] = useState([]);
+  const [barcodeInfo, setBarcodeInfo] = useState(null);
+  const [barcodeLoading, setBarcodeLoading] = useState(false);
+  const [barcodeError, setBarcodeError] = useState('');
   const fileRef = useRef(null);
 
   const sku = (product.variants && product.variants[0] && product.variants[0].sku) || '';
@@ -187,6 +191,31 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
         const data = await res.json();
         if (!cancelled) setMatches((data.matches || []).filter((m) => (m.images || []).length));
       } catch (e) { /* the search tab still works */ }
+    })();
+    return () => { cancelled = true; };
+  }, [product.id]);
+
+  // Barcode-exact image: Open Beauty Facts photos belong to the same GTIN, so they
+  // stay tied to the product name instead of a keyword guess.
+  useEffect(() => {
+    let cancelled = false;
+    const code = String(barcode || '').replace(/[^0-9Xx]/g, '');
+    if (!code) { setBarcodeImages([]); setBarcodeInfo(null); setBarcodeError(''); return; }
+    setBarcodeLoading(true); setBarcodeError('');
+    (async () => {
+      try {
+        const params = new URLSearchParams({ barcode: code, brand: product.vendor || '', title: product.title || '' });
+        const res = await fetch('/api/catalog/image-by-barcode?' + params.toString());
+        const data = await res.json();
+        if (cancelled) return;
+        if (!res.ok) throw new Error(data.error || 'Barcode lookup failed.');
+        if (data.found) { setBarcodeImages(data.images || []); setBarcodeInfo(data); }
+        else { setBarcodeImages([]); setBarcodeInfo({ found: false, barcode: code }); }
+      } catch (e) {
+        if (!cancelled) setBarcodeError(e.message || 'Barcode lookup failed.');
+      } finally {
+        if (!cancelled) setBarcodeLoading(false);
+      }
     })();
     return () => { cancelled = true; };
   }, [product.id]);
@@ -318,6 +347,7 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
             {[
               { id: 'upload', label: '⬆ Upload from device' },
               { id: 'catalogue', label: '🗄 From cosmetics database' },
+              ...(barcode ? [{ id: 'barcode', label: '🔒 Verified (barcode)' }] : []),
               { id: 'google', label: '🔍 Google Images' },
             ].map((t) => (
               <button key={t.id} onClick={() => {
@@ -401,6 +431,38 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
               <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.7rem' }}>
                 Images come from the WhatAnAgent cosmetics database. Picking one copies it onto this product — the catalogue is not changed.
               </div>
+            </div>
+          )}
+
+          {tab === 'barcode' && (
+            <div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: '0.6rem' }}>
+                Exact product photo for GTIN <strong>{barcode}</strong> from Open Beauty Facts — matched by barcode, not a keyword search.
+              </div>
+              {barcodeLoading && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Looking up the barcode…</div>}
+              {barcodeError && <div style={{ fontSize: '0.8rem', color: 'var(--accent-error)' }}>{barcodeError}</div>}
+              {!barcodeLoading && !barcodeError && barcodeInfo && barcodeInfo.found === false && (
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                  No verified photo found for this barcode. Try the cosmetics database or upload one.
+                </div>
+              )}
+              {barcodeInfo && barcodeInfo.found && (
+                <>
+                  <div style={{ fontSize: '0.75rem', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>
+                    {[barcodeInfo.brand, barcodeInfo.name].filter(Boolean).join(' · ') || 'Barcode match'}
+                    {barcodeInfo.brandMatch === false && <span style={{ color: '#f59e0b' }}> · brand differs — check before publishing</span>}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.5rem' }}>
+                    {barcodeImages.map((src, i) => (
+                      <button key={i} type="button" onClick={() => addImage({ imageUrl: src, alt: product.title })} disabled={busy}
+                        title="Use this verified image"
+                        style={{ padding: 0, border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', cursor: busy ? 'wait' : 'pointer', background: '#0b0d1a', aspectRatio: '1 / 1' }}>
+                        <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
