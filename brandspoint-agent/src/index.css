@@ -319,6 +319,20 @@ body {
   cursor: wait;
 }
 
+.stock-alphabet-select {
+  height: 36px;
+  width: 82px;
+  min-width: 82px;
+  padding: 0 0.55rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .bulk-inline-input {
   height: 32px;
   min-height: 32px;

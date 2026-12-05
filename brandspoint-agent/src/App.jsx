@@ -617,6 +617,7 @@ function App() {
   const [stockSortDir, setStockSortDir] = useState('asc');
   const [stockStatusFilter, setStockStatusFilter] = useState('all');
   const [stockSearchEverywhere, setStockSearchEverywhere] = useState(false);
+  const [stockAlphabetFilter, setStockAlphabetFilter] = useState('');
   const [bulkEditMode, setBulkEditMode] = useState(false);
   const [bulkSelectedIds, setBulkSelectedIds] = useState([]);
   const [bulkEditRows, setBulkEditRows] = useState({});
@@ -4545,7 +4546,8 @@ Brands Point AE
                   return stockSearchEverywhere
                     ? title.includes(term) || vendor.includes(term) || tags.includes(term)
                     : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
-                }).filter(p => stockStatusFilter === 'active'
+                }).filter((p) => !stockAlphabetFilter || String(p.title || '').toLowerCase().startsWith(stockAlphabetFilter.toLowerCase())
+                ).filter(p => stockStatusFilter === 'active'
                   ? p.status === 'active'
                   : stockStatusFilter === 'draft'
                     ? p.status !== 'active'
@@ -4624,6 +4626,21 @@ Brands Point AE
         <div className="nav-controls">
           {viewMode === 'stock-summary' ? (
             <>
+              <select
+                className="form-input stock-alphabet-select"
+                aria-label="Filter products by starting alphabet"
+                title="Filter product names by starting letter"
+                value={stockAlphabetFilter}
+                onChange={(e) => {
+                  setStockAlphabetFilter(e.target.value);
+                  setCurrentPage(1);
+                }}
+              >
+                <option value="">A-Z All</option>
+                {'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((letter) => (
+                  <option key={letter} value={letter}>{letter}</option>
+                ))}
+              </select>
               <button
                 type="button"
                 className="icon-btn stock-action-text"
@@ -4661,7 +4678,8 @@ Brands Point AE
                     return stockSearchEverywhere
                       ? title.includes(term) || vendor.includes(term) || tags.includes(term)
                       : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
-                  }).filter(p => stockStatusFilter === 'active'
+                  }).filter((p) => !stockAlphabetFilter || String(p.title || '').toLowerCase().startsWith(stockAlphabetFilter.toLowerCase())
+                  ).filter(p => stockStatusFilter === 'active'
                     ? p.status === 'active'
                     : stockStatusFilter === 'draft'
                       ? p.status !== 'active'
@@ -4698,7 +4716,8 @@ Brands Point AE
                     return stockSearchEverywhere
                       ? title.includes(term) || vendor.includes(term) || tags.includes(term)
                       : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
-                  }).filter(p => stockStatusFilter === 'active'
+                  }).filter((p) => !stockAlphabetFilter || String(p.title || '').toLowerCase().startsWith(stockAlphabetFilter.toLowerCase())
+                  ).filter(p => stockStatusFilter === 'active'
                     ? p.status === 'active'
                     : stockStatusFilter === 'draft'
                       ? p.status !== 'active'
@@ -11254,6 +11273,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             return title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
                           })
                         : [...products];
+                      if (stockAlphabetFilter) {
+                        filtered = filtered.filter((p) => String(p.title || '').toLowerCase().startsWith(stockAlphabetFilter.toLowerCase()));
+                      }
                       if (stockStatusFilter === 'active') filtered = filtered.filter(p => p.status === 'active');
                       else if (stockStatusFilter === 'draft') filtered = filtered.filter(p => p.status !== 'active');
                       else if (stockStatusFilter === 'outofstock') filtered = filtered.filter(p => productStock(p).stockTotal <= 0);
