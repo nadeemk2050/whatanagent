@@ -5620,9 +5620,11 @@ app.post('/api/products/bulk-optimize-seo', async (req, res) => {
   }
 
   const offset = Math.max(0, parseInt(req.body?.offset, 10) || 0);
-  const limit = Math.min(5, Math.max(1, parseInt(req.body?.limit, 10) || 5));
-  const minEnglishWords = Math.max(1000, parseInt(req.body?.minEnglishWords, 10) || 1000);
-  const faqCount = 10;
+  const limit = Math.min(25, Math.max(1, parseInt(req.body?.limit, 10) || 5));
+  const minEnglishWords = Math.max(100, parseInt(req.body?.minEnglishWords, 10) || 1000);
+  const faqCount = Math.min(15, Math.max(0, parseInt(req.body?.faqCount, 10) || 10));
+  const optimizeImages = req.body?.optimizeImages === true;
+  const requestedIds = Array.isArray(req.body?.ids) ? req.body.ids.map((id) => String(id)).filter(Boolean) : [];
   const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
   const headers = {
     'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
@@ -5630,12 +5632,23 @@ app.post('/api/products/bulk-optimize-seo', async (req, res) => {
   };
 
   try {
-    const products = await fetchAllShopifyProducts({
-      baseUrl,
-      headers,
-      fields: 'id,title,body_html,tags,product_type,vendor,handle,variants,images,status'
-    });
-    const batch = products.slice(offset, offset + limit);
+    const productFields = 'id,title,body_html,tags,product_type,vendor,handle,variants,images,status';
+    let products = [];
+    let batch = [];
+    if (requestedIds.length) {
+      // Selected products: fetch only those (cheap and progress-friendly).
+      for (const id of requestedIds.slice(0, limit)) {
+        const r = await fetch(`${baseUrl}/products/${id}.json?fields=${encodeURIComponent(productFields)}`, { headers });
+        if (r.ok) {
+          const d = await r.json();
+          if (d.product) products.push(d.product);
+        }
+      }
+      batch = products;
+    } else {
+      products = await fetchAllShopifyProducts({ baseUrl, headers, fields: productFields });
+      batch = products.slice(offset, offset + limit);
+    }
     let successes = 0;
     let failures = 0;
     const errors = [];
@@ -5651,7 +5664,7 @@ Do not invent ingredients, certifications, medical claims, shade data, or packag
 Do not change price or inventory.
 The response must be strict JSON only, with no markdown.
 
-Generate exactly 10 FAQs and these fields:
+Generate exactly ${faqCount} FAQs and these fields:
 {
   "seoTitle": "under 60 characters",
   "seoDescription": "120-160 characters",
@@ -5693,9 +5706,13 @@ FAQ count: ${faqCount}`;
         if (plainDescriptionWords.length < minEnglishWords) {
           throw new Error(`AI description has ${plainDescriptionWords.length} words; ${minEnglishWords} required.`);
         }
-        const faqList = Array.isArray(seo.faqs) ? seo.faqs.slice(0, 10).filter((faq) => faq?.question && faq?.answer) : [];
-        if (faqList.length !== 10) throw new Error(`AI returned ${faqList.length} FAQs; exactly 10 required.`);
-        const descriptionWithFaq = baseDescription.replace(/\s*<div[^>]*data-ai-faq="true"[\s\S]*?<\/div>\s*$/i, '') + buildFaqHtml(faqList);
+        const faqList = faqCount > 0 && Array.isArray(seo.faqs)
+          ? seo.faqs.slice(0, faqCount).filter((faq) => faq?.question && faq?.answer)
+          : [];
+        if (faqCount > 0 && faqList.length !== faqCount) throw new Error(`AI returned ${faqList.length} FAQs; exactly ${faqCount} required.`);
+        const descriptionWithFaq = faqList.length
+          ? baseDescription.replace(/\s*<div[^>]*data-ai-faq="true"[\s\S]*?<\/div>\s*$/i, '') + buildFaqHtml(faqList)
+          : baseDescription;
         const titleSlug = String(product.title || '')
           .normalize('NFKD')
           .replace(/[\u0300-\u036f]/g, '')
@@ -5743,6 +5760,34 @@ FAQ count: ${faqCount}`;
           });
         }
 
+        // Optional: re-upload each image as an optimised WebP (best-effort, never fails the product).
+        if (optimizeImages && Array.isArray(product.images) && product.images.length) {
+          for (let ii = 0; ii < product.images.length; ii++) {
+            const img = product.images[ii];
+            if (!img || !img.src) continue;
+            try {
+              const dl = await fetch(img.src, { signal: AbortSignal.timeout(25000) });
+              if (!dl.ok) continue;
+              const raw = Buffer.from(await dl.arrayBuffer());
+              const { buffer } = await optimiseImageBuffer(raw);
+              if (!buffer || !buffer.length) continue;
+              const up = await fetch(`${baseUrl}/products/${product.id}/images.json`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ image: {
+                  attachment: buffer.toString('base64'),
+                  filename: imageFileName({ name: product.title, brand: productVendor, index: ii + 1, ext: 'webp' }),
+                  position: img.position || (ii + 1),
+                  alt: img.alt || product.title || ''
+                } })
+              });
+              if (up.ok) {
+                await fetch(`${baseUrl}/products/${product.id}/images/${img.id}.json`, { method: 'DELETE', headers });
+              }
+            } catch (e) { /* image optimisation is best-effort */ }
+          }
+        }
+
         successes += 1;
       } catch (err) {
         failures += 1;
@@ -5751,12 +5796,13 @@ FAQ count: ${faqCount}`;
     }
 
     PRODUCT_CACHE.delete(cacheKeyFor(req));
-    const nextOffset = offset + batch.length;
+    const totalCount = requestedIds.length ? requestedIds.length : products.length;
+    const nextOffset = requestedIds.length ? totalCount : offset + batch.length;
     res.json({
       offset,
       nextOffset,
-      complete: nextOffset >= products.length,
-      total: products.length,
+      complete: nextOffset >= totalCount,
+      total: totalCount,
       successes,
       failures,
       errors,

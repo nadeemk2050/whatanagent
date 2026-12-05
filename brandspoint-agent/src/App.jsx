@@ -832,7 +832,6 @@ function App() {
   const [stockSortDir, setStockSortDir] = useState('asc');
   const [stockStatusFilter, setStockStatusFilter] = useState('all');
   const [stockSearchEverywhere, setStockSearchEverywhere] = useState(false);
-  const [stockAlphabetFilter, setStockAlphabetFilter] = useState('');
   const [showStockVariants, setShowStockVariants] = useState(false);
   const [showAddVariantModal, setShowAddVariantModal] = useState(false);
   const [addVariantSaving, setAddVariantSaving] = useState(false);
@@ -848,6 +847,14 @@ function App() {
   const [bulkSelectedIds, setBulkSelectedIds] = useState([]);
   const [bulkEditRows, setBulkEditRows] = useState({});
   const [bulkEditSaving, setBulkEditSaving] = useState(false);
+  const [bulkOptimizeMode, setBulkOptimizeMode] = useState(false);
+  const [bulkOptimizeSelectedIds, setBulkOptimizeSelectedIds] = useState([]);
+  const [showBulkOptimizeModal, setShowBulkOptimizeModal] = useState(false);
+  const [bulkOptimizing, setBulkOptimizing] = useState(false);
+  const [bulkOptimizeProgress, setBulkOptimizeProgress] = useState(null);
+  const [bulkMinWords, setBulkMinWords] = useState(1000);
+  const [bulkFaqCount, setBulkFaqCount] = useState(10);
+  const [bulkOptimizeImages, setBulkOptimizeImages] = useState(false);
   const [showQuickAddProduct, setShowQuickAddProduct] = useState(false);
   const [quickAddSaving, setQuickAddSaving] = useState(false);
   const [quickAddForm, setQuickAddForm] = useState({
@@ -1551,6 +1558,78 @@ function App() {
     } finally {
       setInventorySeoRunning(false);
     }
+  };
+
+  // ── Bulk SEO optimization from the stock summary selection ──────────────────
+  const toggleBulkOptimizeMode = () => {
+    if (bulkOptimizeMode) {
+      setBulkOptimizeMode(false);
+      setBulkOptimizeSelectedIds([]);
+      setBulkOptimizeProgress(null);
+      return;
+    }
+    if (bulkEditMode) {
+      setBulkEditMode(false);
+      setBulkSelectedIds([]);
+      setBulkEditRows({});
+    }
+    setBulkOptimizeMode(true);
+  };
+
+  const toggleBulkOptimizeProduct = (product) => {
+    const id = String(product.id);
+    setBulkOptimizeSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const openBulkOptimizeConfirm = () => {
+    const n = bulkOptimizeSelectedIds.length;
+    if (!n) {
+      showToast('Select at least one product first.', 'error');
+      return;
+    }
+    if (typeof window !== 'undefined' && window.confirm(`Optimize ${n} product${n === 1 ? '' : 's'} with SEO AI?\n\nAre you sure?`)) {
+      setBulkOptimizeProgress(null);
+      setShowBulkOptimizeModal(true);
+    }
+  };
+
+  const runBulkOptimize = async () => {
+    const ids = [...bulkOptimizeSelectedIds];
+    if (!ids.length) return;
+    setBulkOptimizing(true);
+    setBulkOptimizeProgress({ total: ids.length, done: 0, successes: 0, failures: 0, current: '' });
+    let successes = 0;
+    let failures = 0;
+    const errors = [];
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      const product = products.find((p) => String(p.id) === String(id));
+      setBulkOptimizeProgress({ total: ids.length, done: i, successes, failures, current: product?.title || String(id) });
+      try {
+        const res = await fetch('/api/products/bulk-optimize-seo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: [id], limit: 1, minEnglishWords: bulkMinWords, faqCount: bulkFaqCount, optimizeImages: bulkOptimizeImages }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || 'Bulk optimization failed.');
+        successes += data.successes || 0;
+        failures += data.failures || 0;
+        if (Array.isArray(data.errors)) errors.push(...data.errors);
+      } catch (e) {
+        failures += 1;
+        errors.push({ id, error: e.message });
+      }
+      setBulkOptimizeProgress({ total: ids.length, done: i + 1, successes, failures, current: product?.title || String(id) });
+    }
+    setBulkOptimizing(false);
+    setBulkOptimizeProgress({ total: ids.length, done: ids.length, successes, failures, current: '', finished: true, errors });
+    try {
+      const refreshed = await fetch('/api/products?refresh=true');
+      const refreshedData = await refreshed.json();
+      if (refreshedData.products) setProducts(refreshedData.products);
+    } catch (e) { /* ignore refresh errors */ }
+    showToast(`Bulk optimization finished: ${successes} updated, ${failures} failed.`, failures ? 'error' : 'success');
   };
 
   const pickQuickAddUpload = (event) => {
@@ -4996,8 +5075,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                   return stockSearchEverywhere
                     ? title.includes(term) || vendor.includes(term) || tags.includes(term)
                     : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
-                }).filter((p) => !stockAlphabetFilter || String(p.title || '').toLowerCase().startsWith(stockAlphabetFilter.toLowerCase())
-                ).filter(p => stockStatusFilter === 'active'
+                }).filter(p => stockStatusFilter === 'active'
                   ? p.status === 'active'
                   : stockStatusFilter === 'draft'
                     ? p.status !== 'active'
@@ -5076,21 +5154,6 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
         <div className={viewMode === 'stock-summary' ? 'nav-controls stock-summary-header-actions' : 'nav-controls'}>
           {viewMode === 'stock-summary' ? (
             <>
-              <select
-                className="form-input stock-alphabet-select"
-                aria-label="Filter products by starting alphabet"
-                title="Filter product names by starting letter"
-                value={stockAlphabetFilter}
-                onChange={(e) => {
-                  setStockAlphabetFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-              >
-                <option value="">A-Z All</option>
-                {'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((letter) => (
-                  <option key={letter} value={letter}>{letter}</option>
-                ))}
-              </select>
               <button
                 type="button"
                 className="icon-btn stock-action-text"
@@ -5133,10 +5196,24 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                     Cancel
                   </button>
                 </>
+              ) : bulkOptimizeMode ? (
+                <>
+                  <button type="button" className="icon-btn stock-action-text" onClick={openBulkOptimizeConfirm} disabled={bulkOptimizing}>
+                    {`Optimize ${bulkOptimizeSelectedIds.length}`}
+                  </button>
+                  <button type="button" className="icon-btn stock-action-text" onClick={toggleBulkOptimizeMode} disabled={bulkOptimizing}>
+                    Cancel
+                  </button>
+                </>
               ) : (
-                <button type="button" className="icon-btn stock-action-text" onClick={toggleBulkEditMode}>
-                  Bulk Edit
-                </button>
+                <>
+                  <button type="button" className="icon-btn stock-action-text" onClick={toggleBulkEditMode}>
+                    Bulk Edit
+                  </button>
+                  <button type="button" className="icon-btn stock-action-text" onClick={toggleBulkOptimizeMode}>
+                    Bulk Optimization
+                  </button>
+                </>
               )}
               <button
                 className="icon-btn stock-header-icon"
@@ -5153,8 +5230,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                     return stockSearchEverywhere
                       ? title.includes(term) || vendor.includes(term) || tags.includes(term)
                       : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
-                  }).filter((p) => !stockAlphabetFilter || String(p.title || '').toLowerCase().startsWith(stockAlphabetFilter.toLowerCase())
-                  ).filter(p => stockStatusFilter === 'active'
+                  }).filter(p => stockStatusFilter === 'active'
                     ? p.status === 'active'
                     : stockStatusFilter === 'draft'
                       ? p.status !== 'active'
@@ -5191,8 +5267,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                     return stockSearchEverywhere
                       ? title.includes(term) || vendor.includes(term) || tags.includes(term)
                       : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
-                  }).filter((p) => !stockAlphabetFilter || String(p.title || '').toLowerCase().startsWith(stockAlphabetFilter.toLowerCase())
-                  ).filter(p => stockStatusFilter === 'active'
+                  }).filter(p => stockStatusFilter === 'active'
                     ? p.status === 'active'
                     : stockStatusFilter === 'draft'
                       ? p.status !== 'active'
@@ -11739,9 +11814,6 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             return title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
                           })
                         : [...products];
-                      if (stockAlphabetFilter) {
-                        filtered = filtered.filter((p) => String(p.title || '').toLowerCase().startsWith(stockAlphabetFilter.toLowerCase()));
-                      }
                       if (stockStatusFilter === 'active') filtered = filtered.filter(p => p.status === 'active');
                       else if (stockStatusFilter === 'draft') filtered = filtered.filter(p => p.status !== 'active');
                       else if (stockStatusFilter === 'outofstock') filtered = filtered.filter(p => productStock(p).stockTotal <= 0);
@@ -11759,7 +11831,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           <div style={{ position: 'relative', flex: 1, minWidth: '200px' }}>
                             <button
                               type="button"
-                              title={stockSearchEverywhere ? 'Universal substring search is on — click for alphabet/prefix search' : 'Alphabet/prefix search is on — click for universal substring search'}
+                              title={stockSearchEverywhere ? 'Matching anywhere in the text — click for prefix-only search' : 'Matching from the start of the text — click to search anywhere'}
                               aria-label="Toggle universal search"
                               onClick={() => setStockSearchEverywhere((prev) => !prev)}
                               style={{ position: 'absolute', left: '0.45rem', top: '50%', transform: 'translateY(-50%)', zIndex: 2, width: '24px', height: '24px', border: 'none', borderRadius: '5px', background: stockSearchEverywhere ? 'rgba(99,102,241,0.22)' : 'transparent', color: stockSearchEverywhere ? '#a78bfa' : 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.85rem' }}
@@ -11792,6 +11864,19 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                             Showing {filteredProductsList.length} products
                           </span>
+                          {bulkOptimizeMode && (
+                            <span style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                              <button type="button" onClick={() => setBulkOptimizeSelectedIds(filteredProductsList.map((p) => String(p.id)))}
+                                style={{ padding: '0.3rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.72rem' }}>
+                                Select all ({filteredProductsList.length})
+                              </button>
+                              <button type="button" onClick={() => setBulkOptimizeSelectedIds([])}
+                                style={{ padding: '0.3rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.72rem' }}>
+                                Clear
+                              </button>
+                              <span style={{ fontSize: '0.78rem', color: 'var(--accent-cyan)', whiteSpace: 'nowrap' }}>{bulkOptimizeSelectedIds.length} selected</span>
+                            </span>
+                          )}
                         </div>
 
                         {/* Sort indicator */}
@@ -11804,7 +11889,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           <table id="stock-summary-table" style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
                             <thead>
                               <tr style={{ borderBottom: '2px solid var(--border-color)', background: 'rgba(255,255,255,0.02)' }}>
-                                {bulkEditMode && <th style={{ padding: '0.55rem 0.35rem', textAlign: 'center', width: '38px' }}></th>}
+                                {(bulkEditMode || bulkOptimizeMode) && <th style={{ padding: '0.55rem 0.35rem', textAlign: 'center', width: '38px' }}></th>}
                                 <th style={{ padding: '0.55rem 0.35rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '44px' }}>#</th>
                                 <th
                                   style={{ padding: '0.55rem 0.35rem', textAlign: 'left', fontWeight: 600, color: 'var(--text-secondary)', cursor: 'pointer', userSelect: 'none' }}
@@ -11872,14 +11957,14 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                       background: selectedProduct?.id === p.id ? 'rgba(255,255,255,0.03)' : 'transparent',
                                       cursor: 'pointer'
                                     }}
-                                      onClick={() => { if (!bulkEditMode) { setSelectedProduct(p); setViewMode('workspace'); } }}
+                                      onClick={() => { if (!bulkEditMode && !bulkOptimizeMode) { setSelectedProduct(p); setViewMode('workspace'); } }}
                                     >
-                                      {bulkEditMode && (
+                                      {(bulkEditMode || bulkOptimizeMode) && (
                                         <td style={{ padding: '0.45rem 0.35rem', textAlign: 'center' }}>
                                           <input
                                             type="checkbox"
-                                            checked={bulkSelectedIds.includes(String(p.id))}
-                                            onChange={() => toggleBulkSelectedProduct(p)}
+                                            checked={bulkOptimizeMode ? bulkOptimizeSelectedIds.includes(String(p.id)) : bulkSelectedIds.includes(String(p.id))}
+                                            onChange={() => (bulkOptimizeMode ? toggleBulkOptimizeProduct(p) : toggleBulkSelectedProduct(p))}
                                             onClick={(e) => e.stopPropagation()}
                                             style={{ accentColor: 'var(--accent-neon)' }}
                                           />
@@ -14922,6 +15007,102 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
           </>
         )}
       </main>
+
+      {showBulkOptimizeModal && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 4600, background: 'rgba(4,6,16,0.9)', overflow: 'auto' }}>
+          <div style={{ width: '100%', minHeight: '100vh', background: 'var(--bg-primary, #0b0d1a)', padding: '2rem clamp(1rem, 5vw, 4rem)', boxSizing: 'border-box' }}>
+            <div style={{ maxWidth: '920px', margin: '0 auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.2rem' }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: '1.5rem' }}>🚀 Bulk SEO Optimization</h2>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '0.25rem' }}>
+                    {bulkOptimizeSelectedIds.length} selected product{bulkOptimizeSelectedIds.length === 1 ? '' : 's'} · each is optimized one by one; title, price and stock are never changed.
+                  </div>
+                </div>
+                <button type="button" className="btn btn-secondary" onClick={() => { if (!bulkOptimizing) { setShowBulkOptimizeModal(false); setBulkOptimizeProgress(null); } }} disabled={bulkOptimizing}>
+                  Close
+                </button>
+              </div>
+
+              <div className="panel" style={{ padding: '1.25rem', marginBottom: '1rem' }}>
+                <label style={{ display: 'block', fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.35rem' }}>
+                  1. How many minimum English words in the HTML description?
+                </label>
+                <input type="number" min="100" max="3000" step="50" value={bulkMinWords}
+                  onChange={(e) => setBulkMinWords(Math.max(100, Math.min(3000, parseInt(e.target.value, 10) || 100)))}
+                  className="form-input" style={{ width: '160px' }} />
+              </div>
+
+              <div className="panel" style={{ padding: '1.25rem', marginBottom: '1rem' }}>
+                <label style={{ display: 'block', fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.35rem' }}>
+                  2. Need to optimize images too?
+                </label>
+                <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', fontSize: '0.85rem' }}>
+                  <label style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', cursor: 'pointer' }}>
+                    <input type="radio" name="bulkImages" checked={bulkOptimizeImages} onChange={() => setBulkOptimizeImages(true)} />
+                    Yes, compress and re-upload as WebP
+                  </label>
+                  <label style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', cursor: 'pointer' }}>
+                    <input type="radio" name="bulkImages" checked={!bulkOptimizeImages} onChange={() => setBulkOptimizeImages(false)} />
+                    No, leave images as-is
+                  </label>
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>Image optimization is slower and rewrites the gallery for every selected product.</div>
+              </div>
+
+              <div className="panel" style={{ padding: '1.25rem', marginBottom: '1rem' }}>
+                <label style={{ display: 'block', fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.35rem' }}>
+                  3. Generate FAQs for the product pages?
+                </label>
+                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem' }}>
+                  <label style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={bulkFaqCount > 0} onChange={(e) => setBulkFaqCount(e.target.checked ? 10 : 0)} />
+                    Yes, generate FAQs
+                  </label>
+                  {bulkFaqCount > 0 && (
+                    <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                      How many?
+                      <input type="number" min="5" max="15" value={bulkFaqCount}
+                        onChange={(e) => setBulkFaqCount(Math.max(5, Math.min(15, parseInt(e.target.value, 10) || 5)))}
+                        className="form-input" style={{ width: '80px' }} />
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              {bulkOptimizeProgress && (
+                <div className="panel" style={{ padding: '1rem', marginBottom: '1rem' }}>
+                  <div style={{ fontSize: '0.85rem', marginBottom: '0.4rem' }}>
+                    {bulkOptimizeProgress.finished
+                      ? `Finished — ${bulkOptimizeProgress.successes} updated, ${bulkOptimizeProgress.failures} failed.`
+                      : `Optimizing ${bulkOptimizeProgress.done} / ${bulkOptimizeProgress.total}${bulkOptimizeProgress.current ? ` — ${bulkOptimizeProgress.current}` : ''}`}
+                  </div>
+                  <div style={{ height: '8px', borderRadius: '999px', background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+                    <div style={{ height: '100%', width: `${Math.round((bulkOptimizeProgress.done / Math.max(1, bulkOptimizeProgress.total)) * 100)}%`, background: 'var(--accent-primary, #6366f1)', transition: 'width 0.3s' }} />
+                  </div>
+                  {bulkOptimizeProgress.finished && Array.isArray(bulkOptimizeProgress.errors) && bulkOptimizeProgress.errors.length > 0 && (
+                    <div style={{ marginTop: '0.6rem', fontSize: '0.75rem', color: 'var(--accent-error)', maxHeight: '160px', overflowY: 'auto' }}>
+                      {bulkOptimizeProgress.errors.slice(0, 20).map((e, i) => (
+                        <div key={i}>• {e.title || e.id}: {e.error}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-primary" onClick={runBulkOptimize} disabled={bulkOptimizing}
+                  style={{ padding: '0.6rem 1.2rem', fontWeight: 700 }}>
+                  {bulkOptimizing ? 'Optimizing…' : `Run AI Optimize on ${bulkOptimizeSelectedIds.length} product${bulkOptimizeSelectedIds.length === 1 ? '' : 's'}`}
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setShowBulkOptimizeModal(false); setBulkOptimizeProgress(null); }} disabled={bulkOptimizing}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {imagePreview && (
         <div onClick={() => setImagePreview(null)}
