@@ -616,6 +616,25 @@ function App() {
   const [stockSortField, setStockSortField] = useState('name');
   const [stockSortDir, setStockSortDir] = useState('asc');
   const [stockStatusFilter, setStockStatusFilter] = useState('all');
+  const [stockSearchEverywhere, setStockSearchEverywhere] = useState(false);
+  const [bulkEditMode, setBulkEditMode] = useState(false);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState([]);
+  const [bulkEditRows, setBulkEditRows] = useState({});
+  const [bulkEditSaving, setBulkEditSaving] = useState(false);
+  const [showQuickAddProduct, setShowQuickAddProduct] = useState(false);
+  const [quickAddSaving, setQuickAddSaving] = useState(false);
+  const [quickAddForm, setQuickAddForm] = useState({
+    title: '',
+    quantity: '0',
+    taxable: true,
+    sellingPrice: '0.00',
+    imageData: '',
+    imageUrl: '',
+  });
+  const [quickAddImageTab, setQuickAddImageTab] = useState('upload');
+  const [quickAddCatalogQuery, setQuickAddCatalogQuery] = useState('');
+  const [quickAddCatalogResults, setQuickAddCatalogResults] = useState([]);
+  const [quickAddCatalogLoading, setQuickAddCatalogLoading] = useState(false);
   const [stockEditProduct, setStockEditProduct] = useState(null);
   const [stockEditForm, setStockEditForm] = useState(null);
   const [stockEditSaving, setStockEditSaving] = useState(false);
@@ -1080,6 +1099,171 @@ function App() {
       taxable: variant.taxable !== false,
       variantQuantities: Object.fromEntries(variants.map((v) => [String(v.id), String(variantQty(v))])),
     });
+  };
+
+  const toggleBulkEditMode = () => {
+    if (bulkEditMode) {
+      setBulkEditMode(false);
+      setBulkSelectedIds([]);
+      setBulkEditRows({});
+      return;
+    }
+    setBulkEditMode(true);
+  };
+
+  const toggleBulkSelectedProduct = (product) => {
+    const id = String(product.id);
+    setBulkSelectedIds((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]);
+    setBulkEditRows((prev) => {
+      if (prev[id]) return prev;
+      const variant = product.variants?.[0] || {};
+      return {
+        ...prev,
+        [id]: {
+          title: product.title || '',
+          status: product.status === 'draft' ? 'draft' : 'active',
+          quantity: String(variant.inventory_quantity ?? productStock(product).stockTotal ?? 0),
+          price: String(variant.price ?? 0),
+        },
+      };
+    });
+  };
+
+  const updateBulkEditRow = (productId, field, value) => {
+    setBulkEditRows((prev) => ({
+      ...prev,
+      [String(productId)]: {
+        ...(prev[String(productId)] || {}),
+        [field]: value,
+      },
+    }));
+  };
+
+  const saveBulkStockEdits = async () => {
+    if (!bulkSelectedIds.length) {
+      showToast('Select at least one product.', 'error');
+      return;
+    }
+    setBulkEditSaving(true);
+    try {
+      for (const id of bulkSelectedIds) {
+        const product = products.find((item) => String(item.id) === id);
+        const row = bulkEditRows[id];
+        if (!product || !row) continue;
+        if (!row.title.trim()) throw new Error('Product name cannot be empty.');
+        const quantity = Number(row.quantity);
+        const price = Number(row.price);
+        if (!Number.isInteger(quantity) || quantity < 0) throw new Error(`Invalid quantity for ${row.title}.`);
+        if (!Number.isFinite(price) || price < 0) throw new Error(`Invalid selling price for ${row.title}.`);
+        const variant = product.variants?.[0] || {};
+        const res = await fetch('/api/update-stock-fields', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            productId: product.id,
+            variantId: variant.id,
+            title: row.title.trim(),
+            status: row.status,
+            quantity,
+            price,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || `Could not update ${row.title}.`);
+      }
+      const refreshed = await fetch('/api/products?refresh=true');
+      const refreshedData = await refreshed.json();
+      if (refreshedData.products) setProducts(refreshedData.products);
+      setBulkEditMode(false);
+      setBulkSelectedIds([]);
+      setBulkEditRows({});
+      showToast('✅ Selected products updated directly on Shopify!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not complete bulk edit.', 'error');
+    } finally {
+      setBulkEditSaving(false);
+    }
+  };
+
+  const searchQuickAddCatalog = async () => {
+    setQuickAddCatalogLoading(true);
+    try {
+      const params = new URLSearchParams({ q: quickAddCatalogQuery.trim(), limit: '12' });
+      const res = await fetch('/api/catalog/search?' + params.toString());
+      const data = await res.json();
+      setQuickAddCatalogResults((data.products || []).filter((item) => item.imageCount > 0));
+    } catch (err) {
+      showToast('Could not search the product database.', 'error');
+    } finally {
+      setQuickAddCatalogLoading(false);
+    }
+  };
+
+  const pickQuickAddUpload = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!/^image\//.test(file.type)) {
+      showToast('Please choose an image file.', 'error');
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      showToast('The image is larger than 12 MB.', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setQuickAddForm((prev) => ({ ...prev, imageData: String(reader.result), imageUrl: '' }));
+    reader.readAsDataURL(file);
+    event.target.value = '';
+  };
+
+  const saveQuickAddProduct = async () => {
+    if (!quickAddForm.title.trim()) {
+      showToast('Product name is required.', 'error');
+      return;
+    }
+    const quantity = Number(quickAddForm.quantity);
+    const price = Number(quickAddForm.sellingPrice);
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      showToast('Quantity must be zero or a positive whole number.', 'error');
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      showToast('Selling price must be zero or a positive number.', 'error');
+      return;
+    }
+    setQuickAddSaving(true);
+    try {
+      const images = quickAddForm.imageData
+        ? [{ attachment: quickAddForm.imageData.split('base64,')[1], filename: 'stock-summary-product.webp', alt: quickAddForm.title.trim() }]
+        : quickAddForm.imageUrl
+          ? [{ src: quickAddForm.imageUrl, alt: quickAddForm.title.trim() }]
+          : [];
+      const res = await fetch('/api/create-product', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: quickAddForm.title.trim(),
+          price: price.toFixed(2),
+          quantity,
+          taxable: quickAddForm.taxable,
+          status: 'active',
+          images,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || data.error || 'Could not add product.');
+      const refreshed = await fetch('/api/products?refresh=true');
+      const refreshedData = await refreshed.json();
+      if (refreshedData.products) setProducts(refreshedData.products);
+      setShowQuickAddProduct(false);
+      setQuickAddForm({ title: '', quantity: '0', taxable: true, sellingPrice: '0.00', imageData: '', imageUrl: '' });
+      setQuickAddCatalogResults([]);
+      showToast('✅ Product added to Shopify!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not add product.', 'error');
+    } finally {
+      setQuickAddSaving(false);
+    }
   };
 
   const closeStockEdit = () => {
@@ -4352,11 +4536,16 @@ Brands Point AE
                 📊 Stock Inventory Summary
               </h1>
               {(() => {
-                const filtered = products.filter(p =>
-                  p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                  (p.vendor && p.vendor.toLowerCase().includes(searchTerm.toLowerCase())) ||
-                  (p.tags && p.tags.toLowerCase().includes(searchTerm.toLowerCase()))
-                ).filter(p => stockStatusFilter === 'active'
+                const term = searchTerm.trim().toLowerCase();
+                const filtered = products.filter((p) => {
+                  if (!term) return true;
+                  const title = String(p.title || '').toLowerCase();
+                  const vendor = String(p.vendor || '').toLowerCase();
+                  const tags = String(p.tags || '').toLowerCase();
+                  return stockSearchEverywhere
+                    ? title.includes(term) || vendor.includes(term) || tags.includes(term)
+                    : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
+                }).filter(p => stockStatusFilter === 'active'
                   ? p.status === 'active'
                   : stockStatusFilter === 'draft'
                     ? p.status !== 'active'
@@ -4436,16 +4625,43 @@ Brands Point AE
           {viewMode === 'stock-summary' ? (
             <>
               <button
+                type="button"
+                className="icon-btn stock-action-text"
+                onClick={() => setShowQuickAddProduct(true)}
+                title="Add New Product"
+              >
+                ＋ Add New
+              </button>
+              {bulkEditMode ? (
+                <>
+                  <button type="button" className="icon-btn stock-action-text" onClick={saveBulkStockEdits} disabled={bulkEditSaving}>
+                    {bulkEditSaving ? 'Saving…' : `Save ${bulkSelectedIds.length}`}
+                  </button>
+                  <button type="button" className="icon-btn stock-action-text" onClick={toggleBulkEditMode} disabled={bulkEditSaving}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="icon-btn stock-action-text" onClick={toggleBulkEditMode}>
+                  Bulk Edit
+                </button>
+              )}
+              <button
                 className="icon-btn stock-header-icon"
                 type="button"
                 title="Download filtered report as PDF"
                 aria-label="Download PDF"
                 onClick={() => {
-                  const filtered = products.filter(p =>
-                    p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    (p.vendor && p.vendor.toLowerCase().includes(searchTerm.toLowerCase())) ||
-                    (p.tags && p.tags.toLowerCase().includes(searchTerm.toLowerCase()))
-                  ).filter(p => stockStatusFilter === 'active'
+                  const term = searchTerm.trim().toLowerCase();
+                  const filtered = products.filter((p) => {
+                    if (!term) return true;
+                    const title = String(p.title || '').toLowerCase();
+                    const vendor = String(p.vendor || '').toLowerCase();
+                    const tags = String(p.tags || '').toLowerCase();
+                    return stockSearchEverywhere
+                      ? title.includes(term) || vendor.includes(term) || tags.includes(term)
+                      : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
+                  }).filter(p => stockStatusFilter === 'active'
                     ? p.status === 'active'
                     : stockStatusFilter === 'draft'
                       ? p.status !== 'active'
@@ -4473,11 +4689,16 @@ Brands Point AE
                 title="Download filtered report as Excel"
                 aria-label="Download Excel"
                 onClick={() => {
-                  const filtered = products.filter(p =>
-                    p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    (p.vendor && p.vendor.toLowerCase().includes(searchTerm.toLowerCase())) ||
-                    (p.tags && p.tags.toLowerCase().includes(searchTerm.toLowerCase()))
-                  ).filter(p => stockStatusFilter === 'active'
+                  const term = searchTerm.trim().toLowerCase();
+                  const filtered = products.filter((p) => {
+                    if (!term) return true;
+                    const title = String(p.title || '').toLowerCase();
+                    const vendor = String(p.vendor || '').toLowerCase();
+                    const tags = String(p.tags || '').toLowerCase();
+                    return stockSearchEverywhere
+                      ? title.includes(term) || vendor.includes(term) || tags.includes(term)
+                      : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
+                  }).filter(p => stockStatusFilter === 'active'
                     ? p.status === 'active'
                     : stockStatusFilter === 'draft'
                       ? p.status !== 'active'
@@ -11021,9 +11242,18 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   {(() => {
                     // Use the filtered set for all calculations
                     const getFilteredProducts = () => {
-                      let filtered = products.filter(p => p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                        (p.vendor && p.vendor.toLowerCase().includes(searchTerm.toLowerCase())) ||
-                        (p.tags && p.tags.toLowerCase().includes(searchTerm.toLowerCase())));
+                      const term = searchTerm.trim().toLowerCase();
+                      let filtered = term
+                        ? products.filter((p) => {
+                            const title = String(p.title || '').toLowerCase();
+                            const vendor = String(p.vendor || '').toLowerCase();
+                            const tags = String(p.tags || '').toLowerCase();
+                            if (stockSearchEverywhere) {
+                              return title.includes(term) || vendor.includes(term) || tags.includes(term);
+                            }
+                            return title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
+                          })
+                        : [...products];
                       if (stockStatusFilter === 'active') filtered = filtered.filter(p => p.status === 'active');
                       else if (stockStatusFilter === 'draft') filtered = filtered.filter(p => p.status !== 'active');
                       else if (stockStatusFilter === 'outofstock') filtered = filtered.filter(p => productStock(p).stockTotal <= 0);
@@ -11039,7 +11269,15 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         {/* Search & Filter */}
                         <div className="stock-summary-toolbar">
                           <div style={{ position: 'relative', flex: 1, minWidth: '200px' }}>
-                            <span style={{ position: 'absolute', left: '0.65rem', top: '50%', transform: 'translateY(-50%)', fontSize: '0.9rem', opacity: 0.6 }}>🔍</span>
+                            <button
+                              type="button"
+                              title={stockSearchEverywhere ? 'Universal substring search is on — click for alphabet/prefix search' : 'Alphabet/prefix search is on — click for universal substring search'}
+                              aria-label="Toggle universal search"
+                              onClick={() => setStockSearchEverywhere((prev) => !prev)}
+                              style={{ position: 'absolute', left: '0.45rem', top: '50%', transform: 'translateY(-50%)', zIndex: 2, width: '24px', height: '24px', border: 'none', borderRadius: '5px', background: stockSearchEverywhere ? 'rgba(99,102,241,0.22)' : 'transparent', color: stockSearchEverywhere ? '#a78bfa' : 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.85rem' }}
+                            >
+                              🔍
+                            </button>
                             <input
                               type="text"
                               className="form-input"
@@ -11078,6 +11316,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           <table id="stock-summary-table" style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
                             <thead>
                               <tr style={{ borderBottom: '2px solid var(--border-color)', background: 'rgba(255,255,255,0.02)' }}>
+                                {bulkEditMode && <th style={{ padding: '0.55rem 0.35rem', textAlign: 'center', width: '38px' }}></th>}
                                 <th style={{ padding: '0.55rem 0.35rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '44px' }}>#</th>
                                 <th
                                   style={{ padding: '0.55rem 0.35rem', textAlign: 'left', fontWeight: 600, color: 'var(--text-secondary)', cursor: 'pointer', userSelect: 'none' }}
@@ -11144,13 +11383,32 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                       background: selectedProduct?.id === p.id ? 'rgba(255,255,255,0.03)' : 'transparent',
                                       cursor: 'pointer'
                                     }}
-                                      onClick={() => { setSelectedProduct(p); setViewMode('workspace'); }}
+                                      onClick={() => { if (!bulkEditMode) { setSelectedProduct(p); setViewMode('workspace'); } }}
                                     >
+                                      {bulkEditMode && (
+                                        <td style={{ padding: '0.45rem 0.35rem', textAlign: 'center' }}>
+                                          <input
+                                            type="checkbox"
+                                            checked={bulkSelectedIds.includes(String(p.id))}
+                                            onChange={() => toggleBulkSelectedProduct(p)}
+                                            onClick={(e) => e.stopPropagation()}
+                                            style={{ accentColor: 'var(--accent-neon)' }}
+                                          />
+                                        </td>
+                                      )}
                                       <td style={{ padding: '0.6rem 0.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>{idx + 1}</td>
                                       <td style={{ padding: '0.6rem 0.5rem' }}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                                           <img src={p.images?.[0]?.src || 'https://placehold.co/30x30?text=N'} alt="" style={{ width: '28px', height: '28px', borderRadius: '4px', objectFit: 'cover' }} />
                                           <div>
+                                            {bulkSelectedIds.includes(String(p.id)) ? (
+                                              <input
+                                                className="form-input bulk-inline-input"
+                                                value={bulkEditRows[String(p.id)]?.title ?? p.title}
+                                                onClick={(e) => e.stopPropagation()}
+                                                onChange={(e) => updateBulkEditRow(p.id, 'title', e.target.value)}
+                                              />
+                                            ) : (
                                             <div
                                               onPointerDown={(e) => {
                                                 if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -11175,12 +11433,25 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                             >
                                               {p.title}
                                             </div>
+                                            )}
                                             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{p.vendor || ''}</div>
                                           </div>
                                         </div>
                                       </td>
                                       <td style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>
-                                        <span style={{ fontSize: '0.75rem', color: status.color, fontWeight: 500 }}>{status.icon} {status.label}</span>
+                                        {bulkSelectedIds.includes(String(p.id)) ? (
+                                          <select
+                                            className="form-input bulk-inline-input"
+                                            value={bulkEditRows[String(p.id)]?.status ?? (p.status === 'draft' ? 'draft' : 'active')}
+                                            onClick={(e) => e.stopPropagation()}
+                                            onChange={(e) => updateBulkEditRow(p.id, 'status', e.target.value)}
+                                          >
+                                            <option value="active">Active</option>
+                                            <option value="draft">Draft</option>
+                                          </select>
+                                        ) : (
+                                          <span style={{ fontSize: '0.75rem', color: status.color, fontWeight: 500 }}>{status.icon} {status.label}</span>
+                                        )}
                                       </td>
                                       <td style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>
                                         {(() => {
@@ -11202,11 +11473,37 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                         })()}
                                       </td>
                                       <td style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>
-                                        <span style={{ fontWeight: 700, color: qty <= 0 ? 'var(--accent-error)' : qty < 10 ? '#f59e0b' : 'var(--accent-success)' }}>
-                                          {qty.toLocaleString()}
-                                        </span>
+                                        {bulkSelectedIds.includes(String(p.id)) ? (
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="1"
+                                            className="form-input bulk-inline-input bulk-number-input"
+                                            value={bulkEditRows[String(p.id)]?.quantity ?? qty}
+                                            onClick={(e) => e.stopPropagation()}
+                                            onChange={(e) => updateBulkEditRow(p.id, 'quantity', e.target.value)}
+                                          />
+                                        ) : (
+                                          <span style={{ fontWeight: 700, color: qty <= 0 ? 'var(--accent-error)' : qty < 10 ? '#f59e0b' : 'var(--accent-success)' }}>
+                                            {qty.toLocaleString()}
+                                          </span>
+                                        )}
                                       </td>
-                                      <td style={{ padding: '0.6rem 0.5rem', textAlign: 'right', fontWeight: 500 }}>{storeCurrency} {price.toFixed(2)}</td>
+                                      <td style={{ padding: '0.6rem 0.5rem', textAlign: 'right', fontWeight: 500 }}>
+                                        {bulkSelectedIds.includes(String(p.id)) ? (
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            className="form-input bulk-inline-input bulk-number-input"
+                                            value={bulkEditRows[String(p.id)]?.price ?? price}
+                                            onClick={(e) => e.stopPropagation()}
+                                            onChange={(e) => updateBulkEditRow(p.id, 'price', e.target.value)}
+                                          />
+                                        ) : (
+                                          <>{storeCurrency} {price.toFixed(2)}</>
+                                        )}
+                                      </td>
                                       <td style={{ padding: '0.6rem 0.5rem', textAlign: 'right', fontWeight: 600, color: '#8b5cf6' }}>
                                         {storeCurrency} {totalVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </td>
@@ -11217,6 +11514,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </tbody>
                             <tfoot>
                               <tr style={{ borderTop: '2px solid var(--border-color)', background: 'rgba(255,255,255,0.03)', fontWeight: 700 }}>
+                                {bulkEditMode && <td></td>}
                                 <td style={{ padding: '0.8rem 0.5rem', textAlign: 'center' }}></td>
                                 <td style={{ padding: '0.8rem 0.5rem' }}>TOTAL ({totalProducts} Products)</td>
                                 <td style={{ padding: '0.8rem 0.5rem', textAlign: 'center' }}></td>
@@ -11232,6 +11530,100 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </tfoot>
                           </table>
                         </div>
+                        {showQuickAddProduct && createPortal(
+                          <div
+                            onClick={() => !quickAddSaving && setShowQuickAddProduct(false)}
+                            style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box' }}
+                          >
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ width: '100%', maxWidth: '620px', maxHeight: '88vh', overflowY: 'auto', background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.25rem', boxShadow: '0 18px 60px rgba(0,0,0,0.45)' }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                                <h3 style={{ margin: 0, fontSize: '1rem' }}>＋ Add New Product</h3>
+                                <button type="button" className="icon-btn" onClick={() => setShowQuickAddProduct(false)} disabled={quickAddSaving} style={{ width: '34px', height: '34px', borderRadius: '8px' }}>×</button>
+                              </div>
+
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: '0.75rem' }}>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  Product Name
+                                  <input className="form-input" value={quickAddForm.title} onChange={(e) => setQuickAddForm((prev) => ({ ...prev, title: e.target.value }))} placeholder="Enter product name" style={{ marginTop: '0.35rem', width: '100%' }} />
+                                </label>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  Quantity
+                                  <input type="number" min="0" step="1" className="form-input" value={quickAddForm.quantity} onChange={(e) => setQuickAddForm((prev) => ({ ...prev, quantity: e.target.value }))} style={{ marginTop: '0.35rem', width: '100%' }} />
+                                </label>
+                              </div>
+
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginTop: '0.75rem' }}>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  Selling Price
+                                  <input type="number" min="0" step="0.01" className="form-input" value={quickAddForm.sellingPrice} onChange={(e) => setQuickAddForm((prev) => ({ ...prev, sellingPrice: e.target.value }))} style={{ marginTop: '0.35rem', width: '100%' }} />
+                                </label>
+                                <fieldset style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.55rem 0.75rem', margin: 0 }}>
+                                  <legend style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', padding: '0 0.35rem' }}>Tax Charge</legend>
+                                  <div style={{ display: 'flex', gap: '1.25rem', height: '38px', alignItems: 'center' }}>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem' }}>
+                                      <input type="radio" checked={quickAddForm.taxable} onChange={() => setQuickAddForm((prev) => ({ ...prev, taxable: true }))} /> Yes
+                                    </label>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem' }}>
+                                      <input type="radio" checked={!quickAddForm.taxable} onChange={() => setQuickAddForm((prev) => ({ ...prev, taxable: false }))} /> No
+                                    </label>
+                                  </div>
+                                </fieldset>
+                              </div>
+
+                              <div style={{ marginTop: '0.85rem' }}>
+                                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.65rem' }}>
+                                  <button type="button" onClick={() => setQuickAddImageTab('upload')} style={{ padding: '0.42rem 0.75rem', borderRadius: '999px', border: '1px solid var(--border-color)', background: quickAddImageTab === 'upload' ? 'var(--accent-neon)' : 'transparent', color: 'var(--text-primary)', cursor: 'pointer', fontSize: '0.78rem' }}>⬆ Upload</button>
+                                  <button type="button" onClick={() => setQuickAddImageTab('database')} style={{ padding: '0.42rem 0.75rem', borderRadius: '999px', border: '1px solid var(--border-color)', background: quickAddImageTab === 'database' ? 'var(--accent-neon)' : 'transparent', color: 'var(--text-primary)', cursor: 'pointer', fontSize: '0.78rem' }}>🗄 Select from Database</button>
+                                </div>
+
+                                {quickAddImageTab === 'upload' ? (
+                                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minHeight: '92px', border: '1px dashed var(--border-color)', borderRadius: '8px', padding: '0.75rem', cursor: 'pointer' }}>
+                                    {quickAddForm.imageData ? (
+                                      <img src={quickAddForm.imageData} alt="" style={{ width: '76px', height: '76px', objectFit: 'cover', borderRadius: '8px' }} />
+                                    ) : (
+                                      <span style={{ width: '76px', height: '76px', borderRadius: '8px', background: 'rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.5rem' }}>＋</span>
+                                    )}
+                                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{quickAddForm.imageData ? 'Click to replace image' : 'Choose an image from device'}</span>
+                                    <input type="file" accept="image/*" onChange={pickQuickAddUpload} style={{ display: 'none' }} />
+                                  </label>
+                                ) : (
+                                  <div>
+                                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                      <input className="form-input" value={quickAddCatalogQuery} onChange={(e) => setQuickAddCatalogQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') searchQuickAddCatalog(); }} placeholder="Search the cosmetics database..." style={{ flex: 1 }} />
+                                      <button type="button" className="btn btn-secondary" onClick={searchQuickAddCatalog} disabled={quickAddCatalogLoading}>
+                                        {quickAddCatalogLoading ? 'Searching…' : 'Search'}
+                                      </button>
+                                    </div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: '0.5rem', marginTop: '0.65rem', maxHeight: '220px', overflowY: 'auto' }}>
+                                      {quickAddCatalogResults.map((item) => (
+                                        <button
+                                          type="button"
+                                          key={item.handle}
+                                          title={item.title}
+                                          onClick={() => setQuickAddForm((prev) => ({ ...prev, imageData: '', imageUrl: item.imageSrc || `/catalog-img/${encodeURIComponent(item.handle)}/0?w=1200` }))}
+                                          style={{ padding: 0, border: quickAddForm.imageUrl.includes(item.handle) ? '2px solid var(--accent-neon)' : '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', cursor: 'pointer', background: '#0b0d1a', aspectRatio: '1 / 1' }}
+                                        >
+                                          <img src={item.imageSrc || `/catalog-img/${encodeURIComponent(item.handle)}/0?w=300`} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                                <button type="button" className="btn btn-secondary" onClick={() => setShowQuickAddProduct(false)} disabled={quickAddSaving}>Cancel</button>
+                                <button type="button" className="btn btn-primary" onClick={saveQuickAddProduct} disabled={quickAddSaving}>
+                                  {quickAddSaving ? 'Adding…' : 'Save & Add to Website'}
+                                </button>
+                              </div>
+                            </div>
+                          </div>,
+                          document.body
+                        )}
                         {stockActionProduct && createPortal(
                           <div
                             onClick={closeStockActionMenu}

@@ -340,6 +340,27 @@ const getEnvConfig = () => {
 // both agent addresses would read the default shop.
 const requestConfig = (req) => ({ ...getEnvConfig(), ...getRequestConfig(req) });
 
+// Shopify tracks inventory per variant, not per product. A product is only really
+// out of stock when every variant is (a 10-shade lipstick can show "0" for one shade
+// while the rest are stocked). Never read variants[0] alone when reporting stock.
+function productStockSummary(product) {
+  const variants = Array.isArray(product?.variants) ? product.variants : [];
+  let stockTotal = 0;
+  let inStockVariants = 0;
+  for (const variant of variants) {
+    const qty = Number(variant?.inventory_quantity);
+    const safeQty = Number.isFinite(qty) ? qty : 0;
+    stockTotal += safeQty;
+    if (safeQty > 0) inStockVariants += 1;
+  }
+  return {
+    stockTotal,
+    variantCount: variants.length,
+    inStockVariants,
+    outOfStockVariants: variants.length - inStockVariants,
+  };
+}
+
 // ---------------------------------------------------------------- AI routing
 // DeepSeek V4.1 Flash is the default engine; Qwen is the cheap second option;
 // Gemini is last (it costs several times more per token).
@@ -1124,7 +1145,9 @@ app.get('/api/google/merchant', async (req, res) => {
     for (const p of allProducts) {
       const v = p.variants?.[0] || {};
       const status = p.status || 'active';
-      const stock = v.inventory_quantity ?? 0;
+      // Aggregate every variant so a product with stock only in a non-first
+      // variant is not reported as "out of stock".
+      const stock = productStockSummary(p).stockTotal;
       const price = parseFloat(v.price) || 0;
       const hasImages = (p.images?.length || 0) > 0;
       const title = p.title || '';
@@ -1278,6 +1301,8 @@ app.post('/api/ai/chat', async (req, res) => {
 
   try {
     const storeUrl = config.SHOPIFY_STORE_URL || 'brandspoint.ae';
+    const storeMeta = resolveStore(req);
+    const storeCurrency = (storeMeta && storeMeta.currency) || storeProfile(storeUrl, storeUrl).currency || 'AED';
     let contextParts = [];
     let knowledgeBase = [];
     let citations = [];
@@ -1314,18 +1339,38 @@ app.post('/api/ai/chat', async (req, res) => {
             const withPrice = products.filter(p => p.variants?.[0]?.price);
             const topExpensive = [...withPrice].sort((a,b) => parseFloat(b.variants[0].price) - parseFloat(a.variants[0].price)).slice(0, 3);
             const topCheap = [...withPrice].sort((a,b) => parseFloat(a.variants[0].price) - parseFloat(b.variants[0].price)).slice(0, 3);
-            contextParts.push(`Most Expensive: ${topExpensive.map(p => `${p.title} (AED ${p.variants[0].price})`).join(', ')}`);
-            contextParts.push(`Most Affordable: ${topCheap.map(p => `${p.title} (AED ${p.variants[0].price})`).join(', ')}`);
-            // All products detail for reference
+            contextParts.push(`Most Expensive: ${topExpensive.map(p => `${p.title} (${storeCurrency} ${p.variants[0].price})`).join(', ')}`);
+            contextParts.push(`Most Affordable: ${topCheap.map(p => `${p.title} (${storeCurrency} ${p.variants[0].price})`).join(', ')}`);
+            // All products detail for reference — include real, variant-aware stock so
+            // the assistant never quotes one shade's quantity as the product's stock.
             products.forEach(p => {
               const price = p.variants?.[0]?.price || 'N/A';
-              knowledgeBase.push({ type: 'product', title: p.title, price, category: p.product_type, vendor: p.vendor, tags: p.tags, status: p.status, handle: p.handle });
+              const summary = productStockSummary(p);
+              knowledgeBase.push({
+                type: 'product', title: p.title, price, category: p.product_type,
+                vendor: p.vendor, tags: p.tags, status: p.status, handle: p.handle,
+                stockTotal: summary.stockTotal, variantCount: summary.variantCount,
+                inStockVariants: summary.inStockVariants
+              });
             });
             // Show all products as context
             contextParts.push(`Full Product List:`);
             products.forEach(p => {
               const price = p.variants?.[0]?.price || 'N/A';
-              contextParts.push(`  [${citNum}] ${p.title} | AED ${price} | ${p.product_type || 'N/A'} | ${p.status || 'active'}`);
+              const summary = productStockSummary(p);
+              const stockLabel = summary.variantCount > 1
+                ? `stock ${summary.stockTotal} (${summary.inStockVariants}/${summary.variantCount} variants in stock)`
+                : `stock ${summary.stockTotal}`;
+              contextParts.push(`  [${citNum}] ${p.title} | ${storeCurrency} ${price} | ${p.product_type || 'N/A'} | ${p.status || 'active'} | ${stockLabel}`);
+              if (summary.variantCount > 1) {
+                const shown = p.variants.slice(0, 12).map(v => {
+                  const name = v.title || v.option1 || v.id;
+                  const qty = Number.isFinite(Number(v.inventory_quantity)) ? Number(v.inventory_quantity) : 0;
+                  return `${name}(${qty})`;
+                }).join(', ');
+                const more = summary.variantCount > 12 ? ` …+${summary.variantCount - 12} more` : '';
+                contextParts.push(`      Variants: ${shown}${more}`);
+              }
             });
           }
         }
@@ -3390,8 +3435,21 @@ app.get('/api/products', async (req, res) => {
       }
     }
 
-    PRODUCT_CACHE.set(cacheKey, { products, at: now });
-    res.json({ products });
+    // Attach a variant-aware stock roll-up so every client (and the AI context)
+    // can show real availability without re-reading variants[0].
+    const enriched = products.map((p) => {
+      const summary = productStockSummary(p);
+      return {
+        ...p,
+        stockTotal: summary.stockTotal,
+        variantCount: summary.variantCount,
+        inStockVariants: summary.inStockVariants,
+        outOfStockVariants: summary.outOfStockVariants,
+      };
+    });
+
+    PRODUCT_CACHE.set(cacheKey, { products: enriched, at: now });
+    res.json({ products: enriched });
   } catch (err) {
     console.error("Error in /api/products:", err);
     res.status(500).json({ error: err.message });
@@ -5269,6 +5327,59 @@ app.post('/api/update-inventory', async (req, res) => {
   }
 });
 
+// Set the inventory level for one variant. Resolves the variant's inventory_item_id
+// and the store's first location, then sets the absolute available quantity — the
+// same pattern used by the single-variant editor, extracted so a multi-variant
+// product can update every shade in one request.
+async function setVariantInventoryLevel({ baseUrl, headers, token, variantId, quantity }) {
+  const qty = parseInt(quantity, 10);
+  if (!Number.isFinite(qty) || qty < 0) {
+    throw new Error('Quantity must be zero or a positive number.');
+  }
+
+  const variantRes = await fetch(`${baseUrl}/variants/${variantId}.json`, {
+    headers: { 'X-Shopify-Access-Token': token }
+  });
+  const variantData = variantRes.ok ? await variantRes.json() : null;
+  const inventoryItemId = variantData?.variant?.inventory_item_id;
+  if (!inventoryItemId) throw new Error('Could not find inventory_item_id');
+
+  let locationId = null;
+  const levelsRes = await fetch(`${baseUrl}/inventory_levels.json?inventory_item_ids=${inventoryItemId}`, {
+    headers: { 'X-Shopify-Access-Token': token }
+  });
+  if (levelsRes.ok) {
+    const levelsData = await levelsRes.json();
+    locationId = levelsData.inventory_levels?.[0]?.location_id || null;
+  }
+
+  if (!locationId) {
+    const locationsRes = await fetch(`${baseUrl}/locations.json`, {
+      headers: { 'X-Shopify-Access-Token': token }
+    });
+    if (locationsRes.ok) {
+      const locationsData = await locationsRes.json();
+      locationId = locationsData.locations?.[0]?.id || null;
+    }
+  }
+
+  if (locationId) {
+    const setRes = await fetch(`${baseUrl}/inventory_levels/set.json`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ location_id: locationId, inventory_item_id: inventoryItemId, available: qty })
+    });
+    if (!setRes.ok) throw new Error(await setRes.text());
+  } else {
+    const fallbackRes = await fetch(`${baseUrl}/variants/${variantId}.json`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ variant: { id: variantId, inventory_quantity: qty } })
+    });
+    if (!fallbackRes.ok) throw new Error(await fallbackRes.text());
+  }
+}
+
 // Update editable Stock Inventory Summary fields only. Untouched fields are omitted
 // from Shopify requests so a partial edit never overwrites unrelated values.
 app.post('/api/update-stock-fields', async (req, res) => {
@@ -5277,8 +5388,9 @@ app.post('/api/update-stock-fields', async (req, res) => {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
 
-  const { productId, variantId, title, quantity, price, compareAtPrice, taxable } = req.body;
-  if (!productId || !variantId) {
+  const { productId, variantId, title, status, quantity, price, compareAtPrice, taxable, variantStock } = req.body;
+  const variantStockUpdates = Array.isArray(variantStock) ? variantStock.filter(v => v && v.variantId !== undefined && v.quantity !== undefined) : [];
+  if (!productId || (!variantId && variantStockUpdates.length === 0)) {
     return res.status(400).json({ error: 'Missing productId or variantId.' });
   }
 
@@ -5290,13 +5402,18 @@ app.post('/api/update-stock-fields', async (req, res) => {
   const errors = [];
 
   try {
-    if (title !== undefined) {
+    if (title !== undefined || status !== undefined) {
+      const productPayload = { id: productId };
+      if (title !== undefined) productPayload.title = String(title).trim();
+      if (status !== undefined && ['active', 'draft', 'archived'].includes(String(status))) {
+        productPayload.status = String(status);
+      }
       const titleRes = await fetch(`${baseUrl}/products/${productId}.json`, {
         method: 'PUT',
         headers,
-        body: JSON.stringify({ product: { id: productId, title: String(title).trim() } })
+        body: JSON.stringify({ product: productPayload })
       });
-      if (!titleRes.ok) errors.push(`Title: ${await titleRes.text()}`);
+      if (!titleRes.ok) errors.push(`Product: ${await titleRes.text()}`);
     }
 
     const variantPayload = { id: variantId };
@@ -5306,7 +5423,7 @@ app.post('/api/update-stock-fields', async (req, res) => {
     }
     if (taxable !== undefined) variantPayload.taxable = Boolean(taxable);
 
-    if (Object.keys(variantPayload).length > 1) {
+    if (variantId && Object.keys(variantPayload).length > 1) {
       const variantRes = await fetch(`${baseUrl}/variants/${variantId}.json`, {
         method: 'PUT',
         headers,
@@ -5316,58 +5433,19 @@ app.post('/api/update-stock-fields', async (req, res) => {
     }
 
     if (quantity !== undefined) {
-      const qty = parseInt(quantity);
-      if (!Number.isFinite(qty) || qty < 0) {
-        return res.status(400).json({ error: 'Quantity must be zero or a positive number.' });
+      try {
+        await setVariantInventoryLevel({ baseUrl, headers, token: config.SHOPIFY_ACCESS_TOKEN, variantId, quantity });
+      } catch (e) {
+        errors.push(`Inventory: ${e.message}`);
       }
+    }
 
-      const variantRes = await fetch(`${baseUrl}/variants/${variantId}.json`, {
-        headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN }
-      });
-      const variantData = variantRes.ok ? await variantRes.json() : null;
-      const inventoryItemId = variantData?.variant?.inventory_item_id;
-
-      if (!inventoryItemId) {
-        errors.push('Inventory: Could not find inventory_item_id');
-      } else {
-        let locationId = null;
-        const levelsRes = await fetch(`${baseUrl}/inventory_levels.json?inventory_item_ids=${inventoryItemId}`, {
-          headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN }
-        });
-        if (levelsRes.ok) {
-          const levelsData = await levelsRes.json();
-          locationId = levelsData.inventory_levels?.[0]?.location_id || null;
-        }
-
-        if (!locationId) {
-          const locationsRes = await fetch(`${baseUrl}/locations.json`, {
-            headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN }
-          });
-          if (locationsRes.ok) {
-            const locationsData = await locationsRes.json();
-            locationId = locationsData.locations?.[0]?.id || null;
-          }
-        }
-
-        if (locationId) {
-          const setRes = await fetch(`${baseUrl}/inventory_levels/set.json`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              location_id: locationId,
-              inventory_item_id: inventoryItemId,
-              available: qty
-            })
-          });
-          if (!setRes.ok) errors.push(`Inventory: ${await setRes.text()}`);
-        } else {
-          const fallbackRes = await fetch(`${baseUrl}/variants/${variantId}.json`, {
-            method: 'PUT',
-            headers,
-            body: JSON.stringify({ variant: { id: variantId, inventory_quantity: qty } })
-          });
-          if (!fallbackRes.ok) errors.push(`Inventory: ${await fallbackRes.text()}`);
-        }
+    // Multi-variant edit: set every changed variant's stock in the same call.
+    for (const update of variantStockUpdates) {
+      try {
+        await setVariantInventoryLevel({ baseUrl, headers, token: config.SHOPIFY_ACCESS_TOKEN, variantId: update.variantId, quantity: update.quantity });
+      } catch (e) {
+        errors.push(`Variant ${update.variantId}: ${e.message}`);
       }
     }
 
@@ -6567,6 +6645,9 @@ app.post('/api/create-product', async (req, res) => {
     price,
     sku,
     barcode,
+    quantity,
+    taxable,
+    status,
     images,
     metafields,
     googleMetafields,
@@ -6588,6 +6669,11 @@ app.post('/api/create-product', async (req, res) => {
             filename: img.filename || `product-image-${Date.now()}-${idx}.webp`,
             alt: img.alt || ''
           });
+        } else if (img.src) {
+          shopifyImages.push({
+            src: img.src,
+            alt: img.alt || ''
+          });
         }
       });
     }
@@ -6600,13 +6686,14 @@ app.post('/api/create-product', async (req, res) => {
         vendor: vendor || '',
         product_type: product_type || '',
         tags: tags || '',
-        status: 'active',
+        status: ['active', 'draft', 'archived'].includes(status) ? status : 'active',
         variants: [
           {
             price: price || '0.00',
             sku: sku || '',
             barcode: barcode || '',
-            inventory_management: 'shopify'
+            inventory_management: 'shopify',
+            taxable: taxable !== false
           }
         ],
         images: shopifyImages
@@ -6614,7 +6701,12 @@ app.post('/api/create-product', async (req, res) => {
     };
 
     // 3. Post to Shopify
-    const createUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/products.json`;
+    const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+    const createUrl = `${baseUrl}/products.json`;
+    const headers = {
+      'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+      'Content-Type': 'application/json'
+    };
     const response = await fetch(createUrl, {
       method: 'POST',
       headers: {
@@ -6633,6 +6725,21 @@ app.post('/api/create-product', async (req, res) => {
     const createdProduct = responseData.product;
     const productId = createdProduct.id;
     const variantId = createdProduct.variants?.[0]?.id;
+
+    if (variantId && quantity !== undefined) {
+      const safeQuantity = Math.max(0, Math.floor(Number(quantity) || 0));
+      try {
+        await setVariantInventoryLevel({
+          baseUrl,
+          headers,
+          token: config.SHOPIFY_ACCESS_TOKEN,
+          variantId,
+          quantity: safeQuantity
+        });
+      } catch (inventoryError) {
+        console.error('[Create Product] inventory update failed:', inventoryError.message);
+      }
+    }
 
     // 4. Save Product Metafields
     if (metafields && typeof metafields === 'object' && Object.keys(metafields).length > 0) {
