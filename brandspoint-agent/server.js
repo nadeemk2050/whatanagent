@@ -5572,10 +5572,10 @@ Generate exactly 10 FAQs and these fields:
 {
   "seoTitle": "under 60 characters",
   "seoDescription": "120-160 characters",
-  "optimizedDescription": "SEO HTML with an answer summary, quick facts, benefits, suitable-for, how-to-use, ingredients or formulation only when known, care, authenticity, and FAQs",
+  "optimizedDescription": "at least 1000 English words in SEO HTML with an answer summary, quick facts, benefits, suitable-for, how-to-use, ingredients or formulation only when known, care, authenticity, and conclusion",
   "optimizedTags": ["8 to 12 clean search tags"],
   "productType": "specific product category",
-  "vendor": "clean brand/vendor",
+  "vendor": "the actual product brand only; never use Brand Lovers, Brand Lover PK, BRPK, WhatAnAgent, or the retailer name",
   "faqs": [{"question":"...","answer":"1-3 factual sentences"}]
 }
 
@@ -5591,7 +5591,7 @@ FAQ count: ${faqCount}`;
 
         const out = await generateWithModel({
           prompt,
-          system: 'Return strict JSON only. Never change the product title or inventory. Never invent product facts.',
+          system: 'Return strict JSON only. Use English text only. Never change the product title or inventory. Never invent product facts.',
           selectedModel: 'qwen',
           config,
           json: true,
@@ -5606,13 +5606,41 @@ FAQ count: ${faqCount}`;
 
         const baseDescription = String(seo.optimizedDescription || '').trim();
         if (!baseDescription) throw new Error('AI did not return an optimized description.');
-        const descriptionWithFaq = baseDescription.replace(/\s*<div[^>]*data-ai-faq="true"[\s\S]*?<\/div>\s*$/i, '') + buildFaqHtml(seo.faqs || []);
+        const plainDescriptionWords = baseDescription.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().split(/\s+/).filter(Boolean);
+        if (plainDescriptionWords.length < minEnglishWords) {
+          throw new Error(`AI description has ${plainDescriptionWords.length} words; ${minEnglishWords} required.`);
+        }
+        const faqList = Array.isArray(seo.faqs) ? seo.faqs.slice(0, 10).filter((faq) => faq?.question && faq?.answer) : [];
+        if (faqList.length !== 10) throw new Error(`AI returned ${faqList.length} FAQs; exactly 10 required.`);
+        const descriptionWithFaq = baseDescription.replace(/\s*<div[^>]*data-ai-faq="true"[\s\S]*?<\/div>\s*$/i, '') + buildFaqHtml(faqList);
+        const titleSlug = String(product.title || '')
+          .normalize('NFKD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 255);
+        const storeVendorNames = [
+          'brand lovers', 'brand lover pk', 'brand lovers official',
+          'brandloversofficial', 'brandloversofficialpk', 'brpk', 'whatanagent'
+        ];
+        const cleanVendorCandidate = (value) => {
+          const cleaned = String(value || '').replace(/\s+/g, ' ').trim();
+          const normalized = cleaned.toLowerCase();
+          if (!cleaned || storeVendorNames.some((name) => normalized.includes(name))) return '';
+          return cleaned.slice(0, 100);
+        };
+        const existingVendor = cleanVendorCandidate(product.vendor);
+        const aiVendor = cleanVendorCandidate(seo.vendor);
+        const titleBrand = String(product.title || '').trim().split(/\s+/).slice(0, 2).join(' ');
+        const productVendor = existingVendor || aiVendor || titleBrand;
         const productPayload = {
           id: product.id,
+          handle: titleSlug || product.handle,
           body_html: descriptionWithFaq,
           tags: Array.isArray(seo.optimizedTags) ? seo.optimizedTags.join(', ') : product.tags || '',
           product_type: String(seo.productType || product.product_type || '').trim(),
-          vendor: String(seo.vendor || product.vendor || '').trim(),
+          vendor: productVendor,
           metafields_global_title_tag: String(seo.seoTitle || '').trim().slice(0, 60),
           metafields_global_description_tag: String(seo.seoDescription || '').trim().slice(0, 160),
         };
@@ -6070,7 +6098,16 @@ function buildFaqHtml(faqs) {
     .slice(0, 15);
   if (!items.length) return '';
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return `\n<div data-ai-faq="true" class="product-faq"><h3>Frequently Asked Questions</h3>${
+  const jsonLd = `<script type="application/ld+json">${JSON.stringify({
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: items.map((faq) => ({
+      '@type': 'Question',
+      name: String(faq.question),
+      acceptedAnswer: { '@type': 'Answer', text: String(faq.answer) }
+    }))
+  }).replace(/<\/script/gi, '<\\/script')}</script>`;
+  return `\n${jsonLd}<div data-ai-faq="true" class="product-faq"><h3>Frequently Asked Questions</h3>${
     items.map((f) => `<details><summary>${esc(f.question)}</summary><p>${esc(f.answer)}</p></details>`).join('')
   }</div>`;
 }
