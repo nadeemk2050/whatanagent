@@ -8,7 +8,7 @@ import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { createStoreApi } from './storeApi.mjs';
 import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL } from '../aiProviders.mjs';
-import { sourceList, findCatalogueMatches, queryCatalog } from '../cosmeticsCatalog.mjs';
+import { sourceList, findCatalogueMatches, queryCatalog, lookupBarcodeImage } from '../cosmeticsCatalog.mjs';
 import { MAX_IMAGE_BYTES, optimiseImageBuffer, guessImageExt } from './imageOptimise.mjs';
 
 dotenv.config();
@@ -3580,6 +3580,27 @@ app.get('/api/catalog/search', (req, res) => {
   } catch (err) {
     console.error('Error in /api/catalog/search:', err);
     res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Barcode-exact product photo via Open Beauty Facts. The image picker's "Verified"
+// tab uses this so a photo stays tied to the product's GTIN instead of a keyword guess.
+app.get('/api/catalog/image-by-barcode', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (String(process.env.CATALOG_OBF_ENRICH || '1') === '0') {
+    return res.status(503).json({ ok: false, error: 'Barcode image lookup is disabled (set CATALOG_OBF_ENRICH=1).' });
+  }
+  const barcode = String(req.query.barcode || '').trim();
+  if (!barcode) return res.status(400).json({ ok: false, error: 'barcode is required' });
+  try {
+    const found = await lookupBarcodeImage(barcode);
+    if (!found) return res.json({ ok: true, found: false, barcode });
+    const wantBrand = String(req.query.brand || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ')[0] || '';
+    const hay = `${found.brand} ${found.name}`.toLowerCase();
+    const brandMatch = !wantBrand || !found.brand || hay.includes(wantBrand);
+    res.json({ ok: true, found: true, barcode, brandMatch, ...found });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message || 'Barcode lookup failed.' });
   }
 });
 

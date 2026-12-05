@@ -1584,7 +1584,7 @@ export function exportCsv() {
 const OBF_DISABLED = String(process.env.CATALOG_OBF_ENRICH || '1') === '0';
 const OBF_CACHE = new Map();
 
-async function lookupBarcodeImage(barcode) {
+export async function lookupBarcodeImage(barcode) {
   const code = String(barcode || '').replace(/[^0-9]/g, '');
   if (code.length < 8 || code.length > 14) return null;
   if (OBF_CACHE.has(code)) return OBF_CACHE.get(code);
