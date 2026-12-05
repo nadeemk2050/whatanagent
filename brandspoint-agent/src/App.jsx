@@ -174,6 +174,8 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
   const [barcodeError, setBarcodeError] = useState('');
   const [preview, setPreview] = useState(null); // { url, fullUrl, alt, label } selected but NOT saved
   const [zoom, setZoom] = useState(false);
+  const [dragIndex, setDragIndex] = useState(null);
+  const [dragOverIndex, setDragOverIndex] = useState(null);
   const fileRef = useRef(null);
 
   const sku = (product.variants && product.variants[0] && product.variants[0].sku) || '';
@@ -248,6 +250,39 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
     } catch (e) {
       setError(e.message);
       return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Reorder the product gallery. Position 1 is the featured image.
+  async function reorderImages(from, to) {
+    if (from === to || from < 0 || to < 0 || from >= images.length || to >= images.length) return;
+    const next = [...images];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    setImages(next);
+    onUpdated && onUpdated(product.id, next);
+    const order = next.map((im) => im.id).filter((id) => id && id !== 'primary');
+    if (order.length !== next.length) {
+      setNote('Order updated here; some images have no Shopify ID and cannot be reordered online.');
+      return;
+    }
+    setBusy(true); setError(''); setNote('');
+    try {
+      const res = await fetch('/api/products/reorder-images', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId: product.id, order }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save the new image order.');
+      const refreshed = Array.isArray(data.images) && data.images.length ? data.images : next;
+      setImages(refreshed);
+      onUpdated && onUpdated(product.id, refreshed);
+      setNote('Image order saved — the first photo is the featured image.');
+    } catch (e) {
+      setError(e.message);
     } finally {
       setBusy(false);
     }
@@ -375,17 +410,35 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
           {images.map((im, i) => {
             const src = thumbOf(im);
             return src ? (
-              <div key={im.id || im.src || i} style={{ position: 'relative', border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', background: '#0b0d1a', aspectRatio: '1 / 1' }}>
-                <a href={src} target="_blank" rel="noopener noreferrer"
+              <div key={im.id || im.src || i}
+                draggable={!busy}
+                onDragStart={() => setDragIndex(i)}
+                onDragOver={(e) => { e.preventDefault(); if (dragOverIndex !== i) setDragOverIndex(i); }}
+                onDrop={(e) => { e.preventDefault(); const from = dragIndex; setDragIndex(null); setDragOverIndex(null); if (from != null && from !== i) reorderImages(from, i); }}
+                onDragEnd={() => { setDragIndex(null); setDragOverIndex(null); }}
+                title="Drag to reorder — the first image is the featured image"
+                style={{ position: 'relative', border: dragOverIndex === i ? '2px dashed var(--accent-primary, #6366f1)' : '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', background: '#0b0d1a', aspectRatio: '1 / 1', opacity: dragIndex === i ? 0.5 : 1, cursor: busy ? 'wait' : 'grab' }}>
+                <a href={src} target="_blank" rel="noopener noreferrer" draggable={false}
                   style={{ display: 'block', width: '100%', height: '100%' }}
                   title={im.alt || ''}>
-                  <img src={src} alt={im.alt || ''} loading="eager"
+                  <img src={src} alt={im.alt || ''} loading="eager" draggable={false}
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 </a>
+                <span style={{ position: 'absolute', top: '4px', left: '4px', minWidth: '18px', height: '18px', padding: '0 4px', borderRadius: '999px', background: 'rgba(0,0,0,0.72)', color: '#fff', fontSize: '0.62rem', lineHeight: '18px', textAlign: 'center', fontWeight: 700 }}>{i + 1}{i === 0 ? ' ★' : ''}</span>
                 {im.id && im.id !== 'primary' && (
-                  <button type="button" onClick={() => removeImage(im)} disabled={busy}
-                    title="Remove this image from the product"
-                    style={{ position: 'absolute', top: '4px', right: '4px', width: '22px', height: '22px', padding: 0, borderRadius: '999px', border: 'none', background: 'rgba(0,0,0,0.72)', color: '#fff', cursor: busy ? 'wait' : 'pointer', fontSize: '0.7rem', lineHeight: '22px' }}>✕</button>
+                  <>
+                    <button type="button" onClick={() => removeImage(im)} disabled={busy}
+                      title="Remove this image from the product"
+                      style={{ position: 'absolute', top: '4px', right: '4px', width: '22px', height: '22px', padding: 0, borderRadius: '999px', border: 'none', background: 'rgba(0,0,0,0.72)', color: '#fff', cursor: busy ? 'wait' : 'pointer', fontSize: '0.7rem', lineHeight: '22px' }}>✕</button>
+                    <div style={{ position: 'absolute', bottom: '4px', left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: '3px' }}>
+                      <button type="button" onClick={() => reorderImages(i, i - 1)} disabled={busy || i === 0}
+                        title="Move earlier"
+                        style={{ width: '22px', height: '22px', padding: 0, borderRadius: '6px', border: 'none', background: 'rgba(0,0,0,0.72)', color: '#fff', cursor: (busy || i === 0) ? 'not-allowed' : 'pointer', fontSize: '0.7rem', opacity: i === 0 ? 0.4 : 1 }}>◀</button>
+                      <button type="button" onClick={() => reorderImages(i, i + 1)} disabled={busy || i === images.length - 1}
+                        title="Move later"
+                        style={{ width: '22px', height: '22px', padding: 0, borderRadius: '6px', border: 'none', background: 'rgba(0,0,0,0.72)', color: '#fff', cursor: (busy || i === images.length - 1) ? 'not-allowed' : 'pointer', fontSize: '0.7rem', opacity: i === images.length - 1 ? 0.4 : 1 }}>▶</button>
+                    </div>
+                  </>
                 )}
               </div>
             ) : (
@@ -398,6 +451,12 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
             style={{ border: '2px dashed var(--border-color)', borderRadius: '8px', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', aspectRatio: '1 / 1', fontSize: '1.6rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             title="Add an image">+</button>
         </div>
+
+        {images.length > 1 && (
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.5rem' }}>
+            Drag a photo (or use ◀ ▶) to reorder. The first photo (★) is the featured image.
+          </div>
+        )}
 
         {preview && (
           <div style={{ position: 'fixed', left: '50%', bottom: '1rem', transform: 'translateX(-50%)', zIndex: 3900, width: 'min(820px, calc(100vw - 2rem))', boxSizing: 'border-box', border: '1px solid var(--accent-primary, #6366f1)', borderRadius: '12px', padding: '0.75rem', display: 'flex', gap: '0.9rem', alignItems: 'center', background: 'var(--bg-secondary, #14162b)', boxShadow: '0 18px 60px rgba(0,0,0,0.55)' }}>

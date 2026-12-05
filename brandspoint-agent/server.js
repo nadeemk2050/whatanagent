@@ -4306,6 +4306,62 @@ app.post('/api/products/remove-image', async (req, res) => {
   }
 });
 
+// POST /api/products/reorder-images - set the gallery order (position 1..n).
+// Position 1 is the product's featured image. Two passes avoid position clashes.
+app.post('/api/products/reorder-images', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+
+  const { productId, order } = req.body || {};
+  if (!productId || !Array.isArray(order) || order.length === 0) {
+    return res.status(400).json({ error: 'productId and order[] are required.' });
+  }
+
+  try {
+    const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+    const headers = {
+      'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+      'Content-Type': 'application/json'
+    };
+    const ids = order.map((v) => String(v)).filter(Boolean);
+    const errors = [];
+
+    // Pass 1: spread every image to a unique high position so a swap never collides.
+    for (let i = 0; i < ids.length; i++) {
+      const r = await fetch(`${baseUrl}/products/${productId}/images/${ids[i]}.json`, {
+        method: 'PUT', headers,
+        body: JSON.stringify({ image: { position: 1000 + i } })
+      });
+      if (!r.ok) errors.push(`${ids[i]}: ${(await r.text()).slice(0, 200)}`);
+    }
+    // Pass 2: assign the final 1..n order.
+    for (let i = 0; i < ids.length; i++) {
+      const r = await fetch(`${baseUrl}/products/${productId}/images/${ids[i]}.json`, {
+        method: 'PUT', headers,
+        body: JSON.stringify({ image: { position: i + 1 } })
+      });
+      if (!r.ok) errors.push(`${ids[i]}: ${(await r.text()).slice(0, 200)}`);
+    }
+
+    let images = [];
+    const prodRes = await fetch(`${baseUrl}/products/${productId}.json?fields=id,images`, { headers });
+    if (prodRes.ok) {
+      const prodData = await prodRes.json();
+      images = prodData.product?.images || [];
+    }
+
+    if (errors.length && images.length === 0) {
+      return res.status(500).json({ error: 'Shopify could not reorder every image.', errors });
+    }
+    res.json({ success: errors.length === 0, errors, images });
+  } catch (err) {
+    console.error('Error in /api/products/reorder-images:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Update product for Google Merchant optimization (title, category, GTIN)
 app.post('/api/products/update-merchant', async (req, res) => {
   const config = requestConfig(req);
