@@ -1019,7 +1019,6 @@ function App() {
   const [compSearch, setCompSearch] = useState('');
   const [relSearch, setRelSearch] = useState('');
   const [selectedModel, setSelectedModel] = useState('deepseek');
-  const [arabicUploadMode, setArabicUploadMode] = useState('metafield');
 
   // Search & Pagination & Wishlist states
   const [searchTerm, setSearchTerm] = useState('');
@@ -1066,6 +1065,7 @@ function App() {
   const [catalogueMatches, setCatalogueMatches] = useState([]);
   const [catalogueMatchBusy, setCatalogueMatchBusy] = useState(false);
   const [selectedCatalogueMatches, setSelectedCatalogueMatches] = useState([]);
+  const [catalogueQuery, setCatalogueQuery] = useState('');
   const [onlyMissingImages, setOnlyMissingImages] = useState(true);
   const [priceResults, setPriceResults] = useState([]);
   const [priceBusy, setPriceBusy] = useState(false);
@@ -1151,12 +1151,6 @@ function App() {
   const [suggestedComplementaryProducts, setSuggestedComplementaryProducts] = useState([]);
   const [suggestedRelatedProducts, setSuggestedRelatedProducts] = useState([]);
 
-  // Arabic Translations
-  const [suggestedTitleAr, setSuggestedTitleAr] = useState('');
-  const [suggestedDescriptionAr, setSuggestedDescriptionAr] = useState('');
-  const [suggestedSeoTitleAr, setSuggestedSeoTitleAr] = useState('');
-  const [suggestedSeoDescriptionAr, setSuggestedSeoDescriptionAr] = useState('');
-
   // Selected fields for partial optimization
   const [selectedFields, setSelectedFields] = useState({
     title: true,
@@ -1198,11 +1192,7 @@ function App() {
     searchProductBoosts: true,
     relatedProductsSettings: true,
     complementaryProducts: true,
-    relatedProducts: true,
-    titleAr: true,
-    descriptionAr: true,
-    seoTitleAr: true,
-    seoDescriptionAr: true
+    relatedProducts: true
   });
 
     // Check connection on load
@@ -2118,12 +2108,8 @@ function App() {
     if (price > 0 && inv > 0) checks.push({ ok: true, label: `Priced ${storeCurrency} ${price} & in stock (${inv}) ✅` });
     else { score -= 10; checks.push({ ok: false, label: inv <= 0 ? 'Out of stock — won\'t appear in Shopping' : 'No price set', fix: 'Restock / set price' }); }
 
-    // Optimized Shopping title: Brand + clean English title + Arabic (bilingual), ≤ ~150 chars
-    const arabicPart = (p.title || '').split('|').map(s => s.trim()).filter(s => /[\u0600-\u06FF]/.test(s)).pop() || '';
-    const engTitle = fullTitle.slice(0, 110);
-    const optimizedTitle = arabicPart
-      ? `${engTitle} | ${arabicPart.slice(0, 55)}`.slice(0, 170)
-      : fullTitle.slice(0, 150);
+    // Optimized Shopping title: brand + clean English title, ≤ ~150 chars.
+    const optimizedTitle = fullTitle.slice(0, 150);
     const keywords = cleanTitle.split(' ').filter(w => w.length > 2).slice(0, 4).join(' ');
     const category = productType || 'Beauty';
 
@@ -3716,6 +3702,28 @@ Brands Point AE
 
   const matchKey = (m) => `${m.source}::${m.handle}`;
 
+  const toggleCatalogueMatch = (key) => setSelectedCatalogueMatches((prev) =>
+    prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+  );
+
+  async function searchCatalogueInModal(term) {
+    if (!selectedProduct) return;
+    setCatalogueMatchBusy(true);
+    try {
+      const params = new URLSearchParams({ title: term || '', brand: selectedProduct.vendor || '', limit: '6' });
+      const res = await fetch('/api/catalog/match?' + params.toString());
+      const data = await res.json();
+      const matches = (data.matches || []).filter((m) => (m.images || []).length);
+      setCatalogueMatches(matches);
+      setSelectedCatalogueMatches(matches.map(matchKey));
+      if (!matches.length) showToast('No catalogue images matched that search.', 'error');
+    } catch (e) {
+      showToast('Catalogue search failed.', 'error');
+    } finally {
+      setCatalogueMatchBusy(false);
+    }
+  }
+
   async function checkCatalogueForImages() {
     if (!selectedProduct) return;
     setCatalogueMatchBusy(true);
@@ -3795,6 +3803,9 @@ Brands Point AE
       }
       return;
     }
+
+    // Optimization has started — close the question form so the workspace shows progress.
+    setShowOptimizeModal(false);
 
     if (isDemoMode) {
       setTimeout(() => {
@@ -3954,7 +3965,16 @@ Brands Point AE
         // New organization fields
         setSuggestedHandle(data.handle || '');
         setSuggestedProductType(data.productType || '');
-        setSuggestedVendor(data.vendor || '');
+        // Vendor should be the BRAND, not the store/website name. Prefer the matched
+        // catalogue product's brand, then the AI's answer, and reject store-like names.
+        const storeLike = /brands?\s*point|brand\s*lovers|brandlovers|brand[\s-]?official|whatanagent|\.(ae|pk|com)\b/i;
+        const catalogueVendor = ((data.catalogue && data.catalogue.matches) || [])
+          .map((m) => String(m.vendor || '').trim())
+          .find((v) => v && !storeLike.test(v));
+        const vendorChoices = [catalogueVendor, data.vendor, selectedProduct.vendor]
+          .map((v) => String(v || '').trim())
+          .filter(Boolean);
+        setSuggestedVendor(vendorChoices.find((v) => !storeLike.test(v)) || vendorChoices[0] || '');
         setSuggestedTemplateSuffix(data.templateSuffix || '');
 
         setSuggestedSku(data.sku || '');
@@ -3993,12 +4013,7 @@ Brands Point AE
         setSuggestedRelatedProductsSettings(data.relatedProductsSettings || 'ahead');
         setSuggestedComplementaryProducts([]); 
         setSuggestedRelatedProducts([]); 
-
-        // Arabic Translations
-        setSuggestedTitleAr(data.arabicTranslations?.title || '');
-        setSuggestedDescriptionAr(data.arabicTranslations?.description || '');
-        setSuggestedSeoTitleAr(data.arabicTranslations?.seoTitle || '');
-        setSuggestedSeoDescriptionAr(data.arabicTranslations?.seoDescription || '');
+setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedProduct.tags);
         
         showToast('AI suggestion generated!', 'success');
       } else {
@@ -4113,17 +4128,6 @@ Brands Point AE
     if (selectedFields.complementaryProducts) payload.complementaryProducts = suggestedComplementaryProducts;
     if (selectedFields.relatedProducts) payload.relatedProducts = suggestedRelatedProducts;
 
-    // Arabic Translations
-    const arTrans = {};
-    if (selectedFields.titleAr && suggestedTitleAr) arTrans.title = suggestedTitleAr;
-    if (selectedFields.descriptionAr && suggestedDescriptionAr) arTrans.description = suggestedDescriptionAr;
-    if (selectedFields.seoTitleAr && suggestedSeoTitleAr) arTrans.seoTitle = suggestedSeoTitleAr;
-    if (selectedFields.seoDescriptionAr && suggestedSeoDescriptionAr) arTrans.seoDescription = suggestedSeoDescriptionAr;
-    if (Object.keys(arTrans).length > 0) {
-      payload.arabicTranslations = arTrans;
-      payload.arabicUploadMode = arabicUploadMode;
-    }
-
     payload.optimizeImages = optimizeImageSize;
     payload.original = {
       title: selectedProduct.title,
@@ -4194,7 +4198,6 @@ Brands Point AE
       let finalTags = newProductTags;
       let finalMetafields = {};
       let finalGoogleMetafields = {};
-      let finalArabic = null;
       let finalImages = newProductImages;
 
       if (newProductAiOptimize) {
@@ -4221,7 +4224,6 @@ Brands Point AE
           finalTags = dataSeo.optimizedTags ? dataSeo.optimizedTags.join(', ') : newProductTags;
           finalMetafields = dataSeo.metafields || {};
           finalGoogleMetafields = dataSeo.googleMetafields || {};
-          finalArabic = dataSeo.arabicTranslations || null;
           
           if (dataSeo.images && dataSeo.images.length > 0) {
             // Map generated alt texts back to our base64 upload images
@@ -4252,8 +4254,7 @@ Brands Point AE
           barcode: newProductBarcode,
           images: finalImages,
           metafields: finalMetafields,
-          googleMetafields: finalGoogleMetafields,
-          arabicTranslations: finalArabic
+          googleMetafields: finalGoogleMetafields
         })
       });
 
@@ -4332,10 +4333,6 @@ Brands Point AE
     setSuggestedRelatedProductsSettings('ahead');
     setSuggestedComplementaryProducts([]);
     setSuggestedRelatedProducts([]);
-    setSuggestedTitleAr('');
-    setSuggestedDescriptionAr('');
-    setSuggestedSeoTitleAr('');
-    setSuggestedSeoDescriptionAr('');
   }, [selectedProduct]);
 
   // Fetch AI Notebook sources when viewMode changes to ai-chat
@@ -11060,16 +11057,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         >
                           {savingPage ? 'Saving Changes...' : '⚡ Save Page Content'}
                         </button>
-                        <button 
-                          className="btn btn-secondary"
-                          onClick={() => {
-                            setPageEditHtml(prev => prev + "\n<p><i>Translated Arabic contents:</i> تم تحديث تفاصيل الصفحة بنجاح.</p>");
-                            showToast("AI Arabic translation blocks generated and appended!");
-                          }}
-                          style={{ padding: '0.5rem 1rem' }}
-                        >
-                          🌐 Translate to Arabic
-                        </button>
+
                         <button 
                           className="btn btn-secondary"
                           onClick={fetchPageOptimizations}
@@ -14863,119 +14851,6 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </div>
                           </div>
 
-                          {/* Arabic Translations Section */}
-                          <div className="images-section">
-                            <span className="field-label" style={{ marginBottom: '0.75rem', display: 'block' }}>Arabic Translations (Multilingual Support)</span>
-                            
-                            <div className="field-box" style={{ marginBottom: '1.25rem' }}>
-                              <span className="field-label" style={{ fontSize: '0.75rem', marginBottom: '0.5rem', display: 'block' }}>Arabic Translation Upload Method</span>
-                              <select
-                                className="form-input"
-                                style={{ background: 'rgba(10, 11, 16, 0.6)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', width: '100%', padding: '0.4rem 0.6rem', outline: 'none', borderRadius: 'var(--radius-sm)' }}
-                                value={arabicUploadMode}
-                                onChange={(e) => setArabicUploadMode(e.target.value)}
-                              >
-                                <option value="metafield" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>Save to Separate Metafields & Native Translations API</option>
-                                <option value="overwrite" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>Overwrite Main English Fields with Arabic</option>
-                                <option value="combine" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>Bilingual Mode: Combine English and Arabic (e.g. English | Arabic)</option>
-                              </select>
-                            </div>
-
-                            <div className="field-box" style={{ marginBottom: '1rem' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <div className="field-header-row">
-                                  <input
-                                    type="checkbox"
-                                    className="checkbox-custom"
-                                    checked={selectedFields.titleAr}
-                                    onChange={(e) => setSelectedFields({ ...selectedFields, titleAr: e.target.checked })}
-                                  />
-                                  <span className="field-label" style={{ fontSize: '0.75rem' }}>Arabic Product Title</span>
-                                </div>
-                                <span style={{ fontSize: '0.75rem', color: suggestedTitleAr.length > 60 ? 'var(--accent-error)' : 'var(--accent-success)' }}>
-                                  {suggestedTitleAr.length} / 60 Chars
-                                </span>
-                              </div>
-                              <input
-                                className="editable-suggested"
-                                style={{ padding: '0.4rem 0.6rem', direction: 'rtl', textAlign: 'right' }}
-                                type="text"
-                                value={suggestedTitleAr}
-                                onChange={(e) => setSuggestedTitleAr(e.target.value)}
-                                disabled={!selectedFields.titleAr}
-                              />
-                            </div>
-
-                            <div className="field-box" style={{ marginBottom: '1rem' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <div className="field-header-row">
-                                  <input
-                                    type="checkbox"
-                                    className="checkbox-custom"
-                                    checked={selectedFields.seoTitleAr}
-                                    onChange={(e) => setSelectedFields({ ...selectedFields, seoTitleAr: e.target.checked })}
-                                  />
-                                  <span className="field-label" style={{ fontSize: '0.75rem' }}>Arabic SEO Meta Title</span>
-                                </div>
-                                <span style={{ fontSize: '0.75rem', color: suggestedSeoTitleAr.length > 60 ? 'var(--accent-error)' : 'var(--accent-success)' }}>
-                                  {suggestedSeoTitleAr.length} / 60 Chars
-                                </span>
-                              </div>
-                              <input
-                                className="editable-suggested"
-                                style={{ padding: '0.4rem 0.6rem', direction: 'rtl', textAlign: 'right' }}
-                                type="text"
-                                value={suggestedSeoTitleAr}
-                                onChange={(e) => setSuggestedSeoTitleAr(e.target.value)}
-                                disabled={!selectedFields.seoTitleAr}
-                              />
-                            </div>
-
-                            <div className="field-box" style={{ marginBottom: '1rem' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <div className="field-header-row">
-                                  <input
-                                    type="checkbox"
-                                    className="checkbox-custom"
-                                    checked={selectedFields.seoDescriptionAr}
-                                    onChange={(e) => setSelectedFields({ ...selectedFields, seoDescriptionAr: e.target.checked })}
-                                  />
-                                  <span className="field-label" style={{ fontSize: '0.75rem' }}>Arabic SEO Meta Description</span>
-                                </div>
-                                <span style={{ fontSize: '0.75rem', color: suggestedSeoDescriptionAr.length > 160 ? 'var(--accent-error)' : 'var(--accent-success)' }}>
-                                  {suggestedSeoDescriptionAr.length} / 160 Chars
-                                </span>
-                              </div>
-                              <textarea
-                                rows={3}
-                                className="editable-suggested"
-                                style={{ direction: 'rtl', textAlign: 'right' }}
-                                value={suggestedSeoDescriptionAr}
-                                onChange={(e) => setSuggestedSeoDescriptionAr(e.target.value)}
-                                disabled={!selectedFields.seoDescriptionAr}
-                              />
-                            </div>
-
-                            <div className="field-box" style={{ marginBottom: '1rem' }}>
-                              <div className="field-header-row">
-                                <input
-                                  type="checkbox"
-                                  className="checkbox-custom"
-                                  checked={selectedFields.descriptionAr}
-                                  onChange={(e) => setSelectedFields({ ...selectedFields, descriptionAr: e.target.checked })}
-                                />
-                                <span className="field-label" style={{ fontSize: '0.75rem' }}>Arabic Description (HTML)</span>
-                              </div>
-                              <textarea
-                                rows={5}
-                                className="editable-suggested"
-                                style={{ direction: 'rtl', textAlign: 'right' }}
-                                value={suggestedDescriptionAr}
-                                onChange={(e) => setSuggestedDescriptionAr(e.target.value)}
-                                disabled={!selectedFields.descriptionAr}
-                              />
-                            </div>
-                          </div>
 
                           {suggestedImages && suggestedImages.length > 0 && (
                             <div className="images-section">
@@ -15255,9 +15130,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 onChange={(e) => setMinEnglishWords(parseInt(e.target.value, 10) || 100)}
                 style={{ width: '100%', padding: '0.6rem 0.8rem', background: 'rgba(255, 255, 255, 0.04)', border: '1px solid var(--border-color)', borderRadius: '6px' }}
               />
-              <span style={{ fontSize: '0.75rem', color: 'var(--accent-cyan)', marginTop: '0.25rem', display: 'block' }}>
-                💡 Arabic translations will be generated automatically based on this.
-              </span>
+
             </div>
             </>
             )}
@@ -15351,36 +15224,63 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: '0 0 0.5rem 0' }}>
                 Shows which website the images come from and how many are available before adding anything.
               </p>
-              <button type="button" className="btn btn-secondary" onClick={checkCatalogueForImages} disabled={catalogueMatchBusy} style={{ padding: '0.4rem 0.9rem', fontSize: '0.8rem' }}>
-                {catalogueMatchBusy ? 'Checking catalogue…' : '🔎 Check catalogue images'}
-              </button>
+              <div style={{ display: 'flex', gap: '0.5rem', margin: '0.2rem 0 0.6rem' }}>
+                <input
+                  value={catalogueQuery}
+                  onChange={(e) => setCatalogueQuery(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') searchCatalogueInModal(catalogueQuery); }}
+                  placeholder="Search the cosmetics database by product name…"
+                  style={{ flex: 1, minWidth: 0, padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.04)', color: 'var(--text-primary)', fontSize: '0.8rem' }}
+                />
+                <button type="button" className="btn btn-secondary" onClick={() => searchCatalogueInModal(catalogueQuery)} disabled={catalogueMatchBusy} style={{ padding: '0.4rem 0.9rem', fontSize: '0.8rem' }}>
+                  {catalogueMatchBusy ? 'Searching…' : 'Search'}
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={checkCatalogueForImages} disabled={catalogueMatchBusy} style={{ padding: '0.4rem 0.9rem', fontSize: '0.8rem' }}>
+                  {catalogueMatchBusy ? '…' : '✨ Auto-match'}
+                </button>
+              </div>
 
               {catalogueMatches.length > 0 && (
-                <div style={{ marginTop: '0.6rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  {catalogueMatches.map((m) => {
-                    const key = matchKey(m);
-                    const checked = selectedCatalogueMatches.includes(key);
-                    return (
-                      <label key={key} style={{ display: 'flex', gap: '0.6rem', alignItems: 'flex-start', background: 'rgba(0,0,0,0.2)', borderRadius: '6px', padding: '0.5rem', cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => setSelectedCatalogueMatches((prev) => checked ? prev.filter((k) => k !== key) : [...prev, key])}
-                          style={{ accentColor: 'var(--accent-cyan)', marginTop: '0.2rem' }}
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>{m.source}{m.currency ? ` · ${m.currency}` : ''} · {m.images.length} image(s)</div>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.3rem' }}>{m.title}</div>
-                          <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
-                            {m.images.slice(0, 4).map((img, i) => (
-                              <img key={i} src={img.src} alt={img.alt || ''} style={{ width: '42px', height: '42px', objectFit: 'cover', borderRadius: '4px', border: '1px solid var(--border-color)' }} />
+                <>
+                  <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
+                    <button type="button" onClick={() => setSelectedCatalogueMatches(catalogueMatches.map(matchKey))} style={{ padding: '0.25rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.72rem' }}>Select all</button>
+                    <button type="button" onClick={() => setSelectedCatalogueMatches([])} style={{ padding: '0.25rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.72rem' }}>Clear</button>
+                    <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{selectedCatalogueMatches.length} selected</span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '0.55rem' }}>
+                    {catalogueMatches.map((m) => {
+                      const key = matchKey(m);
+                      const checked = selectedCatalogueMatches.includes(key);
+                      return (
+                        <div key={key} style={{ background: 'rgba(0,0,0,0.2)', borderRadius: '8px', padding: '0.5rem', border: checked ? '1px solid var(--accent-cyan)' : '1px solid var(--border-color)' }}>
+                          <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleCatalogueMatch(key)}
+                              style={{ accentColor: 'var(--accent-cyan)' }}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: '0.78rem', fontWeight: 600 }}>{m.source}{m.currency ? ` · ${m.currency}` : ''} · {m.images.length} image(s)</div>
+                              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.title}</div>
+                            </div>
+                          </label>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(58px, 1fr))', gap: '0.35rem', marginTop: '0.45rem' }}>
+                            {m.images.slice(0, 8).map((img, i) => (
+                              <div key={i} style={{ position: 'relative' }}>
+                                <img src={img.src} alt={img.alt || ''}
+                                  onClick={() => setImagePreview({ url: img.src, fullUrl: img.src, alt: img.alt || m.title, label: m.title })}
+                                  style={{ width: '100%', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: '6px', border: checked ? '2px solid var(--accent-cyan)' : '1px solid var(--border-color)', cursor: 'zoom-in', display: 'block' }} />
+                                <button type="button" onClick={() => toggleCatalogueMatch(key)} title={checked ? 'Selected' : 'Select this image set'}
+                                  style={{ position: 'absolute', top: '2px', right: '2px', width: '18px', height: '18px', padding: 0, borderRadius: '999px', border: 'none', background: checked ? 'var(--accent-cyan)' : 'rgba(0,0,0,0.7)', color: checked ? '#000' : '#fff', fontSize: '0.62rem', lineHeight: '18px', cursor: 'pointer' }}>{checked ? '✓' : '+'}</button>
+                              </div>
                             ))}
                           </div>
                         </div>
-                      </label>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                </>
               )}
 
               <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.6rem', cursor: 'pointer' }}>
@@ -15870,7 +15770,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 ✨ Run AI agent to optimize details and write description
               </label>
               <p style={{ color: 'var(--text-secondary)', fontSize: '0.78rem', marginTop: '0.35rem', marginLeft: '1.5rem', lineHeight: '1.4' }}>
-                If checked, the AI will rewrite your title for SEO, expand your description to a rich HTML copy, suggest search keywords and catalog metafields, generate descriptive alt tags for images, and automatically translate everything to Arabic!
+                If checked, the AI will rewrite your title for SEO, expand your description to a rich HTML copy, suggest search keywords and catalog metafields, and generate descriptive alt tags for images.
               </p>
             </div>
 
