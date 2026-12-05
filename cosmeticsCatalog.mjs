@@ -1416,31 +1416,39 @@ export function findCatalogueMatches({ sku = '', barcode = '', title = '', brand
   const wantBarcode = String(barcode || '').trim();
   const wantTitle = clean(title);
 
-  let rows = products.filter((p) => {
-    if (wantSku && (p.skus || []).some((s) => String(s).toLowerCase() === wantSku)) return true;
-    if (wantBarcode && (p.barcodes || []).includes(wantBarcode)) return true;
-    if (wantTitle && clean(p.title) === wantTitle) return true;
-    return false;
-  });
+  const matchIn = (list) => {
+    let rows = list.filter((p) => {
+      if (wantSku && (p.skus || []).some((s) => String(s).toLowerCase() === wantSku)) return true;
+      if (wantBarcode && (p.barcodes || []).includes(wantBarcode)) return true;
+      if (wantTitle && clean(p.title) === wantTitle) return true;
+      return false;
+    });
 
-  if (!rows.length) {
-    const query = tokens(title);
-    if (query.length >= 3) {
-      const brandKey = tokens(brand)[0] || '';
-      const scored = [];
-      for (const p of products) {
-        const pt = new Set(tokens(p.title));
-        let overlap = 0;
-        for (const t of query) if (pt.has(t)) overlap++;
-        const ratio = overlap / query.length;
-        if (overlap < 3 || ratio < 0.7) continue;
-        const vendorHit = brandKey && norm(p.vendor).includes(brandKey) ? 1 : 0;
-        scored.push({ p, overlap, ratio, vendorHit });
+    if (!rows.length) {
+      const query = tokens(title);
+      if (query.length >= 3) {
+        const brandKey = tokens(brand)[0] || '';
+        const scored = [];
+        for (const p of list) {
+          const pt = new Set(tokens(p.title));
+          let overlap = 0;
+          for (const t of query) if (pt.has(t)) overlap++;
+          const ratio = overlap / query.length;
+          if (overlap < 3 || ratio < 0.7) continue;
+          const vendorHit = brandKey && norm(p.vendor).includes(brandKey) ? 1 : 0;
+          scored.push({ p, overlap, ratio, vendorHit });
+        }
+        scored.sort((a, b) => (b.vendorHit - a.vendorHit) || (b.overlap - a.overlap) || (a.p.handle.length - b.p.handle.length));
+        rows = scored.slice(0, limit).map((x) => x.p);
       }
-      scored.sort((a, b) => (b.vendorHit - a.vendorHit) || (b.overlap - a.overlap) || (a.p.handle.length - b.p.handle.length));
-      rows = scored.slice(0, limit).map((x) => x.p);
     }
-  }
+    return rows;
+  };
+
+  // Prefer cosmetics sources, but fall back to the full catalogue so a product that
+  // only a general store stocks (e.g. a cleanser on a supermarket feed) still matches.
+  let rows = matchIn(products);
+  if (!rows.length && scopeKeys) rows = matchIn(allProducts);
 
   return rows.slice(0, limit).map((p) => ({
     source: p.source || '',
