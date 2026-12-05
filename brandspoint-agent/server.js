@@ -5383,58 +5383,93 @@ app.post('/api/update-stock-fields', async (req, res) => {
   }
 });
 
-async function googleNotifyDeletedUrl(url, config) {
+// Accepts the key either as raw JSON or as single-line base64.
+function parseGoogleServiceAccount(config) {
   const raw = config.GOOGLE_SERVICE_ACCOUNT_JSON || '';
-  if (!raw) return { configured: false, success: false, message: 'Google service account is not configured.' };
+  if (!raw) return { ok: false, result: { configured: false, success: false, message: 'Google service account is not configured.' } };
   let serviceAccount;
   try {
-    serviceAccount = JSON.parse(raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8'));
+    serviceAccount = JSON.parse(String(raw).trim().startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8'));
   } catch (err) {
-    return { configured: true, success: false, message: 'Google service account JSON is invalid.' };
+    return { ok: false, result: { configured: true, success: false, message: 'Google service account JSON is invalid or not base64.' } };
   }
   if (!serviceAccount.client_email || !serviceAccount.private_key) {
-    return { configured: true, success: false, message: 'Google service account credentials are incomplete.' };
+    return { ok: false, result: { configured: true, success: false, message: 'Google service account credentials are incomplete (client_email / private_key missing).' } };
   }
+  return { ok: true, serviceAccount };
+}
+
+async function googleIndexingToken(serviceAccount) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const claims = Buffer.from(JSON.stringify({
+    iss: serviceAccount.client_email,
+    scope: 'https://www.googleapis.com/auth/indexing',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: now,
+    exp: now + 3600,
+  })).toString('base64url');
+  const unsigned = `${header}.${claims}`;
+  const signature = crypto.createSign('RSA-SHA256').update(unsigned).sign(serviceAccount.private_key, 'base64url');
+
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: `${unsigned}.${signature}`,
+    }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const tokenData = await tokenRes.json().catch(() => ({}));
+  if (!tokenRes.ok || !tokenData.access_token) {
+    throw new Error(tokenData.error_description || tokenData.error || `OAuth token request failed (${tokenRes.status}).`);
+  }
+  return tokenData.access_token;
+}
+
+// Reports whether the indexing key is installed and usable, without deleting anything.
+app.get('/api/google/indexing-status', async (req, res) => {
+  const config = requestConfig(req);
+  const parsed = parseGoogleServiceAccount(config);
+  if (!parsed.ok) return res.json({ ...parsed.result, step: 'credentials' });
+  try {
+    await googleIndexingToken(parsed.serviceAccount);
+    res.json({
+      configured: true,
+      success: true,
+      step: 'ready',
+      projectId: parsed.serviceAccount.project_id || '',
+      message: 'Service account authenticated. If removals return 403, add the service-account email as an Owner of the Search Console property.',
+    });
+  } catch (err) {
+    res.json({ configured: true, success: false, step: 'token', message: err.message });
+  }
+});
+
+async function googleNotifyDeletedUrl(url, config) {
+  const parsed = parseGoogleServiceAccount(config);
+  if (!parsed.ok) return parsed.result;
+  const serviceAccount = parsed.serviceAccount;
 
   try {
-    const now = Math.floor(Date.now() / 1000);
-    const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
-    const claims = Buffer.from(JSON.stringify({
-      iss: serviceAccount.client_email,
-      scope: 'https://www.googleapis.com/auth/indexing',
-      aud: 'https://oauth2.googleapis.com/token',
-      iat: now,
-      exp: now + 3600,
-    })).toString('base64url');
-    const unsigned = `${header}.${claims}`;
-    const signature = crypto.createSign('RSA-SHA256').update(unsigned).sign(serviceAccount.private_key, 'base64url');
-
-    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-        assertion: `${unsigned}.${signature}`,
-      }),
-      signal: AbortSignal.timeout(20000),
-    });
-    const tokenData = await tokenRes.json();
-    if (!tokenRes.ok || !tokenData.access_token) {
-      return { configured: true, success: false, message: tokenData.error_description || 'Google OAuth token failed.' };
-    }
-
+    const token = await googleIndexingToken(serviceAccount);
     const notifyRes = await fetch('https://indexing.googleapis.com/v3/urlNotifications:publish', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${tokenData.access_token}`,
+        Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ url, type: 'URL_DELETED' }),
       signal: AbortSignal.timeout(20000),
     });
-    const notifyData = await notifyRes.json();
+    const notifyData = await notifyRes.json().catch(() => ({}));
     if (!notifyRes.ok) {
-      return { configured: true, success: false, message: notifyData.error?.message || 'Google removal notification failed.' };
+      const detail = notifyData.error?.message || `HTTP ${notifyRes.status}`;
+      const hint = notifyRes.status === 403
+        ? ' Add the service-account email as Owner of the Search Console property.'
+        : '';
+      return { configured: true, success: false, message: detail + hint };
     }
     return { configured: true, success: true, message: 'Google deletion notification sent.' };
   } catch (err) {
