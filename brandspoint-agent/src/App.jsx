@@ -4529,8 +4529,8 @@ Brands Point AE
         </div>
       )}
 
-      <header className="app-header">
-        <div className="logo-section" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+      <header className={viewMode === 'stock-summary' ? 'app-header stock-summary-header' : 'app-header'}>
+        <div className={viewMode === 'stock-summary' ? 'logo-section stock-summary-header-left' : 'logo-section'} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           {viewMode === 'stock-summary' ? (
             <>
               <h1 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
@@ -4623,7 +4623,7 @@ Brands Point AE
             </select>
           )}
         </div>
-        <div className="nav-controls">
+        <div className={viewMode === 'stock-summary' ? 'nav-controls stock-summary-header-actions' : 'nav-controls'}>
           {viewMode === 'stock-summary' ? (
             <>
               <select
