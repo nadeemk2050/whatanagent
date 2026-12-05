@@ -5613,15 +5613,25 @@ FAQ count: ${faqCount}`;
 
 async function fetchAllShopifyProducts({ baseUrl, headers, fields = 'id,title,variants,status' }) {
   const products = [];
-  let page = 1;
-  while (true) {
-    const res = await fetch(`${baseUrl}/products.json?limit=250&page=${page}&fields=${encodeURIComponent(fields)}`, { headers });
+  let url = `${baseUrl}/products.json?limit=250&fields=${encodeURIComponent(fields)}`;
+  while (url) {
+    const res = await fetch(url, { headers });
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
     const pageItems = Array.isArray(data.products) ? data.products : [];
     products.push(...pageItems);
-    if (pageItems.length < 250) break;
-    page += 1;
+    const linkHeader = res.headers.get('link');
+    let nextUrl = null;
+    if (linkHeader) {
+      for (const linkPart of linkHeader.split(',')) {
+        const match = linkPart.match(/<([^>]+)>;\s*rel="next"/);
+        if (match) {
+          nextUrl = match[1];
+          break;
+        }
+      }
+    }
+    url = nextUrl;
   }
   return products;
 }
