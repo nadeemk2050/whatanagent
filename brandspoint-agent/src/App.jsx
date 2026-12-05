@@ -3,6 +3,28 @@ import { createPortal } from 'react-dom';
 import html2pdf from 'html2pdf.js';
 import * as XLSX from 'xlsx';
 
+// ── Variant-aware stock helpers ───────────────────────────────────────────────
+// Shopify tracks inventory per variant. A product is only out of stock when every
+// variant is, so never report stock from variants[0] alone (a 10-shade lipstick can
+// have 0 on one shade while the rest are still stocked).
+const variantQty = (variant) => {
+  const n = Number(variant && variant.inventory_quantity);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const productStock = (product) => {
+  const variants = Array.isArray(product && product.variants) ? product.variants : [];
+  const stockTotal = variants.reduce((sum, v) => sum + variantQty(v), 0);
+  const inStockVariants = variants.filter((v) => variantQty(v) > 0).length;
+  const variantCount = variants.length;
+  return { stockTotal, variantCount, inStockVariants, outOfStockVariants: variantCount - inStockVariants };
+};
+
+const productStockValue = (product) => {
+  const variants = Array.isArray(product && product.variants) ? product.variants : [];
+  return variants.reduce((sum, v) => sum + variantQty(v) * (parseFloat(v && v.price) || 0), 0);
+};
+
 // Mock data for Demo Mode
 const MOCK_PRODUCTS = [
   {
@@ -1045,7 +1067,8 @@ function App() {
   };
 
   const openStockEdit = (product) => {
-    const variant = product?.variants?.[0] || {};
+    const variants = Array.isArray(product?.variants) ? product.variants : [];
+    const variant = variants[0] || {};
     setNameReconcileResults(null);
     setNameReconcileLoading(false);
     setStockEditProduct(product);
@@ -1055,6 +1078,7 @@ function App() {
       price: String(variant.price ?? ''),
       compareAtPrice: String(variant.compare_at_price ?? ''),
       taxable: variant.taxable !== false,
+      variantQuantities: Object.fromEntries(variants.map((v) => [String(v.id), String(variantQty(v))])),
     });
   };
 
@@ -1102,7 +1126,8 @@ function App() {
 
   const saveStockEdit = async () => {
     if (!stockEditProduct || !stockEditForm) return;
-    const originalVariant = stockEditProduct.variants?.[0] || {};
+    const variants = Array.isArray(stockEditProduct.variants) ? stockEditProduct.variants : [];
+    const originalVariant = variants[0] || {};
     const payload = {
       productId: stockEditProduct.id,
       variantId: originalVariant.id,
@@ -1111,10 +1136,7 @@ function App() {
     if (stockEditForm.title.trim() !== String(stockEditProduct.title || '').trim()) {
       payload.title = stockEditForm.title.trim();
     }
-    if (String(stockEditForm.quantity) !== String(originalVariant.inventory_quantity ?? 0)) {
-      payload.quantity = Number(stockEditForm.quantity);
-    }
-    if (stockEditForm.price !== String(originalVariant.price ?? '')) {
+    if (String(stockEditForm.price) !== String(originalVariant.price ?? '')) {
       payload.price = Number(stockEditForm.price);
     }
     if (stockEditForm.compareAtPrice !== String(originalVariant.compare_at_price ?? '')) {
@@ -1122,6 +1144,25 @@ function App() {
     }
     if (stockEditForm.taxable !== (originalVariant.taxable !== false)) {
       payload.taxable = stockEditForm.taxable;
+    }
+
+    if (variants.length > 1) {
+      // Multi-variant product: send one stock update per changed variant so every
+      // shade is edited independently, not just variants[0].
+      const variantStock = [];
+      for (const v of variants) {
+        const raw = stockEditForm.variantQuantities?.[String(v.id)];
+        if (raw === undefined || raw === '') continue;
+        const entered = Number(raw);
+        if (!Number.isInteger(entered) || entered < 0) {
+          showToast(`Stock for ${v.title || 'a variant'} must be zero or a positive whole number.`, 'error');
+          return;
+        }
+        if (entered !== variantQty(v)) variantStock.push({ variantId: v.id, quantity: entered });
+      }
+      if (variantStock.length) payload.variantStock = variantStock;
+    } else if (String(stockEditForm.quantity) !== String(originalVariant.inventory_quantity ?? 0)) {
+      payload.quantity = Number(stockEditForm.quantity);
     }
 
     if (Object.keys(payload).length === 2) {
@@ -1221,7 +1262,7 @@ function App() {
       const sorted = [...filteredList].sort((a, b) => {
         const dir = stockSortDir === 'asc' ? 1 : -1;
         if (stockSortField === 'name') return a.title.localeCompare(b.title) * dir;
-        if (stockSortField === 'stock') return ((a.variants?.[0]?.inventory_quantity ?? 0) - (b.variants?.[0]?.inventory_quantity ?? 0)) * dir;
+        if (stockSortField === 'stock') return (productStock(a).stockTotal - productStock(b).stockTotal) * dir;
         if (stockSortField === 'price') return ((parseFloat(a.variants?.[0]?.price) || 0) - (parseFloat(b.variants?.[0]?.price) || 0)) * dir;
         return 0;
       });
@@ -1231,9 +1272,9 @@ function App() {
           doc.addPage();
           y = 15;
         }
-        const qty = p.variants?.[0]?.inventory_quantity ?? 0;
+        const qty = productStock(p).stockTotal;
         const price = parseFloat(p.variants?.[0]?.price) || 0;
-        const totalVal = qty * price;
+        const totalVal = productStockValue(p);
         const status = qty <= 0 ? 'Out of Stock' : p.status !== 'active' ? 'Draft' : 'Active';
         
         doc.setTextColor(80);
@@ -1275,13 +1316,10 @@ function App() {
       const dir = stockSortDir === 'asc' ? 1 : -1;
       const sorted = [...filteredList].sort((a, b) => {
         if (stockSortField === 'name') return a.title.localeCompare(b.title) * dir;
-        if (stockSortField === 'stock') return ((a.variants?.[0]?.inventory_quantity ?? 0) - (b.variants?.[0]?.inventory_quantity ?? 0)) * dir;
+        if (stockSortField === 'stock') return (productStock(a).stockTotal - productStock(b).stockTotal) * dir;
         if (stockSortField === 'images') return (((a.images || []).length) - ((b.images || []).length)) * dir;
         if (stockSortField === 'price') return ((parseFloat(a.variants?.[0]?.price) || 0) - (parseFloat(b.variants?.[0]?.price) || 0)) * dir;
-        if (stockSortField === 'total') return (
-          (((a.variants?.[0]?.inventory_quantity ?? 0) * (parseFloat(a.variants?.[0]?.price) || 0)) -
-            ((b.variants?.[0]?.inventory_quantity ?? 0) * (parseFloat(b.variants?.[0]?.price) || 0))) * dir
-        );
+        if (stockSortField === 'total') return (productStockValue(a) - productStockValue(b)) * dir;
         return 0;
       });
 
@@ -1293,7 +1331,7 @@ function App() {
         [],
         ['#', 'Product Name', 'Vendor', 'SKU', 'Status', 'Images', 'Stock (PCS)', `Selling Price (${currency})`, `Total Value (${currency})`],
         ...sorted.map((p, idx) => {
-          const qty = p.variants?.[0]?.inventory_quantity ?? 0;
+          const qty = productStock(p).stockTotal;
           const price = parseFloat(p.variants?.[0]?.price) || 0;
           const status = qty <= 0 ? 'Out of Stock' : p.status !== 'active' ? 'Draft' : 'Active';
           return [
@@ -1305,7 +1343,7 @@ function App() {
             (p.images || []).length,
             qty,
             price,
-            qty * price,
+            productStockValue(p),
           ];
         }),
         [],
@@ -1445,7 +1483,7 @@ function App() {
     const productType = (p.product_type || '').trim();
     const images = p.images?.length || 0;
     const price = parseFloat(p.variants?.[0]?.price) || 0;
-    const inv = p.variants?.[0]?.inventory_quantity ?? 0;
+    const inv = productStock(p).stockTotal;
     const descLen = (p.body_html || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().length;
 
     const checks = [];
@@ -3238,7 +3276,7 @@ Brands Point AE
           price: (selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].price) || '',
           currency: storeCurrency,
           productUrl: selectedProduct.handle && activeStore ? `https://${activeStore}/products/${selectedProduct.handle}` : '',
-          availability: ((selectedProduct.variants && selectedProduct.variants[0] && selectedProduct.variants[0].inventory_quantity) ?? 0) > 0 ? 'InStock' : 'OutOfStock',
+          availability: productStock(selectedProduct).stockTotal > 0 ? 'InStock' : 'OutOfStock',
           tasks: Object.entries(runTasks).filter(([k, v]) => v && ['seo', 'organization', 'faqs'].includes(k)).map(([k]) => k)
         })
       });
@@ -4085,7 +4123,7 @@ Brands Point AE
       )}
 
       {/* Drawer Navigation */}
-      {(credentialsConfigured || isDemoMode) && (
+      {viewMode !== 'stock-summary' && (credentialsConfigured || isDemoMode) && (
         <div className={`menu-drawer ${menuOpen ? 'open' : ''}`}>
           <div className="menu-drawer-header">
             <div className="menu-logo">
@@ -4308,7 +4346,44 @@ Brands Point AE
 
       <header className="app-header">
         <div className="logo-section" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          {(credentialsConfigured || isDemoMode) && (
+          {viewMode === 'stock-summary' ? (
+            <>
+              <h1 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
+                📊 Stock Inventory Summary
+              </h1>
+              {(() => {
+                const filtered = products.filter(p =>
+                  p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                  (p.vendor && p.vendor.toLowerCase().includes(searchTerm.toLowerCase())) ||
+                  (p.tags && p.tags.toLowerCase().includes(searchTerm.toLowerCase()))
+                ).filter(p => stockStatusFilter === 'active'
+                  ? p.status === 'active'
+                  : stockStatusFilter === 'draft'
+                    ? p.status !== 'active'
+                    : stockStatusFilter === 'outofstock'
+                      ? productStock(p).stockTotal <= 0
+                      : true);
+                const stock = filtered.reduce((sum, p) => sum + productStock(p).stockTotal, 0);
+                const value = filtered.reduce((sum, p) => sum + productStockValue(p), 0);
+                return (
+                  <div className="stock-header-stats">
+                    <div className="stock-header-stat">
+                      <span>Filtered Products</span>
+                      <strong>{filtered.length} <small>of {products.length}</small></strong>
+                    </div>
+                    <div className="stock-header-stat">
+                      <span>Total Stock (PCS)</span>
+                      <strong>{stock.toLocaleString()}</strong>
+                    </div>
+                    <div className="stock-header-stat stock-header-value">
+                      <span>Total Inventory Value ({storeCurrency})</span>
+                      <strong>{storeCurrency} {value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                    </div>
+                  </div>
+                );
+              })()}
+            </>
+          ) : (credentialsConfigured || isDemoMode) && (
             <button 
               className="hamburger-btn" 
               onClick={() => setMenuOpen(!menuOpen)} 
@@ -4333,10 +4408,13 @@ Brands Point AE
               </svg>
             </button>
           )}
-          <div className="logo-icon">{agentName.charAt(0).toUpperCase() || 'S'}</div>
-          <div className="logo-text">{agentName}</div>
-          <span className="logo-tag">Agent Beta</span>
-          {storeOptions.length > 1 && (
+          {viewMode !== 'stock-summary' && (
+            <>
+              <div className="logo-icon">{agentName.charAt(0).toUpperCase() || 'S'}</div>
+              <div className="logo-text">{agentName}</div>
+            </>
+          )}
+          {viewMode !== 'stock-summary' && storeOptions.length > 1 && (
             <select
               className="form-input"
               aria-label="Active store"
@@ -4355,13 +4433,84 @@ Brands Point AE
           )}
         </div>
         <div className="nav-controls">
-          {credentialsConfigured && !isDemoMode && (
+          {viewMode === 'stock-summary' ? (
+            <>
+              <button
+                className="icon-btn stock-header-icon"
+                type="button"
+                title="Download filtered report as PDF"
+                aria-label="Download PDF"
+                onClick={() => {
+                  const filtered = products.filter(p =>
+                    p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                    (p.vendor && p.vendor.toLowerCase().includes(searchTerm.toLowerCase())) ||
+                    (p.tags && p.tags.toLowerCase().includes(searchTerm.toLowerCase()))
+                  ).filter(p => stockStatusFilter === 'active'
+                    ? p.status === 'active'
+                    : stockStatusFilter === 'draft'
+                      ? p.status !== 'active'
+                      : stockStatusFilter === 'outofstock'
+                        ? productStock(p).stockTotal <= 0
+                        : true);
+                  const stock = filtered.reduce((sum, p) => sum + productStock(p).stockTotal, 0);
+                  const value = filtered.reduce((sum, p) => sum + productStockValue(p), 0);
+                  const { jsPDF } = window.jspdf || {};
+                  if (!jsPDF) {
+                    const script = document.createElement('script');
+                    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+                    script.onload = () => generateStockPDF(window.jspdf.jsPDF, filtered, stock, value, filtered.length, storeCurrency);
+                    document.body.appendChild(script);
+                    return;
+                  }
+                  generateStockPDF(jsPDF, filtered, stock, value, filtered.length, storeCurrency);
+                }}
+              >
+                <span aria-hidden="true">📄</span>
+              </button>
+              <button
+                className="icon-btn stock-header-icon"
+                type="button"
+                title="Download filtered report as Excel"
+                aria-label="Download Excel"
+                onClick={() => {
+                  const filtered = products.filter(p =>
+                    p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                    (p.vendor && p.vendor.toLowerCase().includes(searchTerm.toLowerCase())) ||
+                    (p.tags && p.tags.toLowerCase().includes(searchTerm.toLowerCase()))
+                  ).filter(p => stockStatusFilter === 'active'
+                    ? p.status === 'active'
+                    : stockStatusFilter === 'draft'
+                      ? p.status !== 'active'
+                      : stockStatusFilter === 'outofstock'
+                        ? productStock(p).stockTotal <= 0
+                        : true);
+                  const stock = filtered.reduce((sum, p) => sum + productStock(p).stockTotal, 0);
+                  const value = filtered.reduce((sum, p) => sum + productStockValue(p), 0);
+                  generateStockExcel(filtered, stock, value, filtered.length, storeCurrency);
+                }}
+              >
+                <span aria-hidden="true">📊</span>
+              </button>
+              <button
+                className="icon-btn stock-back-icon"
+                type="button"
+                title="Back to Workspace"
+                aria-label="Back to Workspace"
+                onClick={() => setViewMode('workspace')}
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M19 12H5"></path>
+                  <path d="M12 19l-7-7 7-7"></path>
+                </svg>
+              </button>
+            </>
+          ) : credentialsConfigured && !isDemoMode && (
             <span className="status-pill status-active">Connected: {storeUrl}</span>
           )}
-          {isDemoMode && (
+          {viewMode !== 'stock-summary' && isDemoMode && (
             <span className="status-pill status-draft">Demo Mode Sandbox</span>
           )}
-          {(credentialsConfigured || isDemoMode) && (
+          {viewMode !== 'stock-summary' && (credentialsConfigured || isDemoMode) && (
             <>
               <select
                 className="form-input"
@@ -4389,7 +4538,7 @@ Brands Point AE
         </div>
       </header>
 
-      <main className="app-main">
+      <main className={viewMode === 'stock-summary' ? 'app-main stock-summary-full' : 'app-main'}>
         {/* Setup Configuration Panel */}
         {!credentialsConfigured && !isDemoMode ? (
           <div style={{ maxWidth: '650px', margin: '4rem auto', width: '100%' }}>
@@ -4722,7 +4871,7 @@ document.getElementById('wishlist-signup-form')?.addEventListener('submit', asyn
                         wishlist.map((item) => {
                           // Try to find if product is back in stock
                           const matchingProd = products.find(p => String(p.id) === String(item.productId));
-                          const qty = matchingProd?.variants?.[0]?.inventory_quantity ?? 0;
+                          const qty = productStock(matchingProd).stockTotal;
                           const isBackInStock = qty > 0;
 
                           return (
@@ -9049,7 +9198,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
           const v = gmProduct.variants?.[0] || {};
           const gsSeoRes = analyzeGoogleShoppingSeo(gmProduct);
           const googleCat = gmCategory || suggestGoogleCategory(gmProduct.product_type);
-          const availability = (v.inventory_quantity ?? 0) > 0 ? 'in_stock' : 'out_of_stock';
+          const availability = productStock(gmProduct).stockTotal > 0 ? 'in_stock' : 'out_of_stock';
           const storeUrl = gmProduct.handle ? `https://brandspoint.ae/products/${gmProduct.handle}` : 'https://brandspoint.ae';
           const imageUrl = gmProduct.images?.[0]?.src || '';
           const desc = (gmProduct.body_html || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
@@ -10861,14 +11010,8 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
             </div>
           </div>
         ) : viewMode === 'stock-summary' ? (
-          <div style={{ maxWidth: '1100px', margin: '2rem auto', width: '100%', textAlign: 'left' }}>
-            <div className="panel">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-                <h2 style={{ fontWeight: 600, margin: 0 }}>📊 Stock Inventory Summary</h2>
-                <button className="btn btn-secondary" onClick={() => setViewMode('workspace')}>
-                  Back to Workspace
-                </button>
-              </div>
+          <div className="stock-summary-page">
+            <div className="panel stock-summary-panel">
 
               {loading ? (
                 <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-secondary)' }}>Loading products...</div>
@@ -10883,76 +11026,25 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         (p.tags && p.tags.toLowerCase().includes(searchTerm.toLowerCase())));
                       if (stockStatusFilter === 'active') filtered = filtered.filter(p => p.status === 'active');
                       else if (stockStatusFilter === 'draft') filtered = filtered.filter(p => p.status !== 'active');
-                      else if (stockStatusFilter === 'outofstock') filtered = filtered.filter(p => (p.variants?.[0]?.inventory_quantity ?? 0) <= 0);
+                      else if (stockStatusFilter === 'outofstock') filtered = filtered.filter(p => productStock(p).stockTotal <= 0);
                       return filtered;
                     };
                     const filteredProductsList = getFilteredProducts();
-                    const totalStock = filteredProductsList.reduce((s, p) => s + (p.variants?.[0]?.inventory_quantity ?? 0), 0);
-                    const totalValue = filteredProductsList.reduce((s, p) => s + ((p.variants?.[0]?.inventory_quantity ?? 0) * (parseFloat(p.variants?.[0]?.price) || 0)), 0);
+                    const totalStock = filteredProductsList.reduce((s, p) => s + productStock(p).stockTotal, 0);
+                    const totalValue = filteredProductsList.reduce((s, p) => s + productStockValue(p), 0);
                     const totalProducts = filteredProductsList.length;
 
                     return (
                       <>
-                        {/* Summary Cards - Now filtered! */}
-                        <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
-                          <div className="stat-card" style={{ flex: 1, minWidth: '200px', padding: '1.2rem', background: 'rgba(16, 185, 129, 0.08)', borderRadius: '10px', border: '1px solid rgba(16, 185, 129, 0.2)' }}>
-                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>Filtered Products</div>
-                            <div style={{ fontSize: '1.8rem', fontWeight: 700, color: '#10b981' }}>{totalProducts}</div>
-                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>of {products.length} total</div>
-                          </div>
-                          <div className="stat-card" style={{ flex: 1, minWidth: '200px', padding: '1.2rem', background: 'rgba(59, 130, 246, 0.08)', borderRadius: '10px', border: '1px solid rgba(59, 130, 246, 0.2)' }}>
-                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>Total Stock (PCS)</div>
-                            <div style={{ fontSize: '1.8rem', fontWeight: 700, color: '#3b82f6' }}>
-                              {totalStock.toLocaleString()}
-                            </div>
-                          </div>
-                          <div className="stat-card" style={{ flex: 1, minWidth: '200px', padding: '1.2rem', background: 'rgba(139, 92, 246, 0.08)', borderRadius: '10px', border: '1px solid rgba(139, 92, 246, 0.2)' }}>
-                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>Total Inventory Value ({storeCurrency})</div>
-                            <div style={{ fontSize: '1.8rem', fontWeight: 700, color: '#8b5cf6' }}>
-                              {storeCurrency} {totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </div>
-                          </div>
-                          {/* PDF Download Button */}
-                          <div className="stat-card" style={{ flex: 1, minWidth: '160px', padding: '1.2rem', background: 'rgba(239, 68, 68, 0.08)', borderRadius: '10px', border: '1px solid rgba(239, 68, 68, 0.2)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                            onClick={() => {
-                              const { jsPDF } = window.jspdf || {};
-                              if (!jsPDF) {
-                                // Dynamically load jsPDF
-                                const script = document.createElement('script');
-                                script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
-                                script.onload = () => {
-                                  const { jsPDF: JsPDF } = window.jspdf;
-                                  generateStockPDF(JsPDF, filteredProductsList, totalStock, totalValue, totalProducts, storeCurrency);
-                                };
-                                document.body.appendChild(script);
-                                return;
-                              }
-                              generateStockPDF(jsPDF, filteredProductsList, totalStock, totalValue, totalProducts, storeCurrency);
-                            }}
-                            title="Download filtered report as PDF"
-                          >
-                            <div style={{ fontSize: '1.8rem', marginBottom: '0.2rem' }}>📄</div>
-                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 500 }}>Download PDF</div>
-                          </div>
-                          {/* Excel Download Button */}
-                          <div className="stat-card" style={{ flex: 1, minWidth: '160px', padding: '1.2rem', background: 'rgba(16, 185, 129, 0.08)', borderRadius: '10px', border: '1px solid rgba(16, 185, 129, 0.2)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                            onClick={() => generateStockExcel(filteredProductsList, totalStock, totalValue, totalProducts, storeCurrency)}
-                            title="Download filtered report as Excel"
-                          >
-                            <div style={{ fontSize: '1.8rem', marginBottom: '0.2rem' }}>📊</div>
-                            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 500 }}>Download Excel</div>
-                          </div>
-                        </div>
-
                         {/* Search & Filter */}
-                        <div style={{ marginBottom: '1rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                        <div className="stock-summary-toolbar">
                           <div style={{ position: 'relative', flex: 1, minWidth: '200px' }}>
                             <span style={{ position: 'absolute', left: '0.65rem', top: '50%', transform: 'translateY(-50%)', fontSize: '0.9rem', opacity: 0.6 }}>🔍</span>
                             <input
                               type="text"
                               className="form-input"
                               placeholder="Search by product name, vendor, or tags..."
-                              style={{ width: '100%', padding: '0.5rem 0.7rem 0.5rem 2rem', fontSize: '0.85rem', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)', borderRadius: '6px' }}
+                              style={{ width: '100%', height: '38px', padding: '0.45rem 0.7rem 0.45rem 2rem', fontSize: '0.82rem', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)', borderRadius: '6px' }}
                               value={searchTerm}
                               onChange={(e) => {
                                 setSearchTerm(e.target.value);
@@ -10962,7 +11054,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           </div>
                           <select
                             className="form-input"
-                            style={{ padding: '0.5rem 0.7rem', fontSize: '0.85rem', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer', width: '160px' }}
+                            style={{ height: '38px', padding: '0.45rem 0.7rem', fontSize: '0.82rem', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer', width: '150px' }}
                             value={stockStatusFilter}
                             onChange={(e) => setStockStatusFilter(e.target.value)}
                           >
@@ -10982,39 +11074,39 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         </div>
 
                         {/* Table */}
-                        <div style={{ overflowX: 'auto' }}>
-                          <table id="stock-summary-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                        <div className="stock-summary-table-wrap">
+                          <table id="stock-summary-table" style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
                             <thead>
                               <tr style={{ borderBottom: '2px solid var(--border-color)', background: 'rgba(255,255,255,0.02)' }}>
-                                <th style={{ padding: '0.7rem 0.5rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '50px' }}>#</th>
+                                <th style={{ padding: '0.55rem 0.35rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '44px' }}>#</th>
                                 <th
-                                  style={{ padding: '0.7rem 0.5rem', textAlign: 'left', fontWeight: 600, color: 'var(--text-secondary)', cursor: 'pointer', userSelect: 'none' }}
+                                  style={{ padding: '0.55rem 0.35rem', textAlign: 'left', fontWeight: 600, color: 'var(--text-secondary)', cursor: 'pointer', userSelect: 'none' }}
                                   onClick={() => { const dir = stockSortField === 'name' && stockSortDir === 'asc' ? 'desc' : 'asc'; setStockSortField('name'); setStockSortDir(dir); }}
                                 >
                                   Product Name {stockSortField === 'name' ? (stockSortDir === 'asc' ? '▲' : '▼') : '↕'}
                                 </th>
-                                <th style={{ padding: '0.7rem 0.5rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '80px' }}>Status</th>
+                                <th style={{ padding: '0.55rem 0.35rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '82px' }}>Status</th>
                                 <th
-                                  style={{ padding: '0.7rem 0.5rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '90px', cursor: 'pointer', userSelect: 'none' }}
+                                  style={{ padding: '0.55rem 0.35rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '72px', cursor: 'pointer', userSelect: 'none' }}
                                   onClick={() => { const dir = stockSortField === 'images' && stockSortDir === 'asc' ? 'desc' : 'asc'; setStockSortField('images'); setStockSortDir(dir); }}
                                   title="Images on the product — click a count to view or add one"
                                 >
                                   Images {stockSortField === 'images' ? (stockSortDir === 'asc' ? '▲' : '▼') : '↕'}
                                 </th>
                                 <th
-                                  style={{ padding: '0.7rem 0.5rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '100px', cursor: 'pointer', userSelect: 'none' }}
+                                  style={{ padding: '0.55rem 0.35rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '78px', cursor: 'pointer', userSelect: 'none' }}
                                   onClick={() => { const dir = stockSortField === 'stock' && stockSortDir === 'asc' ? 'desc' : 'asc'; setStockSortField('stock'); setStockSortDir(dir); }}
                                 >
                                   Stock (PCS) {stockSortField === 'stock' ? (stockSortDir === 'asc' ? '▲' : '▼') : '↕'}
                                 </th>
                                 <th
-                                  style={{ padding: '0.7rem 0.5rem', textAlign: 'right', fontWeight: 600, color: 'var(--text-secondary)', width: '120px', cursor: 'pointer', userSelect: 'none' }}
+                                  style={{ padding: '0.55rem 0.35rem', textAlign: 'right', fontWeight: 600, color: 'var(--text-secondary)', width: '105px', cursor: 'pointer', userSelect: 'none' }}
                                   onClick={() => { const dir = stockSortField === 'price' && stockSortDir === 'asc' ? 'desc' : 'asc'; setStockSortField('price'); setStockSortDir(dir); }}
                                 >
                                   Selling Price {stockSortField === 'price' ? (stockSortDir === 'asc' ? '▲' : '▼') : '↕'}
                                 </th>
                                 <th
-                                  style={{ padding: '0.7rem 0.5rem', textAlign: 'right', fontWeight: 600, color: 'var(--text-secondary)', width: '150px', cursor: 'pointer', userSelect: 'none' }}
+                                  style={{ padding: '0.55rem 0.35rem', textAlign: 'right', fontWeight: 600, color: 'var(--text-secondary)', width: '118px', cursor: 'pointer', userSelect: 'none' }}
                                   onClick={() => { const dir = stockSortField === 'total' && stockSortDir === 'asc' ? 'desc' : 'asc'; setStockSortField('total'); setStockSortDir(dir); }}
                                 >
                                   Total Value ({storeCurrency}) {stockSortField === 'total' ? (stockSortDir === 'asc' ? '▲' : '▼') : '↕'}
@@ -11027,24 +11119,24 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 const sorted = [...filteredProductsList].sort((a, b) => {
                                   const dir = stockSortDir === 'asc' ? 1 : -1;
                                   if (stockSortField === 'name') return a.title.localeCompare(b.title) * dir;
-                                  if (stockSortField === 'stock') return ((a.variants?.[0]?.inventory_quantity ?? 0) - (b.variants?.[0]?.inventory_quantity ?? 0)) * dir;
+                                  if (stockSortField === 'stock') return (productStock(a).stockTotal - productStock(b).stockTotal) * dir;
                                   if (stockSortField === 'images') return (((a.images || []).length) - ((b.images || []).length)) * dir;
                                   if (stockSortField === 'price') return ((parseFloat(a.variants?.[0]?.price) || 0) - (parseFloat(b.variants?.[0]?.price) || 0)) * dir;
-                                  if (stockSortField === 'total') return (((a.variants?.[0]?.inventory_quantity ?? 0) * (parseFloat(a.variants?.[0]?.price) || 0)) - ((b.variants?.[0]?.inventory_quantity ?? 0) * (parseFloat(b.variants?.[0]?.price) || 0))) * dir;
+                                  if (stockSortField === 'total') return (productStockValue(a) - productStockValue(b)) * dir;
                                   return 0;
                                 });
 
                                 const getStatus = (p) => {
-                                  const qty = p.variants?.[0]?.inventory_quantity ?? 0;
+                                  const qty = productStock(p).stockTotal;
                                   if (qty <= 0) return { label: 'Out of Stock', color: 'var(--accent-error)', icon: '❌' };
                                   if (p.status !== 'active') return { label: 'Draft', color: '#f59e0b', icon: '📝' };
                                   return { label: 'Active', color: 'var(--accent-success)', icon: '✅' };
                                 };
 
                                 return sorted.map((p, idx) => {
-                                  const qty = p.variants?.[0]?.inventory_quantity ?? 0;
+                                  const qty = productStock(p).stockTotal;
                                   const price = parseFloat(p.variants?.[0]?.price) || 0;
-                                  const totalVal = qty * price;
+                                  const totalVal = productStockValue(p);
                                   const status = getStatus(p);
                                   return (
                                     <tr key={p.id} style={{
@@ -11079,7 +11171,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                                 openStockActionMenu(p);
                                               }}
                                               title="Long press for Edit or Delete"
-                                              style={{ fontWeight: 500, maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer', touchAction: 'pan-y' }}
+                                              style={{ fontWeight: 500, width: '100%', overflow: 'visible', textOverflow: 'clip', whiteSpace: 'nowrap', cursor: 'pointer', touchAction: 'pan-y', fontSize: '0.78rem' }}
                                             >
                                               {p.title}
                                             </div>
@@ -11273,60 +11365,95 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 </div>
                               )}
 
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.75rem', marginBottom: '0.9rem' }}>
-                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                                  Quantity
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="1"
-                                    className="form-input"
-                                    value={stockEditForm.quantity}
-                                    onChange={(e) => setStockEditForm((prev) => ({ ...prev, quantity: e.target.value }))}
-                                    style={{ marginTop: '0.35rem', width: '100%' }}
-                                  />
-                                </label>
-                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                                  Price ({storeCurrency})
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    className="form-input"
-                                    value={stockEditForm.price}
-                                    onChange={(e) => setStockEditForm((prev) => ({ ...prev, price: e.target.value }))}
-                                    style={{ marginTop: '0.35rem', width: '100%' }}
-                                  />
-                                </label>
-                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                                  Compare-at Price
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    className="form-input"
-                                    value={stockEditForm.compareAtPrice}
-                                    onChange={(e) => setStockEditForm((prev) => ({ ...prev, compareAtPrice: e.target.value }))}
-                                    style={{ marginTop: '0.35rem', width: '100%' }}
-                                  />
-                                </label>
-                              </div>
-
-                              <fieldset style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.75rem', margin: '0 0 1rem' }}>
-                                <legend style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', padding: '0 0.35rem' }}>Charge Tax</legend>
-                                <div style={{ display: 'flex', gap: '1.25rem' }}>
-                                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.85rem' }}>
-                                    <input type="radio" name="stockChargeTax" checked={stockEditForm.taxable === true}
-                                      onChange={() => setStockEditForm((prev) => ({ ...prev, taxable: true }))} />
-                                    Yes
-                                  </label>
-                                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.85rem' }}>
-                                    <input type="radio" name="stockChargeTax" checked={stockEditForm.taxable === false}
-                                      onChange={() => setStockEditForm((prev) => ({ ...prev, taxable: false }))} />
-                                    No
-                                  </label>
+                              {Array.isArray(stockEditProduct.variants) && stockEditProduct.variants.length > 1 ? (
+                                <div style={{ marginBottom: '1rem' }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
+                                    <span>Stock per variant ({stockEditProduct.variants.length})</span>
+                                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>total {productStock(stockEditProduct).stockTotal} PCS</span>
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', maxHeight: '240px', overflowY: 'auto', paddingRight: '0.2rem' }}>
+                                    {stockEditProduct.variants.map((v) => (
+                                      <label key={v.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', fontSize: '0.8rem' }}>
+                                        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                          {v.title && v.title !== 'Default Title' ? v.title : (v.option1 || `Variant ${v.id}`)}
+                                        </span>
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          step="1"
+                                          className="form-input"
+                                          value={stockEditForm.variantQuantities?.[String(v.id)] ?? ''}
+                                          onChange={(e) => setStockEditForm((prev) => ({
+                                            ...prev,
+                                            variantQuantities: { ...(prev.variantQuantities || {}), [String(v.id)]: e.target.value },
+                                          }))}
+                                          style={{ width: '90px' }}
+                                        />
+                                      </label>
+                                    ))}
+                                  </div>
+                                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                                    This writes each shade's stock to Shopify. Price, compare-at price and tax are managed on the first variant only.
+                                  </div>
                                 </div>
-                              </fieldset>
+                              ) : (
+                                <>
+                                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.75rem', marginBottom: '0.9rem' }}>
+                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                      Quantity
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="1"
+                                        className="form-input"
+                                        value={stockEditForm.quantity}
+                                        onChange={(e) => setStockEditForm((prev) => ({ ...prev, quantity: e.target.value }))}
+                                        style={{ marginTop: '0.35rem', width: '100%' }}
+                                      />
+                                    </label>
+                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                      Price ({storeCurrency})
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        className="form-input"
+                                        value={stockEditForm.price}
+                                        onChange={(e) => setStockEditForm((prev) => ({ ...prev, price: e.target.value }))}
+                                        style={{ marginTop: '0.35rem', width: '100%' }}
+                                      />
+                                    </label>
+                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                      Compare-at Price
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        className="form-input"
+                                        value={stockEditForm.compareAtPrice}
+                                        onChange={(e) => setStockEditForm((prev) => ({ ...prev, compareAtPrice: e.target.value }))}
+                                        style={{ marginTop: '0.35rem', width: '100%' }}
+                                      />
+                                    </label>
+                                  </div>
+
+                                  <fieldset style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.75rem', margin: '0 0 1rem' }}>
+                                    <legend style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', padding: '0 0.35rem' }}>Charge Tax</legend>
+                                    <div style={{ display: 'flex', gap: '1.25rem' }}>
+                                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.85rem' }}>
+                                        <input type="radio" name="stockChargeTax" checked={stockEditForm.taxable === true}
+                                          onChange={() => setStockEditForm((prev) => ({ ...prev, taxable: true }))} />
+                                        Yes
+                                      </label>
+                                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.85rem' }}>
+                                        <input type="radio" name="stockChargeTax" checked={stockEditForm.taxable === false}
+                                          onChange={() => setStockEditForm((prev) => ({ ...prev, taxable: false }))} />
+                                        No
+                                      </label>
+                                    </div>
+                                  </fieldset>
+                                </>
+                              )}
 
                               <button type="button" className="btn btn-primary" onClick={saveStockEdit} disabled={stockEditSaving}
                                 style={{ width: '100%', padding: '0.75rem', fontWeight: 700 }}>
@@ -12150,7 +12277,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     title="Click for full stock inventory summary"
                   >Product Inventory 📊</span>
                   <span style={{ fontSize: '0.8rem', color: 'var(--accent-cyan)' }}>
-                    {filteredProducts.length} Items &nbsp;|&nbsp; 📦 {filteredProducts.reduce((sum, p) => sum + (p.variants?.[0]?.inventory_quantity ?? 0), 0)} Stock
+                    {filteredProducts.length} Items &nbsp;|&nbsp; 📦 {filteredProducts.reduce((sum, p) => sum + productStock(p).stockTotal, 0)} Stock
                   </span>
                 </div>
 
@@ -12226,9 +12353,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           <span style={{
                             fontSize: '0.8rem',
                             fontWeight: 700,
-                            color: (p.variants?.[0]?.inventory_quantity ?? 0) <= 0 ? 'var(--accent-error)' : 'var(--accent-success)'
+                            color: productStock(p).stockTotal <= 0 ? 'var(--accent-error)' : 'var(--accent-success)'
                           }}>
-                            {(p.variants?.[0]?.inventory_quantity ?? 0)}
+                            {productStock(p).stockTotal}
                           </span>
                           <span style={{ fontSize: '0.6rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Stock</span>
                         </div>
@@ -12275,17 +12402,17 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           {selectedProduct.title}
                         </h1>
                         {(() => {
-                          const qty = selectedProduct.variants?.[0]?.inventory_quantity ?? 0;
+                          const { stockTotal, variantCount, inStockVariants } = productStock(selectedProduct);
                           const waitingCount = wishlist.filter(item => String(item.productId) === String(selectedProduct.id) && item.status === 'pending').length;
                           return (
                             <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                              {qty <= 0 ? (
+                              {stockTotal <= 0 ? (
                                 <span className="status-pill status-draft" style={{ backgroundColor: 'rgba(239, 68, 68, 0.15)', color: 'var(--accent-error)', fontSize: '0.8rem', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>
-                                  ⚠️ Out of Stock (0)
+                                  ⚠️ Out of Stock (0{variantCount > 1 ? ` of ${variantCount} variants` : ''})
                                 </span>
                               ) : (
                                 <span className="status-pill status-active" style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#10b981', fontSize: '0.8rem', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>
-                                  ✓ In Stock ({qty})
+                                  ✓ In Stock ({stockTotal}{variantCount > 1 ? ` · ${inStockVariants}/${variantCount} variants` : ''})
                                 </span>
                               )}
                               {waitingCount > 0 && (
@@ -12629,6 +12756,50 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           <div className="field-value">{selectedProduct.variants?.[0]?.barcode || '(Empty)'}</div>
                         </div>
                       </div>
+
+                      {Array.isArray(selectedProduct.variants) && selectedProduct.variants.length > 0 && (
+                        <div style={{ marginTop: '1.5rem' }}>
+                          <div className="section-title-sm">
+                            Variants &amp; Stock ({selectedProduct.variants.length})
+                            <span style={{ marginLeft: '0.5rem', fontWeight: 400, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                              total {productStock(selectedProduct).stockTotal} PCS
+                            </span>
+                          </div>
+                          <div style={{ overflowX: 'auto', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                              <thead>
+                                <tr style={{ background: 'rgba(255,255,255,0.03)', color: 'var(--text-secondary)' }}>
+                                  <th style={{ textAlign: 'left', padding: '0.45rem 0.6rem' }}>Variant</th>
+                                  <th style={{ textAlign: 'right', padding: '0.45rem 0.6rem' }}>Price</th>
+                                  <th style={{ textAlign: 'center', padding: '0.45rem 0.6rem' }}>Stock</th>
+                                  <th style={{ textAlign: 'left', padding: '0.45rem 0.6rem' }}>SKU / Barcode</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {selectedProduct.variants.map((v) => {
+                                  const qty = variantQty(v);
+                                  return (
+                                    <tr key={v.id} style={{ borderTop: '1px solid var(--border-color)' }}>
+                                      <td style={{ padding: '0.4rem 0.6rem' }}>
+                                        {v.title && v.title !== 'Default Title' ? v.title : (v.option1 || '(Default)')}
+                                      </td>
+                                      <td style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>
+                                        {v.price ? `${storeCurrency} ${parseFloat(v.price).toFixed(2)}` : '—'}
+                                      </td>
+                                      <td style={{ padding: '0.4rem 0.6rem', textAlign: 'center', fontWeight: 700, color: qty > 0 ? 'var(--accent-success)' : 'var(--accent-error)' }}>
+                                        {qty}
+                                      </td>
+                                      <td style={{ padding: '0.4rem 0.6rem', color: 'var(--text-muted)' }}>
+                                        {[v.sku, v.barcode].filter(Boolean).join(' · ') || '—'}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
                       {selectedProduct.images && selectedProduct.images.length > 0 && (
                         <div className="images-section">
                           <span className="field-label" style={{ marginBottom: '0.5rem', display: 'block' }}>Product Images & Alt Tags</span>
