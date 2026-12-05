@@ -1049,6 +1049,7 @@ function App() {
   const [suggestedFaqs, setSuggestedFaqs] = useState([]);
   const [suggestedTags, setSuggestedTags] = useState('');
   const [suggestedImages, setSuggestedImages] = useState([]);
+  const [imagePreview, setImagePreview] = useState(null); // { url, fullUrl, alt, label, onRemove }
   const [seoAudit, setSeoAudit] = useState(null);
   const [seoJsonLd, setSeoJsonLd] = useState(null);
   const [suggestedHandle, setSuggestedHandle] = useState('');
@@ -3949,6 +3950,34 @@ Brands Point AE
     } finally {
       setGenerating(false);
     }
+  };
+
+  // Remove an image from the SEO workspace. Existing product images are deleted from
+  // Shopify (after a confirm); newly suggested catalogue/uploaded images are just dropped.
+  const removeSuggestedImage = async (idx) => {
+    const img = (suggestedImages || [])[idx];
+    if (!img) return;
+    const productImage = (selectedProduct?.images || []).find((i) => img.id && String(i.id) === String(img.id));
+    if (productImage) {
+      if (typeof window !== 'undefined' && !window.confirm('Remove this image from the product? It will be deleted from Shopify.')) return;
+      try {
+        const res = await fetch('/api/products/remove-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ productId: selectedProduct.id, imageId: productImage.id }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not remove the image.');
+        const nextImages = (selectedProduct.images || []).filter((i) => String(i.id) !== String(productImage.id));
+        setSelectedProduct((prev) => (prev ? { ...prev, images: nextImages } : prev));
+        setProducts((prev) => prev.map((p) => (String(p.id) === String(selectedProduct.id) ? { ...p, images: nextImages } : p)));
+        showToast('Image removed from the product.', 'success');
+      } catch (e) {
+        showToast(e.message || 'Could not remove the image.', 'error');
+        return;
+      }
+    }
+    setSuggestedImages((prev) => prev.filter((_, i) => i !== idx));
   };
 
   // Save changes to Shopify
@@ -14911,11 +14940,18 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                               </div>
                               {suggestedImages.map((img, idx) => {
                                 const originalImg = selectedProduct.images?.find(i => i.id === img.id) || {};
+                                const previewSrc = originalImg.src || img.src || 'https://placehold.co/100x100?text=Image';
                                 return (
                                   <div key={img.id || idx} className="image-seo-grid">
-                                    <img src={originalImg.src || img.src || 'https://placehold.co/100x100?text=Image'} alt="Preview" className="image-preview" />
+                                    <img src={previewSrc} alt="Preview" className="image-preview" style={{ cursor: 'zoom-in' }}
+                                      title="Click to view full size"
+                                      onClick={() => setImagePreview({ url: originalImg.src || img.src, fullUrl: originalImg.src || img.src, alt: img.alt || '', label: img.filename || img.name || 'Product image', onRemove: () => removeSuggestedImage(idx) })} />
                                     <div>
-                                      <span className="field-label" style={{ fontSize: '0.75rem' }}>AI Suggested Alt text</span>
+                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                                        <span className="field-label" style={{ fontSize: '0.75rem' }}>AI Suggested Alt text</span>
+                                        <button type="button" onClick={() => removeSuggestedImage(idx)} title="Remove this image"
+                                          style={{ background: 'transparent', border: '1px solid var(--border-color)', color: 'var(--accent-error)', borderRadius: '6px', padding: '0.15rem 0.5rem', fontSize: '0.7rem', cursor: 'pointer' }}>🗑 Remove</button>
+                                      </div>
                                       <input
                                         className="editable-suggested"
                                         style={{ padding: '0.35rem 0.5rem', marginTop: '0.2rem' }}
@@ -14952,6 +14988,26 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
           </>
         )}
       </main>
+
+      {imagePreview && (
+        <div onClick={() => setImagePreview(null)}
+          style={{ position: 'fixed', inset: 0, zIndex: 5000, background: 'rgba(0,0,0,0.94)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '1.5rem', cursor: 'zoom-out' }}>
+          <img src={imagePreview.fullUrl || imagePreview.url} alt={imagePreview.alt || ''} referrerPolicy="no-referrer"
+            style={{ maxWidth: '96vw', maxHeight: '82vh', objectFit: 'contain', borderRadius: '8px', background: '#000' }}
+            onClick={(e) => e.stopPropagation()} />
+          <div style={{ marginTop: '0.9rem', display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center' }} onClick={(e) => e.stopPropagation()}>
+            <a href={imagePreview.fullUrl || imagePreview.url} target="_blank" rel="noopener noreferrer" className="btn btn-secondary">↗ Open original</a>
+            {imagePreview.onRemove && (
+              <button type="button" onClick={() => { imagePreview.onRemove(); setImagePreview(null); }}
+                style={{ padding: '0.5rem 0.9rem', borderRadius: '8px', border: 'none', background: '#ef4444', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>🗑 Remove image</button>
+            )}
+            <button type="button" className="btn btn-secondary" onClick={() => setImagePreview(null)}>Close</button>
+          </div>
+          <div style={{ marginTop: '0.6rem', fontSize: '0.78rem', color: '#cbd5e1', textAlign: 'center', padding: '0 1rem' }}>
+            {imagePreview.label ? `${imagePreview.label} · ` : ''}click outside to close
+          </div>
+        </div>
+      )}
 
       {/* Floating Success/Error Notification */}
       {toast && (
@@ -15212,7 +15268,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem', maxHeight: '120px', overflowY: 'auto', padding: '0.25rem', background: 'rgba(0,0,0,0.2)', borderRadius: '6px' }}>
                   {tempNewImages.map((img, index) => (
                     <div key={index} style={{ position: 'relative', width: '50px', height: '50px' }}>
-                      <img src={img.src} alt="Upload preview" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '4px', border: '1px solid var(--border-color)' }} />
+                      <img src={img.src} alt="Upload preview"
+                        onClick={() => setImagePreview({ url: img.src, fullUrl: img.src, alt: img.alt || '', label: img.name || 'Uploaded image', onRemove: () => setTempNewImages(prev => prev.filter((_, i) => i !== index)) })}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '4px', border: '1px solid var(--border-color)', cursor: 'zoom-in' }} />
                       <button
                         type="button"
                         onClick={() => setTempNewImages(prev => prev.filter((_, idx) => idx !== index))}
