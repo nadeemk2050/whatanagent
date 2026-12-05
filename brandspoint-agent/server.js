@@ -5592,7 +5592,7 @@ FAQ count: ${faqCount}`;
         const out = await generateWithModel({
           prompt,
           system: 'Return strict JSON only. Use English text only. Never change the product title or inventory. Never invent product facts.',
-          selectedModel: 'qwen',
+          selectedModel: 'deepseek',
           config,
           json: true,
         });
