@@ -5485,6 +5485,283 @@ app.post('/api/products/add-variant', async (req, res) => {
   }
 });
 
+app.post('/api/products/bulk-optimize-seo', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+
+  const offset = Math.max(0, parseInt(req.body?.offset, 10) || 0);
+  const limit = Math.min(5, Math.max(1, parseInt(req.body?.limit, 10) || 5));
+  const minEnglishWords = Math.max(1000, parseInt(req.body?.minEnglishWords, 10) || 1000);
+  const faqCount = 10;
+  const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+  const headers = {
+    'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+    'Content-Type': 'application/json'
+  };
+
+  try {
+    const products = await fetchAllShopifyProducts({
+      baseUrl,
+      headers,
+      fields: 'id,title,body_html,tags,product_type,vendor,handle,variants,images,status'
+    });
+    const batch = products.slice(offset, offset + limit);
+    let successes = 0;
+    let failures = 0;
+    const errors = [];
+
+    for (const product of batch) {
+      try {
+        const firstVariant = product.variants?.[0] || {};
+        const prompt = `You are a Shopify SEO strategist and product copywriter.
+Write 1000 words or more of factual, useful English HTML copy for this cosmetics or beauty product.
+
+Preserve the product name exactly. Do not rename or translate the storefront title.
+Do not invent ingredients, certifications, medical claims, shade data, or package size. Use only the title and existing description as evidence.
+Do not change price or inventory.
+The response must be strict JSON only, with no markdown.
+
+Generate exactly 10 FAQs and these fields:
+{
+  "seoTitle": "under 60 characters",
+  "seoDescription": "120-160 characters",
+  "optimizedDescription": "SEO HTML with an answer summary, quick facts, benefits, suitable-for, how-to-use, ingredients or formulation only when known, care, authenticity, and FAQs",
+  "optimizedTags": ["8 to 12 clean search tags"],
+  "productType": "specific product category",
+  "vendor": "clean brand/vendor",
+  "faqs": [{"question":"...","answer":"1-3 factual sentences"}]
+}
+
+Product Name: ${product.title || ''}
+Existing Description: ${product.body_html || ''}
+Existing Tags: ${product.tags || ''}
+Existing Product Type: ${product.product_type || ''}
+Existing Vendor: ${product.vendor || ''}
+Selling Price: ${firstVariant.price || '0.00'}
+Currency: ${config.storeCurrency || 'Rs'}
+Minimum English description words: ${minEnglishWords}
+FAQ count: ${faqCount}`;
+
+        const out = await generateWithModel({
+          prompt,
+          system: 'Return strict JSON only. Never change the product title or inventory. Never invent product facts.',
+          selectedModel: 'qwen',
+          config,
+          json: true,
+        });
+        let seo;
+        try {
+          const cleaned = String(out.text || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+          seo = JSON.parse(cleaned);
+        } catch (parseError) {
+          throw new Error(`AI JSON parse failed: ${parseError.message}`);
+        }
+
+        const baseDescription = String(seo.optimizedDescription || '').trim();
+        if (!baseDescription) throw new Error('AI did not return an optimized description.');
+        const descriptionWithFaq = baseDescription.replace(/\s*<div[^>]*data-ai-faq="true"[\s\S]*?<\/div>\s*$/i, '') + buildFaqHtml(seo.faqs || []);
+        const productPayload = {
+          id: product.id,
+          body_html: descriptionWithFaq,
+          tags: Array.isArray(seo.optimizedTags) ? seo.optimizedTags.join(', ') : product.tags || '',
+          product_type: String(seo.productType || product.product_type || '').trim(),
+          vendor: String(seo.vendor || product.vendor || '').trim(),
+          metafields_global_title_tag: String(seo.seoTitle || '').trim().slice(0, 60),
+          metafields_global_description_tag: String(seo.seoDescription || '').trim().slice(0, 160),
+        };
+
+        const updateRes = await fetch(`${baseUrl}/products/${product.id}.json`, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ product: productPayload })
+        });
+        if (!updateRes.ok) throw new Error(await updateRes.text());
+
+        for (const variant of product.variants || []) {
+          await fetch(`${baseUrl}/variants/${variant.id}.json`, {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify({ variant: { id: variant.id, taxable: false } })
+          });
+        }
+
+        successes += 1;
+      } catch (err) {
+        failures += 1;
+        errors.push({ id: product.id, title: product.title, error: err.message });
+      }
+    }
+
+    PRODUCT_CACHE.delete(cacheKeyFor(req));
+    const nextOffset = offset + batch.length;
+    res.json({
+      offset,
+      nextOffset,
+      complete: nextOffset >= products.length,
+      total: products.length,
+      successes,
+      failures,
+      errors,
+    });
+  } catch (err) {
+    console.error('[Bulk SEO Optimization] error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+async function fetchAllShopifyProducts({ baseUrl, headers, fields = 'id,title,variants,status' }) {
+  const products = [];
+  let page = 1;
+  while (true) {
+    const res = await fetch(`${baseUrl}/products.json?limit=250&page=${page}&fields=${encodeURIComponent(fields)}`, { headers });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const pageItems = Array.isArray(data.products) ? data.products : [];
+    products.push(...pageItems);
+    if (pageItems.length < 250) break;
+    page += 1;
+  }
+  return products;
+}
+
+app.post('/api/products/bulk-import', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+  const dryRun = Boolean(req.body?.dryRun);
+  const offset = Math.max(0, parseInt(req.body?.offset, 10) || 0);
+  const limit = Math.min(25, Math.max(1, parseInt(req.body?.limit, 10) || 25));
+  const positiveRows = rows
+    .map((row) => ({
+      name: String(row.name || row.Name || '').trim(),
+      quantity: Math.max(0, Math.floor(Number(row.quantity ?? row.Stock ?? 0) || 0)),
+    }))
+    .filter((row) => row.name && row.quantity > 0);
+  const batch = positiveRows.slice(offset, offset + limit);
+
+  const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+  const headers = {
+    'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+    'Content-Type': 'application/json'
+  };
+
+  if (dryRun) {
+    const existing = await fetchAllShopifyProducts({ baseUrl, headers, fields: 'id,title,variants,status' });
+    const existingNames = new Map(existing.map((product) => [String(product.title || '').trim().toLowerCase(), product]));
+    const toCreate = batch.filter((row) => !existingNames.has(row.name.toLowerCase()));
+    const toUpdate = batch.filter((row) => existingNames.has(row.name.toLowerCase()));
+    return res.json({
+      dryRun: true,
+      offset,
+      nextOffset: offset + batch.length,
+      complete: offset + batch.length >= positiveRows.length,
+      totalPositive: positiveRows.length,
+      wouldCreate: toCreate.length,
+      wouldUpdate: toUpdate.length,
+      created: 0,
+      updated: 0,
+      skipped: rows.length - positiveRows.length,
+      failures: 0,
+      sampleCreate: toCreate.slice(0, 10).map((row) => row.name),
+      sampleUpdate: toUpdate.slice(0, 10).map((row) => row.name),
+    });
+  }
+
+  try {
+    const existing = await fetchAllShopifyProducts({ baseUrl, headers, fields: 'id,title,variants,status' });
+    const existingNames = new Map(existing.map((product) => [String(product.title || '').trim().toLowerCase(), product]));
+    let created = 0;
+    let updated = 0;
+    let failures = 0;
+    const errors = [];
+
+    for (const row of batch) {
+      try {
+        const existingProduct = existingNames.get(row.name.toLowerCase());
+        if (existingProduct) {
+          const variant = existingProduct.variants?.[0];
+          if (variant?.id) {
+            await setVariantInventoryLevel({
+              baseUrl,
+              headers,
+              token: config.SHOPIFY_ACCESS_TOKEN,
+              variantId: variant.id,
+              quantity: row.quantity,
+            });
+            await fetch(`${baseUrl}/variants/${variant.id}.json`, {
+              method: 'PUT',
+              headers,
+              body: JSON.stringify({ variant: { id: variant.id, taxable: false } })
+            });
+          }
+          updated += 1;
+          continue;
+        }
+
+        const createRes = await fetch(`${baseUrl}/products.json`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            product: {
+              title: row.name,
+              status: 'active',
+              variants: [{
+                price: '0.00',
+                inventory_management: 'shopify',
+                taxable: false,
+                inventory_quantity: 0,
+              }],
+              images: [],
+            }
+          })
+        });
+        if (!createRes.ok) {
+          throw new Error(await createRes.text());
+        }
+        const createdData = await createRes.json();
+        const createdVariant = createdData.product?.variants?.[0];
+        if (createdVariant?.id) {
+          await setVariantInventoryLevel({
+            baseUrl,
+            headers,
+            token: config.SHOPIFY_ACCESS_TOKEN,
+            variantId: createdVariant.id,
+            quantity: row.quantity,
+          });
+        }
+        created += 1;
+        existingNames.set(row.name.toLowerCase(), createdData.product);
+      } catch (err) {
+        failures += 1;
+        errors.push({ name: row.name, error: err.message });
+      }
+    }
+
+    PRODUCT_CACHE.delete(cacheKeyFor(req));
+    const nextOffset = offset + batch.length;
+    res.json({
+      dryRun: false,
+      offset,
+      nextOffset,
+      complete: nextOffset >= positiveRows.length,
+      totalPositive: positiveRows.length,
+      created,
+      updated,
+      skipped: rows.length - positiveRows.length,
+      failures,
+      errors,
+    });
+  } catch (err) {
+    console.error('[Bulk Inventory Import] error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Update editable Stock Inventory Summary fields only. Untouched fields are omitted
 // from Shopify requests so a partial edit never overwrites unrelated values.
 app.post('/api/update-stock-fields', async (req, res) => {

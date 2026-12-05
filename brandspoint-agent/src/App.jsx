@@ -647,6 +647,12 @@ function App() {
   const [quickAddCatalogQuery, setQuickAddCatalogQuery] = useState('');
   const [quickAddCatalogResults, setQuickAddCatalogResults] = useState([]);
   const [quickAddCatalogLoading, setQuickAddCatalogLoading] = useState(false);
+  const [showInventoryImport, setShowInventoryImport] = useState(false);
+  const [inventoryImportRows, setInventoryImportRows] = useState([]);
+  const [inventoryImportRunning, setInventoryImportRunning] = useState(false);
+  const [inventoryImportResult, setInventoryImportResult] = useState(null);
+  const [inventorySeoRunning, setInventorySeoRunning] = useState(false);
+  const [inventorySeoResult, setInventorySeoResult] = useState(null);
   const [stockEditProduct, setStockEditProduct] = useState(null);
   const [stockEditForm, setStockEditForm] = useState(null);
   const [stockEditSaving, setStockEditSaving] = useState(false);
@@ -1217,6 +1223,127 @@ function App() {
       showToast('Could not search the product database.', 'error');
     } finally {
       setQuickAddCatalogLoading(false);
+    }
+  };
+
+  const loadInventoryWorkbook = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+      const normalized = rows.map((row) => {
+        const nameKey = Object.keys(row).find((key) => String(key).trim().toLowerCase() === 'name');
+        const stockKey = Object.keys(row).find((key) => String(key).trim().toLowerCase() === 'stock');
+        const name = nameKey ? String(row[nameKey] || '').trim() : '';
+        const quantity = stockKey ? Number(row[stockKey]) : 0;
+        return { name, quantity: Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : 0 };
+      }).filter((row) => row.name);
+      const positive = normalized.filter((row) => row.quantity > 0);
+      setInventoryImportRows(normalized);
+      setInventoryImportResult({
+        mode: 'loaded',
+        totalRows: normalized.length,
+        positiveRows: positive.length,
+        zeroRows: normalized.length - positive.length,
+        stockTotal: positive.reduce((sum, row) => sum + row.quantity, 0),
+      });
+    } catch (err) {
+      showToast(err.message || 'Could not read inventory workbook.', 'error');
+    } finally {
+      event.target.value = '';
+    }
+  };
+
+  const runInventoryImport = async (dryRun = false) => {
+    if (!inventoryImportRows.length) {
+      showToast('Load an inventory workbook first.', 'error');
+      return;
+    }
+    setInventoryImportRunning(true);
+    setInventoryImportResult(null);
+    try {
+      let offset = 0;
+      let complete = false;
+      const aggregate = {
+        dryRun,
+        created: 0,
+        updated: 0,
+        skipped: 0,
+        failures: 0,
+        wouldCreate: 0,
+        wouldUpdate: 0,
+        totalPositive: 0,
+        errors: [],
+      };
+      while (!complete) {
+        const res = await fetch('/api/products/bulk-import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rows: inventoryImportRows, dryRun, offset, limit: 25 }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || 'Bulk inventory import failed.');
+        aggregate.created += data.created || 0;
+        aggregate.updated += data.updated || 0;
+        aggregate.skipped = data.skipped || aggregate.skipped;
+        aggregate.failures += data.failures || 0;
+        aggregate.wouldCreate += data.wouldCreate || 0;
+        aggregate.wouldUpdate += data.wouldUpdate || 0;
+        aggregate.totalPositive = data.totalPositive || aggregate.totalPositive;
+        if (Array.isArray(data.errors)) aggregate.errors.push(...data.errors);
+        complete = Boolean(data.complete);
+        offset = data.nextOffset || offset + 25;
+        if (!complete) await new Promise((resolve) => setTimeout(resolve, 800));
+      }
+      setInventoryImportResult(aggregate);
+      if (!dryRun) {
+        const refreshed = await fetch('/api/products?refresh=true');
+        const refreshedData = await refreshed.json();
+        if (refreshedData.products) setProducts(refreshedData.products);
+      }
+    } catch (err) {
+      showToast(err.message || 'Bulk inventory import failed.', 'error');
+    } finally {
+      setInventoryImportRunning(false);
+    }
+  };
+
+  const runInventorySeoOptimization = async () => {
+    setInventorySeoRunning(true);
+    setInventorySeoResult(null);
+    try {
+      let offset = 0;
+      let limit = 5;
+      let complete = false;
+      let successes = 0;
+      let failures = 0;
+      const errors = [];
+      while (!complete) {
+        const res = await fetch('/api/products/bulk-optimize-seo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ offset, limit, minEnglishWords: 1000, faqCount: 10 }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || 'Bulk SEO optimization failed.');
+        successes += data.successes || 0;
+        failures += data.failures || 0;
+        if (Array.isArray(data.errors)) errors.push(...data.errors);
+        complete = Boolean(data.complete);
+        offset = data.nextOffset || offset + limit;
+        if (!complete) await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      setInventorySeoResult({ successes, failures, errors });
+      const refreshed = await fetch('/api/products?refresh=true');
+      const refreshedData = await refreshed.json();
+      if (refreshedData.products) setProducts(refreshedData.products);
+    } catch (err) {
+      showToast(err.message || 'Bulk SEO optimization failed.', 'error');
+    } finally {
+      setInventorySeoRunning(false);
     }
   };
 
@@ -4730,6 +4857,14 @@ Brands Point AE
                 title="Add New Product"
               >
                 ＋ Add New
+              </button>
+              <button
+                type="button"
+                className="icon-btn stock-action-text"
+                onClick={() => setShowInventoryImport(true)}
+                title="Import inventory workbook and run SEO"
+              >
+                Import Inventory
               </button>
               <button
                 type="button"
@@ -11681,6 +11816,63 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </tfoot>
                           </table>
                         </div>
+                        {showInventoryImport && createPortal(
+                          <div
+                            onClick={() => !inventoryImportRunning && !inventorySeoRunning && setShowInventoryImport(false)}
+                            style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box' }}
+                          >
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ width: '100%', maxWidth: '720px', maxHeight: '88vh', overflowY: 'auto', background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.25rem', boxShadow: '0 18px 60px rgba(0,0,0,0.45)' }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                                <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Bulk Inventory Import & SEO</h3>
+                                <button type="button" onClick={() => setShowInventoryImport(false)} disabled={inventoryImportRunning || inventorySeoRunning} style={{ background: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-secondary)', borderRadius: '8px', width: '34px', height: '34px' }}>×</button>
+                              </div>
+                              <label style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minHeight: '82px', border: '1px dashed var(--border-color)', borderRadius: '8px', padding: '0.75rem', cursor: 'pointer' }}>
+                                <span style={{ width: '58px', height: '58px', borderRadius: '8px', background: 'rgba(99,102,241,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.4rem' }}>📊</span>
+                                <span>
+                                  <strong style={{ display: 'block', fontSize: '0.86rem' }}>Select inventory workbook</strong>
+                                  <span style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>Name and Stock columns; positive stock is imported, tax is always No, and names are preserved.</span>
+                                </span>
+                                <input type="file" accept=".xlsx,.xls" onChange={loadInventoryWorkbook} style={{ display: 'none' }} />
+                              </label>
+
+                              {inventoryImportResult && (
+                                <div style={{ marginTop: '0.75rem', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.025)', fontSize: '0.78rem' }}>
+                                  {inventoryImportResult.mode === 'loaded' ? (
+                                    <div>
+                                      <strong>Workbook loaded:</strong> {inventoryImportResult.totalRows} rows · {inventoryImportResult.positiveRows} positive-stock · {inventoryImportResult.zeroRows} zero/missing · {inventoryImportResult.stockTotal} total units
+                                    </div>
+                                  ) : (
+                                    <div>
+                                      <strong>{inventoryImportResult.dryRun ? 'Dry run:' : 'Import:'}</strong> {inventoryImportResult.created} created · {inventoryImportResult.updated} existing updated · {inventoryImportResult.skipped} zero/invalid skipped · {inventoryImportResult.failures} failed
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {inventorySeoResult && (
+                                <div style={{ marginTop: '0.75rem', padding: '0.75rem', borderRadius: '8px', border: '1px solid rgba(16,185,129,0.25)', background: 'rgba(16,185,129,0.06)', fontSize: '0.78rem' }}>
+                                  <strong>SEO optimization:</strong> {inventorySeoResult.successes} successful · {inventorySeoResult.failures} failed
+                                </div>
+                              )}
+
+                              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                                <button type="button" className="btn btn-secondary" onClick={() => runInventoryImport(true)} disabled={inventoryImportRunning || inventorySeoRunning || !inventoryImportRows.length}>
+                                  {inventoryImportRunning ? 'Working…' : 'Dry Run'}
+                                </button>
+                                <button type="button" className="btn btn-primary" onClick={() => runInventoryImport(false)} disabled={inventoryImportRunning || inventorySeoRunning || !inventoryImportRows.length}>
+                                  {inventoryImportRunning ? 'Importing…' : 'Create & Update 618+ Products'}
+                                </button>
+                                <button type="button" className="btn btn-primary" onClick={runInventorySeoOptimization} disabled={inventoryImportRunning || inventorySeoRunning}>
+                                  {inventorySeoRunning ? 'Optimizing SEO…' : 'Optimize All 1000-word / 10 FAQ'}
+                                </button>
+                              </div>
+                            </div>
+                          </div>,
+                          document.body
+                        )}
                         {showAddVariantModal && createPortal(
                           <div
                             onClick={() => !addVariantSaving && setShowAddVariantModal(false)}
