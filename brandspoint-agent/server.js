@@ -5846,15 +5846,19 @@ app.post('/api/products/bulk-import', async (req, res) => {
 
   const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
   const dryRun = Boolean(req.body?.dryRun);
+  const includeZero = Boolean(req.body?.includeZero);
   const offset = Math.max(0, parseInt(req.body?.offset, 10) || 0);
   const limit = Math.min(25, Math.max(1, parseInt(req.body?.limit, 10) || 25));
-  const positiveRows = rows
+  const importRows = rows
     .map((row) => ({
       name: String(row.name || row.Name || '').trim(),
       quantity: Math.max(0, Math.floor(Number(row.quantity ?? row.Stock ?? 0) || 0)),
+      status: includeZero && Math.max(0, Math.floor(Number(row.quantity ?? row.Stock ?? 0) || 0)) === 0
+        ? 'draft'
+        : (row.status === 'draft' ? 'draft' : 'active'),
     }))
-    .filter((row) => row.name && row.quantity > 0);
-  const batch = positiveRows.slice(offset, offset + limit);
+    .filter((row) => row.name && (includeZero || row.quantity > 0));
+  const batch = importRows.slice(offset, offset + limit);
 
   const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
   const headers = {
@@ -5872,13 +5876,13 @@ app.post('/api/products/bulk-import', async (req, res) => {
         dryRun: true,
         offset,
         nextOffset: offset + batch.length,
-        complete: offset + batch.length >= positiveRows.length,
-        totalPositive: positiveRows.length,
+        complete: offset + batch.length >= importRows.length,
+        totalPositive: importRows.length,
         wouldCreate: toCreate.length,
         wouldUpdate: toUpdate.length,
         created: 0,
         updated: 0,
-        skipped: rows.length - positiveRows.length,
+        skipped: rows.length - importRows.length,
         failures: 0,
         sampleCreate: toCreate.slice(0, 10).map((row) => row.name),
         sampleUpdate: toUpdate.slice(0, 10).map((row) => row.name),
@@ -5916,6 +5920,13 @@ app.post('/api/products/bulk-import', async (req, res) => {
               body: JSON.stringify({ variant: { id: variant.id, taxable: false } })
             });
           }
+          if (row.status === 'draft') {
+            await fetch(`${baseUrl}/products/${existingProduct.id}.json`, {
+              method: 'PUT',
+              headers,
+              body: JSON.stringify({ product: { id: existingProduct.id, status: 'draft' } })
+            });
+          }
           updated += 1;
           continue;
         }
@@ -5926,7 +5937,7 @@ app.post('/api/products/bulk-import', async (req, res) => {
           body: JSON.stringify({
             product: {
               title: row.name,
-              status: 'active',
+              status: row.status === 'draft' ? 'draft' : 'active',
               variants: [{
                 price: '0.00',
                 inventory_management: 'shopify',
@@ -5965,11 +5976,11 @@ app.post('/api/products/bulk-import', async (req, res) => {
       dryRun: false,
       offset,
       nextOffset,
-      complete: nextOffset >= positiveRows.length,
-      totalPositive: positiveRows.length,
+      complete: nextOffset >= importRows.length,
+      totalPositive: importRows.length,
       created,
       updated,
-      skipped: rows.length - positiveRows.length,
+      skipped: rows.length - importRows.length,
       failures,
       errors,
     });
