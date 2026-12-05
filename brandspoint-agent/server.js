@@ -4268,6 +4268,44 @@ app.post('/api/products/add-image', async (req, res) => {
   }
 });
 
+// POST /api/products/remove-image - delete one image from a product.
+// Used by the image picker's ✕ button so an owner can drop a wrong or duplicate photo.
+app.post('/api/products/remove-image', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+
+  const { productId, imageId } = req.body || {};
+  if (!productId || !imageId) return res.status(400).json({ error: 'productId and imageId are required.' });
+
+  try {
+    const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+    const headers = {
+      'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+      'Content-Type': 'application/json'
+    };
+
+    const delRes = await fetch(`${baseUrl}/products/${productId}/images/${imageId}.json`, { method: 'DELETE', headers });
+    if (!delRes.ok) {
+      const detail = await delRes.text().catch(() => '');
+      return res.status(delRes.status).json({ error: `Shopify delete error: ${detail.slice(0, 300)}` });
+    }
+
+    let images = [];
+    const prodRes = await fetch(`${baseUrl}/products/${productId}.json?fields=id,images`, { headers });
+    if (prodRes.ok) {
+      const prodData = await prodRes.json();
+      images = prodData.product?.images || [];
+    }
+
+    res.json({ success: true, images });
+  } catch (err) {
+    console.error('Error in /api/products/remove-image:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Update product for Google Merchant optimization (title, category, GTIN)
 app.post('/api/products/update-merchant', async (req, res) => {
   const config = requestConfig(req);

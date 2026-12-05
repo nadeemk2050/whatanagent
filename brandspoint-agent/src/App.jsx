@@ -172,6 +172,8 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
   const [barcodeInfo, setBarcodeInfo] = useState(null);
   const [barcodeLoading, setBarcodeLoading] = useState(false);
   const [barcodeError, setBarcodeError] = useState('');
+  const [preview, setPreview] = useState(null); // { url, fullUrl, alt, label } selected but NOT saved
+  const [zoom, setZoom] = useState(false);
   const fileRef = useRef(null);
 
   const sku = (product.variants && product.variants[0] && product.variants[0].sku) || '';
@@ -242,8 +244,10 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
       setNote(data.optimised
         ? `Added and optimised to WebP${data.savedBytes ? ` — saved ${Math.round(data.savedBytes / 1024)} KB` : ''}.`
         : 'Added. (Optimiser unavailable on the server, so the original was uploaded.)');
+      return true;
     } catch (e) {
       setError(e.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -255,10 +259,51 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
     if (!/^image\//.test(file.type)) { setError('Please choose an image file.'); return; }
     if (file.size > 12 * 1024 * 1024) { setError('That file is larger than 12 MB.'); return; }
     const reader = new FileReader();
-    reader.onload = () => addImage({ imageData: String(reader.result), alt: product.title });
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      setError(''); setNote('');
+      setPreview({ url: dataUrl, fullUrl: dataUrl, alt: product.title, label: `Uploaded file · ${file.name}` });
+    };
     reader.onerror = () => setError('Could not read that file.');
     reader.readAsDataURL(file);
     event.target.value = '';
+  }
+
+  // Nothing is uploaded until this is pressed, so an owner can inspect the full image first.
+  async function saveSelected() {
+    if (!preview) return;
+    const url = preview.fullUrl || preview.url;
+    const payload = url.startsWith('data:')
+      ? { imageData: url, alt: preview.alt || product.title }
+      : { imageUrl: url, alt: preview.alt || product.title };
+    const ok = await addImage(payload);
+    if (ok) { setPreview(null); setZoom(false); }
+  }
+
+  // Delete an image that is already on the product (not just the pending selection).
+  async function removeImage(im) {
+    const imageId = im && im.id;
+    if (!imageId || imageId === 'primary') { setError('This image cannot be removed from here.'); return; }
+    if (typeof window !== 'undefined' && !window.confirm('Remove this image from the product? It will be deleted from Shopify.')) return;
+    setBusy(true); setError(''); setNote('');
+    try {
+      const res = await fetch('/api/products/remove-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId: product.id, imageId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not remove the image.');
+      const next = Array.isArray(data.images) ? data.images : images.filter((x) => String(x.id) !== String(imageId));
+      setImages(next);
+      onUpdated && onUpdated(product.id, next);
+      setNote('Image removed from the product.');
+      setPreview(null);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function searchCatalogue(term) {
@@ -330,12 +375,19 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
           {images.map((im, i) => {
             const src = thumbOf(im);
             return src ? (
-              <a key={im.id || im.src || i} href={src} target="_blank" rel="noopener noreferrer"
-              style={{ display: 'block', border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', background: '#0b0d1a', aspectRatio: '1 / 1' }}
-              title={im.alt || ''}>
-              <img src={src} alt={im.alt || ''} loading="eager"
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              </a>
+              <div key={im.id || im.src || i} style={{ position: 'relative', border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', background: '#0b0d1a', aspectRatio: '1 / 1' }}>
+                <a href={src} target="_blank" rel="noopener noreferrer"
+                  style={{ display: 'block', width: '100%', height: '100%' }}
+                  title={im.alt || ''}>
+                  <img src={src} alt={im.alt || ''} loading="eager"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                </a>
+                {im.id && im.id !== 'primary' && (
+                  <button type="button" onClick={() => removeImage(im)} disabled={busy}
+                    title="Remove this image from the product"
+                    style={{ position: 'absolute', top: '4px', right: '4px', width: '22px', height: '22px', padding: 0, borderRadius: '999px', border: 'none', background: 'rgba(0,0,0,0.72)', color: '#fff', cursor: busy ? 'wait' : 'pointer', fontSize: '0.7rem', lineHeight: '22px' }}>✕</button>
+                )}
+              </div>
             ) : (
               <div key={i} style={{ aspectRatio: '1 / 1', border: '1px solid var(--border-color)', borderRadius: '8px', background: '#0b0d1a', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: '0.75rem' }}>
                 Image unavailable
@@ -346,6 +398,31 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
             style={{ border: '2px dashed var(--border-color)', borderRadius: '8px', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', aspectRatio: '1 / 1', fontSize: '1.6rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             title="Add an image">+</button>
         </div>
+
+        {preview && (
+          <div style={{ position: 'fixed', left: '50%', bottom: '1rem', transform: 'translateX(-50%)', zIndex: 3900, width: 'min(820px, calc(100vw - 2rem))', boxSizing: 'border-box', border: '1px solid var(--accent-primary, #6366f1)', borderRadius: '12px', padding: '0.75rem', display: 'flex', gap: '0.9rem', alignItems: 'center', background: 'var(--bg-secondary, #14162b)', boxShadow: '0 18px 60px rgba(0,0,0,0.55)' }}>
+            <button type="button" onClick={() => setZoom(true)} title="Click to zoom"
+              style={{ flex: '0 0 auto', width: '150px', height: '150px', padding: 0, border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', background: '#0b0d1a', cursor: 'zoom-in' }}>
+              <img src={preview.url} alt={preview.alt || ''} referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+            </button>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: '0.85rem', fontWeight: 700 }}>Selected image — not saved yet</div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{preview.label || preview.alt || 'Image'}</div>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.7rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button type="button" className="btn btn-primary" onClick={saveSelected} disabled={busy}
+                  style={{ padding: '0.55rem 1rem', borderRadius: '8px', fontWeight: 700 }}>
+                  {busy ? 'Saving…' : '✓ Save & Update product'}
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => setZoom(true)}
+                  style={{ padding: '0.5rem 0.8rem', borderRadius: '8px' }}>🔍 View large</button>
+                <a href={preview.fullUrl || preview.url} target="_blank" rel="noopener noreferrer" className="btn btn-secondary"
+                  style={{ padding: '0.5rem 0.8rem', borderRadius: '8px', textDecoration: 'none' }}>↗ Open original</a>
+                <button type="button" className="btn btn-secondary" onClick={() => setPreview(null)}
+                  style={{ padding: '0.5rem 0.8rem', borderRadius: '8px' }}>✕ Remove selection</button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Add panel */}
         <div style={{ marginTop: '1.1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
@@ -401,9 +478,9 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: '0.5rem' }}>
                     {matches.flatMap((m) => (m.images || []).map((im, i) => (
                       <button key={m.source + ':' + m.handle + ':' + i}
-                        onClick={() => addImage({ imageUrl: im.src, alt: product.title })}
+                        onClick={() => { setError(''); setNote(''); setPreview({ url: im.src, fullUrl: im.src, alt: product.title, label: `${m.title || m.handle}${m.source ? ' · ' + m.source : ''}` }); }}
                         disabled={busy}
-                        title={`${m.source} · ${m.title || m.handle}`}
+                        title={`Click to preview — ${m.source} · ${m.title || m.handle}`}
                         style={{ padding: 0, border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', cursor: busy ? 'wait' : 'pointer', background: '#0b0d1a', aspectRatio: '1 / 1' }}>
                         <img src={im.src} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                       </button>
@@ -424,9 +501,9 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
                           <div style={{ fontSize: '0.8rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title}</div>
                           <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{r.vendor || ''} · {r.imageCount} image{r.imageCount === 1 ? '' : 's'}</div>
                         </div>
-                        <button disabled={busy || !r.imageSrc} onClick={() => addImage({ imageUrl: r.imageSrc, alt: product.title })}
+                        <button disabled={busy || !r.imageSrc} onClick={() => { setError(''); setNote(''); setPreview({ url: r.imageSrc, fullUrl: r.imageSrc, alt: product.title, label: r.title }); }}
                           style={{ padding: '0.35rem 0.7rem', borderRadius: '6px', border: '1px solid var(--border-color)', cursor: busy ? 'wait' : 'pointer', fontSize: '0.75rem' }}>
-                          Use image
+                          Preview
                         </button>
                       </div>
                     ))}
@@ -435,7 +512,7 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
               )}
 
               <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.7rem' }}>
-                Images come from the WhatAnAgent cosmetics database. Picking one copies it onto this product — the catalogue is not changed.
+                Images come from the WhatAnAgent cosmetics database. Click an image to preview it — nothing is uploaded until you press <strong>Save &amp; Update product</strong>.
               </div>
             </div>
           )}
@@ -460,8 +537,8 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.5rem' }}>
                     {barcodeImages.map((src, i) => (
-                      <button key={i} type="button" onClick={() => addImage({ imageUrl: src, alt: product.title })} disabled={busy}
-                        title="Use this verified image"
+                      <button key={i} type="button" onClick={() => { setError(''); setNote(''); setPreview({ url: src, fullUrl: src, alt: product.title, label: `Verified barcode ${barcode} · Open Beauty Facts` }); }} disabled={busy}
+                        title="Click to preview this verified image"
                         style={{ padding: 0, border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', cursor: busy ? 'wait' : 'pointer', background: '#0b0d1a', aspectRatio: '1 / 1' }}>
                         <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
                       </button>
@@ -521,10 +598,10 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
                             {result.source}
                           </div>
                         )}
-                        <button type="button" onClick={() => addImage({ imageUrl: result.original || result.thumbnail, alt: `${product.title} - ${result.source || 'Google Images'}` })}
+                        <button type="button" onClick={() => { setError(''); setNote(''); setPreview({ url: result.thumbnail || result.original, fullUrl: result.original || result.thumbnail, alt: `${product.title} - ${result.source || 'Google Images'}`, label: result.title }); }}
                           disabled={busy || !(result.original || result.thumbnail)}
                           style={{ width: '100%', marginTop: '0.45rem', padding: '0.38rem', borderRadius: '6px', border: '1px solid var(--border-color)', cursor: busy ? 'wait' : 'pointer', fontSize: '0.72rem', background: 'rgba(99,102,241,0.12)' }}>
-                          {busy ? 'Adding…' : 'Optimise & Add'}
+                          {busy ? '…' : 'Preview & select'}
                         </button>
                       </div>
                     </div>
@@ -534,6 +611,17 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
             </div>
           )}
         </div>
+
+        {zoom && preview && (
+          <div onClick={() => setZoom(false)}
+            style={{ position: 'fixed', inset: 0, zIndex: 4000, background: 'rgba(0,0,0,0.94)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '1.5rem', cursor: 'zoom-out' }}>
+            <img src={preview.fullUrl || preview.url} alt={preview.alt || ''} referrerPolicy="no-referrer"
+              style={{ maxWidth: '96vw', maxHeight: '86vh', objectFit: 'contain', borderRadius: '8px', background: '#000' }} />
+            <div style={{ marginTop: '0.8rem', fontSize: '0.8rem', color: '#cbd5e1', textAlign: 'center', padding: '0 1rem' }}>
+              Click anywhere to close{preview.label ? ` · ${preview.label}` : ''}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
