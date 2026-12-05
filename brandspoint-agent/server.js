@@ -5651,25 +5651,30 @@ app.post('/api/products/bulk-import', async (req, res) => {
   };
 
   if (dryRun) {
-    const existing = await fetchAllShopifyProducts({ baseUrl, headers, fields: 'id,title,variants,status' });
-    const existingNames = new Map(existing.map((product) => [String(product.title || '').trim().toLowerCase(), product]));
-    const toCreate = batch.filter((row) => !existingNames.has(row.name.toLowerCase()));
-    const toUpdate = batch.filter((row) => existingNames.has(row.name.toLowerCase()));
-    return res.json({
-      dryRun: true,
-      offset,
-      nextOffset: offset + batch.length,
-      complete: offset + batch.length >= positiveRows.length,
-      totalPositive: positiveRows.length,
-      wouldCreate: toCreate.length,
-      wouldUpdate: toUpdate.length,
-      created: 0,
-      updated: 0,
-      skipped: rows.length - positiveRows.length,
-      failures: 0,
-      sampleCreate: toCreate.slice(0, 10).map((row) => row.name),
-      sampleUpdate: toUpdate.slice(0, 10).map((row) => row.name),
-    });
+    try {
+      const existing = await fetchAllShopifyProducts({ baseUrl, headers, fields: 'id,title,variants,status' });
+      const existingNames = new Map(existing.map((product) => [String(product.title || '').trim().toLowerCase(), product]));
+      const toCreate = batch.filter((row) => !existingNames.has(row.name.toLowerCase()));
+      const toUpdate = batch.filter((row) => existingNames.has(row.name.toLowerCase()));
+      return res.json({
+        dryRun: true,
+        offset,
+        nextOffset: offset + batch.length,
+        complete: offset + batch.length >= positiveRows.length,
+        totalPositive: positiveRows.length,
+        wouldCreate: toCreate.length,
+        wouldUpdate: toUpdate.length,
+        created: 0,
+        updated: 0,
+        skipped: rows.length - positiveRows.length,
+        failures: 0,
+        sampleCreate: toCreate.slice(0, 10).map((row) => row.name),
+        sampleUpdate: toUpdate.slice(0, 10).map((row) => row.name),
+      });
+    } catch (err) {
+      console.error('[Bulk Inventory Import Dry Run] error:', err);
+      return res.status(500).json({ error: err.message });
+    }
   }
 
   try {
