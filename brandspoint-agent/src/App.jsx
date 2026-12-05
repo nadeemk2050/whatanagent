@@ -1156,18 +1156,27 @@ function App() {
         const price = Number(row.price);
         if (!Number.isInteger(quantity) || quantity < 0) throw new Error(`Invalid quantity for ${row.title}.`);
         if (!Number.isFinite(price) || price < 0) throw new Error(`Invalid selling price for ${row.title}.`);
-        const variant = product.variants?.[0] || {};
+        const variants = Array.isArray(product.variants) ? product.variants : [];
+        const variant = variants[0] || {};
+        const bulkPayload = {
+          productId: product.id,
+          variantId: variant.id,
+          title: row.title.trim(),
+          status: row.status,
+          price,
+        };
+        if (variants.length > 1) {
+          bulkPayload.variantStock = variants.map((item, index) => ({
+            variantId: item.id,
+            quantity: index === 0 ? quantity : 0,
+          }));
+        } else {
+          bulkPayload.quantity = quantity;
+        }
         const res = await fetch('/api/update-stock-fields', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            productId: product.id,
-            variantId: variant.id,
-            title: row.title.trim(),
-            status: row.status,
-            quantity,
-            price,
-          }),
+          body: JSON.stringify(bulkPayload),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || data.error || `Could not update ${row.title}.`);

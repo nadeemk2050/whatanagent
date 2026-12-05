@@ -341,6 +341,14 @@ app.get(['/otaccount', '/otaccount/'], (req, res) => {
 app.get(['/boss', '/boss/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'boss', 'index.html')));
 app.use(express.static('public', {
   setHeaders: (res, filePath) => {
+    // The e-commerce SPA is served directly from the VPS as well as Firebase.
+    // Never let an old HTML or bundle survive a deploy: its filenames are hashed,
+    // so revalidation is safe and prevents users from seeing stale controls.
+    if (filePath.includes('/ecommerce/') || filePath.includes('\\ecommerce\\')) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
     // Commission Accounts is a money app: never let a browser run a stale bundle.
     // OTACCOUNT is one too, and its data layer is plain JS - a stale shim would
     // silently talk to the wrong place. Icons are left cacheable.

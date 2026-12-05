@@ -45,6 +45,18 @@
         "headers": [{ "key": "Cache-Control", "value": "no-cache, must-revalidate" }]
       },
       {
+        "source": "/ecommerce",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/ecommerce/",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/ecommerce/**",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
         "source": "/proforma/assets/bl-whatsapp.js",
         "headers": [{ "key": "Cache-Control", "value": "no-cache, must-revalidate" }]
       },
