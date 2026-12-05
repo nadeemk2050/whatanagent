@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import html2pdf from 'html2pdf.js';
 import * as XLSX from 'xlsx';
@@ -618,6 +618,17 @@ function App() {
   const [stockStatusFilter, setStockStatusFilter] = useState('all');
   const [stockSearchEverywhere, setStockSearchEverywhere] = useState(false);
   const [stockAlphabetFilter, setStockAlphabetFilter] = useState('');
+  const [showStockVariants, setShowStockVariants] = useState(false);
+  const [showAddVariantModal, setShowAddVariantModal] = useState(false);
+  const [addVariantSaving, setAddVariantSaving] = useState(false);
+  const [addVariantForm, setAddVariantForm] = useState({
+    productId: '',
+    optionName: 'Color',
+    optionValue: '',
+    quantity: '0',
+    price: '',
+    sku: '',
+  });
   const [bulkEditMode, setBulkEditMode] = useState(false);
   const [bulkSelectedIds, setBulkSelectedIds] = useState([]);
   const [bulkEditRows, setBulkEditRows] = useState({});
@@ -1224,6 +1235,68 @@ function App() {
     reader.onload = () => setQuickAddForm((prev) => ({ ...prev, imageData: String(reader.result), imageUrl: '' }));
     reader.readAsDataURL(file);
     event.target.value = '';
+  };
+
+  const openAddVariantModal = (product = null) => {
+    setAddVariantForm((prev) => ({
+      ...prev,
+      productId: product ? String(product.id) : '',
+      optionName: product?.options?.[0]?.name || 'Color',
+      optionValue: '',
+      quantity: '0',
+      price: product?.variants?.[0]?.price ? String(product.variants[0].price) : '',
+      sku: '',
+    }));
+    setShowAddVariantModal(true);
+  };
+
+  const saveStockVariant = async () => {
+    if (!addVariantForm.productId) {
+      showToast('Select a product.', 'error');
+      return;
+    }
+    if (!addVariantForm.optionName.trim() || !addVariantForm.optionValue.trim()) {
+      showToast('Option name and option value are required.', 'error');
+      return;
+    }
+    const quantity = Number(addVariantForm.quantity);
+    const price = Number(addVariantForm.price);
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      showToast('Variant quantity must be zero or a positive whole number.', 'error');
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      showToast('Variant price must be zero or a positive number.', 'error');
+      return;
+    }
+
+    setAddVariantSaving(true);
+    try {
+      const res = await fetch('/api/products/add-variant', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productId: addVariantForm.productId,
+          optionName: addVariantForm.optionName.trim(),
+          optionValue: addVariantForm.optionValue.trim(),
+          quantity,
+          price,
+          sku: addVariantForm.sku.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || data.error || 'Could not add variant.');
+      const refreshed = await fetch('/api/products?refresh=true');
+      const refreshedData = await refreshed.json();
+      if (refreshedData.products) setProducts(refreshedData.products);
+      setShowAddVariantModal(false);
+      setShowStockVariants(true);
+      showToast('✅ Variant added directly to Shopify!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not add variant.', 'error');
+    } finally {
+      setAddVariantSaving(false);
+    }
   };
 
   const saveQuickAddProduct = async () => {
@@ -4657,6 +4730,23 @@ Brands Point AE
                 title="Add New Product"
               >
                 ＋ Add New
+              </button>
+              <button
+                type="button"
+                className="icon-btn stock-action-text"
+                onClick={() => openAddVariantModal()}
+                title="Add Variant"
+              >
+                ＋ Add Variants
+              </button>
+              <button
+                type="button"
+                className={`icon-btn stock-action-text ${showStockVariants ? 'active' : ''}`}
+                onClick={() => setShowStockVariants((prev) => !prev)}
+                title="Show variants and their details"
+                aria-pressed={showStockVariants}
+              >
+                {showStockVariants ? '✓' : ''} Show variants
               </button>
               {bulkEditMode ? (
                 <>
@@ -11409,6 +11499,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                   const totalVal = productStockValue(p);
                                   const status = getStatus(p);
                                   return (
+                                    <Fragment key={p.id}>
                                     <tr key={p.id} style={{
                                       borderBottom: '1px solid var(--border-color)',
                                       background: selectedProduct?.id === p.id ? 'rgba(255,255,255,0.03)' : 'transparent',
@@ -11539,6 +11630,35 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                         {storeCurrency} {totalVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </td>
                                     </tr>
+                                    {showStockVariants && (p.variants || []).map((variant, variantIndex) => {
+                                      const variantStock = variantQty(variant);
+                                      const variantPrice = parseFloat(variant.price) || 0;
+                                      const variantLabel = variant.title && variant.title !== 'Default Title'
+                                        ? variant.title
+                                        : [variant.option1, variant.option2, variant.option3].filter((value) => value && value !== 'Default Title').join(' / ') || `Variant ${variantIndex + 1}`;
+                                      return (
+                                        <tr key={`${p.id}-variant-${variant.id || variantIndex}`} style={{ borderBottom: '1px solid var(--border-color)', background: 'rgba(99,102,241,0.025)' }}>
+                                          {bulkEditMode && <td></td>}
+                                          <td style={{ padding: '0.35rem 0.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.68rem' }}>↳</td>
+                                          <td style={{ padding: '0.35rem 0.5rem', fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                                            <strong style={{ color: 'var(--text-primary)' }}>{variantLabel}</strong>
+                                            {variant.sku ? <span style={{ marginLeft: '0.45rem', color: 'var(--text-muted)' }}>SKU: {variant.sku}</span> : null}
+                                          </td>
+                                          <td style={{ padding: '0.35rem 0.5rem', textAlign: 'center', fontSize: '0.68rem', color: p.status === 'active' ? 'var(--accent-success)' : '#f59e0b' }}>
+                                            {p.status === 'active' ? 'Active' : 'Draft'}
+                                          </td>
+                                          <td style={{ padding: '0.35rem 0.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.68rem' }}>—</td>
+                                          <td style={{ padding: '0.35rem 0.5rem', textAlign: 'center', fontSize: '0.72rem', color: variantStock <= 0 ? 'var(--accent-error)' : 'var(--accent-success)', fontWeight: 700 }}>
+                                            {variantStock.toLocaleString()}
+                                          </td>
+                                          <td style={{ padding: '0.35rem 0.5rem', textAlign: 'right', fontSize: '0.72rem' }}>{storeCurrency} {variantPrice.toFixed(2)}</td>
+                                          <td style={{ padding: '0.35rem 0.5rem', textAlign: 'right', fontSize: '0.72rem', color: '#8b5cf6' }}>
+                                            {storeCurrency} {(variantStock * variantPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                    </Fragment>
                                   );
                                 });
                               })()}
@@ -11561,6 +11681,75 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </tfoot>
                           </table>
                         </div>
+                        {showAddVariantModal && createPortal(
+                          <div
+                            onClick={() => !addVariantSaving && setShowAddVariantModal(false)}
+                            style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box' }}
+                          >
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ width: '100%', maxWidth: '560px', background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.25rem', boxShadow: '0 18px 60px rgba(0,0,0,0.45)' }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                                <h3 style={{ margin: 0, fontSize: '1rem' }}>＋ Add Product Variant</h3>
+                                <button type="button" className="icon-btn" onClick={() => setShowAddVariantModal(false)} disabled={addVariantSaving} style={{ width: '34px', height: '34px', borderRadius: '8px' }}>×</button>
+                              </div>
+                              <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
+                                Product
+                                <select
+                                  className="form-input"
+                                  value={addVariantForm.productId}
+                                  onChange={(e) => {
+                                    const product = products.find((item) => String(item.id) === e.target.value);
+                                    setAddVariantForm((prev) => ({
+                                      ...prev,
+                                      productId: e.target.value,
+                                      optionName: product?.options?.[0]?.name || prev.optionName,
+                                      price: product?.variants?.[0]?.price ? String(product.variants[0].price) : prev.price,
+                                    }));
+                                  }}
+                                  style={{ marginTop: '0.35rem', width: '100%' }}
+                                >
+                                  <option value="">Select product</option>
+                                  {products.map((product) => (
+                                    <option key={product.id} value={String(product.id)}>{product.title}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  Option Name
+                                  <input className="form-input" value={addVariantForm.optionName} onChange={(e) => setAddVariantForm((prev) => ({ ...prev, optionName: e.target.value }))} placeholder="Color, Size, Shade..." style={{ marginTop: '0.35rem', width: '100%' }} />
+                                </label>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  Option Value
+                                  <input className="form-input" value={addVariantForm.optionValue} onChange={(e) => setAddVariantForm((prev) => ({ ...prev, optionValue: e.target.value }))} placeholder="Red, Large, 12..." style={{ marginTop: '0.35rem', width: '100%' }} />
+                                </label>
+                              </div>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem', marginTop: '0.75rem' }}>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  Quantity
+                                  <input type="number" min="0" step="1" className="form-input" value={addVariantForm.quantity} onChange={(e) => setAddVariantForm((prev) => ({ ...prev, quantity: e.target.value }))} style={{ marginTop: '0.35rem', width: '100%' }} />
+                                </label>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  Selling Price
+                                  <input type="number" min="0" step="0.01" className="form-input" value={addVariantForm.price} onChange={(e) => setAddVariantForm((prev) => ({ ...prev, price: e.target.value }))} style={{ marginTop: '0.35rem', width: '100%' }} />
+                                </label>
+                                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  SKU
+                                  <input className="form-input" value={addVariantForm.sku} onChange={(e) => setAddVariantForm((prev) => ({ ...prev, sku: e.target.value }))} style={{ marginTop: '0.35rem', width: '100%' }} />
+                                </label>
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                                <button type="button" className="btn btn-secondary" onClick={() => setShowAddVariantModal(false)} disabled={addVariantSaving}>Cancel</button>
+                                <button type="button" className="btn btn-primary" onClick={saveStockVariant} disabled={addVariantSaving}>
+                                  {addVariantSaving ? 'Adding…' : 'Save Variant'}
+                                </button>
+                              </div>
+                            </div>
+                          </div>,
+                          document.body
+                        )}
                         {showQuickAddProduct && createPortal(
                           <div
                             onClick={() => !quickAddSaving && setShowQuickAddProduct(false)}

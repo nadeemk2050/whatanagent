@@ -5380,6 +5380,111 @@ async function setVariantInventoryLevel({ baseUrl, headers, token, variantId, qu
   }
 }
 
+// Create one new Shopify variant for a product from the Stock Inventory Summary.
+app.post('/api/products/add-variant', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+
+  const { productId, optionName, optionValue, quantity, price, sku } = req.body || {};
+  if (!productId) return res.status(400).json({ error: 'Product is required.' });
+  if (!String(optionName || '').trim() || !String(optionValue || '').trim()) {
+    return res.status(400).json({ error: 'Option name and option value are required.' });
+  }
+
+  const safeQuantity = Math.max(0, Math.floor(Number(quantity) || 0));
+  const safePrice = Number(price);
+  if (!Number.isFinite(safePrice) || safePrice < 0) {
+    return res.status(400).json({ error: 'Variant price must be zero or a positive number.' });
+  }
+
+  const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+  const headers = {
+    'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+    'Content-Type': 'application/json'
+  };
+
+  try {
+    const productRes = await fetch(`${baseUrl}/products/${productId}.json`, { headers });
+    if (!productRes.ok) return res.status(productRes.status).json({ error: `Could not read product: ${await productRes.text()}` });
+    const productData = await productRes.json();
+    const product = productData.product || {};
+    const existingOptions = Array.isArray(product.options) ? product.options : [];
+    let targetOption = existingOptions.find((option) => String(option.name).toLowerCase() === String(optionName).trim().toLowerCase());
+
+    if (!targetOption) {
+      if (existingOptions.length >= 3) {
+        return res.status(400).json({ error: 'Shopify products support at most three options.' });
+      }
+      targetOption = {
+        name: String(optionName).trim(),
+        position: existingOptions.length + 1,
+        values: [String(optionValue).trim()]
+      };
+      existingOptions.push(targetOption);
+    } else if (!targetOption.values?.includes(String(optionValue).trim())) {
+      targetOption.values = [...(targetOption.values || []), String(optionValue).trim()];
+    }
+
+    const optionsPayload = existingOptions.map((option) => ({
+      name: option.name,
+      position: option.position || existingOptions.indexOf(option) + 1,
+      values: option.values || []
+    }));
+    const productUpdateRes = await fetch(`${baseUrl}/products/${productId}.json`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ product: { id: productId, options: optionsPayload } })
+    });
+    if (!productUpdateRes.ok) return res.status(productUpdateRes.status).json({ error: `Could not update product options: ${await productUpdateRes.text()}` });
+
+    const variantPayload = {
+      option1: targetOption.position === 1 ? String(optionValue).trim() : (product.variants?.[0]?.option1 || 'Default Title'),
+      price: safePrice.toFixed(2),
+      sku: String(sku || '').trim(),
+      inventory_management: 'shopify',
+      taxable: product.variants?.[0]?.taxable !== false
+    };
+    if (targetOption.position === 2) variantPayload.option2 = String(optionValue).trim();
+    if (targetOption.position === 3) variantPayload.option3 = String(optionValue).trim();
+    if (targetOption.position === 2) variantPayload.option1 = product.variants?.[0]?.option1 || 'Default Title';
+    if (targetOption.position === 3) {
+      variantPayload.option1 = product.variants?.[0]?.option1 || 'Default Title';
+      variantPayload.option2 = product.variants?.[0]?.option2 || 'Default';
+    }
+
+    const variantCreateRes = await fetch(`${baseUrl}/variants.json`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ variant: { ...variantPayload, product_id: productId } })
+    });
+    if (!variantCreateRes.ok) return res.status(variantCreateRes.status).json({ error: `Could not create variant: ${await variantCreateRes.text()}` });
+    const variantData = await variantCreateRes.json();
+    const createdVariant = variantData.variant;
+
+    if (createdVariant?.id) {
+      try {
+        await setVariantInventoryLevel({
+          baseUrl,
+          headers,
+          token: config.SHOPIFY_ACCESS_TOKEN,
+          variantId: createdVariant.id,
+          quantity: safeQuantity
+        });
+      } catch (inventoryError) {
+        return res.status(500).json({ error: `Variant created, but stock update failed: ${inventoryError.message}` });
+      }
+    }
+
+    PRODUCT_CACHE.delete(cacheKeyFor(req));
+    res.json({ success: true, variant: createdVariant });
+  } catch (err) {
+    console.error('[Add Variant] error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Update editable Stock Inventory Summary fields only. Untouched fields are omitted
 // from Shopify requests so a partial edit never overwrites unrelated values.
 app.post('/api/update-stock-fields', async (req, res) => {
