@@ -120,6 +120,30 @@ function storeProfile(key, domain) {
   return STORE_PROFILES[k] || STORE_PROFILES[d] || { name: '', currency: '' };
 }
 
+// Descriptive, SEO-friendly image file name: <product-name>-<brand>-<001>.webp
+// instead of Shopify's numeric default (e.g. "15567026389124-1796488869729.webp").
+// Keeping the product name in the file name means the image is identifiable in the
+// Shopify Files list and in search results, not just on the product page.
+function slugToken(value, max = 80) {
+  return String(value || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, max);
+}
+
+function imageFileName({ name, brand, index, ext } = {}) {
+  const parts = [slugToken(name, 80) || 'product'];
+  const brandSlug = slugToken(brand, 40);
+  if (brandSlug) parts.push(brandSlug);
+  const seq = Number(index);
+  parts.push(String(Number.isFinite(seq) && seq > 0 ? seq : 1).padStart(3, '0'));
+  const extension = String(ext || 'webp').replace(/^\./, '').toLowerCase() || 'webp';
+  return `${parts.join('-').slice(0, 140)}.${extension}`;
+}
+
 function loadStoreRegistry() {
   const registry = new Map();
   const clean = (v) => String(v || '').replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
@@ -4169,7 +4193,7 @@ app.post('/api/products/add-image', async (req, res) => {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
 
-  const { productId, imageData, imageUrl, alt } = req.body || {};
+  const { productId, imageData, imageUrl, alt, productTitle, productBrand, imageIndex } = req.body || {};
   if (!productId) return res.status(400).json({ error: 'productId is required.' });
   if (!imageData && !imageUrl) return res.status(400).json({ error: 'Send imageData or imageUrl.' });
 
@@ -4213,7 +4237,7 @@ app.post('/api/products/add-image', async (req, res) => {
       body: JSON.stringify({
         image: {
           attachment: buffer.toString('base64'),
-          filename: `${String(productId)}-${Date.now()}.${ext}`,
+          filename: imageFileName({ name: productTitle || alt, brand: productBrand, index: imageIndex, ext }),
           alt: String(alt || '').slice(0, 512) || 'Product image'
         }
       })
@@ -6746,8 +6770,12 @@ app.post('/api/update-product', async (req, res) => {
     if (images && images.length > 0) {
       let imageOverallSuccess = true;
       let imageError = null;
+      let imgSeq = 0;
+      const imageName = title || (original && original.title) || handle || 'product';
+      const imageBrand = vendor || (original && original.vendor) || '';
 
       for (const img of images) {
+        const seq = ++imgSeq;
         if (img.id) {
           let singleImgSuccess = true;
           try {
@@ -6758,7 +6786,7 @@ app.post('/api/update-product', async (req, res) => {
             if (optimizeImages || (img.alt !== undefined && imgSrc)) {
               // Prepare the optimized/renamed image payload
               let attachment = null;
-              let filename = `${handle || 'product'}-${img.id}.webp`;
+              let filename = imageFileName({ name: imageName, brand: imageBrand, index: seq, ext: 'webp' });
 
               if (optimizeImages && imgSrc) {
                 const optBuffer = await optimizeSingleImage(imgSrc);
@@ -6774,7 +6802,7 @@ app.post('/api/update-product', async (req, res) => {
                     attachment = Buffer.from(arrayBuffer).toString('base64');
                     // Get original extension
                     const ext = path.extname(imgSrc.split('?')[0]) || '.jpg';
-                    filename = `${handle || 'product'}-${img.id}${ext}`;
+                    filename = imageFileName({ name: imageName, brand: imageBrand, index: seq, ext });
                   }
                 } catch (err) {
                   console.error("Error downloading original image for renaming:", err);
@@ -6860,7 +6888,7 @@ app.post('/api/update-product', async (req, res) => {
           // catalogue image from WhatAnAgent).
           try {
             let attachment = img.attachment;
-            let filename = img.filename || `product-new-image-${Date.now()}.webp`;
+            let filename = img.filename || imageFileName({ name: imageName, brand: imageBrand, index: seq, ext: 'webp' });
 
             if (!attachment && img.src && img.src.startsWith('data:')) {
               attachment = img.src.split('base64,')[1];

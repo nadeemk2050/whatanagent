@@ -226,7 +226,13 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
       const res = await fetch('/api/products/add-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ productId: product.id, ...payload }),
+        body: JSON.stringify({
+          productId: product.id,
+          productTitle: product.title || '',
+          productBrand: product.vendor || '',
+          imageIndex: (images.length || 0) + 1,
+          ...payload,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not add the image.');
