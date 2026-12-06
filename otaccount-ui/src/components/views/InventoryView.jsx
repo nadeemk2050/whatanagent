@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useData } from "../../context/DataContext";
 import { FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight } from 'react-icons/fa';
 import WebsiteLinkButton from "../ui/WebsiteLinkButton";
+import WebsiteEditButton from "../ui/WebsiteEditButton";
 
 export default function InventoryView({ isActive, data, totalStock, onRowClick }) {
     const { loading } = useData();
@@ -35,7 +36,7 @@ export default function InventoryView({ isActive, data, totalStock, onRowClick }
     }
 
     return (
-        <div className="section active" style={{ display: 'block' }}>
+        <div className="section active">
             <div id="total-stock-balance">
                 <span>Total Stock : {totalStock}</span>
             </div>
@@ -56,6 +57,7 @@ export default function InventoryView({ isActive, data, totalStock, onRowClick }
                                 <tr key={p.id} onClick={onRowClick ? () => onRowClick(p.id) : undefined} style={{ cursor: onRowClick ? 'pointer' : 'default' }}>
                                     <td>
                                         <WebsiteLinkButton product={p} />
+                                        <WebsiteEditButton product={p} />
                                         {p.name}
                                     </td>
                                     <td style={{ textAlign: 'right', fontWeight: 'bold', color: p.stock < 10 ? 'red' : 'inherit' }}>{p.stock}</td>

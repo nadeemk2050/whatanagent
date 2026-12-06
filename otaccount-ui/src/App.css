@@ -1443,3 +1443,118 @@ textarea {
         justify-content: center !important;
     }
 }
+
+/* ========================================================
+   FULL-BLEED STOCK DASHBOARD
+   The inventory list is the home screen of the installed app, so it owns the
+   whole viewport: no centred card and no dead margin. The table scrolls inside
+   the page, which keeps the header and the total always in view.
+   ======================================================== */
+.app-container.dashboard-bleed {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background-color: #eef2f5;
+}
+
+.app-container.dashboard-bleed > header {
+    flex: 0 0 auto;
+    margin-bottom: 0;
+    border-radius: 0;
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.08);
+}
+
+.app-container.dashboard-bleed .container {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 14px clamp(10px, 2vw, 28px) 18px;
+    border-radius: 0;
+    box-shadow: none;
+    background-color: transparent;
+    display: flex;
+    flex-direction: column;
+}
+
+.app-container.dashboard-bleed #inventory-overview {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    display: flex;
+    flex-direction: column;
+}
+
+.app-container.dashboard-bleed #inventory-overview > .section.active {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.app-container.dashboard-bleed #total-stock-balance {
+    flex: 0 0 auto;
+    margin-bottom: 0;
+    border-radius: 10px;
+    font-size: 1.4em;
+}
+
+.app-container.dashboard-bleed .table-responsive {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    background-color: #ffffff;
+    border: 1px solid #e3e9ee;
+    border-radius: 12px;
+    box-shadow: 0 6px 24px rgba(15, 23, 42, 0.05);
+}
+
+.app-container.dashboard-bleed #inventory-overview-table {
+    margin-top: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.app-container.dashboard-bleed #inventory-overview-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+.app-container.dashboard-bleed #inventory-overview-table th,
+.app-container.dashboard-bleed #inventory-overview-table td {
+    padding: 15px 18px;
+    font-size: 1rem;
+}
+
+.app-container.dashboard-bleed #inventory-overview-table tbody tr {
+    height: 54px;
+}
+
+.app-container.dashboard-bleed .pagination-controls {
+    flex: 0 0 auto;
+    justify-content: flex-end;
+    margin-top: 0;
+    padding: 2px 0 0;
+}
+
+@media (max-width: 768px) {
+    .app-container.dashboard-bleed .container {
+        padding: 10px 8px 14px;
+    }
+
+    .app-container.dashboard-bleed #inventory-overview-table th,
+    .app-container.dashboard-bleed #inventory-overview-table td {
+        padding: 11px 10px;
+        font-size: 0.92rem;
+    }
+}

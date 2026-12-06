@@ -779,12 +779,34 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
   return createPortal(modal, document.body);
 }
 
+// ── Deep link from OTACCOUNT's stock list ────────────────────────────────────
+// /ecommerce/s/<store>?editProduct=<shopify product id> opens that product's Edit
+// form. The id is read once and kept until the form really opens: when the admin
+// token is missing the fetch wrapper below prompts and reloads the page, and the
+// intent must survive that reload. The parameter is removed only after it opens.
+function readEditProductParam() {
+  try { return String(new URLSearchParams(window.location.search).get('editProduct') || '').trim(); }
+  catch (e) { return ''; }
+}
+
+function clearEditProductParam() {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('editProduct')) return;
+    url.searchParams.delete('editProduct');
+    window.history.replaceState({}, '', url.pathname + (url.search ? url.search : '') + url.hash);
+  } catch (e) { /* a malformed URL simply keeps the parameter */ }
+}
+
 function App() {
   // Credentials
   const [storeUrl, setStoreUrl] = useState('');
   // Multi-store: the header switcher picks a public store key; the server holds the token.
   const [storeOptions, setStoreOptions] = useState([]);
   const [activeStore, setActiveStore] = useState('');
+  // null = not read yet, '' = handled/none, otherwise the id still waiting to open.
+  const deepLinkEditRef = useRef(null);
+  if (deepLinkEditRef.current === null) deepLinkEditRef.current = readEditProductParam();
   const [storeWarning, setStoreWarning] = useState('');
   // Display metadata for the active store (server-owned, from /api/stores).
   const [agentName, setAgentName] = useState('Shopify AI Brands Agent');
@@ -2186,6 +2208,21 @@ function App() {
       const data = await res.json();
       if (data.products) {
         setProducts(data.products);
+        const deepId = deepLinkEditRef.current;
+        if (deepId) {
+          const target = data.products.find(p => String(p.id) === String(deepId));
+          deepLinkEditRef.current = '';
+          clearEditProductParam();
+          if (target) {
+            // Land on the Stock Inventory Summary with this product's Edit form open,
+            // which is exactly what the gear in OTACCOUNT promises.
+            setViewMode('stock-summary');
+            setSelectedProduct(target);
+            openStockEdit(target);
+            return;
+          }
+          showToast('The requested product is not in this store.', 'error');
+        }
         if (data.products.length > 0) {
           if (targetProductId) {
             const found = data.products.find(p => String(p.id) === String(targetProductId));

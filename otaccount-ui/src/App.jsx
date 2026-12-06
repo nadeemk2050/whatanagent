@@ -131,7 +131,7 @@ export default function App() {
   }
 
   return (
-    <div className="app-container">
+    <div className={activeView === 'inventory' ? 'app-container dashboard-bleed' : 'app-container'}>
       <Header
         activeView={activeView}
         onBack={() => setActiveView('inventory')}
