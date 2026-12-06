@@ -508,6 +508,9 @@ if (typeof window !== 'undefined') {
       method: 'POST',
       body: { password, paths: paths || [] },
     }).then((r) => { refreshListeners(); return r; }),
+    // Fill in a new product's shopper-facing fields (title, description, tags, SKU,
+    // handle, SEO) before it is saved and published. The server owns the AI call.
+    optimizeProduct: (product) => call('/products/optimize', { method: 'POST', body: product || {} }),
     connectivity: {
       status: () => call('/connectivity/status'),
       connect: () => call('/connectivity/connect', { method: 'POST', body: {} }),

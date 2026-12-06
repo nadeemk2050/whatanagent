@@ -14,3 +14,11 @@ In short, the non-negotiables:
 2. Import model ids from `aiProviders.mjs`; never type a model id in a new section.
 3. Pass real `tokensIn`, `tokensOut` and `cachedTokens` to `recordAiCall`.
 4. Keep this file and the instructions file byte-stable: no dates, ids, counters or status lines.
+
+## Command shorthand
+
+Owner shorthand **`rpbgfd`** means run the full release sequence in this order:
+
+1. `npm run build` (root, then `otaccount-ui` so `public/otaccount` is regenerated).
+2. Commit the current work and push to `origin/master` (GitHub).
+3. `firebase deploy` (Firebase Hosting).

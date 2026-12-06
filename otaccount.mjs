@@ -24,7 +24,8 @@ import { fileURLToPath } from 'node:url';
 import { STORE_PROVIDERS, storeApiCatalogFor, storeApiPathAllowed } from './storeApiCatalog.mjs';
 import { buildManifest, normaliseSite, pwaIconSvg, pwaProfile } from './pwaProfile.mjs';
 import { namesFor } from './appNames.mjs';
-import { capabilityForWrite, requireCapability, rolePowersFor, sanitizeWrite } from './otaccountPermissions.mjs';
+import { can, capabilityForWrite, requireCapability, rolePowersFor, sanitizeWrite } from './otaccountPermissions.mjs';
+import { optimizeProductFields } from './otaccountProductOptimize.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.OT_DATA_DIR || path.join(__dirname, 'data', 'otaccount');
@@ -651,6 +652,30 @@ export function registerOtAccountRoutes(app) {
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
   });
 
+  // ---- product optimisation ---------------------------------------------
+  // The add-product dialog posts the name it was given and gets back a finished
+  // listing (clean title, description, tags, SKU, product type, handle, SEO text).
+  // Team members may call this because it is part of creating a product.
+  app.post(base + '/products/optimize', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    const state = load(ctx.site);
+    if (!requireCapability(state, ctx.sess.uid, 'products.create', res)) return;
+    try {
+      const body = await readJsonBody(req);
+      const name = String(body.name || '').trim();
+      if (!name) return res.status(400).json({ ok: false, error: 'A product name is required.' });
+      const fields = await optimizeProductFields({
+        name,
+        sku: body.sku,
+        barcode: body.barcode,
+      });
+      res.json({ ok: true, fields });
+    } catch (e) {
+      res.status(502).json({ ok: false, error: e.message });
+    }
+  });
+
   app.delete(base + '/docs', (req, res) => {
     const ctx = requireSession(req, res);
     if (!ctx) return;
@@ -675,9 +700,11 @@ export function registerOtAccountRoutes(app) {
   // website it lists can connect, and one it does not list still fails closed.
   //
   // The agent exposes the full store catalogue at /api/store/* (see storeApiCatalog.mjs).
-  // Reads are proxied for any signed-in OTACCOUNT session; every write additionally needs
-  // an approved owner. otaccount.mjs never builds a Shopify URL itself - it forwards to
-  // the agent, so credentials and API-version handling stay in one place.
+  // Reads are proxied for any signed-in OTACCOUNT session. Writes to the product
+  // catalogue need the owner or an approved team member whose role has the matching
+  // product capability (create / edit / delete); store connection and full syncs
+  // remain owner-only. otaccount.mjs never builds a Shopify URL itself - it forwards
+  // to the agent, so credentials and API-version handling stay in one place.
   const agentBaseUrl = () => String(
     process.env.OT_STORE_AGENT_URL || `http://127.0.0.1:${Number(process.env.PORT || 3000)}/ecommerce`
   ).replace(/\/+$/, '');
@@ -815,6 +842,33 @@ export function registerOtAccountRoutes(app) {
       ? `Only this website's OTACCOUNT owner (${owner.email}) can connect or change the live Shopify website.`
       : 'Create the first owner account for this Workshop website before connecting Shopify.' });
     return false;
+  };
+
+  // Which capability guards a write to the live product catalogue. Creating a product
+  // needs products.create, deleting a product needs products.delete, and edits
+  // (title, price, stock, images, variants, metafields) need products.edit. A role that
+  // may move stock with a voucher can also push the resulting quantity.
+  const websiteWriteCapability = (method, pathName) => {
+    const verb = String(method || 'GET').toUpperCase();
+    const path = String(pathName || '');
+    if (verb === 'DELETE') return /^products\/\d{1,20}$/.test(path) ? 'products.delete' : 'products.edit';
+    if (verb === 'POST' && /^products$/.test(path)) return 'products.create';
+    return 'products.edit';
+  };
+
+  // The owner may always write to the website. An approved team member may also write
+  // when their role has the matching product capability - that is what lets them add
+  // and delete products end to end, not just in OTACCOUNT. Connecting the store,
+  // renaming the PWA, full website syncs and backfills stay owner-only.
+  const requireWebsiteProductWrite = (ctx, res, method, pathName, capability) => {
+    const state = load(ctx.site);
+    const owner = connectivityOwner(ctx.site);
+    if (owner && !ctx.sess.shared && owner.uid === ctx.sess.uid) return true;
+    if (ctx.sess.shared) return requireConnectivityOwner(ctx, res);
+    const needed = capability || websiteWriteCapability(method, pathName);
+    if (can(state, ctx.sess.uid, needed)) return true;
+    if (needed === 'products.edit' && can(state, ctx.sess.uid, 'stock.voucher')) return true;
+    return requireCapability(state, ctx.sess.uid, needed, res);
   };
 
   app.get(base + '/connectivity/status', async (req, res) => {
@@ -1000,7 +1054,7 @@ export function registerOtAccountRoutes(app) {
         hint: 'Call /connectivity/apis for the full catalogue.',
       });
     }
-    if (method !== 'GET' && !requireConnectivityOwner(ctx, res)) return;
+    if (method !== 'GET' && !requireWebsiteProductWrite(ctx, res, method, suffix)) return;
     try {
       const query = { ...req.query };
       delete query.site;
@@ -1074,7 +1128,10 @@ export function registerOtAccountRoutes(app) {
 
   app.post(base + '/connectivity/product', async (req, res) => {
     const ctx = requireSession(req, res);
-    if (!ctx || !requireConnectivityOwner(ctx, res)) return;
+    if (!ctx) return;
+    // Title/price/quantity updates are part of maintaining a product, so they follow
+    // the same rule as the store proxy: owner, or a member who may edit products.
+    if (!requireWebsiteProductWrite(ctx, res, 'PUT', '', 'products.edit')) return;
     const store = await requireStore(ctx, res);
     if (!store) return;
     if (!load(ctx.site).binding?.connected) return res.status(409).json({ ok: false, error: 'Connect the Shopify AI Brands Agent first.' });

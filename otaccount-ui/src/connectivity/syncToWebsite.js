@@ -124,7 +124,7 @@ export async function pushLocalProducts({ appId, scope, productIds = [], fields 
  * Returns { linked: true, name, websiteProductId, websiteVariantId?, websiteUrl? }
  * or { linked: false, reason }.
  */
-export async function createWebsiteProduct({ appId, scope, productId, name, price = "", sku = "", barcode = "" } = {}) {
+export async function createWebsiteProduct({ appId, scope, productId, name, price = "", sku = "", barcode = "", descriptionHtml = "", vendor = "", productType = "", tags = "" } = {}) {
   if (!syncAvailable() || typeof window.OT.connectivity.store !== "function") {
     return { linked: false, reason: "the website is not connected" };
   }
@@ -133,7 +133,7 @@ export async function createWebsiteProduct({ appId, scope, productId, name, pric
 
   let product;
   try {
-    const payload = buildWebsiteProductPayload({ title, sku, barcode, price });
+    const payload = buildWebsiteProductPayload({ title, sku, barcode, price, descriptionHtml, vendor, productType, tags });
     // A new variant starts at zero stock on Shopify, so no separate set-stock call is needed.
     const created = await window.OT.connectivity.store("products", { method: "POST", body: payload });
     product = created?.product;
@@ -142,7 +142,7 @@ export async function createWebsiteProduct({ appId, scope, productId, name, pric
     return {
       linked: false,
       reason: isSkippable(error)
-        ? "only the site owner can create products on the website"
+        ? "the website did not allow this role to create products (ask the owner in Roles & Capabilities)"
         : (error?.message || "the website rejected the product"),
     };
   }
@@ -195,7 +195,7 @@ export async function deleteWebsiteProduct(product) {
       return { status: "deleted", name: product.name || id, note: "already removed" };
     }
     if (isSkippable(error)) {
-      return { status: "skipped", reason: "only the site owner can delete products on the website" };
+      return { status: "skipped", reason: "the website did not allow this role to delete products (ask the owner in Roles & Capabilities)" };
     }
     return { status: "failed", error: message || "the website could not remove the product" };
   }

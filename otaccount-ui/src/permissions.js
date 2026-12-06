@@ -25,7 +25,7 @@ export const ROLES = [
   { id: 'accountant', label: 'Accountant', hint: 'Vouchers, registers, ledgers and cost/profit.' },
   { id: 'purchaser', label: 'Purchaser', hint: 'Buys stock and maintains the product list.' },
   { id: 'sales', label: 'Sales Person', hint: 'Sells and quotes. Never sees cost or purchases.' },
-  { id: 'dataentry', label: 'Data Entry', hint: 'Creates vouchers only — no edits, deletes or reports.' },
+  { id: 'dataentry', label: 'Data Entry', hint: 'Creates vouchers and maintains the product list — no voucher edits or reports.' },
   { id: 'partner', label: 'Partner (View Only)', hint: 'Read-only access to inventory and reports.' },
 ];
 
@@ -54,11 +54,11 @@ export const CAPABILITIES = [
   { id: 'inventory.export', group: 'inventory', label: 'Export & share inventory',
     hint: 'CSV/PDF downloads and share links from the stock list.', defaults: matrix('manager', 'accountant', 'partner') },
   { id: 'products.create', group: 'inventory', label: 'Create products',
-    hint: 'Add a product to the catalogue.', defaults: matrix('manager', 'purchaser') },
+    hint: 'Add a product to the catalogue.', defaults: matrix('manager', 'accountant', 'purchaser', 'sales', 'dataentry') },
   { id: 'products.edit', group: 'inventory', label: 'Edit product details',
-    hint: 'Rename, recode or change a product.', defaults: matrix('manager', 'purchaser') },
+    hint: 'Rename, recode or change a product.', defaults: matrix('manager', 'accountant', 'purchaser', 'sales', 'dataentry') },
   { id: 'products.delete', group: 'inventory', label: 'Delete products',
-    hint: 'Remove a product that has no stock movements.', defaults: matrix('manager') },
+    hint: 'Remove a product that has no stock movements.', defaults: matrix('manager', 'accountant', 'purchaser', 'sales', 'dataentry') },
   { id: 'stock.adjust', group: 'inventory', label: 'Adjust stock / opening stock',
     hint: 'Manual stock corrections and the opening-stock capture.', defaults: matrix('manager') },
   { id: 'stock.sync', group: 'inventory', label: 'Import stock files (Inventory Sync)',

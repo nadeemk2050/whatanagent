@@ -1,10 +1,11 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, setDoc, addDoc, collection, updateDoc, deleteDoc, getDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote, createWebsiteProduct, deleteWebsiteProduct, createNote, deleteNote } from "../../connectivity/syncToWebsite";
+import { optimizeProductFields } from "../../connectivity/productOptimize";
 import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaHashtag, FaCube, FaCloudUploadAlt } from "react-icons/fa";
 
 export default function ManageProductsModal({ isOpen, onClose, isOverlay = false, autoCloseOnAdd = false }) {
@@ -19,6 +20,40 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
     const [editName, setEditName] = useState("");
     const [editPrice, setEditPrice] = useState("");
     const [linkingId, setLinkingId] = useState(null);
+    // `optimizing` drives the blocking progress panel shown while a new product's
+    // fields are written and published. It is null whenever no add is running.
+    const [optimizing, setOptimizing] = useState(null);
+    const progressRef = useRef(null);
+
+    // The progress bar animates towards 100% over roughly a minute, but it is only
+    // completed by the real work resolving - never by the timer alone.
+    const OPTIMIZE_TARGET_SECONDS = 60;
+    const MIN_VISIBLE_MS = 1500;
+
+    useEffect(() => () => {
+        if (progressRef.current) clearInterval(progressRef.current);
+    }, []);
+
+    function startOptimizeProgress(name) {
+        const startedAt = Date.now();
+        setOptimizing({ pct: 4, step: "Preparing the product…", name });
+        if (progressRef.current) clearInterval(progressRef.current);
+        progressRef.current = setInterval(() => {
+            const elapsed = (Date.now() - startedAt) / 1000;
+            const pct = Math.min(92, 4 + (88 * elapsed) / OPTIMIZE_TARGET_SECONDS);
+            setOptimizing((cur) => (cur ? { ...cur, pct } : cur));
+        }, 400);
+        return startedAt;
+    }
+
+    function setOptimizeStep(step) {
+        setOptimizing((cur) => (cur ? { ...cur, step } : cur));
+    }
+
+    function finishOptimizeProgress() {
+        if (progressRef.current) { clearInterval(progressRef.current); progressRef.current = null; }
+        setOptimizing((cur) => (cur ? { ...cur, pct: 100, step: "Done — the product is on the website." } : cur));
+    }
 
     const targetScope = dataScopeId || ownerId || currentUser?.uid;
 
@@ -41,9 +76,39 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
 
     if (!isOpen) return null;
 
+    // Blocking panel shown while a product's fields are optimised and published.
+    // It sits above both the compact dialog and the full-page sheet.
+    const progressOverlay = optimizing ? (
+        <div className="mp-optimize-overlay" role="dialog" aria-modal="true" aria-live="polite">
+            <div className="mp-optimize-card">
+                <div className="mp-optimize-spinner"><FaCloudUploadAlt size={26} /></div>
+                <h3>Product is being optimized and added to the website</h3>
+                <p className="mp-optimize-name">{optimizing.name}</p>
+                <div
+                    className="mp-progress"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(optimizing.pct)}
+                    aria-label="Wait until product is optimized and added to the website"
+                >
+                    <div className="mp-progress-fill" style={{ width: `${Math.max(2, Math.round(optimizing.pct))}%` }} />
+                </div>
+                <div className="mp-progress-meta">
+                    <span>{optimizing.step}</span>
+                    <strong>{Math.round(optimizing.pct)}%</strong>
+                </div>
+                <p className="mp-optimize-hint">
+                    Please wait until the product is optimized and added to the website. This can take up to a minute.
+                </p>
+            </div>
+        </div>
+    ) : null;
+
     async function handleAddProduct(e) {
         e.preventDefault();
         if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
+        if (optimizing) return; // an add is already running
 
         const name = newProductName.trim();
         if (!name) return showMessageBox("Input Error", "Product name cannot be empty.");
@@ -52,39 +117,73 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
             return showMessageBox("Duplicate Product", "A product with this name already exists.");
         }
 
-        try {
-            let productId;
-            if (newProductId) {
-                productId = newProductId.trim();
-                const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, productId);
-                const docSnap = await getDoc(docRef);
-                if (docSnap.exists()) {
-                    return showMessageBox("Duplicate ID", "Product with this ID already exists.");
-                }
-                await setDoc(docRef, { name, stock: 0 });
-            } else {
-                const created = await addDoc(collection(db, `artifacts/${appId}/users/${targetScope}/products`), { name, stock: 0 });
-                productId = created.id;
+        const productsPath = `artifacts/${appId}/users/${targetScope}/products`;
+        let productId = newProductId.trim();
+        if (productId) {
+            const existing = await getDoc(doc(db, productsPath, productId));
+            if (existing.exists()) {
+                return showMessageBox("Duplicate ID", "Product with this ID already exists.");
             }
-            setNewProductName("");
-            setNewProductId("");
+        }
 
-            // Mirror the new product on the website with zero opening stock. This never
-            // throws: if the site is not connected or the user is not the owner, the
-            // product still stays in OTACCOUNT and the message explains why.
+        const startedAt = startOptimizeProgress(name);
+        try {
+            // 1. Fill in every shopper-facing field from the name the operator typed.
+            setOptimizeStep("Cleaning the name, writing the description and tags…");
+            const fields = await optimizeProductFields({ name });
+
+            // 2. Save the finished record in OTACCOUNT.
+            setOptimizeStep("Saving the optimised product in OTACCOUNT…");
+            const record = {
+                name: fields.name || name,
+                stock: 0,
+                description: fields.description || "",
+                descriptionHtml: fields.descriptionHtml || "",
+                tags: Array.isArray(fields.tags) ? fields.tags : [],
+                sku: fields.sku || "",
+                barcode: fields.barcode || "",
+                productType: fields.productType || "",
+                vendor: fields.vendor || "",
+                seoTitle: fields.seoTitle || "",
+                seoDescription: fields.seoDescription || "",
+                handle: fields.handle || "",
+                optimizedAt: new Date().toISOString(),
+            };
+            let finalId = productId;
+            if (finalId) {
+                await setDoc(doc(db, productsPath, finalId), record);
+            } else {
+                const created = await addDoc(collection(db, productsPath), record);
+                finalId = created.id;
+            }
+
+            // 3. Publish the same finished record on the live website.
+            setOptimizeStep("Adding the optimised product to the website…");
             const link = await createWebsiteProduct({
                 appId,
                 scope: targetScope,
-                productId,
-                name,
+                productId: finalId,
+                name: record.name,
+                sku: record.sku,
+                barcode: record.barcode,
+                descriptionHtml: record.descriptionHtml,
+                vendor: record.vendor,
+                productType: record.productType,
+                tags: record.tags,
             });
 
-            showMessageBox("Success", `Product added successfully!${createNote(link)}`);
+            setNewProductName("");
+            setNewProductId("");
+            finishOptimizeProgress();
+            // Let the bar visibly reach 100% and never flash past on a fast reply.
+            await new Promise((resolve) => setTimeout(resolve, Math.max(600, MIN_VISIBLE_MS - (Date.now() - startedAt))));
+            setOptimizing(null);
 
-            if (autoCloseOnAdd) {
-                onClose();
-            }
+            showMessageBox("Success", `Product optimized and added successfully!${createNote(link)}`);
+            if (autoCloseOnAdd) onClose();
         } catch (error) {
+            if (progressRef.current) { clearInterval(progressRef.current); progressRef.current = null; }
+            setOptimizing(null);
             showMessageBox("Error", "Failed to add product: " + error.message);
         }
     }
@@ -192,6 +291,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
     /* ── Compact "add product" dialog used when opened from a purchase/sales voucher ── */
     if (isOverlay) {
         return (
+            <>
             <div className="modal-overlay" onClick={onClose} style={{ zIndex: 100001 }}>
                 <div
                     className="modal-content mp-overlay-card"
@@ -203,7 +303,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                         <span className="mp-card-icon"><FaPlus /></span>
                         <div>
                             <h3>Add New Product</h3>
-                            <p>Create a catalogue item with zero opening stock.</p>
+                            <p>Enter a name — the rest is optimized and published automatically.</p>
                         </div>
                     </div>
                     <form onSubmit={handleAddProduct}>
@@ -234,10 +334,13 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                     </form>
                 </div>
             </div>
+            {progressOverlay}
+            </>
         );
     }
 
     return (
+        <>
         <div className="mp-fullpage" onClick={onClose}>
             <div className="mp-container" onClick={e => e.stopPropagation()}>
                 {/* ── Full-bleed header ── */}
@@ -282,7 +385,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                 <span className="mp-card-icon"><FaPlus /></span>
                                 <div>
                                     <h3>Add New Product</h3>
-                                    <p>Create a catalogue item with zero opening stock.</p>
+                                    <p>Enter a name — the rest is optimized and published automatically.</p>
                                 </div>
                             </div>
 
@@ -479,5 +582,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                 </div>
             )}
         </div>
+        {progressOverlay}
+        </>
     );
 }

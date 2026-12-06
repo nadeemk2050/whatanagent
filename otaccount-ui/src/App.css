@@ -2197,6 +2197,97 @@ textarea {
     border-radius: 16px;
 }
 
+/* ── Optimising + publishing progress panel ── */
+.mp-optimize-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100002; /* above the full-page sheet (1500) and the compact dialog (100001) */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(15, 23, 42, 0.55);
+    -webkit-backdrop-filter: blur(5px);
+    backdrop-filter: blur(5px);
+}
+
+.mp-optimize-card {
+    width: 100%;
+    max-width: 440px;
+    padding: 28px 26px 24px;
+    border-radius: 18px;
+    background: #fff;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+    text-align: center;
+}
+
+.mp-optimize-spinner {
+    width: 58px;
+    height: 58px;
+    margin: 0 auto 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    color: #6366f1;
+    background: linear-gradient(135deg, #eef2ff 0%, #ede9fe 100%);
+    animation: mp-optimize-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes mp-optimize-pulse {
+    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.25); }
+    50% { transform: scale(1.06); box-shadow: 0 0 0 12px rgba(99, 102, 241, 0); }
+}
+
+.mp-optimize-card h3 {
+    margin: 0 0 6px;
+    font-size: 1.05rem;
+    color: #1e293b;
+}
+
+.mp-optimize-name {
+    margin: 0 0 18px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #6366f1;
+    word-break: break-word;
+}
+
+.mp-progress {
+    position: relative;
+    height: 12px;
+    border-radius: 999px;
+    background: #eef2f7;
+    overflow: hidden;
+}
+
+.mp-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #6366f1 0%, #8b5cf6 100%);
+    transition: width 0.35s ease;
+}
+
+.mp-progress-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 10px;
+    font-size: 0.8rem;
+    color: #64748b;
+}
+
+.mp-progress-meta span { text-align: left; }
+.mp-progress-meta strong { color: #6366f1; }
+
+.mp-optimize-hint {
+    margin: 16px 0 0;
+    font-size: 0.78rem;
+    line-height: 1.5;
+    color: #94a3b8;
+}
+
 @media (max-width: 900px) {
     .mp-body {
         flex-direction: column;
