@@ -304,20 +304,79 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
     }
   }
 
-  function onFilePicked(event) {
-    const file = event.target.files && event.target.files[0];
+  function readImageFile(file, label = 'Uploaded file') {
     if (!file) return;
     if (!/^image\//.test(file.type)) { setError('Please choose an image file.'); return; }
-    if (file.size > 12 * 1024 * 1024) { setError('That file is larger than 12 MB.'); return; }
+    if (file.size > 12 * 1024 * 1024) { setError('That image is larger than 12 MB.'); return; }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result);
-      setError(''); setNote('');
-      setPreview({ url: dataUrl, fullUrl: dataUrl, alt: product.title, label: `Uploaded file · ${file.name}` });
+      setError(''); setNote(''); setTab('upload');
+      setPreview({ url: dataUrl, fullUrl: dataUrl, alt: product.title, label: `${label}${file.name ? ' · ' + file.name : ''}` });
     };
-    reader.onerror = () => setError('Could not read that file.');
+    reader.onerror = () => setError('Could not read that image.');
     reader.readAsDataURL(file);
+  }
+
+  function onFilePicked(event) {
+    const file = event.target.files && event.target.files[0];
+    if (file) readImageFile(file);
     event.target.value = '';
+  }
+
+  // Copy an image anywhere (right-click → Copy image on Google Images, a screenshot,
+  // a copied file) and paste it straight into this window. The clipboard image becomes
+  // the pending selection, so it is only uploaded after Save — a wrong paste is one
+  // click away from being discarded. A copied image *address* is accepted too, for
+  // sites that put a URL on the clipboard instead of the pixels.
+  useEffect(() => {
+    function onPaste(event) {
+      if (busy) return;
+      const data = event.clipboardData;
+      if (!data) return;
+      const item = Array.from(data.items || []).find((it) => it.kind === 'file' && /^image\//.test(it.type));
+      if (item) {
+        const file = item.getAsFile();
+        if (file) { event.preventDefault(); readImageFile(file, 'Pasted image'); return; }
+      }
+      const text = String(data.getData('text/plain') || '').trim();
+      const active = document.activeElement;
+      const typing = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+      const looksLikeImage = text.startsWith('data:image/')
+        ? text.length < 24 * 1024 * 1024
+        : /^https?:\/\//i.test(text) && text.length < 4096 && /\.(png|jpe?g|webp|gif|avif|bmp)(\?|#|$)/i.test(text);
+      if (!typing && looksLikeImage) {
+        event.preventDefault();
+        setError(''); setNote('Pasted image link selected — nothing is uploaded until you press Save.');
+        setTab('upload');
+        setPreview({ url: text, fullUrl: text, alt: product.title, label: 'Pasted image link' });
+      }
+    }
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, [busy, product.title]);
+
+  // Button version of the same idea, for a phone (no Ctrl+V) or anyone who prefers a
+  // click. The Clipboard API needs permission and only exists on secure pages.
+  async function pasteFromClipboard() {
+    setError(''); setNote('');
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+      setError('This browser cannot read the clipboard directly. Copy the image and press Ctrl+V (⌘+V) in this window.');
+      return;
+    }
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const type = (item.types || []).find((t) => /^image\//.test(t));
+        if (!type) continue;
+        const blob = await item.getType(type);
+        readImageFile(new File([blob], 'clipboard-image', { type }), 'Pasted from clipboard');
+        return;
+      }
+      setError('The clipboard has no image. Copy an image first, then press Paste again.');
+    } catch (e) {
+      setError('Clipboard access was blocked. Copy the image and press Ctrl+V (⌘+V) in this window.');
+    }
   }
 
   // Nothing is uploaded until this is pressed, so an owner can inspect the full image first.
@@ -487,8 +546,11 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
             );
           })}
           <button type="button" onClick={() => { setTab('upload'); setError(''); setNote(''); setTimeout(() => fileRef.current && fileRef.current.click(), 0); }}
-            style={{ border: '2px dashed var(--border-color)', borderRadius: '8px', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', aspectRatio: '1 / 1', fontSize: '1.6rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-            title="Add an image">+</button>
+            style={{ border: '2px dashed var(--border-color)', borderRadius: '8px', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', aspectRatio: '1 / 1', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' }}
+            title="Add an image — choose a file, or copy an image and press Ctrl+V (⌘+V)">
+            <span style={{ fontSize: '1.6rem', lineHeight: 1 }}>+</span>
+            <span style={{ fontSize: '0.6rem', lineHeight: 1.2, textAlign: 'center', padding: '0 4px' }}>Choose or paste</span>
+          </button>
         </div>
 
         {images.length > 1 && (
@@ -548,12 +610,19 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
           {tab === 'upload' && (
             <div>
               <input ref={fileRef} type="file" accept="image/*" onChange={onFilePicked} style={{ display: 'none' }} />
-              <button onClick={() => fileRef.current && fileRef.current.click()} disabled={busy}
-                style={{ padding: '0.6rem 1.1rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(99,102,241,0.15)', color: 'var(--text-primary)', cursor: busy ? 'wait' : 'pointer', fontWeight: 600 }}>
-                {busy ? 'Uploading…' : '＋ Choose an image'}
-              </button>
-              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.5rem' }}>
-                The image is resized and converted to WebP before it reaches Shopify, so the gallery stays fast.
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button onClick={() => fileRef.current && fileRef.current.click()} disabled={busy}
+                  style={{ padding: '0.6rem 1.1rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(99,102,241,0.15)', color: 'var(--text-primary)', cursor: busy ? 'wait' : 'pointer', fontWeight: 600 }}>
+                  {busy ? 'Uploading…' : '＋ Choose an image'}
+                </button>
+                <button type="button" onClick={pasteFromClipboard} disabled={busy}
+                  title="Paste an image that was copied from another page, a screenshot or a file"
+                  style={{ padding: '0.6rem 1.1rem', borderRadius: '8px', border: '1px solid rgba(99,102,241,0.55)', background: 'transparent', color: 'var(--text-primary)', cursor: busy ? 'wait' : 'pointer', fontWeight: 600 }}>
+                  📋 Paste image
+                </button>
+              </div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.5rem', lineHeight: 1.5 }}>
+                Copy an image from Google Images, a screenshot or any page — then press <strong>Ctrl+V</strong> (⌘+V on Mac) anywhere in this window, or use <strong>📋 Paste image</strong>. The image is resized and converted to WebP before it reaches Shopify, so the gallery stays fast.
               </div>
             </div>
           )}
