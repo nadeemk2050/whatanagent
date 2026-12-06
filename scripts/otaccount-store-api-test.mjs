@@ -21,6 +21,8 @@ const SITE = 'brandspoint.ae';
 
 process.env.OT_DATA_DIR = TMP;
 process.env.ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'test-admin-token';
+// Keep the background mirror out of the test's timing; the route is tested directly.
+process.env.OT_SYNC_INTERVAL_MS = '0';
 
 const results = [];
 const check = (label, cond, extra) => results.push([!!cond, label, extra]);
@@ -77,6 +79,7 @@ const stub = http.createServer((req, res) => {
       return send(200, {
         products: [{
           id: 501, title: 'ABH Cool Brown Lip Velvet', handle: 'abh-lip', status: 'active', vendor: 'Brands Point',
+          updated_at: new Date().toISOString(),
           images: [], variants: [{ id: 9001, sku: 'ABH-CLB-LV', price: '100.00', compare_at_price: '120.00', inventory_quantity: 7, inventory_item_id: 777 }],
         }],
       });
@@ -203,6 +206,17 @@ check('backfill stores the variant id for later stock writes', backfilled.websit
 
 r = await request('POST', '/connectivity/backfill-media?site=' + SITE, {}, owner);
 check('a second backfill is a no-op', r.body.scanned === 0 && r.body.updated === 0, r.body);
+
+// ---------------------------------------------------------------------------
+// 4c. the live mirror pulls website changes into the workspace
+// ---------------------------------------------------------------------------
+r = await request('POST', '/connectivity/sync?site=' + SITE, {}, owner);
+check('sync reports the mirrored product', r.status === 200 && r.body.updated >= 1, r.body);
+
+r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
+const mirrored = r.body.doc.data;
+check('a website rename reaches the workspace name', mirrored.name === 'ABH Cool Brown Lip Velvet', mirrored);
+check('website stock and price are mirrored', Number(mirrored.stock) === 7 && Number(mirrored.price) === 100, mirrored);
 
 // ---------------------------------------------------------------------------
 // 5. the combo the UI uses: title + price + quantity in one save

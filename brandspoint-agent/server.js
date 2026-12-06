@@ -469,7 +469,15 @@ async function generateWithModel({ prompt, system = '', selectedModel, config, j
 
 // 🛒 Store API — the single write path from OTACCOUNT to a live shop. Every route is
 // listed in storeApiCatalog.mjs; nothing outside that catalogue is reachable.
-app.use('/api/store', createStoreApi({ getConfig: getRequestConfig }));
+app.use('/api/store', createStoreApi({
+  getConfig: getRequestConfig,
+  // A write through the store API (OTACCOUNT edits, stock pushes) invalidates the
+  // product list cache, so both apps read the result on the very next request.
+  onChange: (req) => {
+    const store = resolveStore(req);
+    if (store) PRODUCT_CACHE.delete(store.key);
+  },
+}));
 
 // Test Shopify connection
 const testShopifyConnection = async (storeUrl, accessToken) => {

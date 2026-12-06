@@ -532,6 +532,9 @@ if (typeof window !== 'undefined') {
         method: 'POST', body: { variantId, available },
       }),
       setPwaName: (name) => call('/connectivity/pwa-name', { method: 'POST', body: { name } }),
+      // Pull the website's current names, prices, photos and stock into this workspace.
+      // The server mirrors on a timer as well, so this is a "sync now" nudge.
+      sync: (fresh = false) => call('/connectivity/sync' + (fresh ? '?fresh=true' : ''), { method: 'POST', body: {} }),
       backfillMedia: () => call('/connectivity/backfill-media', { method: 'POST', body: {} })
         .then((result) => { refreshListeners(); return result; }),
     },

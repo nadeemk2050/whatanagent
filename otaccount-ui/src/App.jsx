@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import Header from "./components/Header";
 import InventoryView from "./components/views/InventoryView";
 import InvoicesView from "./components/views/InvoicesView";
@@ -74,6 +74,25 @@ export default function App() {
   }, [products, searchTerm, inventoryFilters]);
 
   const totalStock = filteredProducts.reduce((sum, p) => sum + (Number(p.stock) || 0), 0);
+
+  // Shopify is the live source: pull the website's current names, prices, photos and
+  // stock when the app opens and once a minute while it is visible. The server also
+  // mirrors on its own timer and throttles these calls, so this is cheap and it keeps
+  // a phone that was left on all day in step with edits made anywhere else.
+  useEffect(() => {
+    if (!currentUser) return undefined;
+    const pull = () => {
+      if (!document.hidden) window.OT?.connectivity?.sync?.().catch(() => {});
+    };
+    const first = setTimeout(pull, 2000);
+    const timer = setInterval(pull, 60000);
+    document.addEventListener('visibilitychange', pull);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', pull);
+    };
+  }, [currentUser]);
 
   function handleOpenModal(modalName) {
     if (modalName !== 'auth' && !currentUser) {

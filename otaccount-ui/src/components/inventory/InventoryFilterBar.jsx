@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   FaFileCsv, FaListUl, FaThLarge, FaShareAlt, FaPlus, FaTrashAlt,
-  FaSave, FaMinusCircle, FaTimes, FaSyncAlt,
+  FaSave, FaMinusCircle, FaTimes, FaSyncAlt, FaCloudDownloadAlt,
 } from "react-icons/fa";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { useData } from "../../context/DataContext";
@@ -73,6 +73,7 @@ export default function InventoryFilterBar({ filtered = [], filters = { mode: "a
   const { showMessageBox } = useMessageBox();
   const { appId, dataScopeId } = useData();
   const [syncing, setSyncing] = useState(false);
+  const [pulling, setPulling] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [layout, setLayout] = useState("list");
   const [includeImages, setIncludeImages] = useState(true);
@@ -87,6 +88,31 @@ export default function InventoryFilterBar({ filtered = [], filters = { mode: "a
   const fileBase = `stock-${(typeof window !== "undefined" && window.OT?.site) || "shop"}-${today()}`;
 
   function update(next) { onChange?.(next); }
+
+  // Pull the live website into the workspace. The server's mirror runs on a timer too;
+  // this button is the "I changed something on Shopify, show it now" path.
+  async function pullFromWebsite() {
+    if (!window.OT?.connectivity?.sync) {
+      return showMessageBox("Not available", "This copy of the app cannot reach the website sync service.");
+    }
+    setPulling(true);
+    try {
+      const result = await window.OT.connectivity.sync(true);
+      const changed = (result.updated || 0) + (result.adopted || 0) + (result.created || 0);
+      showMessageBox(
+        "Website sync",
+        result.skipped === 'fresh'
+          ? "The workspace was checked a moment ago. Nothing new was pulled."
+          : changed
+            ? `${changed} product(s) refreshed from the live website (names, prices, photos and stock).`
+            : "Everything already matches the live website.",
+      );
+    } catch (error) {
+      showMessageBox("Website sync failed", error.message || "Could not reach the AI Brands Agent.");
+    } finally {
+      setPulling(false);
+    }
+  }
 
   function addRow(field) {
     update({ ...filters, rows: [...rows, newFilter(field)] });
@@ -270,6 +296,7 @@ export default function InventoryFilterBar({ filtered = [], filters = { mode: "a
         </span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
           <IconButton title="Push the filtered stock quantities to the website" onClick={pushStockToWebsite} disabled={!filtered.length || syncing}><FaSyncAlt size={14} /></IconButton>
+          <IconButton title="Pull the latest names, prices, photos and stock from the website" onClick={pullFromWebsite} disabled={pulling}><FaCloudDownloadAlt size={14} /></IconButton>
           <IconButton title="Download CSV" onClick={downloadCsv} disabled={!filtered.length}><FaFileCsv size={14} /></IconButton>
           <IconButton title="Download interactive HTML list" onClick={() => downloadHtml("list")} disabled={!filtered.length}><FaListUl size={14} /></IconButton>
           <IconButton title="Download thumbnail cards with quantities" onClick={() => downloadHtml("cards")} disabled={!filtered.length}><FaThLarge size={14} /></IconButton>

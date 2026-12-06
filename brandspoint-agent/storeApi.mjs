@@ -280,7 +280,7 @@ async function resolveInventoryItemId(cred, { inventoryItemId, variantId } = {})
 }
 
 // ---------------------------------------------------------------- router
-export function createStoreApi({ getConfig } = {}) {
+export function createStoreApi({ getConfig, onChange } = {}) {
   const router = express.Router();
 
   const withCred = (handler) => async (req, res) => {
@@ -297,7 +297,15 @@ export function createStoreApi({ getConfig } = {}) {
     }
   };
 
-  const send = (res, data, extra = {}) => res.json({ ok: true, ...extra, ...data });
+  const send = (res, data, extra = {}) => {
+    // A successful write changes Shopify, so the product-list cache in server.js must
+    // drop this store immediately. Otherwise the inventory summary and the OTACCOUNT
+    // mirror would read the old name/price/stock for up to two minutes.
+    if (res.req && res.req.method !== 'GET' && typeof onChange === 'function') {
+      try { onChange(res.req); } catch (e) { /* cache invalidation must never fail a write */ }
+    }
+    return res.json({ ok: true, ...extra, ...data });
+  };
 
   // ---- discovery ---------------------------------------------------------
   router.get('/apis', withCred(async (req, res) => {

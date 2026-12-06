@@ -949,7 +949,254 @@ export function registerOtAccountRoutes(app) {
     } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
   });
 
-  // ---- backup / restore (the app's own Backup + Restore buttons) --------
+  // ---- live mirror: Shopify -> this workspace ----------------------------
+  // Shopify is the live source for a product's name, price, photos, handle and the
+  // stock number a storefront sale or the Shopify admin shows. The website admin,
+  // the AI Brands Agent and this app all write through Shopify, so a short poll keeps
+  // every device in step without tying the data to one browser session. The agent
+  // caches the store listing for two minutes, so this does not hammer Shopify.
+  const SYNC_INTERVAL_MS = Math.max(0, Number(process.env.OT_SYNC_INTERVAL_MS || 60000));
+  const SYNC_MIN_GAP_MS = Math.max(5000, Number(process.env.OT_SYNC_MIN_GAP_MS || 45000));
+  const SYNC_FRESH_GAP_MS = Math.max(30000, Number(process.env.OT_SYNC_FRESH_GAP_MS || 60000));
+  const lastSyncAt = new Map();       // site -> ms of the last completed mirror
+  const lastFreshAt = new Map();      // site -> ms of the last forced Shopify read
+  const syncingSites = new Set();     // sites a mirror is already running for
+
+  const productsPathOf = (state) => {
+    // The products collection this workspace already uses. When a site has more than
+    // one account, the most populated collection is the shop's real stock list.
+    const counts = new Map();
+    for (const key of Object.keys(state.docs || {})) {
+      const pathName = key.split('\u0000')[0] || '';
+      if (!/\/products$/.test(pathName)) continue;
+      counts.set(pathName, (counts.get(pathName) || 0) + 1);
+    }
+    let best = '';
+    let bestCount = 0;
+    for (const [pathName, count] of counts.entries()) {
+      if (count > bestCount) { best = pathName; bestCount = count; }
+    }
+    return best;
+  };
+
+  const mirrorName = (value) => String(value || '')
+    .toLowerCase()
+    .replace(/&amp;/g, 'and')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  const mirrorSku = (value) => String(value || '').trim().toUpperCase();
+  const productImageUrl = (product) => String(
+    (product && product.image && product.image.src)
+      || (product && Array.isArray(product.images) && product.images[0] && product.images[0].src)
+      || ''
+  ).trim();
+
+  /**
+   * Pulls one store's live catalogue into this workspace. Returns counts, never throws
+   * for a skipped site, so the caller can report a useful line in the UI.
+   */
+  const syncSiteProducts = async (site, { bypassGap = false, fresh = false } = {}) => {
+    const state = load(site);
+    if (!state.binding?.connected) return { ok: true, skipped: 'not-connected' };
+    if (!bypassGap && Date.now() - (lastSyncAt.get(site) || 0) < SYNC_MIN_GAP_MS) {
+      return { ok: true, skipped: 'fresh' };
+    }
+    if (syncingSites.has(site)) return { ok: true, skipped: 'running' };
+    const store = await findStore(site).catch(() => null);
+    if (!store) return { ok: true, skipped: 'no-store' };
+    // A forced read goes to Shopify; keep it rare even for an owner.
+    const canGoFresh = fresh && Date.now() - (lastFreshAt.get(site) || 0) >= SYNC_FRESH_GAP_MS;
+    if (fresh) lastFreshAt.set(site, Date.now());
+
+    syncingSites.add(site);
+    try {
+      const result = await ecommerceCall('/products' + (canGoFresh ? '?refresh=true' : ''), {
+        site, timeout: 180000,
+      });
+      const products = Array.isArray(result.products) ? result.products : [];
+      if (!products.length) return { ok: true, skipped: 'empty-response' };
+
+      const pathName = productsPathOf(state);
+      if (!pathName) return { ok: true, skipped: 'no-products-collection' };
+      const prefix = pathName + '\u0000';
+      const nowIso = new Date().toISOString();
+
+      // Index what the workspace already has: linked ids, and unlinked rows that can
+      // be adopted by SKU or exact name instead of being duplicated.
+      const linked = new Map();
+      const unlinkedBySku = new Map();
+      const unlinkedByName = new Map();
+      for (const [key, entry] of Object.entries(state.docs)) {
+        if (!key.startsWith(prefix)) continue;
+        const data = entry.data || {};
+        const id = data.websiteProductId ? String(data.websiteProductId) : '';
+        if (id) { linked.set(id, entry); continue; }
+        const sku = mirrorSku(data.sku);
+        const name = mirrorName(data.name);
+        if (sku && !unlinkedBySku.has(sku)) unlinkedBySku.set(sku, entry);
+        if (name && !unlinkedByName.has(name)) unlinkedByName.set(name, entry);
+      }
+
+      let updated = 0;
+      let adopted = 0;
+      let created = 0;
+      let missing = 0;
+
+      for (const product of products) {
+        const websiteId = String(product.id || '');
+        if (!websiteId) continue;
+        const variant = Array.isArray(product.variants) ? product.variants[0] || {} : {};
+        const title = String(product.title || '').trim();
+        const sku = String(variant.sku || '').trim();
+        const barcode = String(variant.barcode || '').trim();
+        const image = productImageUrl(product);
+        const price = Number(variant.price);
+        const stock = Number(variant.inventory_quantity);
+        const handle = String(product.handle || '');
+
+        let entry = linked.get(websiteId) || null;
+        if (!entry) {
+          const bySku = sku ? unlinkedBySku.get(mirrorSku(sku)) : null;
+          const byName = title ? unlinkedByName.get(mirrorName(title)) : null;
+          entry = bySku || byName || null;
+          if (entry) {
+            // Adopt the legacy row instead of creating a second one for the same product.
+            entry.data = {
+              ...entry.data,
+              websiteProductId: websiteId,
+              ...(variant.id ? { websiteVariantId: String(variant.id) } : {}),
+            };
+            linked.set(websiteId, entry);
+            if (sku) unlinkedBySku.delete(mirrorSku(sku));
+            if (title) unlinkedByName.delete(mirrorName(title));
+            adopted += 1;
+          }
+        }
+
+        if (!entry) {
+          // A product added on the website (admin, app or AI agent) joins the list.
+          // Only mirror into a collection that already holds the shop's stock, so an
+          // intentionally empty workspace is never filled behind the owner's back.
+          const docId = 'web-' + websiteId;
+          const key = prefix + docId;
+          if (state.docs[key]) { missing += 1; continue; }
+          state.docs[key] = {
+            id: docId,
+            data: {
+              name: title || sku || docId,
+              stock: Number.isFinite(stock) ? stock : 0,
+              ...(sku ? { sku } : {}),
+              ...(price > 0 ? { price } : {}),
+              ...(barcode ? { barcode } : {}),
+              ...(image ? { image } : {}),
+              websiteProductId: websiteId,
+              ...(variant.id ? { websiteVariantId: String(variant.id) } : {}),
+              ...(handle ? { websiteHandle: handle, websiteUrl: `https://${site}/products/${encodeURIComponent(handle)}` } : {}),
+              source: 'website',
+              importedAt: nowIso,
+              websiteSyncedAt: nowIso,
+            },
+            updatedAt: nowIso,
+          };
+          created += 1;
+          continue;
+        }
+
+        const data = entry.data || {};
+        // A local edit that has not reached Shopify yet (the app pushes asynchronously)
+        // must not be undone by the mirror. Shopify's updated_at moves when our push
+        // lands, so only a recent local write defers, and only for ten minutes so a
+        // permanently failed push cannot freeze the row forever.
+        const shopifyUpdated = Date.parse(product.updated_at || '') || 0;
+        const localUpdated = Date.parse(entry.updatedAt || '') || 0;
+        const pendingLocal = localUpdated - shopifyUpdated > 10000
+          && Date.now() - localUpdated < 10 * 60 * 1000;
+        const patch = {};
+        if (!pendingLocal) {
+          if (title && data.name !== title) patch.name = title;
+          if (sku && data.sku !== sku) patch.sku = sku;
+          if (barcode && data.barcode !== barcode) patch.barcode = barcode;
+          const localPrice = Number(data.price);
+          if (Number.isFinite(price) && (!Number.isFinite(localPrice) || localPrice !== price)) patch.price = price;
+          const localStock = Number(data.stock);
+          if (Number.isFinite(stock) && (!Number.isFinite(localStock) || localStock !== stock)) patch.stock = stock;
+          if (image && data.image !== image) patch.image = image;
+          if (handle && data.websiteHandle !== handle) patch.websiteHandle = handle;
+          if (handle) {
+            const url = `https://${site}/products/${encodeURIComponent(handle)}`;
+            if (data.websiteUrl !== url) patch.websiteUrl = url;
+          }
+          if (variant.id && String(data.websiteVariantId || '') !== String(variant.id)) {
+            patch.websiteVariantId = String(variant.id);
+          }
+        }
+        if (data.websiteMissing) patch.websiteMissing = false;
+        if (Object.keys(patch).length) {
+          entry.data = { ...data, ...patch, websiteSyncedAt: nowIso };
+          updated += 1;
+        }
+      }
+
+      // A product removed from Shopify stays in the ledger (its stock may still be on
+      // a shelf) but is flagged, so the app can show that it is no longer live.
+      const liveIds = new Set(products.map((product) => String(product.id)));
+      for (const [websiteId, entry] of linked.entries()) {
+        if (liveIds.has(websiteId)) continue;
+        if (entry.data?.websiteMissing) continue;
+        entry.data = { ...(entry.data || {}), websiteMissing: true, websiteSyncedAt: nowIso };
+        missing += 1;
+      }
+
+      if (updated || adopted || created || missing) touch(site);
+      lastSyncAt.set(site, Date.now());
+      return { ok: true, updated, adopted, created, missing, total: products.length, fresh: canGoFresh };
+    } finally {
+      syncingSites.delete(site);
+    }
+  };
+
+  // Manual pull, used by the ⟳ button and on app start. Any signed-in session may ask
+  // for the cached mirror; only this website's owner may force a fresh Shopify read.
+  app.post(base + '/connectivity/sync', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    const store = await requireStore(ctx, res);
+    if (!store) return;
+    const owner = connectivityOwner(ctx.site);
+    const isOwner = !!owner && !ctx.sess.shared && owner.uid === ctx.sess.uid;
+    try {
+      const result = await syncSiteProducts(ctx.site, {
+        bypassGap: isOwner && req.query.fresh === 'true',
+        fresh: isOwner && req.query.fresh === 'true',
+      });
+      res.json({ ok: true, ...result });
+    } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
+  });
+
+  // One timer mirrors every connected site, including changes made straight in the
+  // Shopify admin or by the AI Brands Agent in another tab. The interval is unref'd so
+  // tests and one-off scripts still exit, and the first pass waits for boot to settle.
+  if (SYNC_INTERVAL_MS > 0) {
+    const mirrorAll = async () => {
+      let files = [];
+      try { files = fs.readdirSync(DATA_DIR).filter((file) => file.endsWith('.json')); } catch (e) { return; }
+      for (const file of files) {
+        const site = file.slice(0, -5).toLowerCase();
+        if (!SITE_RE.test(site)) continue;
+        let state;
+        try { state = load(site); } catch (e) { continue; }
+        if (!state.binding?.connected) continue;
+        try {
+          await syncSiteProducts(site);
+        } catch (e) {
+          console.error('[OTACCOUNT] live mirror failed for ' + site + ': ' + e.message);
+        }
+      }
+    };
+    setTimeout(() => { mirrorAll().catch(() => {}); }, 15000).unref?.();
+    setInterval(() => { mirrorAll().catch(() => {}); }, SYNC_INTERVAL_MS).unref?.();
+  }
+
   // An export is a complete picture of the shop, not only the documents: without the
   // binding a restore leaves the page unable to say which website the stock belongs to.
   app.get(base + '/export', (req, res) => {

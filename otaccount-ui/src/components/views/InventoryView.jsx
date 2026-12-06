@@ -58,6 +58,10 @@ export default function InventoryView({ isActive, data, totalStock, onRowClick }
                                     <td>
                                         <WebsiteLinkButton product={p} />
                                         <WebsiteEditButton product={p} />
+                                        {p.websiteMissing && (
+                                            <span title="This product no longer exists on the website"
+                                                style={{ marginRight: 6, fontSize: '0.72rem', color: '#b26a00' }}>⚠️</span>
+                                        )}
                                         {p.name}
                                     </td>
                                     <td style={{ textAlign: 'right', fontWeight: 'bold', color: p.stock < 10 ? 'red' : 'inherit' }}>{p.stock}</td>
