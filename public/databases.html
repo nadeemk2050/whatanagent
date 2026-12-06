@@ -146,6 +146,13 @@
   .progress{height:5px;background:#e2e8f0;border-radius:99px;overflow:hidden;margin-top:8px}
   .progress i{display:block;height:100%;width:0;background:var(--primary);transition:width .4s;animation:pulse 1.2s infinite}
   @keyframes pulse{50%{opacity:.55}}
+  .modal-wrap{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(15,23,42,.42)}
+  .modal-wrap.open{display:flex}
+  .modal{background:#fff;border:1px solid var(--border);border-radius:16px;box-shadow:0 24px 70px rgba(15,23,42,.25);width:min(520px,100%);padding:20px}
+  .modal h2{margin:0 0 4px;font-size:17px;letter-spacing:-.2px}
+  .modal p{margin:0 0 14px;font-size:12.5px;color:var(--muted)}
+  .modal input{width:100%;padding:11px 13px;border:1px solid var(--border);border-radius:10px;font:inherit;font-size:14px;margin-bottom:8px}
+  .modal .actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}
   .hidden{display:none!important}
   @media(max-width:720px){
     .top-inner{padding:10px 14px;gap:10px}
@@ -187,7 +194,7 @@
     <div class="cards">
       <div class="db-card" id="cardCosmetics" role="button" tabindex="0">
         <div class="db-icon">🧴</div>
-        <h3>Cosmetics Databases</h3>
+        <h3>All Cosmetics Databases</h3>
         <p>Skincare, makeup, haircare &amp; fragrance — brands, shades, SKUs, GTINs, prices, stock and images.</p>
         <div class="card-foot">
           <button class="btn primary" onclick="event.stopPropagation();openCosmetics()">Open database →</button>
@@ -220,29 +227,6 @@
       </div>
     </div>
 
-    <div class="section-title" style="margin-top:28px">Fetched from</div>
-    <div class="cards" id="sourceCards"><div class="meta-line">Loading…</div></div>
-
-    <div class="section-title" style="margin-top:28px">Sync history</div>
-    <div class="panel">
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>When</th>
-              <th>Website</th>
-              <th>Action</th>
-              <th style="text-align:right">Products</th>
-              <th style="text-align:right">Variants</th>
-              <th style="text-align:right">Images</th>
-              <th>Status</th>
-              <th>Details</th>
-            </tr>
-          </thead>
-          <tbody id="historyRows"><tr><td colspan="8">Loading…</td></tr></tbody>
-        </table>
-      </div>
-    </div>
   </section>
 
   <!-- ================= LIST ================= -->
@@ -262,6 +246,8 @@
         <option value="stock">Most stock</option>
       </select></div>
       <div class="spacer" style="flex:1"></div>
+      <button class="btn primary" onclick="openAddWebsite()">＋ Add website</button>
+      <button class="btn" onclick="openSourceDatabases()" title="Every website fetched for the cosmetics section">🗂 Databases of websites</button>
       <button class="btn" onclick="startSync()" id="btnSyncList">⟳ Sync</button>
       <button class="btn" onclick="startImageSync()" id="btnImagesList">⬇ Images</button>
       <button class="btn" id="btnAllSources" onclick="openSource('')" style="display:none">✕ All sources</button>
@@ -312,6 +298,48 @@
       </div>
     </div>
   </section>
+
+  <!-- ================= WEBSITE DATABASES IN THIS SECTION ================= -->
+  <section id="viewSources" class="hidden">
+    <div class="toolbar">
+      <button class="btn" onclick="openCosmetics()" title="Back to the full cosmetics product list">← All cosmetics</button>
+      <div class="spacer" style="flex:1"></div>
+      <button class="btn primary" onclick="openAddWebsite()">＋ Add website</button>
+      <button class="btn" onclick="loadOverview(true)">⟳ Refresh</button>
+    </div>
+
+    <div class="banner info">
+      <span>🗂</span>
+      <div>
+        Every website fetched for the cosmetics section. Open one to see its products, refresh its catalogue, or download its images.
+        <div class="fade" style="margin-top:4px">Products from all of these websites are merged in <strong>All Cosmetics Databases</strong>.</div>
+      </div>
+    </div>
+
+    <div class="section-title">Databases of websites in this section</div>
+    <div class="cards" id="sourceCards"><div class="meta-line">Loading…</div></div>
+
+    <div class="section-title" style="margin-top:28px">Sync history</div>
+    <div class="panel">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Website</th>
+              <th>Action</th>
+              <th style="text-align:right">Products</th>
+              <th style="text-align:right">Variants</th>
+              <th style="text-align:right">Images</th>
+              <th>Status</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="historyRows"><tr><td colspan="8">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 </main>
 
 <div class="overlay" id="overlay" onclick="closeDrawer()"></div>
@@ -327,6 +355,19 @@
 </aside>
 
 <div class="toast" id="toast"></div>
+
+<div class="modal-wrap" id="addModal" onclick="if(event.target===this)closeAddWebsite()">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+    <h2 id="addTitle">Add a website</h2>
+    <p>Paste a store address. Shopify <code>/products.json</code> and the WooCommerce Store API are supported; images can be downloaded from the new card afterwards.</p>
+    <input id="addUrl" type="url" placeholder="https://store.com" autocomplete="off">
+    <div class="meta-line" id="addMeta"></div>
+    <div class="actions">
+      <button class="btn" onclick="closeAddWebsite()">Cancel</button>
+      <button class="btn primary" id="addBtn" onclick="startAddWebsite()">Fetch catalogue</button>
+    </div>
+  </div>
+</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -528,11 +569,12 @@ function renderHistory(entries) {
   }).join('');
 }
 
-async function loadOverview() {
+async function loadOverview(scrollTop = false) {
   try {
     const data = await api('/api/catalog/sources');
     renderSources(data.sources || []);
     renderHistory(data.history || []);
+    if (scrollTop) toast('Website list refreshed');
   } catch (e) {
     const wrap = $('sourceCards');
     if (wrap) wrap.innerHTML = '<div class="meta-line">Source list unavailable: ' + esc(e.message) + '</div>';
@@ -541,16 +583,21 @@ async function loadOverview() {
 
 /* ---------------- add a website by URL ---------------- */
 let importTimer = null;
+const IMPORT_TARGETS = {
+  home: { input: 'importUrl', btn: 'btnImport', meta: 'importMeta', card: true },
+  modal: { input: 'addUrl', btn: 'addBtn', meta: 'addMeta', card: false },
+};
 
-function beginImportPoll() {
-  const btn = $('btnImport');
+function beginImportPoll(kind = 'home') {
+  const target = IMPORT_TARGETS[kind] || IMPORT_TARGETS.home;
+  const btn = $(target.btn);
   if (btn) btn.disabled = true;
   clearInterval(importTimer);
   importTimer = setInterval(async () => {
     let st;
     try { st = await api('/api/catalog/sources/import/status'); } catch (e) { return; }
     const job = (st && st.job) || {};
-    const meta = $('importMeta');
+    const meta = $(target.meta);
     if (job.running) {
       if (meta) meta.textContent = `${job.phase || 'Working'} · page ${job.page || 0} · ${Number(job.products || 0).toLocaleString()} products`;
       return;
@@ -564,26 +611,31 @@ function beginImportPoll() {
     } else if (job.source) {
       if (meta) meta.textContent = `${Number(job.products || 0).toLocaleString()} products imported from ${job.source}`;
       toast('Website added — download its images from the new card');
-      const input = $('importUrl');
+      const input = $(target.input);
       if (input) input.value = '';
+      if (!target.card) {
+        closeAddWebsite();
+        if (location.hash !== '#/cosmetics/sources') openSourceDatabases();
+      }
       refreshStatus();
       loadOverview();
     }
   }, 2000);
 }
 
-async function startImport() {
-  const input = $('importUrl');
+async function startImport(kind = 'home') {
+  const target = IMPORT_TARGETS[kind] || IMPORT_TARGETS.home;
+  const input = $(target.input);
   const url = String((input && input.value) || '').trim();
   if (!/^https?:\/\//i.test(url)) { toast('Enter a full https:// address'); return; }
-  const btn = $('btnImport');
-  const meta = $('importMeta');
+  const btn = $(target.btn);
+  const meta = $(target.meta);
   if (btn) btn.disabled = true;
   if (meta) meta.textContent = 'Starting…';
   try {
     await api('/api/catalog/sources/import', { method: 'POST', body: JSON.stringify({ url }) });
     toast('Looking for a product feed…');
-    beginImportPoll();
+    beginImportPoll(kind);
   } catch (e) {
     if (btn) btn.disabled = false;
     if (meta) meta.textContent = e.message;
@@ -591,10 +643,27 @@ async function startImport() {
   }
 }
 
+function openAddWebsite() {
+  const modal = $('addModal');
+  if (!modal) return;
+  modal.classList.add('open');
+  const input = $('addUrl');
+  if (input) { input.value = ''; setTimeout(() => input.focus(), 30); }
+  const meta = $('addMeta');
+  if (meta) meta.textContent = '';
+}
+
+function closeAddWebsite() {
+  const modal = $('addModal');
+  if (modal) modal.classList.remove('open');
+}
+
+function startAddWebsite() { startImport('modal'); }
+
 async function resumeImport() {
   try {
     const st = await api('/api/catalog/sources/import/status');
-    if (st && st.job && st.job.running) beginImportPoll();
+    if (st && st.job && st.job.running) beginImportPoll('home');
     else if (st && st.job && st.job.error) { const m = $('importMeta'); if (m) m.textContent = st.job.error; }
   } catch (e) { /* ignore */ }
 }
@@ -943,7 +1012,7 @@ function closeDrawer() {
   $('overlay').classList.remove('open');
   $('drawer').classList.remove('open');
   $('drawer').setAttribute('aria-hidden', 'true');
-  if (location.hash.startsWith('#/cosmetics/')) history.pushState(null, '', '#/cosmetics');
+  if (location.hash.startsWith('#/cosmetics/') && location.hash !== '#/cosmetics/sources') history.pushState(null, '', '#/cosmetics');
   document.title = 'Databases for Websites';
 }
 
@@ -951,6 +1020,11 @@ function closeDrawer() {
 function openCosmetics() {
   state.source = '';
   if (location.hash !== '#/cosmetics') history.pushState(null, '', '#/cosmetics');
+  route();
+}
+
+function openSourceDatabases() {
+  if (location.hash !== '#/cosmetics/sources') history.pushState(null, '', '#/cosmetics/sources');
   route();
 }
 
@@ -969,22 +1043,36 @@ function goHomeDatabases() {
 
 function route() {
   const hash = location.hash.replace(/^#/, '');
-  const home = $('viewHome'), list = $('viewList');
+  const home = $('viewHome'), list = $('viewList'), sources = $('viewSources');
   const back = $('backLink');
   const inDatabase = hash.startsWith('/cosmetics');
+  const inSources = hash === '/cosmetics/sources';
   if (back) {
-    back.textContent = inDatabase ? '← All databases' : '← Dashboard';
-    back.setAttribute('href', inDatabase ? '#/' : '/admin.html');
-    back.title = inDatabase ? 'Back to all website databases' : 'Back to the dashboard';
+    back.textContent = inDatabase ? '← All cosmetics' : '← Dashboard';
+    back.setAttribute('href', inDatabase ? (inSources ? '#/cosmetics' : '#/') : '/admin.html');
+    back.title = inDatabase ? 'Back to the cosmetics database' : 'Back to the dashboard';
+  }
+  const show = (view) => {
+    [home, list, sources].forEach((s) => { if (s) s.classList.toggle('hidden', s !== view); });
+  };
+  if (inSources) {
+    show(sources);
+    $('pageTitle').textContent = 'Databases of websites · Cosmetics';
+    $('pageSub').textContent = 'Every website fetched for this section';
+    const pill = $('countPill');
+    if (pill) pill.style.display = 'none';
+    loadOverview();
+    refreshStatus();
+    return;
   }
   if (hash.startsWith('/cosmetics/')) {
-    home.classList.add('hidden'); list.classList.add('hidden');
+    show(null);
     openProduct(decodeURIComponent(hash.replace('/cosmetics/', '')));
     return;
   }
   if (hash.startsWith('/cosmetics')) {
-    home.classList.add('hidden'); list.classList.remove('hidden');
-    $('pageTitle').textContent = state.source ? 'Cosmetics · ' + state.source : 'Cosmetics Databases';
+    show(list);
+    $('pageTitle').textContent = state.source ? 'All Cosmetics Databases · ' + state.source : 'All Cosmetics Databases';
     $('pageSub').textContent = state.source
       ? 'Only products fetched from ' + state.source
       : 'English-only product data and reusable image links';
@@ -996,13 +1084,12 @@ function route() {
   }
   // home
   closeDrawerIfOpen();
-  home.classList.remove('hidden'); list.classList.add('hidden');
+  show(home);
   $('pageTitle').textContent = 'Databases for Websites';
   $('pageSub').textContent = 'Product data and images our websites can reuse at any time';
   const pill = $('countPill');
   if (pill) pill.style.display = 'none';
   refreshStatus();
-  loadOverview();
   resumeImport();
 }
 function closeDrawerIfOpen() {
@@ -1032,7 +1119,10 @@ if (colSel) colSel.addEventListener('change', (e) => { state.collection = e.targ
 
 window.addEventListener('hashchange', route);
 window.addEventListener('popstate', route);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeDrawer(); closeAddWebsite(); }
+  if (e.key === 'Enter' && e.target && e.target.id === 'addUrl') startAddWebsite();
+});
 
 // boot
 refreshStatus();
