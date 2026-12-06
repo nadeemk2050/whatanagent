@@ -380,7 +380,11 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
     setWebsiteBusy(true); setWebsiteError(''); setWebsiteInfo(null);
     try {
       const res = await fetch('/api/catalog/live-images?url=' + encodeURIComponent(url));
-      const data = await res.json();
+      const text = await res.text();
+      let data = null;
+      try { data = JSON.parse(text); } catch (e) {
+        throw new Error('The server returned HTML instead of data. Open this app at https://whatanagent.duckdns.org/ecommerce (the Firebase copy cannot reach the API).');
+      }
       if (!res.ok || data.ok === false) throw new Error(data.error || 'Could not read that page.');
       setWebsiteInfo(data);
       if (!(data.images || []).length) setWebsiteError('No product images were found on that page.');
@@ -621,7 +625,7 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
           {tab === 'website' && (
             <div>
               <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: '0.6rem' }}>
-                Paste a product page URL from any store (Styli, a brand site, a supplier). The server reads that page's images — the website does not need to be imported into the database.
+                Paste a product page URL from any store (Styli, a brand site, a supplier) or a direct image URL ending in .jpg / .png / .webp. A page URL is read by the server; a direct image URL is used as-is without the server fetching it.
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.65rem' }}>
                 <input value={websiteUrl} onChange={(e) => setWebsiteUrl(e.target.value)}
@@ -641,7 +645,7 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
               {websiteInfo && websiteInfo.images && websiteInfo.images.length > 0 && (
                 <>
                   <div style={{ fontSize: '0.75rem', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>
-                    {websiteInfo.source}{websiteInfo.title ? ' · ' + websiteInfo.title : ''}{websiteInfo.price != null ? ' · ' + websiteInfo.price + ' ' + (websiteInfo.currency || '') : ''}
+                    {websiteInfo.source}{websiteInfo.title ? ' · ' + websiteInfo.title : ''}{websiteInfo.direct ? ' · direct image URL' : ''}{websiteInfo.price != null ? ' · ' + websiteInfo.price + ' ' + (websiteInfo.currency || '') : ''}
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.5rem', maxHeight: '340px', overflowY: 'auto' }}>
                     {websiteInfo.images.map((src, i) => (
@@ -658,7 +662,7 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
               )}
 
               <div style={{ fontSize: '0.7rem', lineHeight: 1.45, color: 'var(--text-muted)', marginTop: '0.6rem' }}>
-                Sites that answer 403 to the server (Cloudflare / bot protection) need <strong>CATALOG_IMPORT_PROXY</strong> configured. Nothing is written to the catalogue — the chosen image is added to this product only.
+                Page URLs are fetched by the server (403s need <strong>CATALOG_IMPORT_PROXY</strong>). Direct image URLs are passed to Shopify as-is. Nothing is written to the catalogue — the chosen image is added to this product only.
               </div>
             </div>
           )}

@@ -2926,6 +2926,12 @@ export function registerCatalogRoutes(app) {
     if (!raw) return res.status(400).json({ ok: false, error: 'Pass ?url=<product page address>' });
     try {
       const u = await assertPublicUrl(raw);
+      // A direct image URL needs no page parsing (and no server download): the browser
+      // can preview it and Shopify can fetch it when the image is saved.
+      if (/\.(?:jpe?g|png|webp|avif|gif)(?:$|\?)/i.test(u.pathname + u.search)) {
+        const direct = { url: u.href, source: u.hostname.replace(/^www\./i, ''), title: '', images: [u.href], price: null, currency: guessCurrency(u.hostname), sku: '', direct: true };
+        return res.json({ ok: true, ...direct });
+      }
       const hit = liveImageCache.get(u.href);
       if (hit && Date.now() - hit.at < 10 * 60 * 1000) return res.json({ ok: true, cached: true, ...hit.data });
 
