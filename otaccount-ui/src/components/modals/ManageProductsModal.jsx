@@ -5,6 +5,7 @@ import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, setDoc, addDoc, collection, updateDoc, deleteDoc, getDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
+import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaHashtag, FaCube } from "react-icons/fa";
 
 export default function ManageProductsModal({ isOpen, onClose, isOverlay = false, autoCloseOnAdd = false }) {
     const { products, appId, dataScopeId, ownerId, purchaseInvoices, salesVouchers } = useData();
@@ -22,11 +23,28 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
 
     const filteredProducts = useMemo(() => {
         if (!isOpen) return [];
+        const term = searchTerm.toLowerCase();
         return products.filter(p =>
-            p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (p.id && p.id.toLowerCase().includes(searchTerm.toLowerCase()))
+            p.name.toLowerCase().includes(term) ||
+            (p.id && p.id.toLowerCase().includes(term))
         ).sort((a, b) => a.name.localeCompare(b.name));
     }, [products, searchTerm, isOpen]);
+
+    const totals = useMemo(() => {
+        let stock = 0;
+        let value = 0;
+        let priced = 0;
+        for (const p of products) {
+            const qty = Number(p.stock) || 0;
+            const price = Number(p.price);
+            stock += qty;
+            if (Number.isFinite(price)) {
+                value += price * qty;
+                priced += 1;
+            }
+        }
+        return { stock, value, priced };
+    }, [products]);
 
     if (!isOpen) return null;
 
@@ -120,96 +138,273 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         }, null, true);
     }
 
-    return (
-        <div className="modal-overlay" onClick={onClose} style={{ zIndex: isOverlay ? 100001 : 1000 }}>
-            <div className="modal-content" onClick={e => e.stopPropagation()}>
-                <button className="modal-close-btn" onClick={onClose}>&times;</button>
-                <h2>{isOverlay ? "Add New Product" : "Manage Products"}</h2>
-                <form onSubmit={handleAddProduct}>
-                    <div className="form-group">
-                        <label htmlFor="productIdInput">Product ID (Optional):</label>
-                        <input
-                            type="text"
-                            id="productIdInput"
-                            placeholder="Auto-generated if left blank"
-                            value={newProductId}
-                            onChange={(e) => setNewProductId(e.target.value)}
-                        />
+    /* ── Compact "add product" dialog used when opened from a purchase/sales voucher ── */
+    if (isOverlay) {
+        return (
+            <div className="modal-overlay" onClick={onClose} style={{ zIndex: 100001 }}>
+                <div
+                    className="modal-content mp-overlay-card"
+                    onClick={e => e.stopPropagation()}
+                    style={{ maxWidth: "460px", width: "100%", padding: "24px" }}
+                >
+                    <button className="modal-close-btn" onClick={onClose} aria-label="Close">&times;</button>
+                    <div className="mp-card-head" style={{ marginBottom: "18px" }}>
+                        <span className="mp-card-icon"><FaPlus /></span>
+                        <div>
+                            <h3>Add New Product</h3>
+                            <p>Create a catalogue item with zero opening stock.</p>
+                        </div>
                     </div>
-                    <div className="form-group">
-                        <label htmlFor="productNameInput">Product Name:</label>
-                        <input
-                            type="text"
-                            id="productNameInput"
-                            placeholder="Enter product name"
-                            required
-                            value={newProductName}
-                            onChange={(e) => setNewProductName(e.target.value)}
-                        />
-                    </div>
-                    <button type="submit" className="btn btn-primary" style={{ width: '100%', marginBottom: '20px' }}>
-                        Add Product
-                    </button>
-                </form>
-
-                {!isOverlay && (
-                    <>
-                        <hr />
-                        <h3>Existing Products ({filteredProducts.length})</h3>
-                        <div className="form-group">
+                    <form onSubmit={handleAddProduct}>
+                        <label className="mp-field">
+                            <span>Product ID <em>(optional)</em></span>
                             <input
                                 type="text"
-                                placeholder="Search products..."
-                                value={searchTerm}
-                                onChange={(e) => setSearchTerm(e.target.value)}
-                                style={{ width: '100%', padding: '8px', marginBottom: '10px' }}
+                                id="productIdInput"
+                                placeholder="Auto-generated if left blank"
+                                value={newProductId}
+                                onChange={(e) => setNewProductId(e.target.value)}
                             />
-                        </div>
-                        <div className="product-list-manage" style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                            {filteredProducts.map(product => (
-                                <div key={product.id} className="product-item" style={{
-                                    display: 'flex',
-                                    justifyContent: 'space-between',
-                                    alignItems: 'center',
-                                    padding: '8px',
-                                    borderBottom: '1px solid #eee'
-                                }}>
-                                    <div>
-                                        <strong>{product.name}</strong>
-                                        <div style={{ fontSize: '0.8em', color: '#666' }}>
-                                            ID: {product.id} | Stock: {product.stock}
-                                        </div>
-                                    </div>
-                                    <div className="product-actions">
-                                        <button
-                                            className="btn btn-sm btn-secondary"
-                                            onClick={() => handleEditProduct(product)}
-                                            style={{ marginRight: '5px' }}
-                                        >
-                                            Edit
-                                        </button>
-                                        <button
-                                            className="btn btn-sm btn-danger"
-                                            onClick={() => handleDeleteProduct(product.id)}
-                                        >
-                                            Delete
-                                        </button>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </>
-                )}
-
-                {editingProduct && (
-                    <div className="message-box-overlay" style={{ display: "flex", zIndex: 100002 }}>
-                        <div className="message-box" style={{ width: "min(420px, 94vw)" }}>
-                            <h3>Edit Product</h3>
-                            <label>Name</label>
-                            <input className="form-input" value={editName} onChange={(e) => setEditName(e.target.value)} />
-                            <label style={{ marginTop: 10, display: "block" }}>Price (AED)</label>
+                        </label>
+                        <label className="mp-field">
+                            <span>Product Name</span>
                             <input
-                                className="form-input"
+                                type="text"
+                                id="productNameInput"
+                                placeholder="Enter product name"
+                                required
+                                value={newProductName}
+                                onChange={(e) => setNewProductName(e.target.value)}
+                            />
+                        </label>
+                        <button type="submit" className="mp-add-btn" style={{ width: "100%", marginTop: "4px" }}>
+                            <FaPlus /> Add Product
+                        </button>
+                    </form>
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="mp-fullpage" onClick={onClose}>
+            <div className="mp-container" onClick={e => e.stopPropagation()}>
+                {/* ── Full-bleed header ── */}
+                <header className="mp-header">
+                    <div className="mp-header-left">
+                        <button
+                            type="button"
+                            className="mp-icon-btn"
+                            onClick={onClose}
+                            title="Back / Close"
+                            aria-label="Back"
+                        >
+                            <FaArrowLeft size={16} />
+                        </button>
+                        <div className="mp-heading">
+                            <div className="mp-heading-top">
+                                <h2>
+                                    <FaBoxOpen className="mp-heading-icon" /> Manage Products
+                                </h2>
+                                <span className="mp-badge">{products.length} total</span>
+                            </div>
+                            <p>Add products and edit or remove existing catalogue items.</p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        className="mp-icon-btn mp-close"
+                        onClick={onClose}
+                        title="Close"
+                        aria-label="Close"
+                    >
+                        <FaTimes size={16} />
+                    </button>
+                </header>
+
+                {/* ── Body ── */}
+                <div className="mp-body">
+                    {/* Add form + stats */}
+                    <aside className="mp-side">
+                        <form className="mp-add-card" onSubmit={handleAddProduct}>
+                            <div className="mp-card-head">
+                                <span className="mp-card-icon"><FaPlus /></span>
+                                <div>
+                                    <h3>Add New Product</h3>
+                                    <p>Create a catalogue item with zero opening stock.</p>
+                                </div>
+                            </div>
+
+                            <label className="mp-field">
+                                <span><FaHashtag size={11} /> Product ID <em>(optional)</em></span>
+                                <input
+                                    type="text"
+                                    id="productIdInput"
+                                    placeholder="Auto-generated if left blank"
+                                    value={newProductId}
+                                    onChange={(e) => setNewProductId(e.target.value)}
+                                />
+                            </label>
+
+                            <label className="mp-field">
+                                <span>Product Name</span>
+                                <input
+                                    type="text"
+                                    id="productNameInput"
+                                    placeholder="Enter product name"
+                                    required
+                                    value={newProductName}
+                                    onChange={(e) => setNewProductName(e.target.value)}
+                                />
+                            </label>
+
+                            <button type="submit" className="mp-add-btn">
+                                <FaPlus /> Add Product
+                            </button>
+                        </form>
+
+                        <div className="mp-stats">
+                            <div className="mp-stat">
+                                <span className="mp-stat-icon"><FaBoxOpen /></span>
+                                <div>
+                                    <strong>{products.length.toLocaleString()}</strong>
+                                    <span>Products</span>
+                                </div>
+                            </div>
+                            <div className="mp-stat">
+                                <span className="mp-stat-icon mp-stat-green"><FaCube /></span>
+                                <div>
+                                    <strong>{totals.stock.toLocaleString()}</strong>
+                                    <span>Total stock (pcs)</span>
+                                </div>
+                            </div>
+                            <div className="mp-stat">
+                                <span className="mp-stat-icon mp-stat-violet"><FaCube /></span>
+                                <div>
+                                    <strong>{totals.value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                                    <span>Stock value (AED)</span>
+                                </div>
+                            </div>
+                        </div>
+                    </aside>
+
+                    {/* Product list */}
+                    <main className="mp-main">
+                        <div className="mp-toolbar">
+                            <div className="mp-search">
+                                <FaSearch className="mp-search-icon" size={14} />
+                                <input
+                                    type="text"
+                                    placeholder="Search products by name or ID..."
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                />
+                                {searchTerm && (
+                                    <button
+                                        type="button"
+                                        className="mp-search-clear"
+                                        onClick={() => setSearchTerm("")}
+                                        title="Clear search"
+                                        aria-label="Clear search"
+                                    >
+                                        <FaTimes size={11} />
+                                    </button>
+                                )}
+                            </div>
+                            <span className="mp-shown">{filteredProducts.length.toLocaleString()} shown</span>
+                        </div>
+
+                        <div className="mp-list">
+                            {filteredProducts.length === 0 ? (
+                                <div className="mp-empty">
+                                    <FaBoxOpen size={38} />
+                                    <div className="mp-empty-title">
+                                        {products.length === 0 ? "No products yet" : "No products match your search"}
+                                    </div>
+                                    <p>
+                                        {products.length === 0
+                                            ? "Use the form on the left to add your first product."
+                                            : "Try a different name or product ID."}
+                                    </p>
+                                </div>
+                            ) : (
+                                filteredProducts.map(product => {
+                                    const price = Number(product.price);
+                                    return (
+                                        <div className="mp-row" key={product.id}>
+                                            <div className="mp-row-main">
+                                                <div className="mp-row-title" title={product.name}>{product.name}</div>
+                                                <div className="mp-row-meta">
+                                                    <span className="mp-chip mp-chip-id">ID {product.id}</span>
+                                                    <span className="mp-chip">Stock {Number(product.stock) || 0}</span>
+                                                    {Number.isFinite(price) && (
+                                                        <span className="mp-chip mp-chip-price">
+                                                            AED {price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className="mp-row-actions">
+                                                <button
+                                                    type="button"
+                                                    className="mp-action mp-action-edit"
+                                                    onClick={() => handleEditProduct(product)}
+                                                    title="Edit product"
+                                                    aria-label={`Edit ${product.name}`}
+                                                >
+                                                    <FaEdit size={13} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="mp-action mp-action-delete"
+                                                    onClick={() => handleDeleteProduct(product.id)}
+                                                    title="Delete product"
+                                                    aria-label={`Delete ${product.name}`}
+                                                >
+                                                    <FaTrash size={12} />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })
+                            )}
+                        </div>
+                    </main>
+                </div>
+            </div>
+
+            {/* Edit dialog */}
+            {editingProduct && (
+                <div className="mp-edit-overlay" onClick={(e) => e.stopPropagation()}>
+                    <div className="mp-edit-card" onClick={(e) => e.stopPropagation()}>
+                        <div className="mp-edit-head">
+                            <div className="mp-card-head">
+                                <span className="mp-card-icon"><FaEdit /></span>
+                                <div>
+                                    <h3>Edit Product</h3>
+                                    <p>Name and price are also written to the linked website product.</p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                className="mp-icon-btn mp-close"
+                                onClick={() => setEditingProduct(null)}
+                                aria-label="Close"
+                                title="Close"
+                            >
+                                <FaTimes size={14} />
+                            </button>
+                        </div>
+
+                        <label className="mp-field">
+                            <span>Name</span>
+                            <input className="mp-input" value={editName} onChange={(e) => setEditName(e.target.value)} />
+                        </label>
+
+                        <label className="mp-field">
+                            <span>Price (AED)</span>
+                            <input
+                                className="mp-input"
                                 type="number"
                                 min="0"
                                 step="0.01"
@@ -217,17 +412,19 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                 onChange={(e) => setEditPrice(e.target.value)}
                                 placeholder="Leave empty to keep current"
                             />
-                            <p style={{ fontSize: ".8rem", color: "#607d8b" }}>
-                                Name and price are also written to the linked website product.
-                            </p>
-                            <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
-                                <button className="btn btn-success" onClick={saveProductEdit}>Save</button>
-                                <button className="btn btn-secondary" onClick={() => setEditingProduct(null)}>Cancel</button>
-                            </div>
+                        </label>
+
+                        <div className="mp-edit-actions">
+                            <button type="button" className="mp-btn-muted" onClick={() => setEditingProduct(null)}>
+                                Cancel
+                            </button>
+                            <button type="button" className="mp-btn-primary" onClick={saveProductEdit}>
+                                Save Changes
+                            </button>
                         </div>
                     </div>
-                )}
-            </div>
+                </div>
+            )}
         </div>
     );
 }
