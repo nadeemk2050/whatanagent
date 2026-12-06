@@ -96,6 +96,7 @@ jobs:
           SHOP2_CID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
           SHOP2_CSECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
           SHOP3_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
+          SHOP4_APP_SECRET: ${{ secrets.SHOPIFY_CLIENT_SECRET }}
         run: |
           if [ -z "$SHOP_TOKEN" ]; then
             echo "::warning::SHOPIFY_ACCESS_TOKEN is not set - the cosmetics catalogue sync will be unavailable"
@@ -109,7 +110,7 @@ jobs:
           fi
           ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=20 \
               "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
-              "bash /opt/whatanagent/deploy/set-shopify-env.sh '$SHOP_URL' '$SHOP_TOKEN' 'brandloversofficialpk.com' '${SHOP2_DOMAIN:-brandloversofficial.myshopify.com}' '$SHOP2_TOKEN' '$SHOP2_CID' '$SHOP2_CSECRET' '$SHOP3_THEME_TOKEN' && sudo systemctl restart whatanagent"
+              "bash /opt/whatanagent/deploy/set-shopify-env.sh '$SHOP_URL' '$SHOP_TOKEN' 'brandloversofficialpk.com' '${SHOP2_DOMAIN:-brandloversofficial.myshopify.com}' '$SHOP2_TOKEN' '$SHOP2_CID' '$SHOP2_CSECRET' '$SHOP3_THEME_TOKEN' '$SHOP4_APP_SECRET' && sudo systemctl restart whatanagent"
 
       # Outbound proxy for websites that block datacenter IPs (dwatson.pk and other WAFs).
       # Set CATALOG_IMPORT_PROXY in repository secrets to route only source-site traffic

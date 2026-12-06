@@ -5,7 +5,7 @@
 # Called by the deploy workflow with values from repository secrets, so no
 # credential is ever committed to this (public) repository.
 #
-#   bash deploy/set-shopify-env.sh "brandspoint.ae" "shpat_xxx" "brandloversofficialpk.com" "brandloversofficial.myshopify.com" "" "client_id" "client_secret" "shptka_xxx"
+#   bash deploy/set-shopify-env.sh "brandspoint.ae" "shpat_xxx" "brandloversofficialpk.com" "brandloversofficial.myshopify.com" "" "client_id" "client_secret" "shptka_xxx" "app_api_secret"
 #
 # Idempotent: an existing KEY=... line is replaced in place; a missing key is
 # appended. Nothing is echoed, so the values never reach the CI log.
@@ -18,6 +18,9 @@ ENV_FILE="$APP_DIR/.env"
 STORE_URL="${1:-}"
 ACCESS_TOKEN="${2:-}"
 THEME_TOKEN="${8:-}"
+# The app's API secret key. Shopify signs webhooks with it, so the main store
+# (which authenticates with a static Admin token) needs it for HMAC verification.
+SHOPIFY_APP_SECRET="${9:-}"
 
 [ -f "$ENV_FILE" ] || touch "$ENV_FILE"
 chmod 600 "$ENV_FILE" 2>/dev/null || true
@@ -97,5 +100,7 @@ upsert BRANDLOVERS_ACCESS_TOKEN "$STORE2_TOKEN"
 # written when a value is supplied, so an unset secret leaves .env untouched.
 upsert SHOPIFY_THEME_TOKEN "$THEME_TOKEN"
 upsert SHOPIFY_THEME_STORE "${STORE2_DOMAIN:-brandloversofficial.myshopify.com}"
+# Used only to verify Shopify webhook signatures (X-Shopify-Hmac-Sha256).
+upsert SHOPIFY_CLIENT_SECRET "$SHOPIFY_APP_SECRET"
 
 echo "Shopify credentials written to .env"
