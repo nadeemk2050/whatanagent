@@ -373,7 +373,6 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                 </div>
                             ) : (
                                 filteredProducts.map(product => {
-                                    const price = Number(product.price);
                                     return (
                                         <div className="mp-row" key={product.id}>
                                             <div className="mp-row-main">
@@ -381,11 +380,6 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                                 <div className="mp-row-meta">
                                                     <span className="mp-chip mp-chip-id">ID {product.id}</span>
                                                     <span className="mp-chip">Stock {Number(product.stock) || 0}</span>
-                                                    {Number.isFinite(price) && (
-                                                        <span className="mp-chip mp-chip-price">
-                                                            AED {price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                        </span>
-                                                    )}
                                                     {product.websiteProductId && (
                                                         <span className="mp-chip mp-chip-live">On website</span>
                                                     )}
