@@ -1017,6 +1017,8 @@ function App() {
   const [showStockVariants, setShowStockVariants] = useState(false);
   const [stockActionsOpen, setStockActionsOpen] = useState(false);
   const stockActionsRef = useRef(null);
+  const [workspaceActionsOpen, setWorkspaceActionsOpen] = useState(false);
+  const workspaceActionsRef = useRef(null);
   const [showAddVariantModal, setShowAddVariantModal] = useState(false);
   const [addVariantSaving, setAddVariantSaving] = useState(false);
   const [addVariantForm, setAddVariantForm] = useState({
@@ -1485,6 +1487,24 @@ function App() {
     useEffect(() => {
       if (viewMode !== 'stock-summary') setStockActionsOpen(false);
     }, [viewMode]);
+
+    // The workspace header keeps the model choice and navigation in the same kind of
+    // menu, so the top bar stays clean on a laptop and a phone alike.
+    useEffect(() => {
+      if (!workspaceActionsOpen) return undefined;
+      const onDown = (event) => {
+        if (workspaceActionsRef.current && !workspaceActionsRef.current.contains(event.target)) setWorkspaceActionsOpen(false);
+      };
+      const onKey = (event) => { if (event.key === 'Escape') setWorkspaceActionsOpen(false); };
+      document.addEventListener('mousedown', onDown);
+      document.addEventListener('keydown', onKey);
+      return () => {
+        document.removeEventListener('mousedown', onDown);
+        document.removeEventListener('keydown', onKey);
+      };
+    }, [workspaceActionsOpen]);
+
+    useEffect(() => { setWorkspaceActionsOpen(false); }, [viewMode]);
 
 
   // Safely convert any value to a renderable string (handles objects from AI responses)
@@ -5599,43 +5619,51 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
             <span className="status-pill status-draft">Demo Mode Sandbox</span>
           )}
           {viewMode !== 'stock-summary' && (credentialsConfigured || isDemoMode) && (
-            <>
-              <select
-                className="form-input"
-                style={{ 
-                  width: 'auto', 
-                  background: 'var(--glass-bg)', 
-                  borderColor: 'var(--border-color)', 
-                  padding: '0.4rem 1.0rem', 
-                  borderRadius: 'var(--radius-sm)', 
-                  color: 'var(--text-primary)',
-                  fontSize: '0.85rem',
-                  fontWeight: '500',
-                  outline: 'none',
-                  cursor: 'pointer'
-                }}
-                value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value)}
+            <div className="stock-actions-wrap" ref={workspaceActionsRef}>
+              <button
+                type="button"
+                className={`stock-actions-hamburger ${workspaceActionsOpen ? 'active' : ''}`}
+                onClick={() => setWorkspaceActionsOpen((open) => !open)}
+                title="Agent actions"
+                aria-label="Agent actions"
+                aria-haspopup="menu"
+                aria-expanded={workspaceActionsOpen}
               >
-                <option value="deepseek" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>DeepSeek V4.1 Flash</option>
-                <option value="qwen" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>Qwen 3.8 Flash</option>
-                <option value="gemini" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>Google Gemini</option>
-              </select>
-            </>
-          )}
-          {viewMode === 'workspace' && (
-            <button
-              className="icon-btn stock-back-icon"
-              type="button"
-              title="Back to Inventory Summary"
-              aria-label="Back to Inventory Summary"
-              onClick={() => setViewMode('stock-summary')}
-            >
-              <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M19 12H5"></path>
-                <path d="M12 19l-7-7 7-7"></path>
-              </svg>
-            </button>
+                <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2.4" fill="none" strokeLinecap="round" aria-hidden="true">
+                  <line x1="4" y1="7" x2="20" y2="7"></line>
+                  <line x1="4" y1="12" x2="20" y2="12"></line>
+                  <line x1="4" y1="17" x2="20" y2="17"></line>
+                </svg>
+              </button>
+              {workspaceActionsOpen && (
+                <div className="stock-actions-menu" role="menu" aria-label="Agent actions">
+                  <div className="stock-actions-title">Agent actions</div>
+                  <button type="button" role="menuitem" className="stock-actions-item"
+                    onClick={() => { setWorkspaceActionsOpen(false); setViewMode('stock-summary'); }}>
+                    <span aria-hidden="true">📊</span> Inventory Summary
+                  </button>
+                  <button type="button" role="menuitem"
+                    className={`stock-actions-item ${viewMode === 'workspace' ? 'active' : ''}`}
+                    onClick={() => { setWorkspaceActionsOpen(false); setViewMode('workspace'); }}>
+                    <span aria-hidden="true">⚙️</span> Optimization Engine Dashboard
+                    {viewMode === 'workspace' && <span className="stock-actions-check" aria-hidden="true">✓</span>}
+                  </button>
+                  <div className="stock-actions-title" style={{ marginTop: '0.2rem' }}>AI model</div>
+                  {[
+                    ['deepseek', 'DeepSeek V4.1 Flash'],
+                    ['qwen', 'Qwen 3.8 Flash'],
+                    ['gemini', 'Google Gemini'],
+                  ].map(([id, label]) => (
+                    <button key={id} type="button" role="menuitemradio" aria-checked={selectedModel === id}
+                      className={`stock-actions-item ${selectedModel === id ? 'active' : ''}`}
+                      onClick={() => { setSelectedModel(id); setWorkspaceActionsOpen(false); }}>
+                      <span aria-hidden="true">🤖</span> {label}
+                      {selectedModel === id && <span className="stock-actions-check" aria-hidden="true">✓</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </header>
