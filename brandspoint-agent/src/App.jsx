@@ -1015,6 +1015,8 @@ function App() {
   const [stockStatusFilter, setStockStatusFilter] = useState('all');
   const [stockSearchEverywhere, setStockSearchEverywhere] = useState(false);
   const [showStockVariants, setShowStockVariants] = useState(false);
+  const [stockActionsOpen, setStockActionsOpen] = useState(false);
+  const stockActionsRef = useRef(null);
   const [showAddVariantModal, setShowAddVariantModal] = useState(false);
   const [addVariantSaving, setAddVariantSaving] = useState(false);
   const [addVariantForm, setAddVariantForm] = useState({
@@ -1464,6 +1466,25 @@ function App() {
         source.close();
       };
     }, []);
+
+    // The floating actions menu closes on an outside click, Escape, or leaving the page.
+    useEffect(() => {
+      if (!stockActionsOpen) return undefined;
+      const onDown = (event) => {
+        if (stockActionsRef.current && !stockActionsRef.current.contains(event.target)) setStockActionsOpen(false);
+      };
+      const onKey = (event) => { if (event.key === 'Escape') setStockActionsOpen(false); };
+      document.addEventListener('mousedown', onDown);
+      document.addEventListener('keydown', onKey);
+      return () => {
+        document.removeEventListener('mousedown', onDown);
+        document.removeEventListener('keydown', onKey);
+      };
+    }, [stockActionsOpen]);
+
+    useEffect(() => {
+      if (viewMode !== 'stock-summary') setStockActionsOpen(false);
+    }, [viewMode]);
 
 
   // Safely convert any value to a renderable string (handles objects from AI responses)
@@ -5421,39 +5442,6 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
         <div className={viewMode === 'stock-summary' ? 'nav-controls stock-summary-header-actions' : 'nav-controls'}>
           {viewMode === 'stock-summary' ? (
             <>
-              <button
-                type="button"
-                className="icon-btn stock-action-text"
-                onClick={() => setShowQuickAddProduct(true)}
-                title="Add New Product"
-              >
-                ＋ Add New
-              </button>
-              <button
-                type="button"
-                className="icon-btn stock-action-text"
-                onClick={() => setShowInventoryImport(true)}
-                title="Import inventory workbook and run SEO"
-              >
-                Import Inventory
-              </button>
-              <button
-                type="button"
-                className="icon-btn stock-action-text"
-                onClick={() => openAddVariantModal()}
-                title="Add Variant"
-              >
-                ＋ Add Variants
-              </button>
-              <button
-                type="button"
-                className={`icon-btn stock-action-text ${showStockVariants ? 'active' : ''}`}
-                onClick={() => setShowStockVariants((prev) => !prev)}
-                title="Show variants and their details"
-                aria-pressed={showStockVariants}
-              >
-                {showStockVariants ? '✓' : ''} Show variants
-              </button>
               {bulkEditMode ? (
                 <>
                   <button type="button" className="icon-btn stock-action-text" onClick={saveBulkStockEdits} disabled={bulkEditSaving}>
@@ -5473,14 +5461,9 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                   </button>
                 </>
               ) : (
-                <>
-                  <button type="button" className="icon-btn stock-action-text" onClick={toggleBulkEditMode}>
-                    Bulk Edit
-                  </button>
-                  <button type="button" className="icon-btn stock-action-text" onClick={toggleBulkOptimizeMode}>
-                    Bulk Optimization
-                  </button>
-                </>
+                <button type="button" className="icon-btn stock-action-text" onClick={toggleBulkEditMode}>
+                  Bulk Edit
+                </button>
               )}
               <button
                 className="icon-btn stock-header-icon"
@@ -5560,6 +5543,54 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                   <path d="M12 19l-7-7 7-7"></path>
                 </svg>
               </button>
+              <div className="stock-actions-wrap" ref={stockActionsRef}>
+                <button
+                  type="button"
+                  className={`stock-actions-hamburger ${stockActionsOpen ? 'active' : ''}`}
+                  onClick={() => setStockActionsOpen((open) => !open)}
+                  title="Inventory actions"
+                  aria-label="Inventory actions"
+                  aria-haspopup="menu"
+                  aria-expanded={stockActionsOpen}
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2.4" fill="none" strokeLinecap="round" aria-hidden="true">
+                    <line x1="4" y1="7" x2="20" y2="7"></line>
+                    <line x1="4" y1="12" x2="20" y2="12"></line>
+                    <line x1="4" y1="17" x2="20" y2="17"></line>
+                  </svg>
+                </button>
+                {stockActionsOpen && (
+                  <div className="stock-actions-menu" role="menu" aria-label="Inventory actions">
+                    <div className="stock-actions-title">Inventory actions</div>
+                    <button type="button" role="menuitem" className="stock-actions-item"
+                      onClick={() => { setStockActionsOpen(false); setShowQuickAddProduct(true); }}>
+                      <span aria-hidden="true">＋</span> Add New
+                    </button>
+                    <button type="button" role="menuitem" className="stock-actions-item"
+                      onClick={() => { setStockActionsOpen(false); setShowInventoryImport(true); }}>
+                      <span aria-hidden="true">⬆</span> Import Inventory
+                    </button>
+                    <button type="button" role="menuitem" className="stock-actions-item"
+                      onClick={() => { setStockActionsOpen(false); openAddVariantModal(); }}>
+                      <span aria-hidden="true">＋</span> Add Variants
+                    </button>
+                    <button type="button" role="menuitem"
+                      className={`stock-actions-item ${showStockVariants ? 'active' : ''}`}
+                      aria-pressed={showStockVariants}
+                      onClick={() => { setShowStockVariants((prev) => !prev); setStockActionsOpen(false); }}>
+                      <span aria-hidden="true">👁</span> Show variants
+                      {showStockVariants && <span className="stock-actions-check" aria-hidden="true">✓</span>}
+                    </button>
+                    <button type="button" role="menuitem"
+                      className={`stock-actions-item ${bulkOptimizeMode ? 'active' : ''}`}
+                      aria-pressed={bulkOptimizeMode}
+                      onClick={() => { setStockActionsOpen(false); toggleBulkOptimizeMode(); }}>
+                      <span aria-hidden="true">✨</span> Bulk Optimization
+                      {bulkOptimizeMode && <span className="stock-actions-check" aria-hidden="true">✓</span>}
+                    </button>
+                  </div>
+                )}
+              </div>
             </>
           ) : credentialsConfigured && !isDemoMode && (
             <span className="status-pill status-active">Connected: {storeUrl}</span>
