@@ -456,6 +456,16 @@ function updateSourceProgress(mirror) {
       const pct = mirror.percent != null ? mirror.percent : (total ? Math.round((done / total) * 100) : 0);
       line.textContent = `Downloading: ${done.toLocaleString()} / ${total.toLocaleString()} images (${pct}%) · ${Math.max(0, total - done).toLocaleString()} remaining`
         + (mirror.failed ? ` · ${mirror.failed} failed` : '');
+      // Keep the per-website image counter ticking while this site downloads.
+      if (mirror.source && mirror.source === key) {
+        const count = card.querySelector('.src-count');
+        if (count) {
+          const cap = Number(mirror.imagesTotal) || Number(count.dataset.total) || 0;
+          const got = Math.min(Number(mirror.imagesDone) || 0, cap);
+          count.dataset.total = String(cap);
+          count.innerHTML = `🖼 Images downloaded: <strong>${got.toLocaleString()} / ${cap.toLocaleString()}</strong> (${cap ? Math.round((got / cap) * 100) : 0}%)`;
+        }
+      }
     } else if (line.textContent.startsWith('Downloading:')) {
       line.textContent = '';
     }
@@ -522,6 +532,10 @@ function renderSources(list) {
   }
   wrap.innerHTML = list.map((s) => {
     const canFetch = s.key === 'brandspoint.ae';
+    const imgTotal = Number(s.imagesMirrorable) || 0;
+    const imgDone = Math.min(Number(s.imagesDone) || 0, imgTotal);
+    const imgPct = imgTotal ? Math.round((imgDone / imgTotal) * 100) : 0;
+    const imgTip = `${num(s.images)} images in the catalogue · the mirror stores up to ${Number(s.maxImagesPerProduct) || 5} photos per product`;
     const fetchBtn = canFetch
       ? `<button class="btn" onclick="event.stopPropagation();startSync('${esc(s.key)}', this)" title="Fetch the latest products from ${esc(s.key)}">⟳ Fetch products</button>`
       : `<button class="btn" disabled title="${esc(s.key)} is imported from its raw feed — refresh it with the server importer">⟳ Fetch products</button>`;
@@ -532,6 +546,7 @@ function renderSources(list) {
       <div class="db-icon">🌐</div>
       <h3>${esc(s.key)} <span class="pill gray" style="margin-left:6px">${esc(s.currency || '—')}</span> <span class="pill ${s.cosmetic ? '' : 'gray'}" style="margin-left:6px" title="${s.cosmetic ? 'Included in the Cosmetics database' : 'General store — kept out of the Cosmetics database'}">${s.cosmetic ? '💄 Cosmetics' : '🛒 General'}</span></h3>
       <p>${num(s.products)} products · ${num(s.variants)} variants · ${num(s.images)} images${s.collections ? ` · ${num(s.collections)} collections` : ''}</p>
+      <div class="meta-line src-count" data-total="${imgTotal}" title="${esc(imgTip)}">🖼 Images downloaded: <strong>${imgDone.toLocaleString()} / ${imgTotal.toLocaleString()}</strong> (${imgPct}%)</div>
       <div class="meta-line">First fetched: ${fmtWhen(s.firstFetchedAt)}</div>
       <div class="meta-line">Last fetched: ${fmtWhen(s.lastFetchedAt)}</div>
       <div class="meta-line" title="Estimated storage for every image as 1200px WebP + one thumb per product">Estimated download: ≈ ${fmtBytes(s.estimatedBytes || 0)} as WebP</div>

@@ -389,9 +389,11 @@ export function sourceList() {
   const previous = (meta && meta.sources) || {};
   const computed = buildSourcesMeta(products, previous);
   const cosmetics = cosmeticSourceKeys();
+  const stats = downloadStats(products);
   return Object.values(computed)
     .map((s) => {
       const prev = previous[s.key] || {};
+      const media = stats.get(s.key) || { done: 0, total: 0, productsDone: 0 };
       return {
         ...s,
         cosmetic: cosmetics.has(s.key),
@@ -400,6 +402,10 @@ export function sourceList() {
         note: prev.note || '',
         imported: Number(prev.imported) || null,
         driveFolder: DRIVE_FOLDER_NAME + '/' + sourceSlug(s.key),
+        imagesDone: media.done,
+        imagesMirrorable: media.total,
+        productsMirrored: media.productsDone,
+        maxImagesPerProduct: MAX_IMAGES_PER_PRODUCT,
         estimatedBytes: Math.round((Number(s.images) || 0) * WEBP_BYTES_PER_IMAGE + (Number(s.products) || 0) * WEBP_BYTES_PER_PRODUCT),
       };
     })
@@ -550,6 +556,7 @@ function refreshMediaSummary() {
   mediaSummary = scanMedia();
   writeJson(MEDIA_FILE, mediaSummary);
   localHandles = null;
+  downloadStatsCache = { at: 0, data: null };
   return mediaSummary;
 }
 
@@ -563,6 +570,44 @@ function loadLocalHandles() {
     }
   } catch (e) { /* no media yet */ }
   return localHandles;
+}
+
+// How many of each website's images have actually been mirrored (thumbnail on the VPS or
+// master on Google Drive). The mirror stores at most MAX_IMAGES_PER_PRODUCT photos per
+// product, so the denominator is that capped count, not the raw imageCount.
+let downloadStatsCache = { at: 0, data: null };
+
+function computeDownloadStats(products) {
+  const locals = loadLocalHandles();
+  const stats = new Map();
+  for (const p of products) {
+    const key = sourceKeyOf(p);
+    let st = stats.get(key);
+    if (!st) { st = { done: 0, total: 0, productsDone: 0, products: 0 }; stats.set(key, st); }
+    const mediaKey = mediaKeyFor(p);
+    const need = Math.min(Number(p.imageCount) || 0, MAX_IMAGES_PER_PRODUCT);
+    let have = 0;
+    if (mediaKey && need) {
+      const local = locals.has(mediaKey);
+      for (let pos = 0; pos < need; pos++) {
+        if (driveIdFor(mediaKey, pos)) have++;
+        else if (pos === 0 && local) have++;
+        else if (local && mediaExists(mediaKey, pos + '.webp')) have++;
+      }
+    }
+    st.done += have;
+    st.total += need;
+    st.products++;
+    if (need && have >= need) st.productsDone++;
+  }
+  return stats;
+}
+
+function downloadStats(products) {
+  if (downloadStatsCache.data && Date.now() - downloadStatsCache.at < 15000) return downloadStatsCache.data;
+  const data = computeDownloadStats(products);
+  downloadStatsCache = { at: Date.now(), data };
+  return data;
 }
 
 function mediaExists(mediaKey, file) {
