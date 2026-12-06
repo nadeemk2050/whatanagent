@@ -30,6 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import dns from 'node:dns/promises';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1185,9 +1186,10 @@ export async function syncCatalog({ force = false } = {}) {
 }
 
 // ---------------------------------------------------------------- website import
-// Paste a store address; we look for a public product feed. Only Shopify's
-// products.json and the WooCommerce Store API are supported — anything else needs
-// a custom scraper. The server rejects private/internal addresses (SSRF guard).
+// Paste a store address; the importer tries, in order: Shopify products.json,
+// WooCommerce Store API, Magento REST (/rest/V1/products), then sitemap discovery with
+// JSON-LD / Open Graph product extraction. The server rejects private/internal addresses
+// (SSRF guard).
 const IMPORT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -1230,10 +1232,10 @@ async function assertPublicUrl(raw) {
   return u;
 }
 
-async function safeFetch(url, hops = 0) {
+async function safeFetch(url, hops = 0, extraHeaders = {}) {
   const res = await fetch(url, {
     redirect: 'manual',
-    headers: { 'user-agent': IMPORT_UA, accept: 'application/json, text/plain, */*' },
+    headers: { 'user-agent': IMPORT_UA, accept: 'application/json, text/plain, */*', ...extraHeaders },
     signal: AbortSignal.timeout(30000),
   });
   if ([301, 302, 303, 307, 308].includes(res.status) && hops < 5) {
@@ -1241,7 +1243,7 @@ async function safeFetch(url, hops = 0) {
     if (!loc) return res;
     const next = new URL(loc, url).href;
     await assertPublicUrl(next);
-    return safeFetch(next, hops + 1);
+    return safeFetch(next, hops + 1, extraHeaders);
   }
   return res;
 }
@@ -1339,8 +1341,469 @@ async function fetchWooFeed(origin, job) {
   return rows.length ? { rows, currency: currencyOfWoo(rows[0]) } : null;
 }
 
+// ---------------------------------------------------------------- Magento + sitemap scraping
+// Not every store is Shopify or WooCommerce. Two more strategies are attempted:
+//   1. Magento 2 REST (/rest/V1/products) — public on some stores (dwatson.pk)
+//   2. sitemap discovery + JSON-LD / Open Graph product extraction — works on any store
+//      that publishes a product sitemap and readable product pages (naheed.pk)
+// Stores behind a bot challenge (Cloudflare “Just a moment…”) cannot be read this way; the
+// importer reports that clearly instead of pretending the site has no products.
+
+function gunzipIfNeeded(buf) {
+  try {
+    if (buf && buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b) return zlib.gunzipSync(buf);
+  } catch (e) { /* not gzip */ }
+  return buf;
+}
+
+async function fetchTextSafe(url, accept) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let res;
+    try { res = await safeFetch(url, 0, { accept: accept || 'text/html,application/xhtml+xml,*/*' }); }
+    catch (e) { if (attempt === 2) throw e; await sleep(800 * (attempt + 1)); continue; }
+    if (res.status === 429 || res.status === 503) {
+      const wait = Number(res.headers.get('retry-after')) * 1000 || 3000;
+      await sleep(Math.min(wait, 15000));
+      continue;
+    }
+    if (!res.ok) return { ok: false, status: res.status };
+    const buf = gunzipIfNeeded(Buffer.from(await res.arrayBuffer()));
+    return { ok: true, status: res.status, text: buf.toString('utf8'), contentType: res.headers.get('content-type') || '' };
+  }
+  return { ok: false, status: 0 };
+}
+
+function extractJsonLdObjects(html) {
+  const out = [];
+  const re = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const raw = m[1].trim().replace(/^<!\[CDATA\[/, '').replace(/\]\]>$/, '');
+    try {
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        out.push(item);
+        if (Array.isArray(item['@graph'])) out.push(...item['@graph'].filter((x) => x && typeof x === 'object'));
+        if (item.mainEntity && typeof item.mainEntity === 'object') out.push(item.mainEntity);
+      }
+    } catch (e) { /* broken block */ }
+  }
+  return out;
+}
+
+function ldHasType(obj, type) {
+  const t = obj && obj['@type'];
+  const list = Array.isArray(t) ? t : [t];
+  return list.some((x) => String(x || '').toLowerCase() === type);
+}
+
+function extractLocs(xml) {
+  return [...String(xml || '').matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/gi)].map((m) => m[1].trim()).filter(Boolean);
+}
+
+function looksLikeBotChallenge(html) {
+  const h = String(html || '').slice(0, 6000).toLowerCase();
+  return /just a moment|cf-challenge|challenge-platform|attention required|enable javascript and cookies|access denied|bot protection|are you a robot|captcha/.test(h);
+}
+
+function extractUrlEntries(xml) {
+  const entries = [];
+  const re = /<url>([\s\S]*?)<\/url>/gi;
+  let m;
+  while ((m = re.exec(xml))) {
+    const block = m[1];
+    const loc = (block.match(/<loc>\s*([^<]+?)\s*<\/loc>/i) || [])[1];
+    if (!loc) continue;
+    const priority = Number((block.match(/<priority>\s*([\d.]+)/i) || [])[1]);
+    entries.push({ loc: decodeEntities(loc.trim()), priority: Number.isFinite(priority) ? priority : null });
+  }
+  return entries;
+}
+
+const SKIP_URL_SEGMENTS = /(^|\/)(blog|news|magazine|articles?|category|categories|collection|collections|catalog|cart|checkout|account|customer|wishlist|compare|search|cms|pages?|contact|about|faq|help|stores?|store-locator|brands?|manufacturers?|media|static|app|reviews?|gallery|events?|privacy|terms|shipping|returns?|login|register|orders?|track|sitemap|feed|rss|tags?|author|password|newsletter|careers?|jobs?|lookbook|guides?)(\/|$)/i;
+
+function likelyProductUrl(entry, usePriority) {
+  let u;
+  try { u = new URL(entry.loc); } catch (e) { return false; }
+  const p = u.pathname;
+  if (!p || p === '/') return false;
+  if (/\.(jpe?g|png|webp|gif|svg|ico|pdf|xml|gz|css|js|json|woff2?|mp4|zip)$/i.test(p)) return false;
+  if (SKIP_URL_SEGMENTS.test(p)) return false;
+  if (usePriority && entry.priority != null && entry.priority < 0.7) return false;
+  return (p.split('/').filter(Boolean).pop() || '').length >= 3;
+}
+
+function metaContents(html, key) {
+  const out = [];
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp('<meta[^>]*(?:property|name)=["\']' + esc + '["\'][^>]*>', 'gi');
+  for (const m of String(html || '').matchAll(re)) {
+    const c = (m[0].match(/content=["\']([^"\']*)["\']/i) || [])[1];
+    if (c) out.push(c);
+  }
+  const re2 = new RegExp('<meta[^>]*content=["\']([^"\']*)["\'][^>]*(?:property|name)=["\']' + esc + '["\'][^>]*>', 'gi');
+  for (const m of String(html || '').matchAll(re2)) out.push(m[1]);
+  return out;
+}
+
+const BAD_IMAGE_WORD_RE = /(ellipsis|no[-_]?image|default[-_]?image|placeholder|sprite|spinner|loader)/i;
+const BAD_IMAGE_NAME_RE = /(^|[-_.])(logo|icon|chevron|caret|arrow|hamburger|close|menu|search|cart|user|account|heart|star|rating|social|facebook|instagram|twitter|youtube|whatsapp|play|video|zoom|flag|favicon|swatch|badge|payment|visa|mastercard|amex|paypal|avatar|blank|transparent|pixel|tracking)([-_.]|$)/i;
+const UI_IMAGE_PATH_RE = /\/(static|frontend|theme|skin|assets|icons?|images\/(?:icons?|ui|flags?|payments?))\//i;
+const PRODUCT_IMAGE_PATH_RE = /\/(catalog\/product|media\/catalog\/product|products?\/|product\/|files\/|cdn\/|uploads?\/|media\/)/i;
+
+function imageNameOf(url) {
+  try { return decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); }
+  catch (e) { return String(url || '').split('/').pop() || ''; }
+}
+
+function imageLooksUi(url) {
+  const name = imageNameOf(url);
+  if (BAD_IMAGE_WORD_RE.test(name) || BAD_IMAGE_NAME_RE.test(name)) return true;
+  try { if (UI_IMAGE_PATH_RE.test(new URL(url).pathname)) return true; } catch (e) { /* ignore */ }
+  return false;
+}
+
+function isProductishImage(url) {
+  if (imageLooksUi(url)) return false;
+  try { return PRODUCT_IMAGE_PATH_RE.test(new URL(url).pathname); } catch (e) { return false; }
+}
+
+function cleanImageUrl(raw) {
+  let s = String(raw || '').trim().replace(/\\\//g, '/');
+  if (!s || /^data:/i.test(s)) return '';
+  if (s.startsWith('//')) s = 'https:' + s;
+  if (/^http:\/\//i.test(s)) s = 'https://' + s.slice(7);
+  if (!/^https?:\/\//i.test(s)) return '';
+  s = s.split(/["'<>]/)[0].trim();
+  // Magento keeps resized copies under /cache/<hash>/ — the original sits one level up.
+  s = s.replace(/\/cache\/[0-9a-f]{16,}\//i, '/').split('#')[0];
+  if (BAD_IMAGE_WORD_RE.test(imageNameOf(s))) return '';
+  if (!/\.(jpe?g|png|webp|avif)(\?|$)/i.test(s)) return '';
+  return s;
+}
+
+function imageCandidatesFromPage(html, ld) {
+  const flat = String(html || '').replace(/\\\//g, '/');
+  const found = [];
+  const push = (u) => { const c = cleanImageUrl(u); if (c) found.push(c); };
+  const ldImg = ld && ld.image;
+  if (typeof ldImg === 'string') push(ldImg);
+  else if (Array.isArray(ldImg)) ldImg.forEach((x) => push(typeof x === 'string' ? x : (x && x.url)));
+  else if (ldImg && ldImg.url) push(ldImg.url);
+  metaContents(html, 'og:image').forEach(push);
+  metaContents(html, 'og:image:secure_url').forEach(push);
+  metaContents(html, 'twitter:image').forEach(push);
+  for (const m of flat.matchAll(/https?:\/\/[^"'\s<>]+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>]*)?/gi)) push(m[0]);
+
+  const seen = new Set();
+  const unique = [];
+  for (const u of found) {
+    const key = u.split('?')[0].toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(u);
+  }
+  // Prefer images that live under a product/media path; UI icons and carousel arrows
+  // share the page but are not photography.
+  const productish = unique.filter(isProductishImage);
+  const keep = productish.length ? productish : unique.filter((u) => !imageLooksUi(u));
+  return keep.slice(0, 8);
+}
+
+function decodeJsEscapes(s) {
+  return String(s || '').replace(/\\u([0-9a-f]{4})/gi, (m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\\//g, '/');
+}
+
+function skuFromPage(html, ld) {
+  const direct = String((ld && (ld.sku || ld.mpn)) || '').trim();
+  if (direct) return direct;
+  const m = String(html || '').match(/productSku\s*:\s*["']([^"']+)["']/i);
+  if (m) return decodeJsEscapes(m[1]).trim();
+  const m2 = String(html || '').match(/["']sku["']\s*:\s*["']([^"']+)["']/i);
+  return m2 ? decodeJsEscapes(m2[1]).trim() : '';
+}
+
+async function scrapeProductPage(url, host) {
+  let r;
+  try { r = await fetchTextSafe(url, 'text/html,application/xhtml+xml'); }
+  catch (e) { return { product: null, error: true }; }
+  if (!r.ok) return { product: null, blocked: r.status === 403 || r.status === 429 || r.status === 503 };
+  const html = r.text || '';
+  if (html.length < 200) return { product: null };
+  if (looksLikeBotChallenge(html)) return { product: null, blocked: true };
+  const objects = extractJsonLdObjects(html);
+  const ld = objects.find((o) => ldHasType(o, 'product') || ldHasType(o, 'productgroup'));
+  const ogType = (metaContents(html, 'og:type')[0] || '').toLowerCase();
+  if (!ld && !ogType.includes('product')) return { product: null };
+
+  const offersRaw = ld && ld.offers;
+  const offer = Array.isArray(offersRaw) ? (offersRaw.find(Boolean) || {}) : (offersRaw || {});
+  const spec = (offer && offer.priceSpecification) || {};
+  const price = num(offer.price != null ? offer.price : (spec.price != null ? spec.price : (offer.lowPrice != null ? offer.lowPrice : null)));
+  const currency = String(offer.priceCurrency || spec.priceCurrency || metaContents(html, 'product:price:currency')[0] || guessCurrency(host)).toUpperCase();
+  const avail = String(offer.availability || metaContents(html, 'product:availability')[0] || '');
+  const inStock = !/outofstock|out of stock|sold ?out|discontinued|unavailable/i.test(avail);
+  const title = String((ld && ld.name) || metaContents(html, 'og:title')[0] || '').trim();
+  if (!title) return { product: null };
+
+  let pathname = '/';
+  try { pathname = new URL(url).pathname; } catch (e) { /* ignore */ }
+  let handle = decodeURIComponent(pathname.split('/').filter(Boolean).pop() || '').replace(/\.html?$/i, '');
+  handle = handle.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!handle) handle = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+  const brandRaw = ld && ld.brand;
+  const vendor = typeof brandRaw === 'string' ? brandRaw : ((brandRaw && brandRaw.name) || '');
+  let category = '';
+  if (ld && ld.category) category = Array.isArray(ld.category) ? String(ld.category[0] || '') : String(ld.category);
+  if (!category) {
+    const crumbs = objects.find((o) => ldHasType(o, 'breadcrumblist'));
+    if (crumbs && Array.isArray(crumbs.itemListElement)) {
+      const names = crumbs.itemListElement.map((x) => (x.item && (x.item.name || x.name)) || x.name).filter(Boolean);
+      category = names.slice(-1)[0] || '';
+    }
+  }
+  const sku = skuFromPage(html, ld);
+  const barcode = String((ld && (ld.gtin13 || ld.gtin12 || ld.gtin14 || ld.gtin)) || '').trim();
+  const description = String((ld && ld.description) || metaContents(html, 'og:description')[0] || '');
+  const images = imageCandidatesFromPage(html, ld);
+
+  return {
+    product: {
+      id: 'web-' + handle,
+      handle,
+      title,
+      vendor,
+      product_type: category,
+      tags: '',
+      status: 'active',
+      body_html: description,
+      options: [],
+      variants: [{
+        id: 'web-' + handle, title: 'Default', sku, barcode,
+        price, compare_at_price: null,
+        inventory_quantity: inStock ? 1 : 0, inventory_management: 'web',
+        weight: 0, weight_unit: 'kg',
+      }],
+      images: images.map((src, i) => ({ src, alt: '', position: i })),
+      updated_at: null,
+      published_at: null,
+      productUrl: url,
+      currency,
+    },
+  };
+}
+
+async function collectSitemapEntries(origin, job) {
+  const seed = [];
+  try {
+    const rb = await fetchTextSafe(`${origin}/robots.txt`, 'text/plain');
+    if (rb.ok) for (const m of rb.text.matchAll(/^\s*sitemap:\s*(\S+)/gim)) seed.push(m[1].trim());
+  } catch (e) { /* no robots */ }
+  for (const p of ['/sitemap.xml', '/sitemap_index.xml', '/sitemap-index.xml', '/pub/media/sitemap.xml', '/media/sitemap.xml', '/sitemap_index.xml.gz']) {
+    seed.push(new URL(p, origin).href);
+  }
+  const queue = [...new Set(seed)];
+  const seen = new Set();
+  const entries = [];
+  let fetched = 0;
+  let blocked = 0;
+  while (queue.length && fetched < 60) {
+    const url = queue.shift();
+    if (seen.has(url)) continue;
+    seen.add(url);
+    let r;
+    try { r = await fetchTextSafe(url, 'application/xml,text/xml,*/*'); } catch (e) { continue; }
+    if (!r.ok) {
+      if (r.status === 403 || r.status === 429 || r.status === 503) blocked++;
+      continue;
+    }
+    if (looksLikeBotChallenge(r.text)) { blocked++; continue; }
+    if (!/<(sitemapindex|urlset)\b/i.test(r.text)) continue;
+    fetched++;
+    job.phase = 'Reading sitemaps';
+    const locs = extractLocs(r.text);
+    if (/<sitemapindex\b/i.test(r.text)) {
+      // When an index covers many locales, keep the English set only.
+      const english = locs.filter((l) => /([/_\-]en([/_\-]|$))/i.test(l));
+      for (const loc of (english.length ? english : locs)) if (!seen.has(loc)) queue.push(loc);
+    } else {
+      entries.push(...extractUrlEntries(r.text));
+    }
+    await sleep(120);
+  }
+  return { entries, blocked };
+}
+
+async function fetchScrapedFeed(origin, job, { maxPages = 5000 } = {}) {
+  const host = new URL(origin).hostname;
+  job.phase = 'Looking for a sitemap';
+  const sitemap = await collectSitemapEntries(origin, job);
+  const entries = sitemap.entries;
+  if (!entries.length) {
+    if (sitemap.blocked) {
+      throw new Error('This website blocks automated access (HTTP 403/429) — it is behind a bot challenge, so neither its sitemap nor its product pages can be read from the server.');
+    }
+    return null;
+  }
+  const candidates = [];
+  const seen = new Set();
+  // Some sitemaps mark products with a high priority and categories lower (naheed.pk).
+  // Others use one priority everywhere, so only filter when the sitemap actually separates them.
+  const maxPriority = entries.reduce((m, e) => Math.max(m, e.priority == null ? 0 : e.priority), 0);
+  const usePriority = maxPriority >= 0.9;
+  for (const e of entries) {
+    if (!likelyProductUrl(e, usePriority)) continue;
+    const key = e.loc.replace(/[?#].*$/, '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(e.loc);
+    if (candidates.length >= maxPages) break;
+  }
+  if (!candidates.length) {
+    if (sitemap.blocked) {
+      throw new Error('This website blocks automated access (HTTP 403/429) — its product sitemap is behind a bot challenge, so the catalogue cannot be read from the server.');
+    }
+    return null;
+  }
+
+  job.phase = 'Reading product pages';
+  job.page = 0;
+  const rows = [];
+  let cursor = 0;
+  let blocked = 0;
+  let errors = 0;
+  const concurrency = Math.max(1, Math.min(Number(process.env.CATALOG_IMPORT_CONCURRENCY) || 6, 10));
+  const worker = async () => {
+    while (cursor < candidates.length) {
+      const i = cursor++;
+      job.page = cursor;
+      try {
+        const out = await scrapeProductPage(candidates[i], host);
+        if (out.blocked) blocked++;
+        else if (out.product) { rows.push(out.product); job.products = rows.length; }
+      } catch (e) { errors++; }
+      await sleep(60 + Math.floor(Math.random() * 140));
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  if (!rows.length) {
+    if (blocked) {
+      throw new Error('This website blocks automated access (HTTP 403/429). It is behind a bot challenge, so its product pages cannot be read from the server.');
+    }
+    return null;
+  }
+  return { rows, blocked, errors, pages: candidates.length };
+}
+
+async function fetchMagentoRest(origin, job) {
+  const rows = [];
+  const pageSize = 100;
+  const maxPages = Math.max(1, Math.min(Number(process.env.CATALOG_IMPORT_MAGENTO_MAX_PAGES) || 400, 400));
+  for (let page = 1; page <= maxPages; page++) {
+    job.phase = 'Magento REST /rest/V1/products';
+    job.page = page;
+    const r = await fetchJsonSafe(`${origin}/rest/V1/products?searchCriteria%5BpageSize%5D=${pageSize}&searchCriteria%5BcurrentPage%5D=${page}`);
+    if (!r.ok) return page === 1 ? null : rows;
+    const items = r.data && r.data.items;
+    if (!Array.isArray(items)) return page === 1 ? null : rows;
+    if (!items.length) break;
+    // Skip disabled products and child products that are "not visible individually".
+    for (const it of items) {
+      if (Number(it.status) !== 1) continue;
+      if (Number(it.visibility) === 1) continue;
+      rows.push(it);
+    }
+    job.products = rows.length;
+    const total = Number(r.data.total_count) || 0;
+    if (total && rows.length >= total) break;
+    if (items.length < pageSize) break;
+    await sleep(300);
+  }
+  return rows.length ? rows : null;
+}
+
+async function magentoLookups(origin) {
+  const brands = new Map();
+  const cats = new Map();
+  try {
+    const r = await fetchJsonSafe(`${origin}/rest/V1/products/attributes/manufacturer/options`);
+    if (r.ok && Array.isArray(r.data)) {
+      for (const o of r.data) if (o && o.value != null && o.label) brands.set(String(o.value), String(o.label));
+    }
+  } catch (e) { /* optional */ }
+  try {
+    const r = await fetchJsonSafe(`${origin}/rest/V1/categories`);
+    if (r.ok && r.data) {
+      const walk = (node) => {
+        if (!node || typeof node !== 'object') return;
+        if (node.id != null && node.name) cats.set(String(node.id), { name: String(node.name), level: Number(node.level) || 0 });
+        for (const c of node.children_data || []) walk(c);
+      };
+      walk(r.data);
+    }
+  } catch (e) { /* optional */ }
+  return { brands, cats };
+}
+
+async function magentoSuffix(origin, handle) {
+  if (!handle) return '';
+  for (const suffix of ['.html', '']) {
+    try {
+      const r = await fetch(`${origin}/${handle}${suffix}`, {
+        redirect: 'follow',
+        headers: { 'user-agent': IMPORT_UA },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (r.ok) { try { if (r.body) await r.body.cancel(); } catch (e) { /* ignore */ } return suffix; }
+    } catch (e) { /* try next */ }
+  }
+  return '';
+}
+
+function magentoToShopifyLike(p, origin, lookups, urlSuffix = '') {
+  const attrs = {};
+  for (const a of p.custom_attributes || []) if (a && a.attribute_code) attrs[a.attribute_code] = a.value;
+  const handle = String(attrs.url_key || p.sku || p.id || '').trim();
+  const media = (p.media_gallery_entries || [])
+    .filter((m) => m && !m.disabled && String(m.media_type || 'image') === 'image' && m.file)
+    .sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
+  let ids = attrs.category_ids;
+  if (typeof ids === 'string') { try { ids = JSON.parse(ids); } catch (e) { ids = ids.split(','); } }
+  const chosenCat = Array.isArray(ids)
+    ? ids.map((id) => lookups.cats.get(String(id))).filter(Boolean).sort((a, b) => b.level - a.level)[0]
+    : null;
+  return {
+    id: 'magento-' + (p.id || p.sku),
+    handle,
+    title: p.name || '',
+    vendor: lookups.brands.get(String(attrs.manufacturer || '')) || '',
+    product_type: chosenCat ? chosenCat.name : '',
+    tags: '',
+    status: Number(p.status) === 1 ? 'active' : 'draft',
+    body_html: attrs.description || attrs.short_description || '',
+    options: [],
+    variants: [{
+      id: p.id, title: 'Default', sku: p.sku || '', barcode: '',
+      price: p.price, compare_at_price: null,
+      inventory_quantity: null, inventory_management: null,
+      weight: Number(p.weight) || 0, weight_unit: 'kg',
+    }],
+    images: media.map((m, i) => ({
+      src: `${origin}/media/catalog/product${m.file}`,
+      alt: m.label || '',
+      position: Number(m.position) || i,
+    })),
+    updated_at: p.updated_at || null,
+    published_at: null,
+    productUrl: `${origin}/${handle}${urlSuffix}`,
+  };
+}
+
 /** Fetch a store by URL and merge it in as a new source. Runs in the background. */
-export async function importSourceFromUrl({ url } = {}) {
+export async function importSourceFromUrl({ url, maxPages = 0 } = {}) {
   if (importState.running) return { started: false, alreadyRunning: true, job: importStatus() };
   const u = await assertPublicUrl(url);
   const origin = u.origin;
@@ -1348,6 +1811,7 @@ export async function importSourceFromUrl({ url } = {}) {
   if (sourceKey === 'brandspoint.ae') {
     throw new Error('brandspoint.ae already has its own Shopify sync — use Fetch products on its card.');
   }
+  const pageCap = Math.max(50, Number(maxPages) || Number(process.env.CATALOG_IMPORT_MAX_PAGES) || 5000);
   const startedAt = new Date().toISOString();
   importState = { running: true, startedAt: Date.now(), finishedAt: 0, source: sourceKey, phase: 'Detecting the product feed', page: 0, products: 0, error: null, kind: '', added: 0 };
 
@@ -1358,26 +1822,64 @@ export async function importSourceFromUrl({ url } = {}) {
       let currency = guessCurrency(sourceKey);
 
       const shopify = await fetchShopifyFeed(origin, importState);
-      if (shopify) {
+      if (shopify && shopify.length) {
         kind = 'shopify';
         raw = shopify;
-      } else {
+      }
+      if (!raw.length) {
         const woo = await fetchWooFeed(origin, importState);
-        if (woo) {
+        if (woo && woo.rows.length) {
           kind = 'woocommerce';
           currency = woo.currency || currency;
           raw = woo.rows.map((p) => wooToShopifyLike(p));
         }
       }
       if (!raw.length) {
-        throw new Error('No public product feed found. Supported: Shopify /products.json and WooCommerce Store API. Other sites need a custom scraper.');
+        const magento = await fetchMagentoRest(origin, importState);
+        if (magento && magento.length) {
+          const lookups = await magentoLookups(origin);
+          const firstAttrs = {};
+          for (const a of (magento[0].custom_attributes || [])) if (a && a.attribute_code) firstAttrs[a.attribute_code] = a.value;
+          const suffix = await magentoSuffix(origin, String(firstAttrs.url_key || magento[0].sku || '').trim());
+          kind = 'magento';
+          raw = magento.map((p) => magentoToShopifyLike(p, origin, lookups, suffix));
+        }
+      }
+      if (!raw.length) {
+        const scraped = await fetchScrapedFeed(origin, importState, { maxPages: pageCap });
+        if (scraped && scraped.rows.length) {
+          kind = 'sitemap';
+          raw = scraped.rows;
+        }
+      }
+      if (!raw.length) {
+        throw new Error('No public product data found. Tried Shopify, WooCommerce, Magento REST and sitemap scraping. The website may hide its catalogue behind a login or a bot challenge.');
+      }
+
+      // Handles must be unique: two products can share a slug (e.g. a category and a product).
+      const seenHandles = new Set();
+      for (const p of raw) {
+        let h = String(p.handle || '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+        if (!h) continue;
+        h = h.slice(0, 140);
+        if (seenHandles.has(h)) {
+          let n = 2;
+          while (seenHandles.has(`${h}-${n}`)) n++;
+          h = `${h}-${n}`;
+        }
+        p.handle = h;
+        seenHandles.add(h);
       }
 
       importState.phase = 'Saving';
-      const list = raw
-        .map((p) => normaliseProduct(p, { currency, baseUrl: origin }))
-        .filter((p) => p.handle);
-      if (!list.length) throw new Error('The feed returned products but none had a usable handle.');
+      const list = [];
+      for (const p of raw) {
+        const np = normaliseProduct(p, { currency, baseUrl: origin });
+        if (!np.handle) continue;
+        if (p.productUrl) np.productUrl = p.productUrl;
+        list.push(np);
+      }
+      if (!list.length) throw new Error('The website returned products but none had a usable handle.');
       for (const p of list) { p.source = sourceKey; p.sourceUrl = p.productUrl; }
 
       const finishedAt = new Date().toISOString();
@@ -1831,10 +2333,14 @@ export function registerCatalogRoutes(app) {
     });
   });
 
-  // Add a website by URL (Shopify products.json or WooCommerce Store API).
+  // Add a website by URL (Shopify, WooCommerce, Magento REST or a sitemap scraper).
   app.post(api + '/sources/import', guard, async (req, res) => {
     try {
-      const out = await importSourceFromUrl({ url: (req.body && req.body.url) || req.query.url });
+      const body = req.body || {};
+      const out = await importSourceFromUrl({
+        url: body.url || req.query.url,
+        maxPages: Number(body.maxPages || req.query.maxPages) || 0,
+      });
       if (out.alreadyRunning) return res.json({ ok: true, ...out });
       res.status(202).json({ ok: true, ...out });
     } catch (e) {

@@ -207,7 +207,7 @@
       <div class="db-card">
         <div class="db-icon" style="background:#eef2ff">➕</div>
         <h3>Add a website</h3>
-        <p>Paste a store address. Shopify <code>/products.json</code> and the WooCommerce Store API are supported; images can be downloaded from the new card afterwards.</p>
+        <p>Paste a store address. Shopify, WooCommerce and Magento stores are read directly; other sites are read from their product sitemap. Large sites can be capped below.</p>
         <input id="importUrl" type="url" placeholder="https://store.com" autocomplete="off"
                style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:14px;box-sizing:border-box;margin:6px 0 4px">
         <div class="card-foot">
@@ -360,8 +360,10 @@
 <div class="modal-wrap" id="addModal" onclick="if(event.target===this)closeAddWebsite()">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addTitle">
     <h2 id="addTitle">Add a website</h2>
-    <p>Paste a store address. Shopify <code>/products.json</code> and the WooCommerce Store API are supported; images can be downloaded from the new card afterwards.</p>
+    <p>Paste a store address. Shopify, WooCommerce and Magento stores are read directly; other sites are read from their product sitemap. Images can be downloaded from the new card afterwards.</p>
     <input id="addUrl" type="url" placeholder="https://store.com" autocomplete="off">
+    <label class="meta-line" for="addMaxPages" style="display:block;margin:2px 0 4px">Max product pages for sitemap-only sites</label>
+    <input id="addMaxPages" type="number" min="50" step="50" value="5000" style="max-width:180px">
     <div class="meta-line" id="addMeta"></div>
     <div class="actions">
       <button class="btn" onclick="closeAddWebsite()">Cancel</button>
@@ -630,12 +632,14 @@ async function startImport(kind = 'home') {
   const input = $(target.input);
   const url = String((input && input.value) || '').trim();
   if (!/^https?:\/\//i.test(url)) { toast('Enter a full https:// address'); return; }
+  const pagesEl = $('addMaxPages');
+  const maxPages = kind === 'modal' && pagesEl ? Number(pagesEl.value) || 0 : 0;
   const btn = $(target.btn);
   const meta = $(target.meta);
   if (btn) btn.disabled = true;
   if (meta) meta.textContent = 'Starting…';
   try {
-    await api('/api/catalog/sources/import', { method: 'POST', body: JSON.stringify({ url }) });
+    await api('/api/catalog/sources/import', { method: 'POST', body: JSON.stringify({ url, maxPages }) });
     toast('Looking for a product feed…');
     beginImportPoll(kind);
   } catch (e) {
