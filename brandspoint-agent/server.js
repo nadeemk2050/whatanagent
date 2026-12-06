@@ -325,7 +325,9 @@ async function ensureStoreWebhooks(store) {
     return;
   }
   if (!webhookSecretFor(store)) {
-    webhookState.set(store.key, { at, registered: [], error: 'no webhook secret for this store' });
+    // Stores in a different credential shape (a static Admin token without the app's
+    // API secret) cannot verify Shopify's HMAC. They stay on the periodic safety net.
+    webhookState.set(store.key, { at, registered: [], skipped: 'no webhook secret for this store' });
     return;
   }
   const address = webhookAddressFor(store);
@@ -398,7 +400,9 @@ async function handleShopifyWebhook(req, res) {
     const a = Buffer.from(expected);
     const b = Buffer.from(received);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-      return res.status(401).json({ ok: false, error: 'invalid signature' });
+      // bodyBytes proves the raw body reached the handler (the signature is computed
+      // over the untouched bytes); it reveals nothing about the secret.
+      return res.status(401).json({ ok: false, error: 'invalid signature', bodyBytes: raw.length });
     }
     const shop = String(req.get('x-shopify-shop-domain') || '').toLowerCase();
     if (shop && store.domain && shop !== store.domain) {
@@ -447,6 +451,15 @@ async function handleShopifyWebhook(req, res) {
     } catch (e) {
       console.warn('[WEBHOOK] workspace update skipped:', e.message);
     }
+
+    const prev = webhookState.get(store.key) || {};
+    webhookState.set(store.key, {
+      ...prev,
+      received: (prev.received || 0) + 1,
+      lastTopic: topic,
+      lastReceivedAt: new Date().toISOString(),
+      lastApplied: applied,
+    });
 
     broadcastStoreChange(store.key, topic, payload.id || payload.product_id || '');
     res.json({ ok: true, topic, store: store.key, applied });
