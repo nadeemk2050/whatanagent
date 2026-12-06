@@ -5629,6 +5629,21 @@ app.post('/api/products/fix-vendors', async (req, res) => {
     'Content-Type': 'application/json'
   };
   const RETAILER = /brand\s*lovers?|brandlovers|brpk|whatanagent|brands\s*point/i;
+  // Category collections ("Eyes", "Lips", "Sale"…) are not brands and must never
+  // become a vendor value.
+  const CATEGORY = /^(eyes|lips|face|nails|hair|skin|makeup|beauty\s*tools|fragrance|shampoo|sale|new|all|best\s*sellers?|frontpage|featured|collections?)$/i;
+  const GENERIC_START = /^(the|a|an|new|set|pack|makeup|beauty|daily|mini|travel|gift)$/i;
+  const brandFromTitle = (title) => {
+    const words = String(title || '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return '';
+    const first = words[0].replace(/[^A-Za-z0-9&'.-]/g, '');
+    if (!first || GENERIC_START.test(first)) return '';
+    const second = words[1] ? words[1].replace(/[^A-Za-z0-9&'.-]/g, '') : '';
+    const pair = second && /^[A-Z]/.test(words[1]) && !/^(cream|serum|lip|eye|face|palette|blush|mask|oil|foundation|concealer|powder|cleanser|lotion|spray|tint|liner|mascara|primer|balm|mist|toner|shampoo|conditioner|highlighter|bronzer|contour|kit|set|brush|tool)$/i.test(second)
+      ? `${first} ${second}`
+      : first;
+    return pair.slice(0, 60);
+  };
 
   try {
     const collections = [];
@@ -5650,7 +5665,7 @@ app.post('/api/products/fix-vendors', async (req, res) => {
     }
 
     const brands = collections
-      .filter((c) => c.title && !RETAILER.test(c.title))
+      .filter((c) => c.title && !RETAILER.test(c.title) && !CATEGORY.test(String(c.title).trim()))
       .map((c) => ({ title: c.title, key: String(c.title).toLowerCase().replace(/[^a-z0-9]/g, '') }))
       .filter((b) => b.key.length >= 3)
       .sort((a, b) => b.key.length - a.key.length);
@@ -5664,8 +5679,8 @@ app.post('/api/products/fix-vendors', async (req, res) => {
     for (const product of batch) {
       const compact = String(product.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       const match = brands.find((b) => compact.includes(b.key));
-      const target = match ? match.title : '';
-      if (!target || target === product.vendor) {
+      const target = match ? match.title : brandFromTitle(product.title);
+      if (!target || target === product.vendor || RETAILER.test(target)) {
         skipped += 1;
         continue;
       }
