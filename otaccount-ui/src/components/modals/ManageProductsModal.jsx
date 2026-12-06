@@ -6,6 +6,7 @@ import { doc, setDoc, addDoc, collection, updateDoc, deleteDoc, getDoc } from "f
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote, createWebsiteProduct, deleteWebsiteProduct, createNote, deleteNote } from "../../connectivity/syncToWebsite";
 import { optimizeProductFields } from "../../connectivity/productOptimize";
+import { normaliseProductName } from "../../utils/productName";
 import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaHashtag, FaCube, FaCloudUploadAlt } from "react-icons/fa";
 
 export default function ManageProductsModal({ isOpen, onClose, isOverlay = false, autoCloseOnAdd = false }) {
@@ -110,7 +111,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
         if (optimizing) return; // an add is already running
 
-        const name = newProductName.trim();
+        const name = normaliseProductName(newProductName.trim());
         if (!name) return showMessageBox("Input Error", "Product name cannot be empty.");
 
         if (products.some(p => p.name.toLowerCase() === name.toLowerCase())) {
@@ -135,7 +136,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
             // 2. Save the finished record in OTACCOUNT.
             setOptimizeStep("Saving the optimised product in OTACCOUNT…");
             const record = {
-                name: fields.name || name,
+                name: normaliseProductName(fields.name || name, fields.vendor || ""),
                 stock: 0,
                 description: fields.description || "",
                 descriptionHtml: fields.descriptionHtml || "",
@@ -228,7 +229,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
 
     async function saveProductEdit() {
         if (!editingProduct) return;
-        const name = editName.trim();
+        const name = normaliseProductName(editName.trim(), editingProduct.vendor || "");
         if (!name) return showMessageBox("Input Error", "Product name cannot be empty.");
         if (products.some(p => p.id !== editingProduct.id && p.name.toLowerCase() === name.toLowerCase())) {
             return showMessageBox("Duplicate Product", "A product with this name already exists.");

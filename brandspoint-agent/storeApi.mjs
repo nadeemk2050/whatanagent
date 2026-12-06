@@ -14,6 +14,7 @@
 // ============================================================================
 import express from 'express';
 import { STORE_API_CATALOG, STORE_API_VERSION, STORE_PROVIDERS, storeApiCatalogFor } from '../storeApiCatalog.mjs';
+import { normaliseProductName } from '../otaccount-ui/src/utils/productName.js';
 
 const MAX_LIMIT = 250;
 const DEFAULT_LIMIT = 50;
@@ -232,6 +233,7 @@ function productPayload(body = {}, { creating = false } = {}) {
   if (source.productType !== undefined && payload.product_type === undefined) payload.product_type = source.productType;
   if (source.templateSuffix !== undefined && payload.template_suffix === undefined) payload.template_suffix = source.templateSuffix;
   if (creating && !String(payload.title || '').trim()) throw fail(400, 'title is required to create a product');
+  if (payload.title !== undefined) payload.title = normaliseProductName(payload.title, payload.vendor || source.vendor || '');
   if (!creating && Object.keys(payload).length === 0) throw fail(400, 'Send at least one product field to update');
   return payload;
 }

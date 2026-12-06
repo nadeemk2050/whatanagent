@@ -18,6 +18,7 @@
 // ============================================================================
 
 import { DASHSCOPE_COMPAT_BASE, QWEN_TEXT_MODEL } from './aiProviders.mjs';
+import { normaliseProductName } from './otaccount-ui/src/utils/productName.js';
 import {
   orderParts, cacheStats, cachedTokensFrom, stableFingerprint, logCacheShape,
 } from './promptCache.mjs';
@@ -30,7 +31,7 @@ const SYSTEM_PROMPT = [
   'You write product listings for a professional online store.',
   'Given a product name, return ONE JSON object and nothing else - no markdown, no code fences, no commentary.',
   'Keys and rules:',
-  '"name": a clean, shopper-friendly product title, max 70 characters. Keep brand names and model numbers exactly as written, fix spelling and spacing, and never invent a brand.',
+  '"name": a clean, shopper-friendly product title in Title Case (capitalise every word except and/of/for/with/the/in/on/to/a/an/at/by/from), max 70 characters. Keep brand names and model numbers exactly as written, fix spelling and spacing, and never invent a brand.',
   '"description": 2 to 4 short factual sentences (40-90 words) saying what the product is and who it is for. No prices, no stock numbers, no invented certifications or warranties.',
   '"tags": an array of 5 to 10 short lowercase search tags.',
   '"sku": an uppercase alphanumeric SKU derived from the name (A-Z, 0-9 and dashes only, max 20 characters). If a supplied SKU is given, keep it unchanged.',
@@ -52,11 +53,12 @@ function logPromptShapeOnce() {
 const asString = (value) => (typeof value === 'string' ? value.trim() : '');
 const clamp = (value, max) => asString(value).slice(0, max);
 
-/** Collapse whitespace and capitalise the first letter, keeping brand casing. */
+/** Collapse whitespace, capitalise an all-lowercase name, keeping brand casing. */
 export function cleanTitle(value) {
   const text = asString(value).replace(/\s+/g, ' ');
   if (!text) return '';
-  return text[0].toUpperCase() + text.slice(1);
+  const normalised = normaliseProductName(text);
+  return normalised === text ? text[0].toUpperCase() + text.slice(1) : normalised;
 }
 
 export function slugifyProduct(value) {

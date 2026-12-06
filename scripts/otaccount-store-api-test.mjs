@@ -15,6 +15,7 @@ import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
 import { storeApiCatalogFor, storeApiPathAllowed } from '../storeApiCatalog.mjs';
+import { normaliseProductName as normaliseTest } from '../otaccount-ui/src/utils/productName.js';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'otaccount-store-'));
 const SITE = 'brandspoint.ae';
@@ -249,6 +250,18 @@ check('a delete webhook flags the row without erasing it', event.ok && event.upd
 r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
 check('the deleted product is flagged and unlinked', r.body.doc.data.websiteMissing === true
   && r.body.doc.data.websiteProductId === null, r.body.doc.data);
+
+// ---------------------------------------------------------------------------
+// 4e. lowercase names are saved in Title Case everywhere
+// ---------------------------------------------------------------------------
+await request('POST', '/docs?path=' + encodeURIComponent(BACKFILL_PATH), {
+  id: 'lower-name', data: { name: 'nars natural radiant longwear foundation 30 ml', stock: 1 },
+}, owner);
+r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=lower-name', undefined, owner);
+check('a lowercase product name is saved in Title Case',
+  r.body.doc.data.name === 'Nars Natural Radiant Longwear Foundation 30 ml', r.body.doc.data);
+check('brand casing is preserved when the brand is known',
+  normaliseTest('ysl touche eclat blur primer 30 ml', 'YSL') === 'YSL Touche Eclat Blur Primer 30 ml');
 
 // ---------------------------------------------------------------------------
 // 5. the combo the UI uses: title + price + quantity in one save

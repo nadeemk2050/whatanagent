@@ -24,7 +24,8 @@ import { fileURLToPath } from 'node:url';
 import { STORE_PROVIDERS, storeApiCatalogFor, storeApiPathAllowed } from './storeApiCatalog.mjs';
 import { buildManifest, normaliseSite, pwaIconSvg, pwaProfile } from './pwaProfile.mjs';
 import { namesFor } from './appNames.mjs';
-import { can, capabilityForWrite, requireCapability, rolePowersFor, sanitizeWrite } from './otaccountPermissions.mjs';
+import { capabilityForWrite, requireCapability, rolePowersFor, sanitizeWrite } from './otaccountPermissions.mjs';
+import { normaliseProductName } from './otaccount-ui/src/utils/productName.js';
 import { optimizeProductFields } from './otaccountProductOptimize.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -189,6 +190,17 @@ function docKey(pathName, id) {
   return pathName + '\u0000' + id;
 }
 
+// Every product name saved anywhere in the app passes through here. The UI does the
+// same before it shows the list, so the corrected spelling appears immediately and
+// the stored document can never disagree with it.
+const isProductDocPath = (pathName) => /\/products$/.test(String(pathName || ''));
+const cleanProductData = (pathName, data) => {
+  if (!isProductDocPath(pathName) || !data || typeof data !== 'object') return data;
+  if (typeof data.name !== 'string') return data;
+  const name = normaliseProductName(data.name);
+  return name === data.name ? data : { ...data, name };
+};
+
 function listDocs(state, pathName) {
   const prefix = pathName + '\u0000';
   const out = [];
@@ -238,7 +250,7 @@ function storeProductDoc(product, site, nowIso) {
   const stock = Number(variant.inventory_quantity);
   const handle = String(product?.handle || '');
   return {
-    name: title || sku || ('web-' + String(product?.id || '')),
+    name: normaliseProductName(title || sku || ('web-' + String(product?.id || '')), product?.vendor),
     stock: Number.isFinite(stock) ? stock : 0,
     ...(sku ? { sku } : {}),
     ...(price > 0 ? { price } : {}),
@@ -266,7 +278,7 @@ function storeMergeProductDoc(data, product, site, nowIso) {
   const stock = Number(variant.inventory_quantity);
   const handle = String(product?.handle || '');
   const patch = {};
-  if (title) patch.name = title;
+  if (title) patch.name = normaliseProductName(title, product?.vendor);
   if (sku) patch.sku = sku;
   if (barcode) patch.barcode = barcode;
   if (Number.isFinite(price)) patch.price = price;
@@ -595,9 +607,9 @@ export function registerOtAccountRoutes(app) {
       if (!pathName) return res.status(400).json({ ok: false, error: 'path required' });
       const body = await readJsonBody(req);
       const id = body.id || (Date.now().toString(36) + crypto.randomBytes(4).toString('hex'));
-      const data = body.data || {};
+      const data = cleanProductData(pathName, body.data || {});
       const state = load(ctx.site);
-      const cap = capabilityForWrite(state, pathName, id, 'POST', ctx.sess.uid, body.data);
+      const cap = capabilityForWrite(state, pathName, id, 'POST', ctx.sess.uid, data);
       if (cap ? !requireCapability(state, ctx.sess.uid, cap, res) : !rolePowersFor(state, ctx.sess.uid).owner) {
         if (!cap) res.status(403).json({ ok: false, error: 'Not allowed: this data type is owner-only.' });
         return;
@@ -618,12 +630,13 @@ export function registerOtAccountRoutes(app) {
       if (!pathName || !id) return res.status(400).json({ ok: false, error: 'path and id required' });
       const body = await readJsonBody(req);
       const state = load(ctx.site);
-      const cap = capabilityForWrite(state, pathName, id, 'PUT', ctx.sess.uid, body.data);
+      const data = cleanProductData(pathName, body.data || {});
+      const cap = capabilityForWrite(state, pathName, id, 'PUT', ctx.sess.uid, data);
       if (cap ? !requireCapability(state, ctx.sess.uid, cap, res) : !rolePowersFor(state, ctx.sess.uid).owner) {
         if (!cap) res.status(403).json({ ok: false, error: 'Not allowed: this data type is owner-only.' });
         return;
       }
-      state.docs[docKey(pathName, id)] = { id, data: sanitizeWrite(state, pathName, id, body.data || {}, ctx.sess.uid), updatedAt: new Date().toISOString() };
+      state.docs[docKey(pathName, id)] = { id, data: sanitizeWrite(state, pathName, id, data, ctx.sess.uid), updatedAt: new Date().toISOString() };
       touch(ctx.site);
       res.json({ ok: true, id });
     } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
@@ -638,14 +651,15 @@ export function registerOtAccountRoutes(app) {
       if (!pathName || !id) return res.status(400).json({ ok: false, error: 'path and id required' });
       const body = await readJsonBody(req);
       const state = load(ctx.site);
-      const cap = capabilityForWrite(state, pathName, id, 'PATCH', ctx.sess.uid, body.data);
+      const data = cleanProductData(pathName, body.data || {});
+      const cap = capabilityForWrite(state, pathName, id, 'PATCH', ctx.sess.uid, data);
       if (cap ? !requireCapability(state, ctx.sess.uid, cap, res) : !rolePowersFor(state, ctx.sess.uid).owner) {
         if (!cap) res.status(403).json({ ok: false, error: 'Not allowed: this data type is owner-only.' });
         return;
       }
       const key = docKey(pathName, id);
       const cur = state.docs[key];
-      const safe = sanitizeWrite(state, pathName, id, body.data || {}, ctx.sess.uid);
+      const safe = sanitizeWrite(state, pathName, id, data, ctx.sess.uid);
       state.docs[key] = { id, data: { ...(cur ? cur.data : {}), ...safe }, updatedAt: new Date().toISOString() };
       touch(ctx.site);
       res.json({ ok: true, id });
@@ -663,7 +677,7 @@ export function registerOtAccountRoutes(app) {
     if (!requireCapability(state, ctx.sess.uid, 'products.create', res)) return;
     try {
       const body = await readJsonBody(req);
-      const name = String(body.name || '').trim();
+      const name = normaliseProductName(String(body.name || '').trim());
       if (!name) return res.status(400).json({ ok: false, error: 'A product name is required.' });
       const fields = await optimizeProductFields({
         name,
@@ -1285,6 +1299,7 @@ export function registerOtAccountRoutes(app) {
         if (!websiteId) continue;
         const variant = Array.isArray(product.variants) ? product.variants[0] || {} : {};
         const title = String(product.title || '').trim();
+        const cleanTitle = normaliseProductName(title, product.vendor);
         const sku = String(variant.sku || '').trim();
         const barcode = String(variant.barcode || '').trim();
         const image = productImageUrl(product);
@@ -1322,7 +1337,7 @@ export function registerOtAccountRoutes(app) {
           state.docs[key] = {
             id: docId,
             data: {
-              name: title || sku || docId,
+              name: cleanTitle || sku || docId,
               stock: Number.isFinite(stock) ? stock : 0,
               ...(sku ? { sku } : {}),
               ...(price > 0 ? { price } : {}),
@@ -1353,7 +1368,7 @@ export function registerOtAccountRoutes(app) {
           && Date.now() - localUpdated < 10 * 60 * 1000;
         const patch = {};
         if (!pendingLocal) {
-          if (title && data.name !== title) patch.name = title;
+          if (cleanTitle && data.name !== cleanTitle) patch.name = cleanTitle;
           if (sku && data.sku !== sku) patch.sku = sku;
           if (barcode && data.barcode !== barcode) patch.barcode = barcode;
           const localPrice = Number(data.price);
@@ -1528,7 +1543,7 @@ export function registerOtAccountRoutes(app) {
         const id = String(d.id);
         if (!wanted.has(p)) wanted.set(p, new Set());
         wanted.get(p).add(id);
-        state.docs[docKey(p, id)] = { id, data: d.data || {}, updatedAt: new Date().toISOString() };
+        state.docs[docKey(p, id)] = { id, data: cleanProductData(p, d.data || {}), updatedAt: new Date().toISOString() };
         n++;
       }
       let removed = 0;

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import html2pdf from 'html2pdf.js';
 import * as XLSX from 'xlsx';
+import { normaliseProductName } from '../../otaccount-ui/src/utils/productName.js';
 
 // ── Variant-aware stock helpers ───────────────────────────────────────────────
 // Shopify tracks inventory per variant. A product is only out of stock when every
@@ -1975,6 +1976,7 @@ function App() {
       showToast('Product name is required.', 'error');
       return;
     }
+    const title = normaliseProductName(quickAddForm.title.trim());
     const quantity = Number(quickAddForm.quantity);
     const price = Number(quickAddForm.sellingPrice);
     if (!Number.isInteger(quantity) || quantity < 0) {
@@ -1988,15 +1990,15 @@ function App() {
     setQuickAddSaving(true);
     try {
       const images = quickAddForm.imageData
-        ? [{ attachment: quickAddForm.imageData.split('base64,')[1], filename: 'stock-summary-product.webp', alt: quickAddForm.title.trim() }]
+        ? [{ attachment: quickAddForm.imageData.split('base64,')[1], filename: 'stock-summary-product.webp', alt: title }]
         : quickAddForm.imageUrl
-          ? [{ src: quickAddForm.imageUrl, alt: quickAddForm.title.trim() }]
+          ? [{ src: quickAddForm.imageUrl, alt: title }]
           : [];
       const res = await fetch('/api/create-product', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: quickAddForm.title.trim(),
+          title,
           price: price.toFixed(2),
           quantity,
           taxable: quickAddForm.taxable,
@@ -2072,7 +2074,7 @@ function App() {
     };
 
     if (stockEditForm.title.trim() !== String(stockEditProduct.title || '').trim()) {
-      payload.title = stockEditForm.title.trim();
+      payload.title = normaliseProductName(stockEditForm.title.trim(), stockEditProduct.vendor);
     }
     if (String(stockEditForm.price) !== String(originalVariant.price ?? '')) {
       payload.price = Number(stockEditForm.price);
@@ -4597,7 +4599,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: finalTitle,
+          title: normaliseProductName(finalTitle, newProductVendor),
           description: finalDesc,
           tags: finalTags,
           vendor: newProductVendor,

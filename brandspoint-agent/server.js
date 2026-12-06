@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { createStoreApi } from './storeApi.mjs';
+import { normaliseProductName } from '../otaccount-ui/src/utils/productName.js';
 import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL } from '../aiProviders.mjs';
 import { sourceList, findCatalogueMatches, queryCatalog, lookupBarcodeImage } from '../cosmeticsCatalog.mjs';
 import { MAX_IMAGE_BYTES, optimiseImageBuffer, guessImageExt } from './imageOptimise.mjs';
@@ -415,6 +416,30 @@ async function handleShopifyWebhook(req, res) {
       return res.status(400).json({ ok: false, error: 'bad json' });
     }
 
+    // A name typed in lowercase is corrected in the workspace and pushed back to
+    // Shopify, so the storefront and both apps show the same capitalised title.
+    let eventPayload = payload;
+    if ((topic === 'products/create' || topic === 'products/update') && payload.title) {
+      const cleanTitle = normaliseProductName(payload.title, payload.vendor || '');
+      if (cleanTitle !== payload.title) {
+        eventPayload = { ...payload, title: cleanTitle };
+        try {
+          await shopifyAdmin(store, 'PUT', `products/${payload.id}.json`, {
+            product: { id: payload.id, title: cleanTitle },
+          });
+          const previous = webhookState.get(store.key) || {};
+          webhookState.set(store.key, {
+            ...previous,
+            correctedTitles: (previous.correctedTitles || 0) + 1,
+            lastCorrectedAt: new Date().toISOString(),
+          });
+          console.log(`[NAMES] ${store.key}: "${payload.title}" -> "${cleanTitle}"`);
+        } catch (e) {
+          console.warn('[NAMES] corrected title could not be pushed to Shopify:', e.message);
+        }
+      }
+    }
+
     // A product change invalidates the list; a per-location inventory event can be
     // patched in place, so a sale does not force a full catalogue refetch.
     const info = webhookState.get(store.key) || {};
@@ -445,7 +470,7 @@ async function handleShopifyWebhook(req, res) {
       applied = applyShopifyStoreEvent({
         site: store.key,
         topic,
-        payload,
+        payload: eventPayload,
         meta: { locationCount: info.locationCount || 0, primaryLocationId: info.primaryLocationId || '' },
       });
     } catch (e) {
@@ -1741,6 +1766,10 @@ Optimize product titles for the following 3 beauty products to include: Brand na
 2. "Natasha Denona Retro Palette"
 3. "Mario Badescu Travel Spray Set"
 
+Every optimizedTitle must be written in Title Case: capitalize each word except the short
+connectors and, of, for, with, the, in, on, to, a, an, at, by, from. Keep brand spellings such
+as YSL, NYX and e.l.f.. Never return an all-lowercase title.
+
 Provide the output in EXACTLY the following JSON format:
 {
   "optimizedProducts": [
@@ -1776,7 +1805,14 @@ Return raw JSON only. Do not wrap in markdown code blocks.`;
     if (resultText.startsWith('```')) {
       cleanedText = resultText.replace(/^```json\s*/, '').replace(/```$/, '').trim();
     }
-    res.json(JSON.parse(cleanedText));
+    const parsed = JSON.parse(cleanedText);
+    if (Array.isArray(parsed.optimizedProducts)) {
+      parsed.optimizedProducts = parsed.optimizedProducts.map((item) => ({
+        ...item,
+        optimizedTitle: normaliseProductName(item.optimizedTitle || '', ''),
+      }));
+    }
+    res.json(parsed);
   } catch (err) {
     console.error("Error optimizing merchant titles:", err);
     res.status(500).json({ error: err.message });
@@ -4620,7 +4656,7 @@ app.post('/api/products/update-merchant', async (req, res) => {
   try {
     // 1) Update product fields + google_product_category metafield
     const productBody = { product: { id: productId } };
-    if (title) productBody.product.title = title;
+    if (title) productBody.product.title = normaliseProductName(title, vendor || '');
     if (productType) productBody.product.product_type = productType;
     if (googleCategory) {
       productBody.product.metafields = [
@@ -5102,7 +5138,7 @@ Rules:
 2. Keep the genuine brand and product identity.
 3. Put the highest-intent, searchable hierarchy in the title: brand, trending/primary ingredient or line, product type, benefit, size.
 4. Correct misspellings such as "Hyalironic", "HYALIRONIC" or "Hylauronic" to "Hyaluronic".
-5. Prefer natural title case, not all caps.
+5. Write every title in Title Case: capitalize each word except and/of/for/with/the/in/on/to/a/an/at/by/from. Keep brand spellings such as YSL, NYX and e.l.f.. Never return an all-lowercase title.
 6. Keep under 150 characters for a storefront title and under 60 characters for the SEO title when practical.
 7. Return 3 to 5 distinct candidates.
 8. Rank the best candidate first.
@@ -5130,15 +5166,15 @@ Return ONLY raw JSON:
     if (cleaned.startsWith('```')) cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
     const parsed = JSON.parse(cleaned);
     const candidates = (Array.isArray(parsed.candidates) ? parsed.candidates : []).slice(0, 5).map((item, index) => ({
-      title: String(item.title || '').trim(),
-      seoTitle: String(item.seoTitle || item.title || '').trim(),
+      title: normaliseProductName(String(item.title || '').trim(), brand),
+      seoTitle: normaliseProductName(String(item.seoTitle || item.title || '').trim(), brand),
       cause: String(item.cause || '').trim(),
       rank: Number(item.rank || index + 1),
       confidence: String(item.confidence || 'medium'),
     })).filter((item) => item.title);
     res.json({
-      bestTitle: String(parsed.bestTitle || candidates[0]?.title || cleanTitle).trim(),
-      seoTitle: String(parsed.seoTitle || candidates[0]?.seoTitle || candidates[0]?.title || cleanTitle).trim(),
+      bestTitle: normaliseProductName(String(parsed.bestTitle || candidates[0]?.title || cleanTitle).trim(), brand),
+      seoTitle: normaliseProductName(String(parsed.seoTitle || candidates[0]?.seoTitle || candidates[0]?.title || cleanTitle).trim(), brand),
       candidates,
       keywords: Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 12) : [],
       warnings: Array.isArray(parsed.warnings) ? parsed.warnings.slice(0, 8) : [],
@@ -6053,7 +6089,8 @@ FAQ count: ${faqCount}`;
         const descriptionWithFaq = faqList.length
           ? baseDescription.replace(/\s*<div[^>]*data-ai-faq="true"[\s\S]*?<\/div>\s*$/i, '') + buildFaqHtml(faqList)
           : baseDescription;
-        const titleSlug = String(product.title || '')
+        const cleanTitle = normaliseProductName(product.title, product.vendor);
+        const titleSlug = String(cleanTitle || '')
           .normalize('NFKD')
           .replace(/[\u0300-\u036f]/g, '')
           .toLowerCase()
@@ -6076,6 +6113,8 @@ FAQ count: ${faqCount}`;
         const productVendor = existingVendor || aiVendor || titleBrand;
         const productPayload = {
           id: product.id,
+          // Bulk optimization also fixes a name that was entered in lowercase.
+          title: cleanTitle || product.title,
           handle: titleSlug || product.handle,
           body_html: descriptionWithFaq,
           tags: Array.isArray(seo.optimizedTags) ? seo.optimizedTags.join(', ') : product.tags || '',
@@ -6191,7 +6230,7 @@ app.post('/api/products/bulk-import', async (req, res) => {
   const limit = Math.min(25, Math.max(1, parseInt(req.body?.limit, 10) || 25));
   const importRows = rows
     .map((row) => ({
-      name: String(row.name || row.Name || '').trim(),
+      name: normaliseProductName(String(row.name || row.Name || '').trim()),
       quantity: Math.max(0, Math.floor(Number(row.quantity ?? row.Stock ?? 0) || 0)),
       status: includeZero && Math.max(0, Math.floor(Number(row.quantity ?? row.Stock ?? 0) || 0)) === 0
         ? 'draft'
@@ -6354,7 +6393,7 @@ app.post('/api/update-stock-fields', async (req, res) => {
   try {
     if (title !== undefined || status !== undefined) {
       const productPayload = { id: productId };
-      if (title !== undefined) productPayload.title = String(title).trim();
+      if (title !== undefined) productPayload.title = normaliseProductName(String(title).trim());
       if (status !== undefined && ['active', 'draft', 'archived'].includes(String(status))) {
         productPayload.status = String(status);
       }
@@ -6712,6 +6751,7 @@ app.post('/api/update-product', async (req, res) => {
     let coreSuccess = true;
     let coreError = null;
     if (title !== undefined || description !== undefined || tags !== undefined || handle !== undefined || product_type !== undefined || vendor !== undefined || template_suffix !== undefined) {
+      if (finalTitle !== undefined && finalTitle !== null) finalTitle = normaliseProductName(finalTitle, vendor || '');
       const productPayload = { id };
       if (title !== undefined) productPayload.title = finalTitle;
       if (description !== undefined) productPayload.body_html = finalDescription;
@@ -7644,7 +7684,7 @@ app.post('/api/create-product', async (req, res) => {
     // 2. Prepare payload
     const createPayload = {
       product: {
-        title: title || 'New AI Product',
+        title: normaliseProductName(title || 'New AI Product', vendor),
         body_html: description || '',
         vendor: vendor || '',
         product_type: product_type || '',
@@ -9747,7 +9787,7 @@ app.post('/api/google/ads/apply-optimization', async (req, res) => {
       const titleRes = await fetch(`${baseUrl}/products/${productId}.json`, {
         method: 'PUT',
         headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ product: { id: productId, title: updates.title } })
+        body: JSON.stringify({ product: { id: productId, title: normaliseProductName(updates.title, product.vendor || '') } })
       });
       if (titleRes.ok) {
         results.applied.push('✅ Product title updated');
