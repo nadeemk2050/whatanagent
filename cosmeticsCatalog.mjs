@@ -43,6 +43,7 @@ const SOURCES_DIR = path.join(DATA_DIR, 'sources');
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const SNAPSHOT_FILE = path.join(DATA_DIR, 'snapshot.json');
+const COSMETICS_EXTRA_FILE = path.join(DATA_DIR, 'cosmetics-extra.json');
 const DEFAULT_SOURCE = 'brandspoint.ae';
 const HISTORY_LIMIT = 300;
 
@@ -356,10 +357,11 @@ function looksCosmeticProduct(p) {
 /** Source keys that belong in the Cosmetics database (env override, else detected). */
 export function cosmeticSourceKeys() {
   const forced = String(process.env.CATALOG_COSMETICS_SOURCES || '').trim();
+  const extra = loadCosmeticsExtra();
   if (forced) {
-    return new Set(forced.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+    return new Set([...forced.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean), ...extra]);
   }
-  if (cosmeticSourceCache) return cosmeticSourceCache;
+  if (cosmeticSourceCache && !extra.length) return cosmeticSourceCache;
   const { products } = load();
   const counts = new Map();
   for (const p of products) {
@@ -369,13 +371,26 @@ export function cosmeticSourceKeys() {
     if (looksCosmeticProduct(p)) c.beauty += 1;
     counts.set(key, c);
   }
-  const set = new Set();
+  const set = new Set(extra);
   for (const [key, c] of counts) {
     if (key === DEFAULT_SOURCE) { set.add(key); continue; } // our own store is always cosmetics
     if (c.total > 0 && c.beauty / c.total >= 0.5) set.add(key);
   }
   cosmeticSourceCache = set;
   return set;
+}
+
+// Explicit "include this website in the Cosmetics database" list, editable from the
+// dashboard/API when a general store should still appear in the beauty catalogue.
+function loadCosmeticsExtra() {
+  const data = readJson(COSMETICS_EXTRA_FILE, null);
+  if (!Array.isArray(data)) return [];
+  return [...new Set(data.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean))];
+}
+
+function saveCosmeticsExtra(list) {
+  writeJson(COSMETICS_EXTRA_FILE, [...new Set(list.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean))]);
+  cosmeticSourceCache = null;
 }
 
 function statsOf(products) {
@@ -1834,7 +1849,7 @@ function metaContents(html, key) {
 }
 
 const BAD_IMAGE_WORD_RE = /(ellipsis|no[-_]?image|default[-_]?image|placeholder|sprite|spinner|loader)/i;
-const BAD_IMAGE_NAME_RE = /(^|[-_.])(logo|icon|chevron|caret|arrow|hamburger|close|menu|search|cart|user|account|heart|star|rating|social|facebook|instagram|twitter|youtube|whatsapp|play|video|zoom|flag|favicon|swatch|badge|payment|visa|mastercard|amex|paypal|avatar|blank|transparent|pixel|tracking)([-_.]|$)/i;
+const BAD_IMAGE_NAME_RE = /(^|[-_.@])(logo|icon|chevron|caret|arrow|hamburger|close|menu|search|cart|user|account|heart|star|rating|social|facebook|instagram|twitter|youtube|whatsapp|play|video|zoom|flag|favicon|swatch|badge|payment|visa|mastercard|amex|paypal|avatar|blank|transparent|pixel|tracking)([-_.@]|$)/i;
 const UI_IMAGE_PATH_RE = /\/(static|frontend|theme|skin|assets|icons?|images\/(?:icons?|ui|flags?|payments?))\//i;
 const PRODUCT_IMAGE_PATH_RE = /\/(catalog\/product|media\/catalog\/product|products?\/|product\/|files\/|cdn\/|uploads?\/|media\/)/i;
 
@@ -1864,6 +1879,12 @@ function cleanImageUrl(raw) {
   s = s.split(/["'<>]/)[0].trim();
   // Magento keeps resized copies under /cache/<hash>/ — the original sits one level up.
   s = s.replace(/\/cache\/[0-9a-f]{16,}\//i, '/').split('#')[0];
+  // OpenCart keeps resized copies under /image/cache/catalog/ with a -WxH suffix;
+  // the original is /image/catalog/… without the size suffix.
+  if (/\/image\/cache\/catalog\//i.test(s)) {
+    s = s.replace(/\/image\/cache\/catalog\//i, '/image/catalog/');
+    s = s.replace(/-\d+x\d+[wh]?((?:\.(?:jpe?g|png|webp|avif)))(?:\.webp)?$/i, '$1');
+  }
   if (BAD_IMAGE_WORD_RE.test(imageNameOf(s))) return '';
   if (!/\.(jpe?g|png|webp|avif)(\?|$)/i.test(s)) return '';
   return s;
@@ -2852,6 +2873,19 @@ export function registerCatalogRoutes(app) {
   app.get(api + '/sources/purge/status', (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({ ok: true, job: purgeState });
+  });
+
+  // Force a website in (or out of) the Cosmetics database even when its products are
+  // mostly general merchandise (e.g. a supermarket with a beauty aisle).
+  app.post(api + '/sources/cosmetic', guard, (req, res) => {
+    const body = req.body || {};
+    const source = String(body.source || req.query.source || '').trim().toLowerCase();
+    if (!source) return res.status(400).json({ ok: false, error: 'source is required' });
+    const cosmetic = !(body.cosmetic === false || req.query.cosmetic === '0');
+    const list = loadCosmeticsExtra();
+    const next = cosmetic ? [...new Set([...list, source])] : list.filter((s) => s !== source);
+    saveCosmeticsExtra(next);
+    res.json({ ok: true, source, cosmetic, extra: next });
   });
 
   // Storage/RAM summary (public, no secrets) for watching growth without the admin token.
