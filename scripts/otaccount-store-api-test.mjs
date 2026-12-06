@@ -55,12 +55,24 @@ const stub = http.createServer((req, res) => {
       path: url.pathname.replace(/^\/ecommerce\/api/, ''),
       query: url.search,
       admin: req.headers['x-admin-token'],
+      store: req.headers['x-shopify-store'],
       body,
     });
     const send = (status, payload) => {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(payload));
     };
+    // The agent owns the store registry; OTACCOUNT asks it which sites it can serve.
+    if (req.method === 'GET' && url.pathname === '/ecommerce/api/stores') {
+      return send(200, {
+        ok: true,
+        default: 'brandspoint.ae',
+        stores: [
+          { key: 'brandspoint.ae', domain: 'brandspointae.myshopify.com', configured: true },
+          { key: 'brandloversofficialpk.com', domain: 'brandloversofficial.myshopify.com', configured: true },
+        ],
+      });
+    }
     if (req.method === 'GET' && url.pathname === '/ecommerce/api/products') {
       return send(200, {
         products: [{
@@ -121,7 +133,8 @@ const request = async (method, url, body, headers = {}) => {
 // 2. session rules
 // ---------------------------------------------------------------------------
 let r = await request('GET', '/binding?site=' + SITE + '&name=Brandspoint&url=https://brandspoint.ae');
-check('binding starts disconnected', r.status === 200 && r.body.binding.connected === false);
+check('a provisioned site connects on the binding read',
+  r.status === 200 && r.body.binding.connected === true && r.body.binding.autoConnected === true, r.body.binding);
 
 r = await request('POST', '/auth/anon?site=' + SITE, {});
 const shared = { 'x-ot-token': r.body.token, 'x-ot-site': SITE };
@@ -141,6 +154,8 @@ check('first account becomes the website owner', r.status === 200, r.body);
 r = await request('POST', '/connectivity/connect?site=' + SITE, {}, owner);
 check('owner connects the agent', r.status === 200 && r.body.connected === true, r.body);
 check('connect reached the agent with the admin token', calls.some((c) => c.path === '/products' && c.admin === process.env.ADMIN_TOKEN));
+check('the shop key is forwarded so the right store is read',
+  calls.some((c) => c.path === '/products' && c.store === SITE), calls.filter((c) => c.path === '/products'));
 
 // ---------------------------------------------------------------------------
 // 3. reads are proxied, writes are owner-gated and allow-listed
@@ -210,12 +225,28 @@ r = await request('POST', '/connectivity/product?site=' + SITE, { productId: '50
 check('negative quantity is rejected before Shopify', r.status === 400, r.body);
 
 // ---------------------------------------------------------------------------
+// 4b. a second provisioned shop is allowed, keyed by its own site
+// ---------------------------------------------------------------------------
+r = await request('POST', '/auth/anon?site=brandloversofficialpk.com', {});
+const brandlovers = { 'x-ot-token': r.body.token, 'x-ot-site': 'brandloversofficialpk.com' };
+r = await request('GET', '/connectivity/apis?site=brandloversofficialpk.com', undefined, brandlovers);
+check('a second provisioned shop is allowed', r.status === 200 && r.body.ok === true, r.body);
+check('its calls carry its own shop key',
+  calls.some((c) => c.path === '/store/capabilities' && c.store === 'brandloversofficialpk.com'),
+  calls.filter((c) => c.path === '/store/capabilities'));
+
+// ---------------------------------------------------------------------------
 // 5. another site fails closed
 // ---------------------------------------------------------------------------
 r = await request('POST', '/auth/anon?site=anotherstore.pk', {});
 const other = { 'x-ot-token': r.body.token, 'x-ot-site': 'anotherstore.pk' };
 r = await request('GET', '/connectivity/store/products?site=anotherstore.pk', undefined, other);
 check('a site without a provisioned agent is refused', r.status === 409, r.body);
+check('the refusal carries setup guidance for the UI',
+  Array.isArray(r.body.steps) && r.body.steps.length > 0
+    && Array.isArray(r.body.configuredStores) && r.body.configuredStores.includes(SITE), r.body);
+r = await request('GET', '/binding?site=anotherstore.pk');
+check('an unprovisioned site is not auto-connected', r.status === 200 && r.body.binding.connected === false);
 
 // ---------------------------------------------------------------------------
 console.log('\n' + '='.repeat(70));

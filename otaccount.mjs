@@ -233,7 +233,7 @@ export function registerOtAccountRoutes(app) {
   // The website this stock will be linked to later. Created on first look so the
   // page always has a name and an address to show, but connected stays false until
   // the accounts software says otherwise.
-  app.get(base + '/binding', (req, res) => {
+  app.get(base + '/binding', async (req, res) => {
     const site = siteOf(req);
     if (!site) return res.status(400).json({ ok: false, error: 'bad site' });
     const state = load(site);
@@ -247,6 +247,13 @@ export function registerOtAccountRoutes(app) {
       if (url) state.binding.url = url;
       touch(site);
     }
+    // The Workshop's connection pill and a freshly installed app must show the live
+    // connection even if nobody opened Connectivity Settings on this device. The agent
+    // registry decides; a short timeout keeps a slow agent from delaying the page.
+    try {
+      const store = await findStore(site, 2500);
+      if (store) autoConnectBinding(site, store);
+    } catch (e) { /* serve the stored binding; the next look retries */ }
     res.json({ ok: true, binding: state.binding, docs: Object.keys(state.docs).length, users: Object.keys(state.users).length });
   });
 
@@ -483,8 +490,8 @@ export function registerOtAccountRoutes(app) {
   // ---- Shopify AI Brands Agent connectivity -----------------------------
   // OTACCOUNT never receives Shopify credentials. These authenticated routes call the
   // co-located e-commerce agent with the server's ADMIN_TOKEN, then return only product
-  // data/status. For now only Brandspoint is wired; every other workshop site fails closed
-  // until its own agent credentials are provisioned.
+  // data/status. The agent's store registry is the source of truth for provisioning: any
+  // website it lists can connect, and one it does not list still fails closed.
   //
   // The agent exposes the full store catalogue at /api/store/* (see storeApiCatalog.mjs).
   // Reads are proxied for any signed-in OTACCOUNT session; every write additionally needs
@@ -497,10 +504,14 @@ export function registerOtAccountRoutes(app) {
   const ecommerceCall = async (endpoint, options = {}) => {
     const adminToken = String(process.env.ADMIN_TOKEN || '');
     if (!adminToken) throw new Error('Shopify AI Agent admin connection is not configured');
+    const store = options.site ? normaliseSite(options.site) : '';
     const response = await fetch(agentBaseUrl() + '/api' + endpoint, {
       method: options.method || 'GET',
       headers: {
         'x-admin-token': adminToken,
+        // One agent serves several shops. The public site key picks the store, otherwise
+        // every request would be answered from the agent's default shop.
+        ...(store ? { 'x-shopify-store': store } : {}),
         ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}),
       },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -511,10 +522,92 @@ export function registerOtAccountRoutes(app) {
     return data;
   };
 
-  const requireBrandspoint = (ctx, res) => {
-    if (ctx.site === 'brandspoint.ae' || ctx.site === 'www.brandspoint.ae') return true;
-    res.status(409).json({ ok: false, error: `No Shopify AI Brands Agent is provisioned for ${ctx.site} yet.` });
-    return false;
+  // Which shops the agent can actually talk to. The agent owns the registry (and the
+  // tokens), so OTACCOUNT never hardcodes a website: a site is provisioned exactly when
+  // the agent lists it. Cached briefly because every connectivity call asks for it.
+  let storeRegistryAt = 0;
+  let storeRegistry = [];
+  let storeRegistryLoading = null;
+  const provisionedStores = async (timeout = 8000) => {
+    if (Date.now() - storeRegistryAt < 30000) return storeRegistry;
+    if (storeRegistryLoading) return storeRegistryLoading;
+    // Several pages (the Workshop pill, the app banner, the settings panel) ask at once;
+    // one in-flight lookup serves them all instead of a burst of agent calls.
+    storeRegistryLoading = ecommerceCall('/stores', { timeout })
+      .then((data) => {
+        storeRegistry = Array.isArray(data.stores) ? data.stores : [];
+        storeRegistryAt = Date.now();
+        return storeRegistry;
+      })
+      .finally(() => { storeRegistryLoading = null; });
+    return storeRegistryLoading;
+  };
+  const findStore = async (site, timeout) => {
+    const stores = await provisionedStores(timeout);
+    const key = normaliseSite(site);
+    return stores.find((entry) => normaliseSite(entry.key) === key
+      || normaliseSite(entry.domain) === key) || null;
+  };
+
+  // A website the agent serves is connected on the *server*, not in a browser session.
+  // Persisting that on first sight means the installed PWA, a fresh phone or a signed-out
+  // visitor all see the same live connection, and closing the browser halfway through a
+  // pairing can never leave the shop half-wired. `autoConnected` only records how the
+  // binding was made, so the UI can say so without changing the behaviour.
+  const autoConnectBinding = (site, store) => {
+    const state = load(site);
+    const prev = state.binding || {};
+    const storeKey = normaliseSite(store.key);
+    const storeDomain = String(store.domain || '').toLowerCase();
+    if (prev.connected && prev.storeKey === storeKey && prev.storeDomain === storeDomain) return prev;
+    state.binding = {
+      key: site,
+      name: prev.name || site,
+      url: prev.url || `https://${storeDomain || site}`,
+      connected: true,
+      agent: 'shopify-ai-brands',
+      storeKey,
+      storeDomain,
+      autoConnected: true,
+      connectedAt: prev.connectedAt || new Date().toISOString(),
+      createdAt: prev.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    touch(site);
+    return state.binding;
+  };
+
+  // Every route that reaches a live shop goes through here. Returns the matched store,
+  // or answers with the reason it cannot proceed; callers just use `if (!store) return;`.
+  const requireStore = async (ctx, res) => {
+    let store = null;
+    try {
+      store = await findStore(ctx.site);
+    } catch (e) {
+      res.status(502).json({ ok: false, error: `Could not reach the Shopify AI Brands Agent: ${e.message}` });
+      return null;
+    }
+    if (store) {
+      autoConnectBinding(ctx.site, store);
+      return store;
+    }
+    const configured = storeRegistry.map((entry) => entry.key).filter(Boolean);
+    res.status(409).json({
+      ok: false,
+      code: 'store-not-provisioned',
+      error: `No Shopify AI Brands Agent is provisioned for ${ctx.site} yet.`
+        + (configured.length ? ` The agent is configured for: ${configured.join(', ')}.` : ''),
+      hint: configured.length
+        ? 'Add this website there (SHOPIFY_STORES or BRANDLOVERS_* credentials) and redeploy.'
+        : "Add this website's Shopify store (SHOPIFY_STORES or BRANDLOVERS_* credentials) on the server and redeploy, then try again.",
+      configuredStores: configured,
+      steps: [
+        `Register ${ctx.site} in the Shopify AI Brands Agent store registry (SHOPIFY_STORES or BRANDLOVERS_* credentials) and redeploy.`,
+        'Sign in with this website’s first OTACCOUNT owner account — the connection is saved on the server, not in this browser.',
+        'Reload the app. The connection then stays live for the PWA, every phone and every browser, with no pairing step.',
+      ],
+    });
+    return null;
   };
 
   // The Workshop registers the website, and the first real account registered inside that
@@ -545,17 +638,26 @@ export function registerOtAccountRoutes(app) {
 
   app.get(base + '/connectivity/status', async (req, res) => {
     const ctx = requireSession(req, res);
-    if (!ctx || !requireBrandspoint(ctx, res)) return;
+    if (!ctx) return;
+    const store = await requireStore(ctx, res);
+    if (!store) return;
     try {
-      const capabilities = await ecommerceCall('/credentials');
+      const capabilities = await ecommerceCall('/credentials', { site: ctx.site, timeout: 8000 })
+        .catch(() => ({}));
       const binding = load(ctx.site).binding || null;
       const owner = connectivityOwner(ctx.site);
       res.json({
         ok: true,
         agent: {
-          available: !!capabilities.shopifyConfigured,
-          connected: !!binding?.connected && !!capabilities.shopifyConfigured,
-          storeUrl: capabilities.storeUrl || null,
+          available: true,
+          provisioned: true,
+          connected: !!binding?.connected,
+          autoConnected: !!binding?.autoConnected,
+          storeKey: store.key,
+          storeDomain: store.domain || '',
+          auth: store.auth || '',
+          tokenReady: store.tokenReady !== false,
+          storeUrl: capabilities.storeUrl || (store.domain ? 'https://' + store.domain : null),
           ai: { gemini: !!capabilities.geminiConfigured, deepseek: !!capabilities.deepseekConfigured },
           features: ['products', 'inventory', 'orders', 'customers', 'seo', 'ads', 'merchant', 'social'],
         },
@@ -572,7 +674,9 @@ export function registerOtAccountRoutes(app) {
   // the icon and the shell title agree on every request.
   app.post(base + '/connectivity/pwa-name', async (req, res) => {
     const ctx = requireSession(req, res);
-    if (!ctx || !requireBrandspoint(ctx, res) || !requireConnectivityOwner(ctx, res)) return;
+    // Naming the home-screen app never touches Shopify, so it must work before the
+    // website's store is provisioned.
+    if (!ctx || !requireConnectivityOwner(ctx, res)) return;
     try {
       const body = await readJsonBody(req);
       const name = String(body.name || '').trim();
@@ -601,7 +705,9 @@ export function registerOtAccountRoutes(app) {
   // the result into the VPS documents, so shared HTML cards get real thumbnails.
   app.post(base + '/connectivity/backfill-media', async (req, res) => {
     const ctx = requireSession(req, res);
-    if (!ctx || !requireBrandspoint(ctx, res) || !requireConnectivityOwner(ctx, res)) return;
+    if (!ctx || !requireConnectivityOwner(ctx, res)) return;
+    const store = await requireStore(ctx, res);
+    if (!store) return;
     if (!load(ctx.site).binding?.connected) {
       return res.status(409).json({ ok: false, error: 'Connect the Shopify AI Brands Agent first.' });
     }
@@ -630,7 +736,7 @@ export function registerOtAccountRoutes(app) {
       let batches = 0;
       for (let index = 0; index < ids.length; index += 250) {
         const batch = ids.slice(index, index + 250);
-        const result = await ecommerceCall('/store/products?limit=250&ids=' + batch.join(','), { timeout: 60000 });
+        const result = await ecommerceCall('/store/products?limit=250&ids=' + batch.join(','), { site: ctx.site, timeout: 60000 });
         batches += 1;
         for (const product of result.products || []) byId.set(String(product.id), product);
       }
@@ -671,12 +777,14 @@ export function registerOtAccountRoutes(app) {
   // tampered request cannot reach an undocumented Admin API route.
   app.get(base + '/connectivity/apis', async (req, res) => {
     const ctx = requireSession(req, res);
-    if (!ctx || !requireBrandspoint(ctx, res)) return;
+    if (!ctx) return;
+    const store = await requireStore(ctx, res);
+    if (!store) return;
     const binding = load(ctx.site).binding || null;
     const catalog = storeApiCatalogFor('shopify');
     let agent = { available: false };
     try {
-      const capabilities = await ecommerceCall('/store/capabilities', { timeout: 8000 });
+      const capabilities = await ecommerceCall('/store/capabilities', { site: ctx.site, timeout: 8000 });
       agent = { available: true, ...capabilities };
     } catch (e) {
       agent = { available: false, error: e.message };
@@ -696,7 +804,9 @@ export function registerOtAccountRoutes(app) {
   // Allow-listed passthrough to the agent's /api/store/* routes.
   const storeProxy = async (req, res) => {
     const ctx = requireSession(req, res);
-    if (!ctx || !requireBrandspoint(ctx, res)) return;
+    if (!ctx) return;
+    const store = await requireStore(ctx, res);
+    if (!store) return;
     if (!load(ctx.site).binding?.connected) {
       return res.status(409).json({ ok: false, error: 'Connect the Shopify AI Brands Agent first.' });
     }
@@ -716,7 +826,7 @@ export function registerOtAccountRoutes(app) {
       delete query.token;
       const qs = new URLSearchParams(query).toString();
       const body = method === 'GET' ? undefined : await readJsonBody(req);
-      const result = await ecommerceCall(`/store/${suffix}${qs ? '?' + qs : ''}`, { method, body });
+      const result = await ecommerceCall(`/store/${suffix}${qs ? '?' + qs : ''}`, { site: ctx.site, method, body });
       res.json(result);
     } catch (e) {
       res.status(502).json({ ok: false, error: e.message });
@@ -729,9 +839,11 @@ export function registerOtAccountRoutes(app) {
 
   app.post(base + '/connectivity/connect', async (req, res) => {
     const ctx = requireSession(req, res);
-    if (!ctx || !requireBrandspoint(ctx, res) || !requireConnectivityOwner(ctx, res)) return;
+    if (!ctx || !requireConnectivityOwner(ctx, res)) return;
+    const store = await requireStore(ctx, res);
+    if (!store) return;
     try {
-      const result = await ecommerceCall('/products');
+      const result = await ecommerceCall('/products', { site: ctx.site });
       const products = Array.isArray(result.products) ? result.products : [];
       const state = load(ctx.site);
       const prev = state.binding || {};
@@ -741,6 +853,9 @@ export function registerOtAccountRoutes(app) {
         url: prev.url || `https://${ctx.site}`,
         connected: true,
         agent: 'shopify-ai-brands',
+        storeKey: normaliseSite(store.key),
+        storeDomain: String(store.domain || '').toLowerCase(),
+        autoConnected: !!prev.autoConnected,
         connectedAt: new Date().toISOString(),
         createdAt: prev.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -752,10 +867,12 @@ export function registerOtAccountRoutes(app) {
 
   app.get(base + '/connectivity/products', async (req, res) => {
     const ctx = requireSession(req, res);
-    if (!ctx || !requireBrandspoint(ctx, res)) return;
+    if (!ctx) return;
+    const store = await requireStore(ctx, res);
+    if (!store) return;
     if (!load(ctx.site).binding?.connected) return res.status(409).json({ ok: false, error: 'Connect the Shopify AI Brands Agent first.' });
     try {
-      const result = await ecommerceCall('/products' + (req.query.refresh === 'true' ? '?refresh=true' : ''));
+      const result = await ecommerceCall('/products' + (req.query.refresh === 'true' ? '?refresh=true' : ''), { site: ctx.site });
       const products = (Array.isArray(result.products) ? result.products : []).map((p) => ({
         id: String(p.id),
         title: p.title || '',
@@ -776,7 +893,9 @@ export function registerOtAccountRoutes(app) {
 
   app.post(base + '/connectivity/product', async (req, res) => {
     const ctx = requireSession(req, res);
-    if (!ctx || !requireBrandspoint(ctx, res) || !requireConnectivityOwner(ctx, res)) return;
+    if (!ctx || !requireConnectivityOwner(ctx, res)) return;
+    const store = await requireStore(ctx, res);
+    if (!store) return;
     if (!load(ctx.site).binding?.connected) return res.status(409).json({ ok: false, error: 'Connect the Shopify AI Brands Agent first.' });
     try {
       const body = await readJsonBody(req);
@@ -798,20 +917,21 @@ export function registerOtAccountRoutes(app) {
 
       const applied = [];
       if (title) {
-        await ecommerceCall(`/store/products/${encodeURIComponent(productId)}`, { method: 'PUT', body: { title } });
+        await ecommerceCall(`/store/products/${encodeURIComponent(productId)}`, { site: ctx.site, method: 'PUT', body: { title } });
         applied.push('title');
       }
       if (hasPrice || hasCompare) {
         const variant = {};
         if (hasPrice) variant.price = String(body.price).trim();
         if (hasCompare) variant.compare_at_price = String(body.compareAtPrice).trim();
-        await ecommerceCall(`/store/variants/${encodeURIComponent(variantId)}`, { method: 'PUT', body: variant });
+        await ecommerceCall(`/store/variants/${encodeURIComponent(variantId)}`, { site: ctx.site, method: 'PUT', body: variant });
         if (hasPrice) applied.push('price');
         if (hasCompare) applied.push('compareAtPrice');
       }
       let level = null;
       if (hasQuantity) {
         const result = await ecommerceCall('/store/inventory/set', {
+          site: ctx.site,
           method: 'POST',
           body: { variantId, available: Number(body.quantity) },
         });

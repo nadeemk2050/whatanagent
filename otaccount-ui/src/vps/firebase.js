@@ -80,6 +80,15 @@ async function call(endpoint, { method = 'GET', body, query = '' } = {}) {
     const err = fbError((json && json.error) || ('Request failed (' + res.status + ')'),
       res.status === 401 ? 'auth/requires-restart' : 'ot/http-' + res.status);
     err.status = res.status;
+    // Setup states (a website whose store is not provisioned yet) arrive as structured
+    // guidance. Carrying the fields on the error lets the UI show them in place instead
+    // of firing a message box on every retry.
+    if (json && typeof json === 'object') {
+      if (json.code) err.code = json.code;
+      if (json.hint) err.hint = json.hint;
+      if (Array.isArray(json.steps)) err.steps = json.steps;
+      if (Array.isArray(json.configuredStores)) err.configuredStores = json.configuredStores;
+    }
     throw err;
   }
   return json || {};

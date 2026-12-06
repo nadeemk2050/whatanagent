@@ -31,6 +31,7 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const canOverride = can("stock.override");
   const [tab, setTab] = useState("agent");
   const [status, setStatus] = useState(null);
+  const [statusError, setStatusError] = useState(null);
   const [apiInfo, setApiInfo] = useState(null);
   const [pwaName, setPwaName] = useState("");
   const [websiteProducts, setWebsiteProducts] = useState([]);
@@ -109,13 +110,21 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const loadStatus = useCallback(async () => {
     setLoading(true);
     try {
-      setStatus(await window.OT.connectivity.status());
+      const next = await window.OT.connectivity.status();
+      setStatus(next);
+      setStatusError(null);
+      return next;
     } catch (error) {
-      showMessageBox("Connection Check Failed", error.message);
+      // A website whose store is not in the agent yet is a setup state, not a crash.
+      // Keeping it on screen (and not reopening a message box) also stops the old
+      // retry loop that fired one error per render while the 409 lasted.
+      setStatus(null);
+      setStatusError(error);
+      return null;
     } finally {
       setLoading(false);
     }
-  }, [showMessageBox]);
+  }, []);
 
   useEffect(() => {
     if (isOpen) loadStatus();
@@ -155,17 +164,29 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   }
 
   async function connectAgent() {
-    setLoading(true);
-    try {
-      const result = await window.OT.connectivity.connect();
-      await loadStatus();
-      showMessageBox("Connected", `Shopify AI Brands Agent connected successfully. ${result.products} live products are available.`);
-      setTab("inventory");
-    } catch (error) {
-      showMessageBox("Connection Failed", error.message);
-    } finally {
-      setLoading(false);
-    }
+    const site = status?.binding?.key || window.OT?.site || "this website";
+    const email = status?.ownership?.ownerEmail || userProfile?.email || "this account";
+    const already = !!status?.agent?.connected;
+    showMessageBox(
+      already ? "Re-verify the live connection?" : "Permanently connect this account?",
+      already
+        ? `Check that ${site} still answers the Shopify AI Brands Agent for ${email}? The connection is already saved on the server, so it stays live after you sign out or close the app.`
+        : `Connect ${email} to ${site}? The live Shopify connection is saved on the server for this website, so it stays connected after you sign out or close the app.`,
+      "confirm",
+      async () => {
+        setLoading(true);
+        try {
+          const result = await window.OT.connectivity.connect();
+          await loadStatus();
+          showMessageBox("Connected", `Shopify AI Brands Agent connected successfully. ${result.products} live products are available.`);
+          setTab("inventory");
+        } catch (error) {
+          showMessageBox("Connection Failed", error.message);
+        } finally {
+          setLoading(false);
+        }
+      }
+    );
   }
 
   async function checkInventory(refresh = true) {
@@ -519,6 +540,8 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
 
   if (!isOpen) return null;
   const connected = !!status?.agent?.connected;
+  const autoConnected = !!status?.agent?.autoConnected;
+  const storeLabel = status?.agent?.storeUrl || "the live store";
 
   return (
     <div className="modal-overlay" onClick={onClose} style={{ alignItems: "flex-start" }}>
@@ -528,12 +551,12 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
       }}>
         <button className="modal-close-btn" onClick={onClose}>&times;</button>
         <h2 style={{ marginTop: 0 }}>🔗 Connectivity Settings</h2>
-        <p style={{ color: "#607d8b" }}>Connect OTACCOUNT to the Shopify AI Brands Agent, verify live inventory, and safely correct website stock.</p>
+        <p style={{ color: "#607d8b" }}>This website’s Shopify store connects automatically through the Workshop and is saved on the server. Use this panel to verify live inventory and safely correct website stock.</p>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 12, margin: "20px 0" }}>
           {[
-            ["agent", "1", "Shopify AI Brands Agent", connected ? "Connected" : "Required first"],
-            ["inventory", "2", "Website Inventory", inventoryChecked ? "Checked" : "Check after step 1"],
+            ["agent", "1", "Shopify AI Brands Agent", connected ? (autoConnected ? "Auto-connected" : "Connected") : statusError ? "Needs setup" : "Checking…"],
+            ["inventory", "2", "Website Inventory", connected ? (inventoryChecked ? "Checked" : "Check now") : "After step 1"],
             ["correct", "3", "Show & Correct Stock", inventoryChecked ? "Ready" : "Check inventory first"],
           ].map(([key, number, label, note]) => (
             <button key={key} className={`btn ${tab === key ? "btn-success" : "btn-secondary"}`}
@@ -546,18 +569,74 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
 
         {tab === "agent" && (
           <section style={{ border: "1px solid #dfe7e3", borderRadius: 12, padding: 20 }}>
-            <h3>🤖 Connect with Shopify AI Brands Agent</h3>
-            <p>This secure server-to-server connection unlocks the existing agent’s Shopify products, inventory, orders, customers, SEO, ads, Merchant and social controls. Credentials remain on the VPS and are never sent to this browser.</p>
-            <div style={{ background: connected ? "#e8f5e9" : "#fff8e1", borderRadius: 8, padding: 14, marginBottom: 16 }}>
-              <strong>{connected ? "✅ Fully connected" : status?.agent?.available ? "🟡 Agent available — verification required" : "🔴 Agent unavailable"}</strong><br />
-              Store: {status?.agent?.storeUrl || "Not configured"}<br />
-              AI: Gemini {status?.agent?.ai?.gemini ? "✅" : "❌"} · DeepSeek {status?.agent?.ai?.deepseek ? "✅" : "❌"}<br />
-              Website owner: {status?.ownership?.ownerEmail || "No owner account yet"} {status?.ownership?.canManage ? "✅" : ""}
-            </div>
-            {!status?.ownership?.canManage && <p style={{ color: "#c62828" }}>Sign in with this website’s first OTACCOUNT owner account to manage the live connection.</p>}
-            <button className="btn btn-success" onClick={connectAgent} disabled={loading || connected || !status?.ownership?.canManage}>
-              {loading ? "Verifying live Shopify access..." : connected ? "Connected" : "Connect & Verify Agent"}
-            </button>
+            <h3>🤖 Shopify AI Brands Agent</h3>
+            <p>OTACCOUNT talks to the live Shopify AI Brands Agent on the server. Credentials stay on the VPS and are never sent to this browser.</p>
+
+            {connected ? (
+              <div style={{ background: "#e8f5e9", borderRadius: 8, padding: 14, marginBottom: 16 }}>
+                <strong>✅ Fully connected{autoConnected ? " — automatically" : ""}</strong><br />
+                Store: {storeLabel}<br />
+                AI: Gemini {status?.agent?.ai?.gemini ? "✅" : "❌"} · DeepSeek {status?.agent?.ai?.deepseek ? "✅" : "❌"}<br />
+                Website owner: {status?.ownership?.ownerEmail || "No owner account yet"} {status?.ownership?.canManage ? "✅" : ""}
+                {status?.agent?.tokenReady === false && (
+                  <p style={{ margin: "8px 0 0", fontSize: ".82rem", color: "#b26a00" }}>
+                    ⚠️ The store is registered, but the agent has not obtained an Admin token yet. Check its credentials on the server.
+                  </p>
+                )}
+                <p style={{ margin: "10px 0 0", fontSize: ".85rem", color: "#2e7d32" }}>
+                  {autoConnected
+                    ? "Saved on the server for this website. The installed app, every phone and every browser start connected — no pairing step and no long session to keep alive."
+                    : "Saved on the server for this website, so it stays connected after you sign out or close the app."}
+                </p>
+              </div>
+            ) : statusError ? (
+              <div style={{ background: "#fff1f2", border: "1px solid #fecdd3", borderRadius: 8, padding: 14, marginBottom: 16 }}>
+                <strong>🔴 This website’s store is not connected yet</strong>
+                <p style={{ margin: "8px 0 0" }}>{statusError.message}</p>
+                {statusError.hint && <p style={{ margin: "6px 0 0", fontSize: ".88rem" }}>{statusError.hint}</p>}
+                {Array.isArray(statusError.steps) && statusError.steps.length > 0 && (
+                  <ol style={{ margin: "10px 0 0 18px", fontSize: ".88rem", lineHeight: 1.7 }}>
+                    {statusError.steps.map((step, index) => <li key={index}>{step}</li>)}
+                  </ol>
+                )}
+                {Array.isArray(statusError.configuredStores) && statusError.configuredStores.length > 0 && (
+                  <p style={{ margin: "10px 0 0", fontSize: ".82rem" }}>
+                    The agent already serves: <strong>{statusError.configuredStores.join(", ")}</strong>
+                  </p>
+                )}
+                <button className="btn btn-secondary" style={{ marginTop: 12 }} onClick={loadStatus} disabled={loading}>
+                  {loading ? "Checking…" : "Check again"}
+                </button>
+              </div>
+            ) : (
+              <div style={{ background: "#fff8e1", borderRadius: 8, padding: 14, marginBottom: 16 }}>
+                <strong>🟡 Checking the live connection…</strong>
+              </div>
+            )}
+
+            {connected ? (
+              <button className="btn btn-secondary" onClick={connectAgent} disabled={loading || !status?.ownership?.canManage}>
+                {loading ? "Verifying live Shopify access..." : "Re-verify connection"}
+              </button>
+            ) : (!statusError && status) ? (
+              <button className="btn btn-success" onClick={connectAgent} disabled={loading || !status?.ownership?.canManage}>
+                {loading ? "Verifying live Shopify access..." : "Connect & Verify Agent"}
+              </button>
+            ) : null}
+
+            {!connected && !statusError && status && !status.ownership?.canManage && (
+              <p style={{ color: "#c62828" }}>Sign in with this website’s first OTACCOUNT owner account to manage the live connection.</p>
+            )}
+            {connected && !status?.ownership?.ownerEmail && (
+              <p style={{ fontSize: ".82rem", color: "#8d6e00", marginTop: 10 }}>
+                Live store data is available on every device. Create the first email account in this app to become the website owner who can send changes to the live store.
+              </p>
+            )}
+            {connected && status?.ownership?.ownerEmail && !status?.ownership?.canManage && (
+              <p style={{ fontSize: ".82rem", color: "#8d6e00", marginTop: 10 }}>
+                Live store data is available on every device. Only this website’s OTACCOUNT owner ({status.ownership.ownerEmail}) can change the live store.
+              </p>
+            )}
 
             <div style={{ marginTop: 18, borderTop: "1px solid #dfe7e3", paddingTop: 16 }}>
               <h4 style={{ margin: 0 }}>📱 Home-screen app name</h4>
