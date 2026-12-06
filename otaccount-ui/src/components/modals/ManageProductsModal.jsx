@@ -5,7 +5,7 @@ import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, setDoc, addDoc, collection, updateDoc, deleteDoc, getDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote, createWebsiteProduct, deleteWebsiteProduct, createNote, deleteNote } from "../../connectivity/syncToWebsite";
-import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaHashtag, FaCube } from "react-icons/fa";
+import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaHashtag, FaCube, FaCloudUploadAlt } from "react-icons/fa";
 
 export default function ManageProductsModal({ isOpen, onClose, isOverlay = false, autoCloseOnAdd = false }) {
     const { products, appId, dataScopeId, ownerId, purchaseInvoices, salesVouchers } = useData();
@@ -18,6 +18,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
     const [editingProduct, setEditingProduct] = useState(null);
     const [editName, setEditName] = useState("");
     const [editPrice, setEditPrice] = useState("");
+    const [linkingId, setLinkingId] = useState(null);
 
     const targetScope = dataScopeId || ownerId || currentUser?.uid;
 
@@ -93,6 +94,37 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         setEditingProduct(product);
         setEditName(product.name || "");
         setEditPrice(product.price === undefined || product.price === null ? "" : String(product.price));
+    }
+
+    // A product that predates website sync (or whose sync was skipped) has no link yet.
+    // This creates it once and then pushes its current quantity, on the operator's click.
+    async function handleCreateOnWebsite(product) {
+        if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
+        setLinkingId(product.id);
+        try {
+            const link = await createWebsiteProduct({
+                appId,
+                scope: targetScope,
+                productId: product.id,
+                name: product.name,
+                price: product.price ?? "",
+                sku: product.sku || "",
+                barcode: product.barcode || "",
+            });
+            if (!link.linked) {
+                showMessageBox("Not Created", `"${product.name}" was not created on the website (${link.reason}).`);
+                return;
+            }
+            const sync = await pushLocalProducts({
+                appId,
+                scope: targetScope,
+                productIds: [product.id],
+                fields: ["stock"],
+            });
+            showMessageBox("Created on Website", `"${product.name}" is now on the website.${syncNote(sync)}${link.note ? ` Note: ${link.note}.` : ""}`);
+        } finally {
+            setLinkingId(null);
+        }
     }
 
     async function saveProductEdit() {
@@ -354,9 +386,24 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                                             AED {price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                         </span>
                                                     )}
+                                                    {product.websiteProductId && (
+                                                        <span className="mp-chip mp-chip-live">On website</span>
+                                                    )}
                                                 </div>
                                             </div>
                                             <div className="mp-row-actions">
+                                                {!product.websiteProductId && (
+                                                    <button
+                                                        type="button"
+                                                        className="mp-action mp-action-link"
+                                                        onClick={() => handleCreateOnWebsite(product)}
+                                                        disabled={linkingId === product.id}
+                                                        title="Create this product on the website"
+                                                        aria-label={`Create ${product.name} on website`}
+                                                    >
+                                                        <FaCloudUploadAlt size={14} />
+                                                    </button>
+                                                )}
                                                 <button
                                                     type="button"
                                                     className="mp-action mp-action-edit"

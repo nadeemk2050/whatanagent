@@ -2020,6 +2020,22 @@ textarea {
     background: #ecfdf5;
 }
 
+.mp-chip-live {
+    color: #047857;
+    background: #ecfdf5;
+}
+
+.mp-chip-live::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 5px;
+    border-radius: 50%;
+    background: #10b981;
+    vertical-align: middle;
+}
+
 .mp-row-actions {
     display: flex;
     gap: 8px;
@@ -2061,6 +2077,23 @@ textarea {
 .mp-action-delete:hover {
     background: #fee2e2;
     transform: translateY(-1px);
+}
+
+.mp-action-link {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #d1fae5;
+}
+
+.mp-action-link:hover {
+    background: #d1fae5;
+    transform: translateY(-1px);
+}
+
+.mp-action-link:disabled {
+    opacity: 0.5;
+    cursor: default;
+    transform: none;
 }
 
 .mp-empty {
