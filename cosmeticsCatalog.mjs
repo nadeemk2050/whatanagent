@@ -2721,6 +2721,7 @@ export function registerCatalogRoutes(app) {
     const st = catalogStatus();
     st.organize = organizeState;
     st.purge = purgeState;
+    st.import = importStatus();
     st.proxy = proxyStatus();
     try {
       const store = await getDriveStore();

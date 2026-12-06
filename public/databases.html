@@ -568,6 +568,9 @@ function renderSources(list) {
       <div class="card-foot">
         <button class="btn primary" onclick="event.stopPropagation();openSource('${esc(s.key)}')">Open data →</button>
         ${fetchBtn}
+        ${s.cosmetic
+          ? `<button class="btn sm ghost" onclick="event.stopPropagation();setCosmetic('${esc(s.key)}', false, this)" title="Stop showing this website's products in the Cosmetics database">✓ In Cosmetics</button>`
+          : `<button class="btn sm" onclick="event.stopPropagation();setCosmetic('${esc(s.key)}', true, this)" title="Show this website's products in the Cosmetics database">➕ Add to Cosmetics</button>`}
         <button class="btn" onclick="event.stopPropagation();startImageSync('${esc(s.key)}', this)">⬇ Download images</button>
       </div>
       <div class="meta-line src-progress"></div>
@@ -667,7 +670,14 @@ async function startImport(kind = 'home') {
   if (btn) btn.disabled = true;
   if (meta) meta.textContent = 'Starting…';
   try {
-    await api('/api/catalog/sources/import', { method: 'POST', body: JSON.stringify({ url, maxPages }) });
+    const res = await api('/api/catalog/sources/import', { method: 'POST', body: JSON.stringify({ url, maxPages }) });
+    if (res && res.alreadyRunning) {
+      if (btn) btn.disabled = false;
+      const job = res.job || {};
+      if (meta) meta.textContent = `Another import is already running (${job.source || 'a website'}). Wait for it to finish, then try again.`;
+      toast('Another website import is already running');
+      return;
+    }
     toast('Looking for a product feed…');
     beginImportPoll(kind);
   } catch (e) {
@@ -693,6 +703,23 @@ function closeAddWebsite() {
 }
 
 function startAddWebsite() { startImport('modal'); }
+
+// Include/exclude a website in the Cosmetics database without importing anything new.
+async function setCosmetic(key, cosmetic, btn) {
+  if (!cosmetic && !confirm(`Stop showing ${key} in the Cosmetics database?`)) return;
+  if (btn) btn.disabled = true;
+  try {
+    await api('/api/catalog/sources/cosmetic', {
+      method: 'POST',
+      body: JSON.stringify({ source: key, cosmetic: !!cosmetic }),
+    });
+    toast(cosmetic ? key + ' added to the Cosmetics database' : key + ' removed from the Cosmetics database');
+    loadOverview(true);
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    toast(e.message);
+  }
+}
 
 async function resumeImport() {
   try {
