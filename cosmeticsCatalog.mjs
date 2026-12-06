@@ -17,6 +17,12 @@
 //   images/<handle>/1.webp   — …
 //   images/<handle>/thumb.webp — 400px thumbnail (ALWAYS kept on the VPS for a fast picker)
 //
+// On Google Drive the masters are grouped by website, so one shop's photography can be
+// found (or downloaded) on its own:
+//   <root>/whatanagent-catalog/<source-slug>/<mediaKey>__<n>.webp
+// e.g. whatanagent-catalog/glowcareshop-com/glowcareshop-com--some-product__0.webp
+// brandspoint.ae and highfy.pk keep bare handles, so their files are <handle>__<n>.webp.
+//
 // Serving:
 //   /catalog-media/<handle>/<n>.webp  → local file, or streamed from Google Drive on demand
 //   /catalog-img/<handle>/<n>?w=1200  → our mirror first (local/Drive), else 302 to the source CDN
@@ -364,6 +370,7 @@ export function sourceList() {
         collections: Number(prev.collectionCount) || 0,
         note: prev.note || '',
         imported: Number(prev.imported) || null,
+        driveFolder: DRIVE_FOLDER_NAME + '/' + sourceSlug(s.key),
         estimatedBytes: Math.round((Number(s.images) || 0) * WEBP_BYTES_PER_IMAGE + (Number(s.products) || 0) * WEBP_BYTES_PER_PRODUCT),
       };
     })
@@ -541,6 +548,8 @@ let driveStorePromise = null;
 let driveStoreRetryAt = 0;
 let driveFolderCache = '';
 let driveFolderPromise = null;
+const driveSourceFolders = new Map();    // sourceKey -> Drive folder id
+const driveSourcePromises = new Map();   // sourceKey -> pending lookup
 let driveMapCache = null;
 
 function loadDriveMap() {
@@ -601,6 +610,25 @@ async function ensureCatalogFolder(store) {
   return driveFolderPromise;
 }
 
+// One subfolder per website inside the catalogue folder. Files stay flat inside it
+// (a folder per product would mean tens of thousands of folders, which Drive lists
+// slowly); the file name already carries the handle, so nothing collides.
+async function ensureSourceFolder(store, sourceKey) {
+  const key = String(sourceKey || DEFAULT_SOURCE);
+  if (driveSourceFolders.has(key)) return driveSourceFolders.get(key);
+  if (!driveSourcePromises.has(key)) {
+    driveSourcePromises.set(key, (async () => {
+      const parent = await ensureCatalogFolder(store);
+      const slug = sourceSlug(key);
+      const id = await store.ensureFolder(store.account, slug, parent);
+      driveSourceFolders.set(key, id);
+      console.log('[CATALOG GDRIVE] using Drive folder ' + id + ' ("' + DRIVE_FOLDER_NAME + '/' + slug + '") for ' + key);
+      return id;
+    })().finally(() => { driveSourcePromises.delete(key); }));
+  }
+  return driveSourcePromises.get(key);
+}
+
 // Upload one master (if not already on Drive), then delete the VPS copy. The thumbnail is a
 // separate file and is never touched. If the upload fails we keep the local master so nothing
 // is lost and the next sync retries it. Transient Drive errors (rate limit / 5xx) are retried
@@ -612,13 +640,13 @@ function isTransientDriveError(e) {
     || /rate.?limit|quota|userRateLimitExceeded|backendError|internalError|timeout|ETIMEDOUT|ECONNRESET|EAI_AGAIN|socket hang up/i.test(msg);
 }
 
-async function uploadMasterAndEvict(store, mediaKey, position, localPath) {
+async function uploadMasterAndEvict(store, mediaKey, position, localPath, sourceKey) {
   if (!store) return false;
   const key = driveKey(mediaKey, position);
   const map = loadDriveMap();
   if (!map[key]) {
     let folderId;
-    try { folderId = await ensureCatalogFolder(store); }
+    try { folderId = await ensureSourceFolder(store, sourceKey); }
     catch (e) {
       console.warn('[CATALOG GDRIVE] folder unavailable for ' + key + ': ' + ((e && e.message) || e));
       return false;
@@ -729,7 +757,7 @@ async function mirrorProduct(sharp, product, { force }) {
   if (store) {
     for (const img of images) {
       const dest = path.join(dir, `${img.position}.webp`);
-      if (fs.existsSync(dest)) await uploadMasterAndEvict(store, mediaKey, img.position, dest);
+      if (fs.existsSync(dest)) await uploadMasterAndEvict(store, mediaKey, img.position, dest, sourceKeyOf(product));
     }
   }
 
@@ -1643,7 +1671,7 @@ export function registerCatalogRoutes(app) {
     try {
       const store = await getDriveStore();
       st.drive = store
-        ? { enabled: true, accountId: store.account.id, email: store.account.email || '' }
+        ? { enabled: true, accountId: store.account.id, email: store.account.email || '', folder: DRIVE_FOLDER_NAME }
         : { enabled: false };
     } catch (e) { st.drive = { enabled: false, error: (e && e.message) || String(e) }; }
     res.json(st);

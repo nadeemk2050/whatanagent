@@ -313,6 +313,7 @@
       <div>
         Every website fetched for the cosmetics section. Open one to see its products, refresh its catalogue, or download its images.
         <div class="fade" style="margin-top:4px">Products from all of these websites are merged in <strong>All Cosmetics Databases</strong>.</div>
+        <div class="fade" style="margin-top:4px">Full-size masters (1200px WebP) go to the Google Drive folder named on each card, in a sub-folder per website; only the 400px thumbnails stay on this server.</div>
       </div>
     </div>
 
@@ -532,6 +533,7 @@ function renderSources(list) {
       <div class="meta-line">First fetched: ${fmtWhen(s.firstFetchedAt)}</div>
       <div class="meta-line">Last fetched: ${fmtWhen(s.lastFetchedAt)}</div>
       <div class="meta-line" title="Estimated storage for every image as 1200px WebP + one thumb per product">Estimated download: ≈ ${fmtBytes(s.estimatedBytes || 0)} as WebP</div>
+      <div class="meta-line" title="Where this website's full-size 1200px WebP masters are stored in Google Drive">☁️ Drive folder: <span class="mono">${esc(s.driveFolder || '—')}</span></div>
       ${s.note ? `<div class="meta-line">${esc(s.note)}</div>` : ''}
       <div class="card-foot">
         <button class="btn primary" onclick="event.stopPropagation();openSource('${esc(s.key)}')">Open data →</button>
