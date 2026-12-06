@@ -2881,6 +2881,66 @@ export function registerCatalogRoutes(app) {
     });
   });
 
+  // Live product-page image lookup for a website that is not imported as a database.
+  // Paste a product URL; the server reads Open Graph / JSON-LD images from that page.
+  // Nothing is written to the catalogue. Uses the optional outbound proxy.
+  const liveImageCache = new Map();
+  app.get(api + '/live-images', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const raw = String(req.query.url || '').trim();
+    if (!raw) return res.status(400).json({ ok: false, error: 'Pass ?url=<product page address>' });
+    try {
+      const u = await assertPublicUrl(raw);
+      const hit = liveImageCache.get(u.href);
+      if (hit && Date.now() - hit.at < 10 * 60 * 1000) return res.json({ ok: true, cached: true, ...hit.data });
+
+      const r = await fetchTextSafe(u.href, 'text/html,application/xhtml+xml');
+      if (!r.ok) {
+        const blocked = r.status === 403 || r.status === 429 || r.status === 503;
+        return res.status(502).json({
+          ok: false,
+          blocked,
+          error: blocked
+            ? 'This website blocks the server (HTTP ' + r.status + '). Configure CATALOG_IMPORT_PROXY to fetch it through a proxy.'
+            : 'The page returned HTTP ' + r.status + '.',
+        });
+      }
+      if (looksLikeBotChallenge(r.text)) {
+        return res.status(502).json({ ok: false, blocked: true, error: 'This website is behind a bot challenge. Configure CATALOG_IMPORT_PROXY (or an unblocker) so the server can read it.' });
+      }
+
+      const objects = extractJsonLdObjects(r.text);
+      const ld = objects.find((o) => ldHasType(o, 'product') || ldHasType(o, 'productgroup'));
+      let title = String(
+        (ld && ld.name)
+        || metaContents(r.text, 'og:title')[0]
+        || (r.text.match(/<title>([\s\S]*?)<\/title>/i) || [])[1]
+        || ''
+      ).trim();
+      const images = imageCandidatesFromPage(r.text, ld);
+      const offersRaw = ld && ld.offers;
+      const offer = Array.isArray(offersRaw) ? (offersRaw.find(Boolean) || {}) : (offersRaw || {});
+      const spec = (offer && offer.priceSpecification) || {};
+      const price = num(offer.price != null ? offer.price : (spec.price != null ? spec.price : (offer.lowPrice != null ? offer.lowPrice : null)));
+      let currency = String(offer.priceCurrency || spec.priceCurrency || metaContents(r.text, 'product:price:currency')[0] || guessCurrency(u.hostname)).toUpperCase();
+      if (/stylishop\.com$/i.test(u.hostname)) {
+        // Styli's og:title carries SEO text and its prices are client-side; fix the label
+        // and the currency from the regional path.
+        title = title.replace(/\s*\|\s*Styli\s*$/i, '').replace(/\s+For (Men|Women|Kids|Boys|Girls) at [A-Za-z ]+$/i, '').trim();
+        const region = (u.pathname.match(/^\/([a-z]{2})\//i) || [])[1];
+        const CURRENCY = { sa: 'SAR', ae: 'AED', qa: 'QAR', kw: 'KWD', bh: 'BHD', om: 'OMR' };
+        if (region && CURRENCY[region.toLowerCase()]) currency = CURRENCY[region.toLowerCase()];
+      }
+      const sku = skuFromPage(r.text, ld);
+      const data = { url: u.href, source: u.hostname.replace(/^www\./i, ''), title, images, price, currency, sku };
+      liveImageCache.set(u.href, { at: Date.now(), data });
+      if (liveImageCache.size > 200) liveImageCache.delete(liveImageCache.keys().next().value);
+      res.json({ ok: true, ...data });
+    } catch (e) {
+      res.status(400).json({ ok: false, error: e.message || String(e) });
+    }
+  });
+
   app.get(api + '/facets', (req, res) => {
     res.set('Cache-Control', 'public, max-age=300');
     res.json({ ok: true, ...facets(String(req.query.all || '') === '1') });

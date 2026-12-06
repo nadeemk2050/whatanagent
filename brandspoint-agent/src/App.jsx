@@ -168,6 +168,12 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
   const [googleSearching, setGoogleSearching] = useState(false);
   const [googleSearchError, setGoogleSearchError] = useState('');
   const [googleSearchUrl, setGoogleSearchUrl] = useState('');
+  const [catalogueSources, setCatalogueSources] = useState([]);
+  const [sourceFilter, setSourceFilter] = useState('');
+  const [websiteUrl, setWebsiteUrl] = useState('');
+  const [websiteInfo, setWebsiteInfo] = useState(null);
+  const [websiteBusy, setWebsiteBusy] = useState(false);
+  const [websiteError, setWebsiteError] = useState('');
   const [barcodeImages, setBarcodeImages] = useState([]);
   const [barcodeInfo, setBarcodeInfo] = useState(null);
   const [barcodeLoading, setBarcodeLoading] = useState(false);
@@ -180,6 +186,16 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
 
   const sku = (product.variants && product.variants[0] && product.variants[0].sku) || '';
   const barcode = (product.variants && product.variants[0] && product.variants[0].barcode) || '';
+
+  // Which imported websites can be searched for images (source filter on the database tab).
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/catalog/sources')
+      .then((r) => r.json())
+      .then((d) => { if (alive) setCatalogueSources((d.sources || []).map((s) => s.key)); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   // Auto-match this product against the catalogue as soon as the picker opens, so the
   // most likely images are one click away without typing anything.
@@ -345,6 +361,7 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
     setSearching(true); setError('');
     try {
       const params = new URLSearchParams({ q: term || '', limit: '12' });
+      if (sourceFilter) params.set('source', sourceFilter);
       const res = await fetch('/api/catalog/search?' + params.toString());
       const data = await res.json();
       setResults(data.products || []);
@@ -353,6 +370,24 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
       setError('Catalogue search failed.');
     } finally {
       setSearching(false);
+    }
+  }
+
+  // On-demand images from a product page on any website (not necessarily imported).
+  async function fetchWebsiteImages() {
+    const url = String(websiteUrl || '').trim();
+    if (!/^https?:\/\//i.test(url)) { setWebsiteError('Paste a full https:// product URL.'); setWebsiteInfo(null); return; }
+    setWebsiteBusy(true); setWebsiteError(''); setWebsiteInfo(null);
+    try {
+      const res = await fetch('/api/catalog/live-images?url=' + encodeURIComponent(url));
+      const data = await res.json();
+      if (!res.ok || data.ok === false) throw new Error(data.error || 'Could not read that page.');
+      setWebsiteInfo(data);
+      if (!(data.images || []).length) setWebsiteError('No product images were found on that page.');
+    } catch (e) {
+      setWebsiteError(e.message || 'Could not read that page.');
+    } finally {
+      setWebsiteBusy(false);
     }
   }
 
@@ -488,7 +523,8 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
           <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.8rem' }}>
             {[
               { id: 'upload', label: '⬆ Upload from device' },
-              { id: 'catalogue', label: '🗄 From cosmetics database' },
+              { id: 'catalogue', label: '🗄 From a database' },
+              { id: 'website', label: '🌐 From a website' },
               ...(barcode ? [{ id: 'barcode', label: '🔒 Verified (barcode)' }] : []),
               { id: 'google', label: '🔍 Google Images' },
             ].map((t) => (
@@ -520,11 +556,17 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
 
           {tab === 'catalogue' && (
             <div>
-              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.8rem' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.8rem', flexWrap: 'wrap' }}>
+                <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}
+                  title="Search images from one website's database"
+                  style={{ maxWidth: '180px', padding: '0.55rem 0.5rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.04)', color: 'var(--text-primary)' }}>
+                  <option value="">All databases</option>
+                  {catalogueSources.map((k) => (<option key={k} value={k}>{k}</option>))}
+                </select>
                 <input value={query} onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') searchCatalogue(query); }}
                   placeholder="Search the cosmetics database (e.g. sheglam blush)…"
-                  style={{ flex: 1, padding: '0.55rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.04)', color: 'var(--text-primary)' }} />
+                  style={{ flex: 1, minWidth: '180px', padding: '0.55rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.04)', color: 'var(--text-primary)' }} />
                 <button onClick={() => searchCatalogue(query)} disabled={searching}
                   style={{ padding: '0.55rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)', cursor: searching ? 'wait' : 'pointer' }}>
                   {searching ? 'Searching…' : 'Search'}
@@ -571,7 +613,52 @@ function ImageManagerModal({ product, onClose, onUpdated }) {
               )}
 
               <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.7rem' }}>
-                Images come from the WhatAnAgent cosmetics database. Click an image to preview it — nothing is uploaded until you press <strong>Save &amp; Update product</strong>.
+                Images come from the selected website's database. Click an image to preview it — nothing is uploaded until you press <strong>Save &amp; Update product</strong>.
+              </div>
+            </div>
+          )}
+
+          {tab === 'website' && (
+            <div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: '0.6rem' }}>
+                Paste a product page URL from any store (Styli, a brand site, a supplier). The server reads that page's images — the website does not need to be imported into the database.
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.65rem' }}>
+                <input value={websiteUrl} onChange={(e) => setWebsiteUrl(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') fetchWebsiteImages(); }}
+                  placeholder="https://store.com/product/..."
+                  style={{ flex: 1, minWidth: 0, padding: '0.55rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.04)', color: 'var(--text-primary)' }} />
+                <button onClick={fetchWebsiteImages} disabled={websiteBusy}
+                  style={{ padding: '0.55rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)', cursor: websiteBusy ? 'wait' : 'pointer' }}>
+                  {websiteBusy ? 'Reading…' : 'Fetch images'}
+                </button>
+              </div>
+
+              {websiteError && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--accent-error)', marginBottom: '0.6rem', lineHeight: 1.45 }}>{websiteError}</div>
+              )}
+
+              {websiteInfo && websiteInfo.images && websiteInfo.images.length > 0 && (
+                <>
+                  <div style={{ fontSize: '0.75rem', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>
+                    {websiteInfo.source}{websiteInfo.title ? ' · ' + websiteInfo.title : ''}{websiteInfo.price != null ? ' · ' + websiteInfo.price + ' ' + (websiteInfo.currency || '') : ''}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.5rem', maxHeight: '340px', overflowY: 'auto' }}>
+                    {websiteInfo.images.map((src, i) => (
+                      <button key={i} type="button"
+                        onClick={() => { setError(''); setNote(''); setPreview({ url: src, fullUrl: src, alt: product.title, label: `${websiteInfo.source} · ${websiteInfo.title || ''}` }); }}
+                        disabled={busy}
+                        title="Click to preview this image"
+                        style={{ padding: 0, border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', cursor: busy ? 'wait' : 'pointer', background: '#0b0d1a', aspectRatio: '1 / 1' }}>
+                        <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              <div style={{ fontSize: '0.7rem', lineHeight: 1.45, color: 'var(--text-muted)', marginTop: '0.6rem' }}>
+                Sites that answer 403 to the server (Cloudflare / bot protection) need <strong>CATALOG_IMPORT_PROXY</strong> configured. Nothing is written to the catalogue — the chosen image is added to this product only.
               </div>
             </div>
           )}
