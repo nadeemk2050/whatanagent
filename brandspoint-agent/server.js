@@ -5613,6 +5613,93 @@ app.post('/api/products/add-variant', async (req, res) => {
   }
 });
 
+// Repair product vendor so it names the real brand, never the retailer. Brands are
+// matched from the store's own collection handles/titles, which already mirror the
+// real brand names; the first match wins.
+app.post('/api/products/fix-vendors', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+  const offset = Math.max(0, parseInt(req.body?.offset, 10) || 0);
+  const limit = Math.min(50, Math.max(1, parseInt(req.body?.limit, 10) || 40));
+  const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+  const headers = {
+    'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+    'Content-Type': 'application/json'
+  };
+  const RETAILER = /brand\s*lovers?|brandlovers|brpk|whatanagent|brands\s*point/i;
+
+  try {
+    const collections = [];
+    let nextUrl = `${baseUrl}/custom_collections.json?limit=250&fields=id,title,handle`;
+    while (nextUrl) {
+      const r = await fetch(nextUrl, { headers });
+      if (!r.ok) break;
+      const d = await r.json();
+      collections.push(...(d.custom_collections || []));
+      nextUrl = (r.headers.get('link') || '').split(',').map((p) => p.match(/<([^>]+)>;\s*rel="next"/)).find(Boolean)?.[1] || null;
+    }
+    let smartUrl = `${baseUrl}/smart_collections.json?limit=250&fields=id,title,handle`;
+    while (smartUrl) {
+      const r = await fetch(smartUrl, { headers });
+      if (!r.ok) break;
+      const d = await r.json();
+      collections.push(...(d.smart_collections || []));
+      smartUrl = (r.headers.get('link') || '').split(',').map((p) => p.match(/<([^>]+)>;\s*rel="next"/)).find(Boolean)?.[1] || null;
+    }
+
+    const brands = collections
+      .filter((c) => c.title && !RETAILER.test(c.title))
+      .map((c) => ({ title: c.title, key: String(c.title).toLowerCase().replace(/[^a-z0-9]/g, '') }))
+      .filter((b) => b.key.length >= 3)
+      .sort((a, b) => b.key.length - a.key.length);
+
+    const products = await fetchAllShopifyProducts({ baseUrl, headers, fields: 'id,title,vendor,variants' });
+    const batch = products.slice(offset, offset + limit);
+    let updated = 0;
+    let skipped = 0;
+    const errors = [];
+
+    for (const product of batch) {
+      const compact = String(product.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const match = brands.find((b) => compact.includes(b.key));
+      const target = match ? match.title : '';
+      if (!target || target === product.vendor) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        const r = await fetch(`${baseUrl}/products/${product.id}.json`, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ product: { id: product.id, vendor: target } })
+        });
+        if (!r.ok) throw new Error((await r.text()).slice(0, 200));
+        updated += 1;
+      } catch (err) {
+        errors.push({ id: product.id, title: product.title, error: err.message });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    }
+
+    PRODUCT_CACHE.delete(cacheKeyFor(req));
+    res.json({
+      offset,
+      nextOffset: offset + batch.length,
+      complete: offset + batch.length >= products.length,
+      total: products.length,
+      brands: brands.length,
+      updated,
+      skipped,
+      errors
+    });
+  } catch (err) {
+    console.error('[Fix Vendors] error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/api/products/bulk-optimize-seo', async (req, res) => {
   const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
