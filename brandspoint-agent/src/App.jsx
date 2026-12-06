@@ -1199,7 +1199,9 @@ function App() {
   const [loadingSectionSuggestion, setLoadingSectionSuggestion] = useState(null);
   
   // View mode and history state
-  const [viewMode, setViewMode] = useState('workspace'); // 'workspace', 'history', or 'wishlist'
+  // The agent opens on the Stock Inventory Summary; the optimization workspace
+  // is reached from the menu ("Optimization Engine Dashboard").
+  const [viewMode, setViewMode] = useState('stock-summary'); // 'stock-summary', 'workspace', 'history', or 'wishlist'
   const [menuOpen, setMenuOpen] = useState(false);
   const [actionHistory, setActionHistory] = useState([]);
   const [selectedHistoryEntry, setSelectedHistoryEntry] = useState(null);
@@ -5068,7 +5070,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
       )}
 
       {/* Drawer Navigation */}
-      {viewMode !== 'stock-summary' && (credentialsConfigured || isDemoMode) && (
+      {(credentialsConfigured || isDemoMode) && (
         <div className={`menu-drawer ${menuOpen ? 'open' : ''}`}>
           <div className="menu-drawer-header">
             <div className="menu-logo">
@@ -5091,13 +5093,22 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
               <span>✨ ➕</span> Add New Product
             </button>
             <button 
+              className={`menu-nav-item ${viewMode === 'stock-summary' ? 'active' : ''}`}
+              onClick={() => {
+                setViewMode('stock-summary');
+                setMenuOpen(false);
+              }}
+            >
+              <span>📊</span> Inventory Summary
+            </button>
+            <button 
               className={`menu-nav-item ${viewMode === 'workspace' ? 'active' : ''}`}
               onClick={() => {
                 setViewMode('workspace');
                 setMenuOpen(false);
               }}
             >
-              <span>⚙️</span> Workspace
+              <span>⚙️</span> Optimization Engine Dashboard
             </button>
             <button 
               className={`menu-nav-item ${viewMode === 'wishlist' ? 'active' : ''}`}
@@ -5293,6 +5304,31 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
         <div className={viewMode === 'stock-summary' ? 'logo-section stock-summary-header-left' : 'logo-section'} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           {viewMode === 'stock-summary' ? (
             <>
+              {(credentialsConfigured || isDemoMode) && (
+                <button
+                  className="hamburger-btn"
+                  onClick={() => setMenuOpen(!menuOpen)}
+                  aria-label="Toggle Menu"
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--text-primary)',
+                    cursor: 'pointer',
+                    padding: '0.25rem',
+                    marginRight: '0.25rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transition: 'var(--transition-smooth)'
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round">
+                    <line x1="3" y1="12" x2="21" y2="12"></line>
+                    <line x1="3" y1="6" x2="21" y2="6"></line>
+                    <line x1="3" y1="18" x2="21" y2="18"></line>
+                  </svg>
+                </button>
+              )}
               <h1 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
                 📊 Stock Inventory Summary
               </h1>
@@ -5555,6 +5591,20 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                 <option value="gemini" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>Google Gemini</option>
               </select>
             </>
+          )}
+          {viewMode === 'workspace' && (
+            <button
+              className="icon-btn stock-back-icon"
+              type="button"
+              title="Back to Inventory Summary"
+              aria-label="Back to Inventory Summary"
+              onClick={() => setViewMode('stock-summary')}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M19 12H5"></path>
+                <path d="M12 19l-7-7 7-7"></path>
+              </svg>
+            </button>
           )}
         </div>
       </header>
