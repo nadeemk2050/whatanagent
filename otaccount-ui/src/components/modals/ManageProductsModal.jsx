@@ -30,20 +30,12 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         ).sort((a, b) => a.name.localeCompare(b.name));
     }, [products, searchTerm, isOpen]);
 
-    const totals = useMemo(() => {
+    const totalStock = useMemo(() => {
         let stock = 0;
-        let value = 0;
-        let priced = 0;
         for (const p of products) {
-            const qty = Number(p.stock) || 0;
-            const price = Number(p.price);
-            stock += qty;
-            if (Number.isFinite(price)) {
-                value += price * qty;
-                priced += 1;
-            }
+            stock += Number(p.stock) || 0;
         }
-        return { stock, value, priced };
+        return stock;
     }, [products]);
 
     if (!isOpen) return null;
@@ -274,15 +266,8 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                             <div className="mp-stat">
                                 <span className="mp-stat-icon mp-stat-green"><FaCube /></span>
                                 <div>
-                                    <strong>{totals.stock.toLocaleString()}</strong>
+                                    <strong>{totalStock.toLocaleString()}</strong>
                                     <span>Total stock (pcs)</span>
-                                </div>
-                            </div>
-                            <div className="mp-stat">
-                                <span className="mp-stat-icon mp-stat-violet"><FaCube /></span>
-                                <div>
-                                    <strong>{totals.value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                                    <span>Stock value (AED)</span>
                                 </div>
                             </div>
                         </div>
