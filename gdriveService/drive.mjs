@@ -176,6 +176,21 @@ export async function uploadLocalFile(account, absPath, name, mime, parentId) {
   return res.data || {};
 }
 
+/** Rename and/or move an existing file. Returns { id, name, parents }. */
+export async function updateRemoteFile(account, fileId, { name, addParents, removeParents } = {}) {
+  const drive = driveFor(account);
+  const params = {
+    fileId,
+    fields: 'id,name,parents',
+    supportsAllDrives: true,
+  };
+  if (name) params.requestBody = { name };
+  if (addParents) params.addParents = addParents;
+  if (removeParents) params.removeParents = removeParents;
+  const res = await drive.files.update(params, { timeout: TIMEOUT_MS });
+  return res.data || {};
+}
+
 /** Live check that a file still exists (used before deleting the local copy). */
 export async function getRemoteFile(account, fileId) {
   const drive = driveFor(account);

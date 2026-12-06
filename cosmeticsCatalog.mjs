@@ -18,10 +18,10 @@
 //   images/<handle>/thumb.webp — 400px thumbnail (ALWAYS kept on the VPS for a fast picker)
 //
 // On Google Drive the masters are grouped by website, so one shop's photography can be
-// found (or downloaded) on its own:
-//   <root>/whatanagent-catalog/<source-slug>/<mediaKey>__<n>.webp
-// e.g. whatanagent-catalog/glowcareshop-com/glowcareshop-com--some-product__0.webp
-// brandspoint.ae and highfy.pk keep bare handles, so their files are <handle>__<n>.webp.
+// found (or downloaded) on its own, and each file is named after the product title:
+//   <root>/whatanagent-catalog/<source-slug>/<Product title> (n).webp
+// e.g. whatanagent-catalog/alfatah.pk/DIY FIRE TRUCK BUILD PLAY 106 PCS 3 YEAR (1).webp
+// No website prefix and no handle slug, so a product can be found by its name in Drive.
 //
 // Serving:
 //   /catalog-media/<handle>/<n>.webp  → local file, or streamed from Google Drive on demand
@@ -47,6 +47,7 @@ const HISTORY_LIMIT = 300;
 // the full-size master goes to Google Drive and is streamed back on demand through gdriveService
 // (driveFor refreshes the access token from the stored refresh token automatically).
 const DRIVE_MAP_FILE = path.join(DATA_DIR, 'drive-media.json');   // "<mediaKey>/<position>" -> Drive file id
+const DRIVE_ORGANISE_FILE = path.join(DATA_DIR, 'drive-organize.json'); // one-off rename/move progress
 const DRIVE_FOLDER_NAME = String(process.env.CATALOG_GDRIVE_FOLDER || 'whatanagent-catalog').trim() || 'whatanagent-catalog';
 const DRIVE_ACCOUNT_ID = Number(process.env.CATALOG_GDRIVE_ACCOUNT_ID) || 0;
 // Drive throttles bursts; retry transient 429/5xx errors with exponential backoff.
@@ -68,6 +69,8 @@ let FACETS = null;
 let FACETS_ALL = null;
 let syncState = { running: false, startedAt: 0, finishedAt: 0, page: 0, products: 0, error: null, collections: 0 };
 let mirrorState = { running: false, startedAt: 0, finishedAt: 0, done: 0, failed: 0, total: 0, bytes: 0, error: null };
+let organizeState = null;                    // drive rename/move job, see organizeDriveMasters
+let organizePromise = null;
 let lastSyncAttempt = 0;
 let lastMirrorAttempt = 0;
 let localHandles = null;
@@ -249,6 +252,31 @@ function mediaKeyFor(product) {
   if (!handle) return '';
   const key = sourceKeyOf(product);
   return HANDLE_MEDIA_SOURCES.has(key) ? handle : `${mediaSlug(key)}--${handle}`;
+}
+
+// Drive file name from the English product title. Removes HTML, handle-style separators,
+// the store prefix and punctuation, so the master is findable by product name in Drive:
+//   "3202-7 DIY FIRE TRUCK BUILD & PLAY 106PCS (3+ YEAR) A.I"
+//     -> "DIY FIRE TRUCK BUILD PLAY 106 PCS 3 YEAR A.I (1).webp"
+function driveFileNameFor(product, position) {
+  let s = String((product && product.title) || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#\d+;/g, ' ')
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, ' ')
+    .replace(/\s*&\s*/g, ' ')
+    .replace(/[()\[\]{}]+/g, ' ')
+    .replace(/[+_=,;]+/g, ' ')
+    .replace(/(\d)([A-Za-z]{2,})/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Drop a leading purely numeric model code ("3202-7 …") but keep short sizes ("100 ML").
+  s = s.replace(/^([0-9][0-9\-/.]{2,})\s+/, (m, tok) => (tok.replace(/\D/g, '').length >= 4 ? '' : m));
+  if (s.length > 110) s = s.slice(0, 110).replace(/\s+\S*$/, '').trim();
+  if (!s) s = String((product && product.handle) || 'image');
+  return `${s} (${Number(position) + 1}).webp`;
 }
 
 // ---------------------------------------------------------------- cosmetics scope
@@ -640,18 +668,33 @@ function isTransientDriveError(e) {
     || /rate.?limit|quota|userRateLimitExceeded|backendError|internalError|timeout|ETIMEDOUT|ECONNRESET|EAI_AGAIN|socket hang up/i.test(msg);
 }
 
-async function uploadMasterAndEvict(store, mediaKey, position, localPath, sourceKey) {
+async function withDriveRetry(fn, label) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= DRIVE_UPLOAD_TRIES; attempt++) {
+    try { return await fn(); }
+    catch (e) {
+      lastErr = e;
+      if (attempt >= DRIVE_UPLOAD_TRIES || !isTransientDriveError(e)) break;
+      const wait = Math.min(30000, 800 * Math.pow(2, attempt - 1)) + Math.floor(Math.random() * 400);
+      console.warn('[CATALOG GDRIVE] retry ' + attempt + '/' + DRIVE_UPLOAD_TRIES + ' for ' + label + ' in ' + wait + 'ms: ' + ((e && e.message) || e));
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+  throw lastErr;
+}
+
+async function uploadMasterAndEvict(store, mediaKey, position, localPath, product) {
   if (!store) return false;
   const key = driveKey(mediaKey, position);
   const map = loadDriveMap();
   if (!map[key]) {
     let folderId;
-    try { folderId = await ensureSourceFolder(store, sourceKey); }
+    try { folderId = await ensureSourceFolder(store, sourceKeyOf(product)); }
     catch (e) {
       console.warn('[CATALOG GDRIVE] folder unavailable for ' + key + ': ' + ((e && e.message) || e));
       return false;
     }
-    const name = mediaKey + '__' + Number(position) + '.webp';
+    const name = driveFileNameFor(product, position);
     let lastErr = null;
     for (let attempt = 1; attempt <= DRIVE_UPLOAD_TRIES; attempt++) {
       try {
@@ -691,6 +734,106 @@ async function masterBuffer(store, mediaKey, position, localPath) {
     return Buffer.concat(chunks);
   }
   return null;
+}
+
+// ---------------------------------------------------------------- Drive organiser (one-off)
+// Masters uploaded before the per-website/title layout are flat in the catalogue folder with
+// handle-based names. This job renames each one from its product title and moves it into the
+// per-website sub-folder. It is resumable: finished keys are written to drive-organize.json,
+// so a restart continues instead of repeating 11k Drive calls.
+let driveOrganiseCache = null;
+
+function loadOrganiseMap() {
+  if (!driveOrganiseCache) driveOrganiseCache = readJson(DRIVE_ORGANISE_FILE, {}) || {};
+  return driveOrganiseCache;
+}
+function saveOrganiseMap() {
+  try { writeJson(DRIVE_ORGANISE_FILE, driveOrganiseCache || {}); } catch (e) { /* ignore disk issues */ }
+}
+
+async function moveAndRename(store, fileId, name, folderId, rootId) {
+  try {
+    return await store.updateRemoteFile(store.account, fileId, { name, addParents: folderId, removeParents: rootId });
+  } catch (e) {
+    const msg = String((e && e.message) || e || '');
+    // Already in the target folder (or Drive no longer lists the root as a parent).
+    if (!/notfound|not found|404|not a parent/i.test(msg)) throw e;
+    return store.updateRemoteFile(store.account, fileId, { name, addParents: folderId });
+  }
+}
+
+async function organizeDriveMasters(state) {
+  const store = await getDriveStore();
+  if (!store) throw new Error('Google Drive is not configured');
+  const rootId = await ensureCatalogFolder(store);
+  const { products } = load();
+  const byMedia = new Map();
+  for (const p of products) {
+    const mk = mediaKeyFor(p);
+    if (mk && !byMedia.has(mk)) byMedia.set(mk, p);
+  }
+  const map = loadDriveMap();
+  const finished = loadOrganiseMap();
+  const keys = Object.keys(map).filter((k) => !finished[k]);
+  state.total = keys.length;
+
+  const concurrency = Math.max(1, Math.min(Number(process.env.CATALOG_DRIVE_ORGANIZE_CONCURRENCY) || 5, 12));
+  let cursor = 0;
+  let sinceSave = 0;
+  const worker = async () => {
+    while (true) {
+      const i = cursor++;
+      if (i >= keys.length) return;
+      const key = keys[i];
+      const slash = key.lastIndexOf('/');
+      const mediaKey = slash > 0 ? key.slice(0, slash) : '';
+      const position = Number(key.slice(slash + 1));
+      const product = mediaKey ? byMedia.get(mediaKey) : null;
+      state.current = key;
+      if (!product || !Number.isFinite(position)) {
+        state.skipped++;
+        finished[key] = true;
+      } else {
+        try {
+          const folderId = await ensureSourceFolder(store, sourceKeyOf(product));
+          const name = driveFileNameFor(product, position);
+          await withDriveRetry(() => moveAndRename(store, map[key], name, folderId, rootId), key);
+          state.renamed++;
+          state.moved++;
+          finished[key] = true;
+        } catch (e) {
+          state.failed++;
+          console.warn('[CATALOG GDRIVE] organize failed for ' + key + ': ' + ((e && e.message) || e));
+        }
+      }
+      state.done++;
+      if (++sinceSave >= 50) { sinceSave = 0; saveOrganiseMap(); }
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  } catch (e) {
+    state.error = (e && e.message) || String(e);
+  } finally {
+    saveOrganiseMap();
+    state.running = false;
+    state.finishedAt = new Date().toISOString();
+    console.log('[CATALOG GDRIVE] organise finished: renamed=' + state.renamed + ' failed=' + state.failed + ' skipped=' + state.skipped);
+  }
+  return state;
+}
+
+function startDriveOrganize() {
+  if (organizePromise) return { alreadyRunning: true, job: organizeState };
+  const state = {
+    running: true, startedAt: new Date().toISOString(), finishedAt: '',
+    total: 0, done: 0, renamed: 0, moved: 0, skipped: 0, failed: 0, error: null, current: '',
+  };
+  organizeState = state;
+  organizePromise = organizeDriveMasters(state)
+    .catch((e) => { state.error = (e && e.message) || String(e); state.running = false; state.finishedAt = new Date().toISOString(); console.warn('[CATALOG GDRIVE] organise failed: ' + state.error); })
+    .finally(() => { organizePromise = null; });
+  return { started: true, job: state };
 }
 
 async function fetchWithRetry(url, { tries = 3, timeout = 45000 } = {}) {
@@ -757,7 +900,7 @@ async function mirrorProduct(sharp, product, { force }) {
   if (store) {
     for (const img of images) {
       const dest = path.join(dir, `${img.position}.webp`);
-      if (fs.existsSync(dest)) await uploadMasterAndEvict(store, mediaKey, img.position, dest, sourceKeyOf(product));
+      if (fs.existsSync(dest)) await uploadMasterAndEvict(store, mediaKey, img.position, dest, product);
     }
   }
 
@@ -1668,6 +1811,7 @@ export function registerCatalogRoutes(app) {
   app.get(api + '/status', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const st = catalogStatus();
+    st.organize = organizeState;
     try {
       const store = await getDriveStore();
       st.drive = store
@@ -1781,6 +1925,22 @@ export function registerCatalogRoutes(app) {
     res.set('Cache-Control', 'no-store');
     const st = catalogStatus();
     res.json({ ok: true, media: st.media, mirror: st.mirror });
+  });
+
+  // One-off, idempotent: rename masters already on Drive to their product titles and move
+  // them into the per-website sub-folders. Runs in the background; poll …/status below.
+  app.post(api + '/drive/organize', guard, (req, res) => {
+    const confirm = String((req.body && req.body.confirm) || req.query.confirm || '');
+    if (confirm !== 'organize-drive') {
+      return res.status(400).json({ ok: false, error: 'Pass {"confirm":"organize-drive"} to start' });
+    }
+    try { res.status(202).json({ ok: true, ...startDriveOrganize() }); }
+    catch (e) { res.status(500).json({ ok: false, error: e.message || String(e) }); }
+  });
+
+  app.get(api + '/drive/organize/status', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, job: organizeState });
   });
 
   app.get(api + '/facets', (req, res) => {
