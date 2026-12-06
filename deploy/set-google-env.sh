@@ -40,11 +40,24 @@ if [ -n "$SA_JSON" ]; then
     \{*) ENCODED="$(printf '%s' "$SA_JSON" | base64 -w0)" ;;
     *)   ENCODED="$SA_JSON" ;;
   esac
-  DECODED="$(printf '%s' "$ENCODED" | base64 -d 2>/dev/null || true)"
-  case "$DECODED" in
-    *'"client_email"'*'"private_key"'*) upsert GOOGLE_SERVICE_ACCOUNT_JSON "$ENCODED" ;;
-    *) echo "GOOGLE_SERVICE_ACCOUNT_JSON rejected: not a service-account key" ; exit 0 ;;
-  esac
+  VALID="$(printf '%s' "$ENCODED" | base64 -d 2>/dev/null | node -e '
+    let input = "";
+    process.stdin.on("data", function (chunk) { input += chunk; });
+    process.stdin.on("end", function () {
+      try {
+        const key = JSON.parse(input);
+        if (!key.client_email || !key.private_key) process.exit(1);
+        process.stdout.write("valid");
+      } catch (_) {
+        process.exit(1);
+      }
+    });
+  ' 2>/dev/null || true)"
+  if [ "$VALID" != "valid" ]; then
+    echo "GOOGLE_SERVICE_ACCOUNT_JSON rejected: not a service-account key"
+    exit 0
+  fi
+  upsert GOOGLE_SERVICE_ACCOUNT_JSON "$ENCODED"
   echo "Google service account written to .env"
 fi
 
