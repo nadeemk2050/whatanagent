@@ -13,7 +13,7 @@
 // plain Node: see scripts/otaccount-website-sync-test.mjs.
 // ============================================================================
 
-import { cleanName, cleanSku, websiteUrlFor } from "./inventorySync.js";
+import { buildWebsiteProductPayload, cleanName, cleanSku, websiteUrlFor } from "./inventorySync.js";
 
 const productPath = (appId, scope) => `artifacts/${appId}/users/${scope}/products`;
 
@@ -111,6 +111,124 @@ export async function pushLocalProducts({ appId, scope, productIds = [], fields 
     }
   }
   return results;
+}
+
+/**
+ * Creates a product on the linked website and saves the resulting ids on the
+ * local document, so the next stock push (purchase, sale, edit) finds it.
+ *
+ * Never throws. A disconnected website, a team member without owner rights or a
+ * Shopify outage must not make "add product" look like it failed when the local
+ * document was already written.
+ *
+ * Returns { linked: true, name, websiteProductId, websiteVariantId?, websiteUrl? }
+ * or { linked: false, reason }.
+ */
+export async function createWebsiteProduct({ appId, scope, productId, name, price = "", sku = "", barcode = "" } = {}) {
+  if (!syncAvailable() || typeof window.OT.connectivity.store !== "function") {
+    return { linked: false, reason: "the website is not connected" };
+  }
+  const title = String(name || "").trim();
+  if (!title) return { linked: false, reason: "the product has no name" };
+
+  let product;
+  try {
+    const payload = buildWebsiteProductPayload({ title, sku, barcode, price });
+    // A new variant starts at zero stock on Shopify, so no separate set-stock call is needed.
+    const created = await window.OT.connectivity.store("products", { method: "POST", body: payload });
+    product = created?.product;
+    if (!product?.id) throw new Error("The website did not return the new product.");
+  } catch (error) {
+    return {
+      linked: false,
+      reason: isSkippable(error)
+        ? "only the site owner can create products on the website"
+        : (error?.message || "the website rejected the product"),
+    };
+  }
+
+  const variantId = product?.variants?.[0]?.id;
+  const url = websiteUrlFor(websiteBase(), { handle: product.handle });
+  const link = {
+    linked: true,
+    name: title,
+    websiteProductId: String(product.id),
+    ...(variantId ? { websiteVariantId: String(variantId) } : {}),
+    ...(product.handle ? { websiteHandle: product.handle } : {}),
+    ...(url ? { websiteUrl: url } : {}),
+  };
+
+  if (appId && scope && productId) {
+    try {
+      const { doc, updateDoc, db } = await firestoreApi();
+      await updateDoc(doc(db, productPath(appId, scope), String(productId)), {
+        websiteProductId: link.websiteProductId,
+        ...(link.websiteVariantId ? { websiteVariantId: link.websiteVariantId } : {}),
+        ...(link.websiteHandle ? { websiteHandle: link.websiteHandle } : {}),
+        ...(link.websiteUrl ? { websiteUrl: link.websiteUrl } : {}),
+        websiteSyncedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      // The product exists on the website but the local link could not be saved.
+      link.note = `its local link was not saved (${error.message})`;
+    }
+  }
+  return link;
+}
+
+/**
+ * Removes a linked product from the website. Call it *before* the local document
+ * is deleted, so a hard failure can stop the delete and let the operator retry.
+ * Returns { status: "deleted" | "skipped" | "failed", name?, reason?, error? }.
+ */
+export async function deleteWebsiteProduct(product) {
+  if (!syncAvailable() || !product?.websiteProductId) return { status: "skipped" };
+  if (typeof window.OT.connectivity.store !== "function") return { status: "skipped" };
+  const id = String(product.websiteProductId);
+  try {
+    await window.OT.connectivity.store(`products/${encodeURIComponent(id)}`, { method: "DELETE" });
+    return { status: "deleted", name: product.name || id };
+  } catch (error) {
+    const message = String(error?.message || "");
+    // A product that is already gone is the outcome we wanted.
+    if (error?.status === 404 || /not found|does not exist|already deleted/i.test(message)) {
+      return { status: "deleted", name: product.name || id, note: "already removed" };
+    }
+    if (isSkippable(error)) {
+      return { status: "skipped", reason: "only the site owner can delete products on the website" };
+    }
+    return { status: "failed", error: message || "the website could not remove the product" };
+  }
+}
+
+function websiteBase() {
+  if (typeof window === "undefined") return "";
+  return window.OT_BINDING?.url
+    || window.OT?.url
+    || (window.OT?.site ? `https://${window.OT.site}` : "");
+}
+
+/** Sentence appended to the "product added" dialog. */
+export function createNote(result) {
+  if (!result) return "";
+  if (result.linked) {
+    return result.note
+      ? ` It was created on the website, but ${result.note}.`
+      : " It was also created on the website with zero stock.";
+  }
+  return ` It was saved in OTACCOUNT but not created on the website (${result.reason}).`;
+}
+
+/** Sentence appended to the "product deleted" dialog. */
+export function deleteNote(result) {
+  if (!result) return "";
+  if (result.status === "deleted") {
+    return result.note ? ` Website: ${result.note}.` : " It was also removed from the website.";
+  }
+  if (result.status === "skipped") {
+    return result.reason ? ` Website unchanged: ${result.reason}.` : "";
+  }
+  return "";
 }
 
 /** Short sentence appended to the modal's success message. */

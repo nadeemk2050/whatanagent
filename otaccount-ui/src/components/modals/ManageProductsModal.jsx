@@ -4,7 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, setDoc, addDoc, collection, updateDoc, deleteDoc, getDoc } from "firebase/firestore";
 import { db } from "../../firebase";
-import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
+import { pushLocalProducts, syncNote, createWebsiteProduct, deleteWebsiteProduct, createNote, deleteNote } from "../../connectivity/syncToWebsite";
 import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaHashtag, FaCube } from "react-icons/fa";
 
 export default function ManageProductsModal({ isOpen, onClose, isOverlay = false, autoCloseOnAdd = false }) {
@@ -52,19 +52,33 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         }
 
         try {
+            let productId;
             if (newProductId) {
-                const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, newProductId.trim());
+                productId = newProductId.trim();
+                const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, productId);
                 const docSnap = await getDoc(docRef);
                 if (docSnap.exists()) {
                     return showMessageBox("Duplicate ID", "Product with this ID already exists.");
                 }
                 await setDoc(docRef, { name, stock: 0 });
             } else {
-                await addDoc(collection(db, `artifacts/${appId}/users/${targetScope}/products`), { name, stock: 0 });
+                const created = await addDoc(collection(db, `artifacts/${appId}/users/${targetScope}/products`), { name, stock: 0 });
+                productId = created.id;
             }
             setNewProductName("");
             setNewProductId("");
-            showMessageBox("Success", "Product added successfully!");
+
+            // Mirror the new product on the website with zero opening stock. This never
+            // throws: if the site is not connected or the user is not the owner, the
+            // product still stays in OTACCOUNT and the message explains why.
+            const link = await createWebsiteProduct({
+                appId,
+                scope: targetScope,
+                productId,
+                name,
+            });
+
+            showMessageBox("Success", `Product added successfully!${createNote(link)}`);
 
             if (autoCloseOnAdd) {
                 onClose();
@@ -111,8 +125,9 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         }
     }
 
-    function handleDeleteProduct(productId) {
+    function handleDeleteProduct(product) {
         if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
+        const productId = product.id;
 
         // Check for associated transactions
         const hasTransactions = purchaseInvoices.some(inv => inv.items.some(item => item.productId === productId)) ||
@@ -122,11 +137,23 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
             return showMessageBox("Deletion Blocked", "This product has associated transactions. Please remove them first.");
         }
 
-        showMessageBox("Confirm Deletion", "Are you sure you want to delete this product?", 'confirm', () => {
-            const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, productId);
-            deleteDoc(docRef)
-                .then(() => showMessageBox("Success", "Product deleted."))
-                .catch(err => showMessageBox("Error", err.message));
+        showMessageBox("Confirm Deletion", "Are you sure you want to delete this product?", 'confirm', async () => {
+            // Remove the website copy first: if the store refuses, keep the local product so
+            // the operator can retry instead of leaving an item orphaned on the site.
+            const website = await deleteWebsiteProduct(product);
+            if (website.status === "failed") {
+                return showMessageBox(
+                    "Delete Cancelled",
+                    `The product was not deleted because the website could not remove it (${website.error}). Please try again.`,
+                );
+            }
+            try {
+                const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, productId);
+                await deleteDoc(docRef);
+                showMessageBox("Success", `Product deleted.${deleteNote(website)}`);
+            } catch (err) {
+                showMessageBox("Error", err.message);
+            }
         }, null, true);
     }
 
@@ -342,7 +369,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                                 <button
                                                     type="button"
                                                     className="mp-action mp-action-delete"
-                                                    onClick={() => handleDeleteProduct(product.id)}
+                                                    onClick={() => handleDeleteProduct(product)}
                                                     title="Delete product"
                                                     aria-label={`Delete ${product.name}`}
                                                 >
