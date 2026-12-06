@@ -206,11 +206,31 @@ export async function getRemoteFile(account, fileId) {
 export async function downloadRemote(account, fileId) {
   const drive = driveFor(account);
   const res = await drive.files.get({
-    fileId: fileId,
+    fileId,
     alt: 'media',
     supportsAllDrives: true
   }, { responseType: 'stream', timeout: TIMEOUT_MS });
   return res.data;
+}
+
+/** List every file in a folder (metadata only), following pagination. */
+export async function listFolderFiles(account, folderId) {
+  const drive = driveFor(account);
+  const out = [];
+  let pageToken;
+  do {
+    const res = await drive.files.list({
+      q: `'${q(folderId)}' in parents and trashed = false`,
+      fields: 'nextPageToken, files(id,name,size,createdTime,mimeType)',
+      pageSize: 1000,
+      pageToken,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true
+    }, { timeout: TIMEOUT_MS });
+    out.push(...((res.data && res.data.files) || []));
+    pageToken = res.data && res.data.nextPageToken;
+  } while (pageToken);
+  return out;
 }
 
 export async function deleteRemote(account, fileId) {

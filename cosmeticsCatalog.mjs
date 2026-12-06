@@ -31,6 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dns from 'node:dns/promises';
 import zlib from 'node:zlib';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -41,6 +42,7 @@ const MEDIA_FILE = path.join(DATA_DIR, 'media.json');
 const SOURCES_DIR = path.join(DATA_DIR, 'sources');
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const SNAPSHOT_FILE = path.join(DATA_DIR, 'snapshot.json');
 const DEFAULT_SOURCE = 'brandspoint.ae';
 const HISTORY_LIMIT = 300;
 
@@ -123,6 +125,8 @@ let syncState = { running: false, startedAt: 0, finishedAt: 0, page: 0, products
 let mirrorState = { running: false, startedAt: 0, finishedAt: 0, done: 0, failed: 0, total: 0, bytes: 0, error: null };
 let organizeState = null;                    // drive rename/move job, see organizeDriveMasters
 let organizePromise = null;
+let purgeState = null;                      // source purge job (products + thumbnails + Drive masters)
+let purgePromise = null;
 let lastSyncAttempt = 0;
 let lastMirrorAttempt = 0;
 let localHandles = null;
@@ -463,24 +467,150 @@ export function sourceList() {
     .sort((a, b) => String(a.key).localeCompare(String(b.key)));
 }
 
-/** Keep the last few whole-catalogue copies next to the data. */
-function backupCatalog() {
+// ---------------------------------------------------------------- backups + snapshots
+// Backups are gzipped with a stream (never loading the whole catalogue into memory).
+// Two stay on the VPS for a fast local rollback; older copies are archived to Google
+// Drive under whatanagent-catalog/_backups/ and removed locally.
+const BACKUP_KEEP_LOCAL = 2;
+const BACKUP_KEEP_DRIVE = 10;
+const SNAPSHOT_KEEP_DRIVE = 8;
+const SNAPSHOT_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
+let driveBackupFolderCache = '';
+let driveBackupFolderPromise = null;
+
+function gzipFile(src, dest) {
+  return new Promise((resolve, reject) => {
+    const input = fs.createReadStream(src);
+    const gz = zlib.createGzip({ level: zlib.constants.Z_BEST_SPEED });
+    const output = fs.createWriteStream(dest);
+    let settled = false;
+    const fail = (e) => {
+      if (settled) return;
+      settled = true;
+      try { input.destroy(); } catch (_) { /* ignore */ }
+      try { gz.destroy(); } catch (_) { /* ignore */ }
+      try { output.destroy(); } catch (_) { /* ignore */ }
+      try { fs.unlinkSync(dest); } catch (_) { /* ignore */ }
+      reject(e);
+    };
+    input.on('error', fail);
+    gz.on('error', fail);
+    output.on('error', fail);
+    output.on('finish', () => { if (settled) return; settled = true; resolve(dest); });
+    input.pipe(gz).pipe(output);
+  });
+}
+
+async function ensureBackupFolder(store) {
+  if (driveBackupFolderCache) return driveBackupFolderCache;
+  if (!driveBackupFolderPromise) {
+    driveBackupFolderPromise = (async () => {
+      const parent = await ensureCatalogFolder(store);
+      const id = await store.ensureFolder(store.account, '_backups', parent);
+      driveBackupFolderCache = id;
+      console.log('[CATALOG BACKUP] Drive folder ' + id + ' ("' + DRIVE_FOLDER_NAME + '/_backups")');
+      return id;
+    })().finally(() => { driveBackupFolderPromise = null; });
+  }
+  return driveBackupFolderPromise;
+}
+
+async function pruneDriveBackups(store) {
+  const folderId = await ensureBackupFolder(store);
+  const files = await store.listFolderFiles(store.account, folderId);
+  const pick = (re) => files.filter((f) => re.test(String(f.name || ''))).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const catalogue = pick(/^cosmetics-.*\.json\.gz$/);
+  const snapshots = pick(/^snapshot-.*\.json\.gz$/);
+  for (const f of catalogue.slice(0, Math.max(0, catalogue.length - BACKUP_KEEP_DRIVE))) {
+    try { await store.deleteRemote(store.account, f.id); } catch (e) { /* retry next time */ }
+  }
+  for (const f of snapshots.slice(0, Math.max(0, snapshots.length - SNAPSHOT_KEEP_DRIVE))) {
+    try { await store.deleteRemote(store.account, f.id); } catch (e) { /* retry next time */ }
+  }
+}
+
+async function rotateBackups() {
+  let files = [];
+  try { files = fs.readdirSync(BACKUP_DIR).filter((f) => /^cosmetics-.*\.json\.gz$/.test(f)).sort(); } catch (e) { return; }
+  const store = await getDriveStore().catch(() => null);
+  const keepLocal = store ? BACKUP_KEEP_LOCAL : 8;
+  while (files.length > keepLocal) {
+    const name = files.shift();
+    const full = path.join(BACKUP_DIR, name);
+    if (store) {
+      try {
+        const folderId = await ensureBackupFolder(store);
+        await store.uploadLocalFile(store.account, full, name, 'application/gzip', folderId);
+        try { fs.unlinkSync(full); } catch (e) { /* ignore */ }
+        continue;
+      } catch (e) {
+        console.warn('[CATALOG BACKUP] Drive archive failed, keeping local ' + name + ': ' + ((e && e.message) || e));
+        break;
+      }
+    }
+    try { fs.unlinkSync(full); } catch (e) { /* ignore */ }
+  }
+  if (store) { try { await pruneDriveBackups(store); } catch (e) { /* retry later */ } }
+}
+
+/** Gzip a whole-catalogue copy, then rotate old copies to Drive. */
+export async function backupCatalog() {
   try {
     if (!fs.existsSync(DATA_FILE)) return null;
     ensureDir(BACKUP_DIR);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const dest = path.join(BACKUP_DIR, `cosmetics-${stamp}.json`);
-    fs.copyFileSync(DATA_FILE, dest);
-    const files = fs.readdirSync(BACKUP_DIR).filter((f) => /^cosmetics-.*\.json$/.test(f)).sort();
-    while (files.length > 8) {
-      try { fs.unlinkSync(path.join(BACKUP_DIR, files.shift())); } catch (e) { /* ignore */ }
-    }
+    const dest = path.join(BACKUP_DIR, `cosmetics-${stamp}.json.gz`);
+    await gzipFile(DATA_FILE, dest);
+    await rotateBackups();
     return dest;
   } catch (e) {
     console.warn('[CATALOG] pre-sync backup failed:', e.message);
     return null;
   }
 }
+
+let snapshotBusy = false;
+
+/** One gzipped catalogue snapshot per week, uploaded to Drive (kept out of the VPS). */
+async function maybeWeeklySnapshot() {
+  if (snapshotBusy) return;
+  const state = readJson(SNAPSHOT_FILE, null) || {};
+  const lastAt = Number(state.lastAt) || 0;
+  if (!lastAt) {
+    // First boot after this feature: start the seven-day clock instead of uploading
+    // immediately (a pending purge of an unwanted source may not have run yet).
+    try { writeJson(SNAPSHOT_FILE, { lastAt: Date.now(), note: 'initialised' }); } catch (e) { /* ignore */ }
+    return;
+  }
+  if (Date.now() - lastAt < SNAPSHOT_EVERY_MS) return;
+  if (purgePromise) return;
+  snapshotBusy = true;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const dest = path.join(BACKUP_DIR, `snapshot-${stamp}.json.gz`);
+  try {
+    const store = await getDriveStore();
+    if (!store) return;
+    await gzipFile(DATA_FILE, dest);
+    const folderId = await ensureBackupFolder(store);
+    await store.uploadLocalFile(store.account, dest, path.basename(dest), 'application/gzip', folderId);
+    try { fs.unlinkSync(dest); } catch (e) { /* ignore */ }
+    writeJson(SNAPSHOT_FILE, { lastAt: Date.now(), name: path.basename(dest) });
+    recordHistory({ action: 'snapshot', source: 'all sources', triggeredBy: 'scheduler', status: 'success', note: 'Weekly catalogue snapshot uploaded to Google Drive (' + path.basename(dest) + ')' });
+    try { await pruneDriveBackups(store); } catch (e) { /* retry next week */ }
+    console.log('[CATALOG BACKUP] weekly snapshot uploaded: ' + path.basename(dest));
+  } catch (e) {
+    console.warn('[CATALOG BACKUP] weekly snapshot failed: ' + ((e && e.message) || e));
+    try { if (fs.existsSync(dest)) fs.unlinkSync(dest); } catch (_) { /* ignore */ }
+  } finally {
+    snapshotBusy = false;
+  }
+}
+
+// Check every six hours; the first run only starts the clock.
+const snapshotTimer = setInterval(() => { maybeWeeklySnapshot(); }, 6 * 60 * 60 * 1000);
+if (snapshotTimer.unref) snapshotTimer.unref();
+const snapshotWarmup = setTimeout(() => { maybeWeeklySnapshot(); }, 10 * 60 * 1000);
+if (snapshotWarmup.unref) snapshotWarmup.unref();
 
 /** Rebuild the merged view from sources/*.json when they are present. */
 function loadFromSources() {
@@ -933,6 +1063,165 @@ function startDriveOrganize() {
   return { started: true, job: state };
 }
 
+// ---------------------------------------------------------------- purge a source
+// Removes every trace of one website: its products from the merged catalogue, the
+// per-source JSON, local thumbnails/masters, Drive masters, organiser bookkeeping,
+// sync history and pre-purge backups (which still contain its data).
+async function purgeSource(sourceKey, state) {
+  const key = String(sourceKey || '').trim().toLowerCase();
+  const catalog = load();
+  const slugPrefix = mediaSlug(key) + '--';
+  const remove = catalog.products.filter((p) => sourceKeyOf(p) === key);
+  const mediaSet = new Set();
+  for (const p of remove) { const mk = mediaKeyFor(p); if (mk) mediaSet.add(mk); }
+  try {
+    for (const d of fs.readdirSync(MEDIA_DIR, { withFileTypes: true })) {
+      if (d.isDirectory() && d.name.startsWith(slugPrefix)) mediaSet.add(d.name);
+    }
+  } catch (e) { /* no media yet */ }
+  for (const k of Object.keys(loadDriveMap())) {
+    const slash = k.lastIndexOf('/');
+    const mk = slash > 0 ? k.slice(0, slash) : k;
+    if (mediaSet.has(mk) || mk.startsWith(slugPrefix)) mediaSet.add(mk);
+  }
+  state.products = remove.length;
+  state.mediaKeys = mediaSet.size;
+
+  // 1) products first, so the site disappears from the app immediately
+  state.phase = 'Removing products from the catalogue';
+  const remaining = catalog.products.filter((p) => sourceKeyOf(p) !== key);
+  const prevSources = (catalog.meta && catalog.meta.sources) || {};
+  const sources = buildSourcesMeta(remaining, prevSources);
+  delete sources[key];
+  const meta = { ...(catalog.meta || {}) };
+  meta.productCount = remaining.length;
+  meta.variantCount = remaining.reduce((n, p) => n + (Number(p.variantCount) || 0), 0);
+  meta.imageCount = remaining.reduce((n, p) => n + (Number(p.imageCount) || 0), 0);
+  meta.sources = sources;
+  save({ meta, products: remaining, collections: catalog.collections || [] });
+  try { fs.unlinkSync(path.join(SOURCES_DIR, sourceSlug(key) + '.json')); } catch (e) { /* already gone */ }
+
+  // 2) local thumbnails (and any master not yet moved to Drive)
+  state.phase = 'Deleting VPS thumbnails';
+  for (const mk of mediaSet) {
+    try { fs.rmSync(path.join(MEDIA_DIR, mk), { recursive: true, force: true }); state.thumbsDeleted++; }
+    catch (e) { /* ignore */ }
+  }
+  refreshMediaSummary();
+
+  // 3) Drive masters
+  state.phase = 'Deleting Google Drive masters';
+  const store = await getDriveStore();
+  const map = loadDriveMap();
+  const driveKeys = Object.keys(map).filter((k) => {
+    const slash = k.lastIndexOf('/');
+    const mk = slash > 0 ? k.slice(0, slash) : k;
+    return mediaSet.has(mk) || mk.startsWith(slugPrefix);
+  });
+  state.driveTotal = driveKeys.length;
+  if (store) {
+    let cursor = 0;
+    let sinceSave = 0;
+    const worker = async () => {
+      while (cursor < driveKeys.length) {
+        const k = driveKeys[cursor++];
+        try {
+          await withDriveRetry(() => store.deleteRemote(store.account, map[k]), 'purge ' + k);
+          state.driveDeleted++;
+        } catch (e) {
+          state.driveFailed++;
+        }
+        delete map[k];
+        if (++sinceSave >= 50) { sinceSave = 0; saveDriveMap(); }
+      }
+    };
+    await Promise.all(Array.from({ length: 5 }, () => worker()));
+  }
+  // Even without a Drive account now, drop stale ids so a later reconnect does not
+  // resurrect deleted products in the mapping.
+  for (const k of driveKeys) delete map[k];
+  if (driveKeys.length) saveDriveMap();
+
+  // 4) organiser bookkeeping, backups and history
+  state.phase = 'Cleaning bookkeeping and backups';
+  try {
+    const org = loadOrganiseMap();
+    for (const k of Object.keys(org)) {
+      const slash = k.lastIndexOf('/');
+      const mk = slash > 0 ? k.slice(0, slash) : k;
+      if (mediaSet.has(mk) || mk.startsWith(slugPrefix)) delete org[k];
+    }
+    saveOrganiseMap();
+  } catch (e) { /* ignore */ }
+  try {
+    for (const f of fs.readdirSync(BACKUP_DIR)) {
+      try { fs.unlinkSync(path.join(BACKUP_DIR, f)); } catch (e) { /* ignore */ }
+    }
+  } catch (e) { /* no backups */ }
+  if (store) {
+    try {
+      const folderId = await ensureBackupFolder(store);
+      const files = await store.listFolderFiles(store.account, folderId);
+      for (const f of files) { try { await store.deleteRemote(store.account, f.id); } catch (e) { /* ignore */ } }
+    } catch (e) { /* no archive folder */ }
+  }
+  try {
+    const hist = loadHistory();
+    const kept = hist.entries.filter((e) => String(e.source || '').toLowerCase() !== key);
+    writeJson(HISTORY_FILE, { entries: kept });
+  } catch (e) { /* ignore */ }
+
+  // 5) caches
+  downloadStatsCache = { at: 0, data: null };
+  localHandles = null;
+  cosmeticSourceCache = null;
+  driveOrganiseCache = null;
+
+  state.phase = 'Done';
+  recordHistory({
+    action: 'purge', source: key, triggeredBy: 'dashboard', status: 'success',
+    note: `Removed ${remove.length} products, ${state.thumbsDeleted} thumbnail folders and ${state.driveDeleted} Drive masters.`,
+  });
+  return state;
+}
+
+export function startSourcePurge(sourceKey) {
+  const key = String(sourceKey || '').trim().toLowerCase();
+  if (!key) throw new Error('A source key is required');
+  if (key === DEFAULT_SOURCE) throw new Error('brandspoint.ae is managed by its own sync and cannot be purged here.');
+  if (purgePromise) return { alreadyRunning: true, job: purgeState };
+  const state = {
+    running: true, source: key, startedAt: new Date().toISOString(), finishedAt: '', phase: 'Starting',
+    products: 0, mediaKeys: 0, thumbsDeleted: 0, driveTotal: 0, driveDeleted: 0, driveFailed: 0, error: null,
+  };
+  purgeState = state;
+  purgePromise = purgeSource(key, state)
+    .catch((e) => { state.error = (e && e.message) || String(e); console.warn('[CATALOG PURGE] failed: ' + state.error); })
+    .finally(() => {
+      state.running = false;
+      state.finishedAt = new Date().toISOString();
+      purgePromise = null;
+    });
+  return { started: true, job: state };
+}
+
+function fileBytes(p) {
+  try { return fs.statSync(p).size; } catch (e) { return 0; }
+}
+
+function folderStats(dir) {
+  let bytes = 0;
+  let files = 0;
+  try {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!d.isFile()) continue;
+      const n = fileBytes(path.join(dir, d.name));
+      if (n) { bytes += n; files++; }
+    }
+  } catch (e) { /* missing */ }
+  return { bytes, files };
+}
+
 async function fetchWithRetry(url, { tries = 3, timeout = 45000 } = {}) {
   let lastErr;
   for (let i = 0; i < tries; i++) {
@@ -1209,7 +1498,7 @@ export async function syncCatalog({ force = false } = {}) {
       const previous = load();
       const previousMeta = previous.meta || {};
       const previousSources = previousMeta.sources || {};
-      const backupFile = backupCatalog();
+      const backupFile = await backupCatalog();
 
       writeSourceFile('brandspoint.ae', products, {
         locale: 'en',
@@ -2410,6 +2699,7 @@ export function registerCatalogRoutes(app) {
     res.set('Cache-Control', 'no-store');
     const st = catalogStatus();
     st.organize = organizeState;
+    st.purge = purgeState;
     st.proxy = proxyStatus();
     try {
       const store = await getDriveStore();
@@ -2544,6 +2834,51 @@ export function registerCatalogRoutes(app) {
   app.get(api + '/drive/organize/status', (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({ ok: true, job: organizeState });
+  });
+
+  // Remove one website completely (products, source file, VPS thumbnails, Drive masters,
+  // backup copies and history). Confirm with {"confirm":"purge-source"}.
+  app.post(api + '/sources/purge', guard, (req, res) => {
+    const body = req.body || {};
+    if (String(body.confirm || req.query.confirm || '') !== 'purge-source') {
+      return res.status(400).json({ ok: false, error: 'Pass {"source":"alfatah.pk","confirm":"purge-source"} to start' });
+    }
+    try {
+      const out = startSourcePurge(body.source || req.query.source);
+      res.status(out.alreadyRunning ? 200 : 202).json({ ok: true, ...out });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message || String(e) }); }
+  });
+
+  app.get(api + '/sources/purge/status', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, job: purgeState });
+  });
+
+  // Storage/RAM summary (public, no secrets) for watching growth without the admin token.
+  app.get(api + '/storage', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const { products } = load();
+    const thumb = getMediaSummary();
+    const snap = readJson(SNAPSHOT_FILE, null) || {};
+    const mem = process.memoryUsage();
+    let disk = { total: 0, free: 0 };
+    try {
+      const st = fs.statfsSync(DATA_DIR);
+      disk = { total: st.blocks * st.bsize, free: st.bavail * st.bsize };
+    } catch (e) { /* ignore */ }
+    res.json({
+      ok: true,
+      at: new Date().toISOString(),
+      products: products.length,
+      catalogue: { bytes: fileBytes(DATA_FILE) },
+      sources: folderStats(SOURCES_DIR),
+      backups: folderStats(BACKUP_DIR),
+      thumbnails: { bytes: Number(thumb.bytes) || 0, files: Number(thumb.files) || 0, handles: Number(thumb.handles) || 0 },
+      drive: { masters: Object.keys(loadDriveMap()).length },
+      snapshot: { lastAt: Number(snap.lastAt) || 0, name: snap.name || '' },
+      app: { rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal, uptimeSec: Math.round(process.uptime()) },
+      system: { totalMem: os.totalmem(), freeMem: os.freemem(), load1: Number(os.loadavg()[0].toFixed(2)), disk },
+    });
   });
 
   app.get(api + '/facets', (req, res) => {
