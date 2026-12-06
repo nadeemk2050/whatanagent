@@ -112,7 +112,7 @@ const stub = http.createServer((req, res) => {
 await new Promise((resolve) => stub.listen(0, '127.0.0.1', resolve));
 process.env.OT_STORE_AGENT_URL = `http://127.0.0.1:${stub.address().port}/ecommerce`;
 
-const { registerOtAccountRoutes } = await import('../otaccount.mjs');
+const { registerOtAccountRoutes, applyShopifyStoreEvent } = await import('../otaccount.mjs');
 
 const app = express();
 app.use(express.json({ limit: '30mb' }));   // exactly like index.js
@@ -217,6 +217,38 @@ r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&i
 const mirrored = r.body.doc.data;
 check('a website rename reaches the workspace name', mirrored.name === 'ABH Cool Brown Lip Velvet', mirrored);
 check('website stock and price are mirrored', Number(mirrored.stock) === 7 && Number(mirrored.price) === 100, mirrored);
+
+// ---------------------------------------------------------------------------
+// 4d. webhooks reach the workspace without waiting for the mirror
+// ---------------------------------------------------------------------------
+let event = applyShopifyStoreEvent({
+  site: SITE,
+  topic: 'products/update',
+  payload: {
+    id: 501, title: 'ABH Lip Velvet — Website Edit', handle: 'abh-lip', status: 'active',
+    variants: [{ id: 9001, sku: 'ABH-CLB-LV', price: '111.00', inventory_quantity: 9, inventory_item_id: 777 }],
+  },
+});
+check('a product webhook updates the workspace instantly', event.ok && event.updated === 1, event);
+r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
+check('the webhook name is stored', r.body.doc.data.name === 'ABH Lip Velvet — Website Edit', r.body.doc.data);
+check('the webhook stores the inventory item for stock events', String(r.body.doc.data.websiteInventoryItemId) === '777', r.body.doc.data);
+
+event = applyShopifyStoreEvent({
+  site: SITE,
+  topic: 'inventory_levels/update',
+  payload: { inventory_item_id: 777, location_id: 1, available: 12 },
+  meta: { locationCount: 1 },
+});
+check('an inventory webhook updates the stock instantly', event.ok && event.updated === 1, event);
+r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
+check('the webhook stock is stored', Number(r.body.doc.data.stock) === 12, r.body.doc.data);
+
+event = applyShopifyStoreEvent({ site: SITE, topic: 'products/delete', payload: { id: 501 } });
+check('a delete webhook flags the row without erasing it', event.ok && event.updated === 1, event);
+r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
+check('the deleted product is flagged and unlinked', r.body.doc.data.websiteMissing === true
+  && r.body.doc.data.websiteProductId === null, r.body.doc.data);
 
 // ---------------------------------------------------------------------------
 // 5. the combo the UI uses: title + price + quantity in one save

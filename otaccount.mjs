@@ -198,6 +198,187 @@ function listDocs(state, pathName) {
   return out;
 }
 
+// ---------------------------------------------------------------- live events
+// Shopify pushes products/* and inventory_levels/update webhooks into the AI agent,
+// which calls applyShopifyStoreEvent() so this workspace changes at the same moment
+// as the storefront. The periodic mirror is only the safety net for a missed webhook.
+
+/** The products collection this workspace uses; the most populated path wins. */
+function storeProductsPath(state) {
+  const counts = new Map();
+  for (const key of Object.keys(state.docs || {})) {
+    const pathName = key.split('\u0000')[0] || '';
+    if (!/\/products$/.test(pathName)) continue;
+    counts.set(pathName, (counts.get(pathName) || 0) + 1);
+  }
+  let best = '';
+  let bestCount = 0;
+  for (const [pathName, count] of counts.entries()) {
+    if (count > bestCount) { best = pathName; bestCount = count; }
+  }
+  return best;
+}
+
+const storeCleanName = (value) => String(value || '')
+  .toLowerCase().replace(/&amp;/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim();
+const storeCleanSku = (value) => String(value || '').trim().toUpperCase();
+const storeImageUrl = (product) => String(
+  (product?.image && product.image.src) || product?.images?.[0]?.src || ''
+).trim();
+
+/** The data for a product that did not exist in this workspace yet. */
+function storeProductDoc(product, site, nowIso) {
+  const variant = Array.isArray(product?.variants) ? product.variants[0] || {} : {};
+  const title = String(product?.title || '').trim();
+  const sku = String(variant.sku || '').trim();
+  const barcode = String(variant.barcode || '').trim();
+  const image = storeImageUrl(product);
+  const price = Number(variant.price);
+  const stock = Number(variant.inventory_quantity);
+  const handle = String(product?.handle || '');
+  return {
+    name: title || sku || ('web-' + String(product?.id || '')),
+    stock: Number.isFinite(stock) ? stock : 0,
+    ...(sku ? { sku } : {}),
+    ...(price > 0 ? { price } : {}),
+    ...(barcode ? { barcode } : {}),
+    ...(image ? { image } : {}),
+    websiteProductId: String(product?.id || ''),
+    ...(variant.id ? { websiteVariantId: String(variant.id) } : {}),
+    ...(variant.inventory_item_id ? { websiteInventoryItemId: String(variant.inventory_item_id) } : {}),
+    ...(handle ? { websiteHandle: handle, websiteUrl: `https://${site}/products/${encodeURIComponent(handle)}` } : {}),
+    ...(product?.status ? { status: product.status } : {}),
+    source: 'website',
+    importedAt: nowIso,
+    websiteSyncedAt: nowIso,
+  };
+}
+
+/** The fields a website product owns; `changed` says whether this document differs. */
+function storeMergeProductDoc(data, product, site, nowIso) {
+  const variant = Array.isArray(product?.variants) ? product.variants[0] || {} : {};
+  const title = String(product?.title || '').trim();
+  const sku = String(variant.sku || '').trim();
+  const barcode = String(variant.barcode || '').trim();
+  const image = storeImageUrl(product);
+  const price = Number(variant.price);
+  const stock = Number(variant.inventory_quantity);
+  const handle = String(product?.handle || '');
+  const patch = {};
+  if (title) patch.name = title;
+  if (sku) patch.sku = sku;
+  if (barcode) patch.barcode = barcode;
+  if (Number.isFinite(price)) patch.price = price;
+  if (Number.isFinite(stock)) patch.stock = stock;
+  if (image) patch.image = image;
+  if (handle) {
+    patch.websiteHandle = handle;
+    patch.websiteUrl = `https://${site}/products/${encodeURIComponent(handle)}`;
+  }
+  if (variant.id) patch.websiteVariantId = String(variant.id);
+  if (variant.inventory_item_id) patch.websiteInventoryItemId = String(variant.inventory_item_id);
+  if (product?.status) patch.status = product.status;
+  if (data.websiteMissing) patch.websiteMissing = false;
+  const changed = Object.keys(patch).some((k) => JSON.stringify(data[k]) !== JSON.stringify(patch[k]));
+  return { patch: { ...patch, websiteSyncedAt: nowIso }, changed };
+}
+
+/**
+ * Apply one Shopify webhook to a workspace. Called by the e-commerce agent; returns a
+ * small plain object so the HTTP route can answer Shopify truthfully.
+ */
+export function applyShopifyStoreEvent({ site, topic, payload, meta = {} } = {}) {
+  const requested = normaliseSite(site);
+  if (!requested || !SITE_RE.test(requested)) return { ok: false, error: 'bad site' };
+  const resolved = [requested, 'www.' + requested].find((key) => fs.existsSync(siteFile(key)));
+  if (!resolved) return { ok: false, error: 'workspace not found' };
+  const state = load(resolved);
+  if (!state.binding?.connected) return { ok: false, error: 'workspace not connected' };
+  const pathName = storeProductsPath(state);
+  if (!pathName) return { ok: false, error: 'no product collection' };
+  const prefix = pathName + '\u0000';
+  const nowIso = new Date().toISOString();
+
+  if (topic === 'products/delete') {
+    const websiteId = String(payload?.id || payload?.product?.id || '');
+    if (!websiteId) return { ok: false, error: 'missing product id' };
+    for (const [key, entry] of Object.entries(state.docs)) {
+      if (!key.startsWith(prefix)) continue;
+      if (String(entry.data?.websiteProductId || '') !== websiteId) continue;
+      entry.data = {
+        ...entry.data,
+        websiteMissing: true,
+        websiteProductId: null,
+        deletedWebsiteProductId: websiteId,
+        websiteSyncedAt: nowIso,
+      };
+      touch(resolved);
+      return { ok: true, topic, updated: 1 };
+    }
+    return { ok: true, skipped: 'not-linked' };
+  }
+
+  if (topic === 'products/create' || topic === 'products/update') {
+    const product = payload && payload.id ? payload : payload?.product;
+    const websiteId = String(product?.id || '');
+    if (!websiteId) return { ok: false, error: 'missing product' };
+
+    let entry = null;
+    for (const [key, candidate] of Object.entries(state.docs)) {
+      if (!key.startsWith(prefix)) continue;
+      if (String(candidate.data?.websiteProductId || '') === websiteId) { entry = candidate; break; }
+    }
+    if (!entry) {
+      // A restored backup carries no Shopify ids; adopt the matching row by SKU or
+      // exact name instead of creating a duplicate next to it.
+      const sku = storeCleanSku(product?.variants?.[0]?.sku);
+      const title = storeCleanName(product?.title);
+      for (const [key, candidate] of Object.entries(state.docs)) {
+        if (!key.startsWith(prefix)) continue;
+        const data = candidate.data || {};
+        if (data.websiteProductId) continue;
+        if ((sku && storeCleanSku(data.sku) === sku)) { entry = candidate; break; }
+        if (title && storeCleanName(data.name) === title) { entry = candidate; break; }
+      }
+    }
+
+    if (entry) {
+      const { patch, changed } = storeMergeProductDoc(entry.data || {}, product, resolved, nowIso);
+      if (!changed) return { ok: true, topic, unchanged: 1 };
+      entry.data = { ...(entry.data || {}), ...patch };
+      touch(resolved);
+      return { ok: true, topic, updated: 1 };
+    }
+
+    const docId = 'web-' + websiteId;
+    const key = prefix + docId;
+    if (state.docs[key]) return { ok: true, topic, skipped: 'already-present' };
+    state.docs[key] = { id: docId, data: storeProductDoc(product, resolved, nowIso), updatedAt: nowIso };
+    touch(resolved);
+    return { ok: true, topic, created: 1 };
+  }
+
+  if (topic === 'inventory_levels/update') {
+    // The level is per location; the workspace keeps the variant total. With more than
+    // one location, leave it to the periodic mirror, which reads the summed quantity.
+    if (Number(meta.locationCount) > 1) return { ok: true, skipped: 'multi-location' };
+    const itemId = String(payload?.inventory_item_id || '');
+    const available = Number(payload?.available);
+    if (!itemId || !Number.isFinite(available)) return { ok: false, error: 'missing inventory level' };
+    for (const [key, entry] of Object.entries(state.docs)) {
+      if (!key.startsWith(prefix)) continue;
+      if (String(entry.data?.websiteInventoryItemId || '') !== itemId) continue;
+      if (Number(entry.data?.stock) === available) return { ok: true, topic, unchanged: 1 };
+      entry.data = { ...(entry.data || {}), stock: available, websiteSyncedAt: nowIso };
+      touch(resolved);
+      return { ok: true, topic, updated: 1 };
+    }
+    return { ok: true, skipped: 'inventory-item-not-linked' };
+  }
+
+  return { ok: true, skipped: 'ignored-topic' };
+}
+
 // ---------------------------------------------------------------- routes
 export function registerOtAccountRoutes(app) {
   const base = '/api/ot';
@@ -951,11 +1132,11 @@ export function registerOtAccountRoutes(app) {
 
   // ---- live mirror: Shopify -> this workspace ----------------------------
   // Shopify is the live source for a product's name, price, photos, handle and the
-  // stock number a storefront sale or the Shopify admin shows. The website admin,
-  // the AI Brands Agent and this app all write through Shopify, so a short poll keeps
-  // every device in step without tying the data to one browser session. The agent
-  // caches the store listing for two minutes, so this does not hammer Shopify.
-  const SYNC_INTERVAL_MS = Math.max(0, Number(process.env.OT_SYNC_INTERVAL_MS || 60000));
+  // stock number a storefront sale or the Shopify admin shows. Webhooks update the
+  // workspace instantly; this periodic pass is the safety net for a missed webhook or
+  // a store whose Admin API cannot register one. The agent caches the store listing
+  // for two minutes, so the safety net does not hammer Shopify.
+  const SYNC_INTERVAL_MS = Math.max(0, Number(process.env.OT_SYNC_INTERVAL_MS || 600000));
   const SYNC_MIN_GAP_MS = Math.max(5000, Number(process.env.OT_SYNC_MIN_GAP_MS || 45000));
   const SYNC_FRESH_GAP_MS = Math.max(30000, Number(process.env.OT_SYNC_FRESH_GAP_MS || 60000));
   const lastSyncAt = new Map();       // site -> ms of the last completed mirror
@@ -1065,6 +1246,7 @@ export function registerOtAccountRoutes(app) {
               ...entry.data,
               websiteProductId: websiteId,
               ...(variant.id ? { websiteVariantId: String(variant.id) } : {}),
+              ...(variant.inventory_item_id ? { websiteInventoryItemId: String(variant.inventory_item_id) } : {}),
             };
             linked.set(websiteId, entry);
             if (sku) unlinkedBySku.delete(mirrorSku(sku));
@@ -1091,6 +1273,7 @@ export function registerOtAccountRoutes(app) {
               ...(image ? { image } : {}),
               websiteProductId: websiteId,
               ...(variant.id ? { websiteVariantId: String(variant.id) } : {}),
+              ...(variant.inventory_item_id ? { websiteInventoryItemId: String(variant.inventory_item_id) } : {}),
               ...(handle ? { websiteHandle: handle, websiteUrl: `https://${site}/products/${encodeURIComponent(handle)}` } : {}),
               source: 'website',
               importedAt: nowIso,
@@ -1128,6 +1311,9 @@ export function registerOtAccountRoutes(app) {
           }
           if (variant.id && String(data.websiteVariantId || '') !== String(variant.id)) {
             patch.websiteVariantId = String(variant.id);
+          }
+          if (variant.inventory_item_id && String(data.websiteInventoryItemId || '') !== String(variant.inventory_item_id)) {
+            patch.websiteInventoryItemId = String(variant.inventory_item_id);
           }
         }
         if (data.websiteMissing) patch.websiteMissing = false;

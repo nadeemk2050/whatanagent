@@ -27,6 +27,12 @@ console.log("Environment Configuration Status:", {
 const app = express();
 
 app.use(cors());
+// Shopify webhooks must be verified against the raw body, so this route is registered
+// before the JSON parser below. Shopify cannot send our admin header, so the HMAC
+// signature checked in the handler is the authentication.
+app.post('/webhook/shopify/:store', express.raw({ type: 'application/json', limit: '5mb' }), (req, res) => {
+  handleShopifyWebhook(req, res);
+});
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
@@ -271,6 +277,217 @@ app.use(async (req, res, next) => {
     console.error('[STORES] token refresh failed:', e.message);
   }
   next();
+});
+
+// ── Instant updates from Shopify ─────────────────────────────────────────────
+// Webhooks are the primary path: a product edited in the Shopify admin, by this AI
+// agent or by OTACCOUNT reaches /webhook/shopify/<store> in about a second. That
+// invalidates this agent's product cache, updates the OTACCOUNT workspace and pings
+// any open dashboard through Server-Sent Events. Registration needs write_webhooks
+// and a public HTTPS address; if that is missing, OTACCOUNT's slow mirror still
+// reconciles everything.
+const PUBLIC_BASE_URL = String(
+  process.env.PUBLIC_BASE_URL
+  || (process.env.NODE_ENV === 'production' ? 'https://whatanagent.duckdns.org' : '')
+).replace(/\/+$/, '');
+const WEBHOOK_TOPICS = ['products/create', 'products/update', 'products/delete', 'inventory_levels/update'];
+const webhookState = new Map();   // store key -> { address, registered, error, locationCount, primaryLocationId, at }
+const EVENT_CLIENTS = new Map();  // store key -> Set(Express response) for SSE
+
+function webhookSecretFor(store) {
+  return String(store?.clientSecret || process.env.SHOPIFY_WEBHOOK_SECRET || process.env.SHOPIFY_CLIENT_SECRET || '');
+}
+
+function webhookAddressFor(store) {
+  return `${PUBLIC_BASE_URL}/ecommerce/webhook/shopify/${encodeURIComponent(store.key)}`;
+}
+
+async function shopifyAdmin(store, method, pathName, body) {
+  const token = await ensureStoreToken(store);
+  const res = await fetch(`https://${store.domain}/admin/api/${process.env.SHOPIFY_API_VERSION || '2024-04'}/${pathName}`, {
+    method,
+    headers: { 'X-Shopify-Access-Token': token, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  let json = {};
+  try { json = text ? JSON.parse(text) : {}; } catch (e) { json = {}; }
+  if (!res.ok) {
+    throw new Error(`Shopify ${method} ${String(pathName).split('?')[0]} failed ${res.status}: ${text.replace(/\s+/g, ' ').slice(0, 160)}`);
+  }
+  return json;
+}
+
+async function ensureStoreWebhooks(store) {
+  const at = Date.now();
+  if (!PUBLIC_BASE_URL) {
+    webhookState.set(store.key, { at, registered: [], error: 'PUBLIC_BASE_URL is not set' });
+    return;
+  }
+  if (!webhookSecretFor(store)) {
+    webhookState.set(store.key, { at, registered: [], error: 'no webhook secret for this store' });
+    return;
+  }
+  const address = webhookAddressFor(store);
+  const existing = await shopifyAdmin(store, 'GET', 'webhooks.json?limit=250');
+  const have = new Set((existing.webhooks || []).map((w) => `${w.topic}|${w.address}`));
+  const registered = [];
+  for (const topic of WEBHOOK_TOPICS) {
+    if (have.has(`${topic}|${address}`)) { registered.push(topic); continue; }
+    await shopifyAdmin(store, 'POST', 'webhooks.json', { webhook: { topic, address, format: 'json' } });
+    registered.push(topic);
+  }
+  let locationCount = 0;
+  let primaryLocationId = '';
+  try {
+    const loc = await shopifyAdmin(store, 'GET', 'locations.json');
+    const active = (loc.locations || []).filter((l) => l.active !== false);
+    locationCount = active.length;
+    primaryLocationId = active[0]?.id ? String(active[0].id) : '';
+  } catch (e) { /* locations only decide whether a per-location inventory event is safe */ }
+  webhookState.set(store.key, { at, address, registered, error: '', locationCount, primaryLocationId });
+  console.log(`[WEBHOOKS] ${store.key}: ${registered.length} topic(s) at ${address}`);
+}
+
+async function registerAllWebhooks() {
+  for (const store of STORE_REGISTRY.values()) {
+    try {
+      await ensureStoreWebhooks(store);
+    } catch (e) {
+      webhookState.set(store.key, { at: Date.now(), registered: [], error: e.message });
+      console.warn(`[WEBHOOKS] ${store.key}: ${e.message}`);
+    }
+  }
+}
+setTimeout(() => { registerAllWebhooks().catch(() => {}); }, 20000).unref?.();
+// A scope or network change can be fixed while the process keeps running; retry
+// periodically instead of waiting for the next deploy.
+setInterval(() => { registerAllWebhooks().catch(() => {}); }, 6 * 60 * 60 * 1000).unref?.();
+
+/** Public, secret-free view of webhook registration, used by /ecommerce/healthz. */
+export function webhookStatus() {
+  return [...STORE_REGISTRY.values()].map((store) => ({
+    key: store.key,
+    address: webhookAddressFor(store),
+    ...(webhookState.get(store.key) || { registered: [], error: 'not attempted yet' }),
+  }));
+}
+
+function broadcastStoreChange(storeKey, topic, productId = '') {
+  const clients = EVENT_CLIENTS.get(storeKey);
+  if (!clients || !clients.size) return;
+  const line = `data: ${JSON.stringify({ store: storeKey, topic, productId: String(productId || '') })}\n\n`;
+  for (const client of clients) {
+    try { client.write(line); } catch (e) { clients.delete(client); }
+  }
+}
+
+async function handleShopifyWebhook(req, res) {
+  try {
+    const rawKey = decodeURIComponent(String(req.params.store || ''))
+      .replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
+    const store = STORE_REGISTRY.get(rawKey)
+      || [...STORE_REGISTRY.values()].find((entry) => entry.domain === rawKey) || null;
+    if (!store) return res.status(404).json({ ok: false, error: 'unknown store' });
+
+    const secret = webhookSecretFor(store);
+    if (!secret) return res.status(401).json({ ok: false, error: 'webhook secret not configured for this store' });
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const received = String(req.get('x-shopify-hmac-sha256') || '');
+    const expected = crypto.createHmac('sha256', secret).update(raw).digest('base64');
+    const a = Buffer.from(expected);
+    const b = Buffer.from(received);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ ok: false, error: 'invalid signature' });
+    }
+    const shop = String(req.get('x-shopify-shop-domain') || '').toLowerCase();
+    if (shop && store.domain && shop !== store.domain) {
+      return res.status(401).json({ ok: false, error: 'shop mismatch' });
+    }
+
+    const topic = String(req.get('x-shopify-topic') || '');
+    let payload = {};
+    try { payload = raw.length ? JSON.parse(raw.toString('utf8')) : {}; } catch (e) {
+      return res.status(400).json({ ok: false, error: 'bad json' });
+    }
+
+    // A product change invalidates the list; a per-location inventory event can be
+    // patched in place, so a sale does not force a full catalogue refetch.
+    const info = webhookState.get(store.key) || {};
+    if (topic === 'inventory_levels/update' && Number(info.locationCount || 0) <= 1) {
+      const itemId = String(payload.inventory_item_id || '');
+      const available = Number(payload.available);
+      const cached = PRODUCT_CACHE.get(store.key);
+      let patched = false;
+      if (cached && Array.isArray(cached.products) && itemId && Number.isFinite(available)) {
+        for (const product of cached.products) {
+          for (const variant of product.variants || []) {
+            if (String(variant.inventory_item_id) !== itemId) continue;
+            variant.inventory_quantity = available;
+            product.stockTotal = (product.variants || [])
+              .reduce((sum, v) => sum + (Number(v.inventory_quantity) || 0), 0);
+            patched = true;
+          }
+        }
+      }
+      if (!patched) PRODUCT_CACHE.delete(store.key);
+    } else {
+      PRODUCT_CACHE.delete(store.key);
+    }
+
+    let applied = { ok: true, skipped: 'not-applied' };
+    try {
+      const { applyShopifyStoreEvent } = await import('../otaccount.mjs');
+      applied = applyShopifyStoreEvent({
+        site: store.key,
+        topic,
+        payload,
+        meta: { locationCount: info.locationCount || 0, primaryLocationId: info.primaryLocationId || '' },
+      });
+    } catch (e) {
+      console.warn('[WEBHOOK] workspace update skipped:', e.message);
+    }
+
+    broadcastStoreChange(store.key, topic, payload.id || payload.product_id || '');
+    res.json({ ok: true, topic, store: store.key, applied });
+  } catch (e) {
+    console.error('[WEBHOOK] failed:', e.message);
+    res.status(500).json({ ok: false, error: e.message });
+  }
+}
+
+// An open dashboard hears about a product change immediately; the payload is only the
+// store and topic, and the app then reads the normal API.
+app.get('/events', (req, res) => {
+  const key = String(req.query.store || '').toLowerCase();
+  const store = STORE_REGISTRY.get(key) || null;
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.write(`event: ready\ndata: ${JSON.stringify({ store: store ? store.key : '' })}\n\n`);
+  let timer = null;
+  if (store) {
+    if (!EVENT_CLIENTS.has(store.key)) EVENT_CLIENTS.set(store.key, new Set());
+    EVENT_CLIENTS.get(store.key).add(res);
+    timer = setInterval(() => { try { res.write(': ping\n\n'); } catch (e) { /* closed */ } }, 25000);
+    if (timer.unref) timer.unref();
+  }
+  req.on('close', () => {
+    if (timer) clearInterval(timer);
+    if (store) EVENT_CLIENTS.get(store.key)?.delete(res);
+  });
+});
+
+// Manual registration/check, behind the e-commerce admin guard in index.js.
+app.get('/api/webhooks/status', (req, res) => {
+  res.json({ ok: true, publicBaseUrl: PUBLIC_BASE_URL, stores: webhookStatus() });
+});
+app.post('/api/webhooks/ensure', async (req, res) => {
+  await registerAllWebhooks();
+  res.json({ ok: true, stores: webhookStatus() });
 });
 
 // Resolve the store for a request. Only the public key travels in a header.

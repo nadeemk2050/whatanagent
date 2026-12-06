@@ -1429,6 +1429,40 @@ function App() {
       }
     }
 
+    // Near-live dashboard: Shopify webhooks clear the server's product cache the moment
+    // a product changes (website admin, this agent or OTACCOUNT) and ping /ecommerce/events.
+    // Refetch on that ping, debounced, so an open stock summary reflects the change at once.
+    useEffect(() => {
+      let store = '';
+      try { store = localStorage.getItem('wat_ecom_store') || ''; } catch (e) { }
+      if (!store || typeof EventSource === 'undefined') return undefined;
+      const crossOrigin = /(^|\.)web\.app$|(^|\.)firebaseapp\.com$/.test(location.hostname)
+        ? 'https://whatanagent.duckdns.org' : '';
+      let alive = true;
+      let timer = null;
+      const refresh = async () => {
+        try {
+          const res = await fetch('/api/products');
+          const data = await res.json();
+          if (!alive || !Array.isArray(data.products)) return;
+          setProducts(data.products);
+          setSelectedProduct((prev) => (prev ? data.products.find((p) => String(p.id) === String(prev.id)) || prev : prev));
+        } catch (e) { /* keep the last good list */ }
+      };
+      const nudge = () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(refresh, 500);
+      };
+      const source = new EventSource(crossOrigin + '/ecommerce/events?store=' + encodeURIComponent(store));
+      source.onmessage = nudge;
+      source.onopen = nudge;
+      return () => {
+        alive = false;
+        if (timer) clearTimeout(timer);
+        source.close();
+      };
+    }, []);
+
 
   // Safely convert any value to a renderable string (handles objects from AI responses)
   const safeStr = (val) => {

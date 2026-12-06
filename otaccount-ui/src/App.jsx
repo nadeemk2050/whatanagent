@@ -75,17 +75,16 @@ export default function App() {
 
   const totalStock = filteredProducts.reduce((sum, p) => sum + (Number(p.stock) || 0), 0);
 
-  // Shopify is the live source: pull the website's current names, prices, photos and
-  // stock when the app opens and once a minute while it is visible. The server also
-  // mirrors on its own timer and throttles these calls, so this is cheap and it keeps
-  // a phone that was left on all day in step with edits made anywhere else.
+  // Shopify is the live source: webhooks update the workspace the moment something
+  // changes, so this only needs a cheap catch-up when the app is opened or brought
+  // back to the foreground. The server also mirrors every ten minutes as a net.
   useEffect(() => {
     if (!currentUser) return undefined;
     const pull = () => {
       if (!document.hidden) window.OT?.connectivity?.sync?.().catch(() => {});
     };
     const first = setTimeout(pull, 2000);
-    const timer = setInterval(pull, 60000);
+    const timer = setInterval(pull, 5 * 60 * 1000);
     document.addEventListener('visibilitychange', pull);
     return () => {
       clearTimeout(first);

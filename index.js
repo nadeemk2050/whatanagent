@@ -189,6 +189,10 @@ app.use((req, res, next) => {
   next();
 });
 // Large limit so dashboard image uploads (base64) and OCR imports fit through the JSON body.
+// Shopify webhooks are signed over the raw bytes, so this prefix is parsed as a Buffer
+// before the global JSON parser below. The e-commerce agent then verifies the HMAC and
+// reads the untouched body.
+app.use('/ecommerce/webhook', express.raw({ type: 'application/json', limit: '5mb' }));
 app.use(express.json({ limit: '30mb' }));
 
 // Note Book (AI notebook: voice -> paragraphs, refine, AlignTasks extraction, WhatsApp push/import, reminders)
@@ -269,12 +273,19 @@ app.get('/ecommerce/healthz', (req, res) => {
       stores = brandspointModule.storeStatus();
     }
   } catch (e) { /* health probe must never throw */ }
+  let webhooks = [];
+  try {
+    if (brandspointModule && typeof brandspointModule.webhookStatus === 'function') {
+      webhooks = brandspointModule.webhookStatus();
+    }
+  } catch (e) { /* health probe must never throw */ }
   res.json({
     ok: true,
     agentMounted: !!brandspointAgent,
     shellPresent: fs.existsSync(ecomShell),
     service: 'whatanagent-ecommerce',
     stores,
+    webhooks,
     // Presence flags only — lets a deploy be verified without ever reading a value.
     env: {
       BRANDLOVERS_CLIENT_ID: !!process.env.BRANDLOVERS_CLIENT_ID,
