@@ -111,6 +111,24 @@ jobs:
               "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
               "bash /opt/whatanagent/deploy/set-shopify-env.sh '$SHOP_URL' '$SHOP_TOKEN' 'brandloversofficialpk.com' '${SHOP2_DOMAIN:-brandloversofficial.myshopify.com}' '$SHOP2_TOKEN' '$SHOP2_CID' '$SHOP2_CSECRET' '$SHOP3_THEME_TOKEN' && sudo systemctl restart whatanagent"
 
+      # Outbound proxy for websites that block datacenter IPs (dwatson.pk and other WAFs).
+      # Set CATALOG_IMPORT_PROXY in repository secrets to route only source-site traffic
+      # through it; CATALOG_IMPORT_PROXY_HOSTS can limit it to specific hostnames.
+      - name: Sync import proxy into .env
+        continue-on-error: true
+        env:
+          PROXY_URL: ${{ secrets.CATALOG_IMPORT_PROXY }}
+          PROXY_HOSTS: ${{ secrets.CATALOG_IMPORT_PROXY_HOSTS }}
+        run: |
+          if [ -z "$PROXY_URL" ]; then
+            echo "::notice::CATALOG_IMPORT_PROXY is not set - sites that block the server IP stay unavailable"
+            exit 0
+          fi
+          printf '%s\n%s\n' "$PROXY_URL" "$PROXY_HOSTS" | \
+            ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=20 \
+              "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
+              "bash /opt/whatanagent/deploy/set-import-proxy.sh && sudo systemctl restart whatanagent"
+
       # The HDPE subdomain is a separate WordPress site. Its application password is
       # stored on the server so tooling there can publish without an admin login.
       - name: Sync WordPress credentials into .env

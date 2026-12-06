@@ -314,6 +314,7 @@
         Every website fetched for the cosmetics section. Open one to see its products, refresh its catalogue, or download its images.
         <div class="fade" style="margin-top:4px">Products from all of these websites are merged in <strong>All Cosmetics Databases</strong>.</div>
         <div class="fade" style="margin-top:4px">Full-size masters (1200px WebP) go to the Google Drive folder named on each card, in a sub-folder per website; only the 400px thumbnails stay on this server.</div>
+        <div class="fade" id="proxyNote" style="margin-top:4px;display:none"></div>
       </div>
     </div>
 
@@ -361,6 +362,7 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addTitle">
     <h2 id="addTitle">Add a website</h2>
     <p>Paste a store address. Shopify, WooCommerce and Magento stores are read directly; other sites are read from their product sitemap. Images can be downloaded from the new card afterwards.</p>
+    <p class="fade" style="margin:-6px 0 12px">Sites that answer 403 to this server (bot protection) need an outbound proxy set as <span class="mono">CATALOG_IMPORT_PROXY</span>.</p>
     <input id="addUrl" type="url" placeholder="https://store.com" autocomplete="off">
     <label class="meta-line" for="addMaxPages" style="display:block;margin:2px 0 4px">Max product pages for sitemap-only sites</label>
     <input id="addMaxPages" type="number" min="50" step="50" value="5000" style="max-width:180px">
@@ -477,6 +479,17 @@ function paintStatus(st) {
   const media = $('homeMedia');
   if (media) media.textContent = mediaLine(st);
   if (st && st.mirror) state.mirroring = Boolean(st.mirror.running);
+  const proxyNote = $('proxyNote');
+  if (proxyNote) {
+    const px = st && st.proxy;
+    if (px && px.enabled) {
+      proxyNote.style.display = '';
+      proxyNote.textContent = '🛡 Import proxy enabled'
+        + (px.hosts && px.hosts.length ? ' for ' + px.hosts.join(', ') : ' for all source requests') + '.';
+    } else {
+      proxyNote.style.display = 'none';
+    }
+  }
   if (!st) return;
   if (st.syncing) { p.textContent = 'Syncing…'; p.className = 'pill'; }
   else if (!st.meta || !st.meta.fetchedAt) { p.textContent = 'Not synced'; p.className = 'pill gray'; }

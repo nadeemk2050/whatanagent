@@ -59,6 +59,57 @@ const API_VERSION = process.env.SHOPIFY_API_VERSION || '2024-04';
 const PER_PAGE = 250;
 const SYNC_COOLDOWN_MS = 60 * 1000;
 const MASTER_MAX_W = 1200;
+
+// Optional outbound proxy for websites that block datacenter IPs. Only source-site
+// traffic (feed/API/scrape requests and source image downloads) is routed through it;
+// Google Drive and the rest of the service keep using the server's direct connection.
+//   CATALOG_IMPORT_PROXY=http://user:pass@proxy-host:port
+//   CATALOG_IMPORT_PROXY_HOSTS=dwatson.pk,caretobeauty.com   (empty = every source)
+const IMPORT_PROXY = String(process.env.CATALOG_IMPORT_PROXY || '').trim();
+const IMPORT_PROXY_HOSTS = String(process.env.CATALOG_IMPORT_PROXY_HOSTS || '')
+  .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+let importProxyAgent = null;
+let importProxyMod = null;
+let importProxyModPromise = null;
+let proxyWarnAt = 0;
+
+function warnProxy(msg) {
+  if (Date.now() - proxyWarnAt < 60000) return;
+  proxyWarnAt = Date.now();
+  console.warn('[CATALOG PROXY] ' + msg + ' (further proxy warnings suppressed for 60s)');
+}
+
+function shouldProxyUrl(url) {
+  if (!IMPORT_PROXY) return false;
+  if (!IMPORT_PROXY_HOSTS.length) return true;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return IMPORT_PROXY_HOSTS.some((h) => host === h || host.endsWith('.' + h));
+  } catch (e) { return false; }
+}
+
+// undici is imported lazily so an older Node without it never stops the server booting.
+async function sourceFetch(url, opts) {
+  if (!shouldProxyUrl(url)) return fetch(url, opts);
+  if (!importProxyModPromise) {
+    importProxyModPromise = import('undici')
+      .then((m) => { importProxyMod = m; return m; })
+      .catch((e) => { warnProxy('undici unavailable: ' + ((e && e.message) || e)); return null; });
+  }
+  await importProxyModPromise;
+  if (!importProxyMod) return fetch(url, opts);
+  try {
+    if (!importProxyAgent) importProxyAgent = new importProxyMod.ProxyAgent(IMPORT_PROXY);
+    return await importProxyMod.fetch(url, { ...opts, dispatcher: importProxyAgent });
+  } catch (e) {
+    warnProxy('request failed via proxy, falling back to direct: ' + ((e && e.message) || e));
+    return fetch(url, opts);
+  }
+}
+
+export function proxyStatus() {
+  return { enabled: !!IMPORT_PROXY, hosts: IMPORT_PROXY_HOSTS };
+}
 const MASTER_MAX_H = 1600;
 const THUMB_W = 400;
 const WEBP_QUALITY = 82;
@@ -886,7 +937,7 @@ async function fetchWithRetry(url, { tries = 3, timeout = 45000 } = {}) {
   let lastErr;
   for (let i = 0; i < tries; i++) {
     try {
-      const res = await fetch(url, {
+      const res = await sourceFetch(url, {
         signal: AbortSignal.timeout(timeout),
         headers: { 'User-Agent': 'WhatAnAgent-Catalog/1.0', Accept: 'image/*' },
       });
@@ -1278,7 +1329,7 @@ async function assertPublicUrl(raw) {
 }
 
 async function safeFetch(url, hops = 0, extraHeaders = {}) {
-  const res = await fetch(url, {
+  const res = await sourceFetch(url, {
     redirect: 'manual',
     headers: { 'user-agent': IMPORT_UA, accept: 'application/json, text/plain, */*', ...extraHeaders },
     signal: AbortSignal.timeout(30000),
@@ -1797,7 +1848,7 @@ async function magentoSuffix(origin, handle) {
   if (!handle) return '';
   for (const suffix of ['.html', '']) {
     try {
-      const r = await fetch(`${origin}/${handle}${suffix}`, {
+      const r = await sourceFetch(`${origin}/${handle}${suffix}`, {
         redirect: 'follow',
         headers: { 'user-agent': IMPORT_UA },
         signal: AbortSignal.timeout(15000),
@@ -2359,6 +2410,7 @@ export function registerCatalogRoutes(app) {
     res.set('Cache-Control', 'no-store');
     const st = catalogStatus();
     st.organize = organizeState;
+    st.proxy = proxyStatus();
     try {
       const store = await getDriveStore();
       st.drive = store
