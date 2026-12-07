@@ -1,18 +1,25 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useData } from "../../context/DataContext";
+import { usePermissions } from "../../context/PermissionsContext";
 import { FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight } from 'react-icons/fa';
 import WebsiteLinkButton from "../ui/WebsiteLinkButton";
 import WebsiteEditButton from "../ui/WebsiteEditButton";
 
 export default function InventoryView({ isActive, data, totalStock, onRowClick }) {
     const { loading } = useData();
+    const { can } = usePermissions();
+    const showWebsiteLink = can('inventory.websiteLink');
+    const showAgentEdit = can('inventory.agentEdit');
 
     const [currentPage, setCurrentPage] = useState(1);
 
-    // Reset page when data (search) changes
-    useEffect(() => {
+    // Reset to the first page when the search/filter result set changes. Adjusting
+    // state during render (rather than in an effect) avoids a stale first paint.
+    const [lastData, setLastData] = useState(data);
+    if (data !== lastData) {
+        setLastData(data);
         setCurrentPage(1);
-    }, [data]);
+    }
 
     if (!isActive) return null;
 
@@ -56,8 +63,8 @@ export default function InventoryView({ isActive, data, totalStock, onRowClick }
                             itemsToShow.map(p => (
                                 <tr key={p.id} onClick={onRowClick ? () => onRowClick(p.id) : undefined} style={{ cursor: onRowClick ? 'pointer' : 'default' }}>
                                     <td>
-                                        <WebsiteLinkButton product={p} />
-                                        <WebsiteEditButton product={p} />
+                                        {showWebsiteLink && <WebsiteLinkButton product={p} />}
+                                        {showAgentEdit && <WebsiteEditButton product={p} />}
                                         {p.websiteMissing && (
                                             <span title="This product no longer exists on the website"
                                                 style={{ marginRight: 6, fontSize: '0.72rem', color: '#b26a00' }}>⚠️</span>

@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { FaBolt, FaTimes, FaCartPlus, FaFileInvoice, FaListAlt, FaBoxOpen } from "react-icons/fa";
 import Header from "./components/Header";
 import InventoryView from "./components/views/InventoryView";
 import InvoicesView from "./components/views/InvoicesView";
@@ -46,6 +47,18 @@ export default function App() {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [showQuickActions, setShowQuickActions] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!showQuickActions) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setShowQuickActions(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showQuickActions]);
+
+  function runQuickAction(action) {
+    setShowQuickActions(false);
+    action();
+  }
 
   // Inventory Search State
   const [searchTerm, setSearchTerm] = useState("");
@@ -309,27 +322,65 @@ export default function App() {
               } : undefined}
             />
 
-            <div style={{ marginTop: '20px', marginBottom: '20px' }}>
-              {anyQuickAction && (
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => setShowQuickActions(!showQuickActions)}
-                  style={{ width: '100%', marginBottom: '10px' }}
-                >
-                  {showQuickActions ? 'Hide Quick Actions' : 'Show Quick Actions'}
-                </button>
-              )}
+            {anyQuickAction && (
+              <>
+                {showQuickActions && (
+                  <div className="qa-backdrop" onClick={() => setShowQuickActions(false)} />
+                )}
 
-              {showQuickActions && (
-                <div className="main-actions" style={{ padding: '15px', backgroundColor: '#f9f9f9', borderRadius: '8px', border: '1px solid #ddd' }}>
-                  {can('purchase.create') && <button className="btn" onClick={() => handleOpenModal('purchase')}>Purchase Invoice</button>}
-                  {can('sales.create') && <button className="btn" onClick={() => handleOpenModal('sales')}>Sales Voucher</button>}
-                  {can('sales.onDemand') && <button className="btn" onClick={handleAccessSalesOnDemand}>Sales on Demand</button>}
-                  {canManageProducts && <button className="btn btn-secondary" onClick={() => handleOpenModal('manage-products')}>Manage Products</button>}
-                  {can('reports.invoices') && <button className="btn btn-secondary" onClick={() => setActiveView('invoices')}>All Invoices Details</button>}
-                </div>
-              )}
-            </div>
+                {showQuickActions && (
+                  <div className="qa-panel" role="menu" aria-label="Quick actions">
+                    <div className="qa-panel-title">Quick actions</div>
+                    {can('purchase.create') && (
+                      <button type="button" role="menuitem" className="qa-item"
+                        onClick={() => runQuickAction(() => handleOpenModal('purchase'))}>
+                        <span className="qa-item-icon qa-blue"><FaCartPlus size={15} /></span>
+                        <span className="qa-item-text"><strong>Purchase Invoice</strong><small>Book stock in</small></span>
+                      </button>
+                    )}
+                    {can('sales.create') && (
+                      <button type="button" role="menuitem" className="qa-item"
+                        onClick={() => runQuickAction(() => handleOpenModal('sales'))}>
+                        <span className="qa-item-icon qa-green"><FaFileInvoice size={15} /></span>
+                        <span className="qa-item-text"><strong>Sales Voucher</strong><small>Book stock out</small></span>
+                      </button>
+                    )}
+                    {can('sales.onDemand') && (
+                      <button type="button" role="menuitem" className="qa-item"
+                        onClick={() => runQuickAction(handleAccessSalesOnDemand)}>
+                        <span className="qa-item-icon qa-amber"><FaBolt size={15} /></span>
+                        <span className="qa-item-text"><strong>Sales on Demand</strong><small>Take a live order</small></span>
+                      </button>
+                    )}
+                    {canManageProducts && (
+                      <button type="button" role="menuitem" className="qa-item"
+                        onClick={() => runQuickAction(() => handleOpenModal('manage-products'))}>
+                        <span className="qa-item-icon qa-violet"><FaBoxOpen size={15} /></span>
+                        <span className="qa-item-text"><strong>Manage Products</strong><small>Add or edit the catalogue</small></span>
+                      </button>
+                    )}
+                    {can('reports.invoices') && (
+                      <button type="button" role="menuitem" className="qa-item"
+                        onClick={() => runQuickAction(() => setActiveView('invoices'))}>
+                        <span className="qa-item-icon qa-cyan"><FaListAlt size={15} /></span>
+                        <span className="qa-item-text"><strong>All Invoices Details</strong><small>Purchase and sales history</small></span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  className={`qa-fab ${showQuickActions ? 'qa-fab-open' : ''}`}
+                  onClick={() => setShowQuickActions(v => !v)}
+                  aria-label={showQuickActions ? 'Close quick actions' : 'Show quick actions'}
+                  aria-expanded={showQuickActions}
+                  title="Quick actions"
+                >
+                  {showQuickActions ? <FaTimes size={20} /> : <FaBolt size={20} />}
+                </button>
+              </>
+            )}
           </div>
         )}
 
