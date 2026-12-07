@@ -107,6 +107,15 @@ const stub = http.createServer((req, res) => {
         level: { inventoryItemId: '777', locationId: '1', available: body?.available },
       });
     }
+    if (req.method === 'POST' && url.pathname === '/ecommerce/api/store/stock-policy/no-order-deductions') {
+      return send(200, {
+        ok: true,
+        policy: 'no-order-deductions',
+        updated: 1,
+        skipped: 0,
+        failed: 0,
+      });
+    }
     return send(404, { ok: false, error: 'stub has no route for ' + req.method + ' ' + url.pathname });
   });
 });
@@ -213,11 +222,14 @@ check('a second backfill is a no-op', r.body.scanned === 0 && r.body.updated ===
 // ---------------------------------------------------------------------------
 r = await request('POST', '/connectivity/sync?site=' + SITE, {}, owner);
 check('sync reports the mirrored product', r.status === 200 && r.body.updated >= 1, r.body);
+check('sync applies the no-order-deduction stock policy',
+  r.status === 200 && r.body.stockPolicy?.policy === 'no-order-deductions', r.body.stockPolicy);
 
 r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
 const mirrored = r.body.doc.data;
 check('a website rename reaches the workspace name', mirrored.name === 'ABH Cool Brown Lip Velvet', mirrored);
-check('website stock and price are mirrored', Number(mirrored.stock) === 7 && Number(mirrored.price) === 100, mirrored);
+check('website cart/order quantity does not replace OTACCOUNT stock', Number(mirrored.stock) === 3, mirrored);
+check('website price is still mirrored independently', Number(mirrored.price) === 100, mirrored);
 
 // ---------------------------------------------------------------------------
 // 4d. webhooks reach the workspace without waiting for the mirror
@@ -233,6 +245,7 @@ let event = applyShopifyStoreEvent({
 check('a product webhook updates the workspace instantly', event.ok && event.updated === 1, event);
 r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
 check('the webhook name is stored', r.body.doc.data.name === 'ABH Lip Velvet — Website Edit', r.body.doc.data);
+check('a product webhook quantity is not copied into OTACCOUNT stock', Number(r.body.doc.data.stock) === 3, r.body.doc.data);
 check('the webhook stores the inventory item for stock events', String(r.body.doc.data.websiteInventoryItemId) === '777', r.body.doc.data);
 
 event = applyShopifyStoreEvent({

@@ -61,6 +61,7 @@ export const STORE_API_CATALOG = [
   { category: 'Inventory', method: 'POST', path: 'inventory/set', write: true, description: 'Set an absolute available quantity (variantId is accepted).' },
   { category: 'Inventory', method: 'POST', path: 'inventory/adjust', write: true, description: 'Add or remove stock by a relative delta.' },
   { category: 'Inventory', method: 'POST', path: 'inventory/bulk-set', write: true, description: 'Set quantities for many items in one call.' },
+  { category: 'Inventory', method: 'POST', path: 'stock-policy/no-order-deductions', write: true, description: 'Disable Shopify quantity tracking so carts and placed orders never reduce stock.' },
 
   // ---- orders (read-only: reconciliation, never a silent write) ---------
   { category: 'Orders', method: 'GET', path: 'orders', write: false, description: 'List orders (status, dates, financial and fulfilment status).' },

@@ -541,14 +541,65 @@ export function createStoreApi({ getConfig, onChange } = {}) {
     send(res, { inventoryItemId, levels: (data.inventory_levels || []).map(mapLevel) });
   }));
 
+  router.post('/stock-policy/no-order-deductions', withCred(async (req, res, cred) => {
+    let updated = 0;
+    let skipped = 0;
+    let failed = 0;
+    let sinceId = '';
+    for (;;) {
+      const query = { limit: 250, status: 'any', ...(sinceId ? { since_id: sinceId } : {}) };
+      const { data, next } = await shopifyRequest(cred, 'GET', 'products.json', { query });
+      const products = data.products || [];
+      if (!products.length) break;
+      for (const product of products) {
+        for (const variant of product.variants || []) {
+          if (String(variant.inventory_management || '') !== 'shopify') {
+            skipped += 1;
+            continue;
+          }
+          try {
+            await shopifyRequest(cred, 'PUT', `variants/${needId(variant.id, 'variant id')}.json`, {
+              body: { variant: { id: Number(variant.id), inventory_management: null } },
+            });
+            updated += 1;
+          } catch (error) {
+            failed += 1;
+          }
+        }
+      }
+      if (!next) break;
+      const lastId = String(products[products.length - 1]?.id || '');
+      if (!lastId || lastId === sinceId) break;
+      sinceId = lastId;
+    }
+    send(res, {
+      policy: 'no-order-deductions',
+      updated,
+      skipped,
+      failed,
+    });
+  }));
+
   router.post('/inventory/set', withCred(async (req, res, cred) => {
     const body = req.body || {};
     const inventoryItemId = await resolveInventoryItemId(cred, body);
     const locationId = await resolveLocationId(cred, body.locationId ?? body.location_id);
     const available = toInt(body.available ?? body.quantity, 'available', { min: 0 });
+    if (body.variantId) {
+      const variantId = needId(body.variantId, 'variantId');
+      await shopifyRequest(cred, 'PUT', `variants/${variantId}.json`, {
+        body: { variant: { id: Number(variantId), inventory_management: 'shopify' } },
+      });
+    }
     const { data } = await shopifyRequest(cred, 'POST', 'inventory_levels/set.json', {
       body: { inventory_item_id: Number(inventoryItemId), location_id: Number(locationId), available },
     });
+    if (body.variantId) {
+      const variantId = needId(body.variantId, 'variantId');
+      await shopifyRequest(cred, 'PUT', `variants/${variantId}.json`, {
+        body: { variant: { id: Number(variantId), inventory_management: null } },
+      });
+    }
     send(res, { level: mapLevel(data.inventory_level || {}) }, {
       inventoryItemId, locationId, available,
     });
@@ -560,6 +611,12 @@ export function createStoreApi({ getConfig, onChange } = {}) {
     const locationId = await resolveLocationId(cred, body.locationId ?? body.location_id);
     const availableAdjustment = toInt(body.availableAdjustment ?? body.adjustment ?? body.delta,
       'availableAdjustment', { min: -1000000, max: 1000000 });
+    if (body.variantId) {
+      const variantId = needId(body.variantId, 'variantId');
+      await shopifyRequest(cred, 'PUT', `variants/${variantId}.json`, {
+        body: { variant: { id: Number(variantId), inventory_management: 'shopify' } },
+      });
+    }
     const { data } = await shopifyRequest(cred, 'POST', 'inventory_levels/adjust.json', {
       body: {
         inventory_item_id: Number(inventoryItemId),
@@ -567,6 +624,12 @@ export function createStoreApi({ getConfig, onChange } = {}) {
         available_adjustment: availableAdjustment,
       },
     });
+    if (body.variantId) {
+      const variantId = needId(body.variantId, 'variantId');
+      await shopifyRequest(cred, 'PUT', `variants/${variantId}.json`, {
+        body: { variant: { id: Number(variantId), inventory_management: null } },
+      });
+    }
     send(res, { level: mapLevel(data.inventory_level || {}) }, {
       inventoryItemId, locationId, availableAdjustment, reason: body.reason || '',
     });
@@ -585,10 +648,29 @@ export function createStoreApi({ getConfig, onChange } = {}) {
         const inventoryItemId = await resolveInventoryItemId(cred, entry);
         const locationId = entry.locationId ? needId(entry.locationId, 'locationId') : defaultLocationId;
         const available = toInt(entry.available ?? entry.quantity, 'available', { min: 0 });
+        if (entry.variantId) {
+          const variantId = needId(entry.variantId, 'variantId');
+          await shopifyRequest(cred, 'PUT', `variants/${variantId}.json`, {
+            body: { variant: { id: Number(variantId), inventory_management: 'shopify' } },
+          });
+        }
         const { data } = await shopifyRequest(cred, 'POST', 'inventory_levels/set.json', {
           body: { inventory_item_id: Number(inventoryItemId), location_id: Number(locationId), available },
         });
-        results.push({ ok: true, inventoryItemId, locationId, available, level: mapLevel(data.inventory_level || {}) });
+        if (entry.variantId) {
+          const variantId = needId(entry.variantId, 'variantId');
+          await shopifyRequest(cred, 'PUT', `variants/${variantId}.json`, {
+            body: { variant: { id: Number(variantId), inventory_management: null } },
+          });
+        }
+        results.push({
+          ok: true,
+          inventoryItemId,
+          variantId: entry.variantId ? String(entry.variantId) : null,
+          locationId,
+          available,
+          level: mapLevel(data.inventory_level || {}),
+        });
       } catch (error) {
         results.push({
           ok: false,

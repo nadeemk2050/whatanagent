@@ -213,8 +213,9 @@ function listDocs(state, pathName) {
 
 // ---------------------------------------------------------------- live events
 // Shopify pushes products/* and inventory_levels/update webhooks into the AI agent,
-// which calls applyShopifyStoreEvent() so this workspace changes at the same moment
-// as the storefront. The periodic mirror is only the safety net for a missed webhook.
+// which calls applyShopifyStoreEvent(). Product quantities are informational; carts
+// and orders must not replace OTACCOUNT stock. Only explicit inventory writes update
+// the workspace from the inventory route.
 
 /** The products collection this workspace uses; the most populated path wins. */
 function storeProductsPath(state) {
@@ -251,7 +252,7 @@ function storeProductDoc(product, site, nowIso) {
   const handle = String(product?.handle || '');
   return {
     name: normaliseProductName(title || sku || ('web-' + String(product?.id || '')), product?.vendor),
-    stock: Number.isFinite(stock) ? stock : 0,
+    stock: 0,
     ...(sku ? { sku } : {}),
     ...(price > 0 ? { price } : {}),
     ...(barcode ? { barcode } : {}),
@@ -282,7 +283,6 @@ function storeMergeProductDoc(data, product, site, nowIso) {
   if (sku) patch.sku = sku;
   if (barcode) patch.barcode = barcode;
   if (Number.isFinite(price)) patch.price = price;
-  if (Number.isFinite(stock)) patch.stock = stock;
   if (image) patch.image = image;
   if (handle) {
     patch.websiteHandle = handle;
@@ -1076,6 +1076,38 @@ export function registerOtAccountRoutes(app) {
       const qs = new URLSearchParams(query).toString();
       const body = method === 'GET' ? undefined : await readJsonBody(req);
       const result = await ecommerceCall(`/store/${suffix}${qs ? '?' + qs : ''}`, { site: ctx.site, method, body });
+      // Explicit OTACCOUNT stock writes update the workspace immediately. Carts and
+      // placed orders are read through order APIs only and never reach this branch.
+      if (method !== 'GET' && (suffix === 'inventory/set' || suffix === 'inventory/adjust' || suffix === 'inventory/bulk-set')) {
+        const state = load(ctx.site);
+        const updates = [];
+        if (suffix === 'inventory/bulk-set') {
+          for (const row of (result.results || [])) {
+            if (row?.ok && Number.isFinite(Number(row.available))) {
+              updates.push({ variantId: row.variantId, inventoryItemId: row.inventoryItemId, stock: Number(row.available) });
+            }
+          }
+        } else if (Number.isFinite(Number(result.level?.available))) {
+          updates.push({
+            variantId: body?.variantId,
+            inventoryItemId: result.inventoryItemId,
+            stock: Number(result.level.available),
+          });
+        }
+        let changed = false;
+        for (const update of updates) {
+          for (const [key, entry] of Object.entries(state.docs || {})) {
+            const data = entry.data || {};
+            const variantMatch = update.variantId && String(data.websiteVariantId || '') === String(update.variantId);
+            const itemMatch = update.inventoryItemId && String(data.websiteInventoryItemId || '') === String(update.inventoryItemId);
+            if (!variantMatch && !itemMatch) continue;
+            if (Number(data.stock) === update.stock) continue;
+            entry.data = { ...data, stock: update.stock, websiteSyncedAt: new Date().toISOString() };
+            changed = true;
+          }
+        }
+        if (changed) touch(ctx.site);
+      }
       res.json(result);
     } catch (e) {
       res.status(502).json({ ok: false, error: e.message });
@@ -1188,6 +1220,18 @@ export function registerOtAccountRoutes(app) {
           body: { variantId, available: Number(body.quantity) },
         });
         level = result.level || null;
+        if (level && Number.isFinite(Number(level.available))) {
+          const state = load(ctx.site);
+          let changed = false;
+          for (const entry of Object.values(state.docs || {})) {
+            const data = entry.data || {};
+            if (String(data.websiteVariantId || '') !== variantId) continue;
+            if (Number(data.stock) === Number(level.available)) continue;
+            entry.data = { ...data, stock: Number(level.available), websiteSyncedAt: new Date().toISOString() };
+            changed = true;
+          }
+          if (changed) touch(ctx.site);
+        }
         applied.push('quantity');
       }
 
@@ -1338,7 +1382,7 @@ export function registerOtAccountRoutes(app) {
             id: docId,
             data: {
               name: cleanTitle || sku || docId,
-              stock: Number.isFinite(stock) ? stock : 0,
+              stock: 0,
               ...(sku ? { sku } : {}),
               ...(price > 0 ? { price } : {}),
               ...(barcode ? { barcode } : {}),
@@ -1373,8 +1417,6 @@ export function registerOtAccountRoutes(app) {
           if (barcode && data.barcode !== barcode) patch.barcode = barcode;
           const localPrice = Number(data.price);
           if (Number.isFinite(price) && (!Number.isFinite(localPrice) || localPrice !== price)) patch.price = price;
-          const localStock = Number(data.stock);
-          if (Number.isFinite(stock) && (!Number.isFinite(localStock) || localStock !== stock)) patch.stock = stock;
           if (image && data.image !== image) patch.image = image;
           if (handle && data.websiteHandle !== handle) patch.websiteHandle = handle;
           if (handle) {
@@ -1427,7 +1469,19 @@ export function registerOtAccountRoutes(app) {
         bypassGap: isOwner && req.query.fresh === 'true',
         fresh: isOwner && req.query.fresh === 'true',
       });
-      res.json({ ok: true, ...result });
+      let policy = null;
+      if (isOwner) {
+        try {
+          policy = await ecommerceCall('/store/stock-policy/no-order-deductions', {
+            site: ctx.site,
+            method: 'POST',
+            body: {},
+          });
+        } catch (e) {
+          policy = { ok: false, error: e.message };
+        }
+      }
+      res.json({ ok: true, ...result, ...(policy ? { stockPolicy: policy } : {}) });
     } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
   });
 
@@ -1446,6 +1500,11 @@ export function registerOtAccountRoutes(app) {
         if (!state.binding?.connected) continue;
         try {
           await syncSiteProducts(site);
+          await ecommerceCall('/store/stock-policy/no-order-deductions', {
+            site,
+            method: 'POST',
+            body: {},
+          });
         } catch (e) {
           console.error('[OTACCOUNT] live mirror failed for ' + site + ': ' + e.message);
         }

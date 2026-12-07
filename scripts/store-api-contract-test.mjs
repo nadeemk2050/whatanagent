@@ -36,7 +36,7 @@ const fixture = (pathName) => {
         id: 501, title: 'ABH Cool Brown Lip Velvet', handle: 'abh-lip', status: 'active', vendor: 'Brands Point',
         product_type: 'Lipstick', tags: 'lip, brown',
         images: [{ id: 77, src: 'https://cdn.example.com/lip.webp', alt: 'Lip', position: 1 }],
-        variants: [{ id: 9001, product_id: 501, sku: 'ABH-CLB-LV', barcode: '689304151030', price: '100.00', compare_at_price: '120.00', inventory_item_id: 777, inventory_quantity: 7 }],
+        variants: [{ id: 9001, product_id: 501, sku: 'ABH-CLB-LV', barcode: '689304151030', price: '100.00', compare_at_price: '120.00', inventory_item_id: 777, inventory_quantity: 7, inventory_management: 'shopify', inventory_policy: 'deny' }],
       }],
     };
   }
@@ -136,6 +136,13 @@ check('a non-numeric price is refused before Shopify', r.status === 400 && /pric
 
 r = await call('PUT', '/variants/abc', { price: '10.00' });
 check('a non-numeric id is refused before Shopify', r.status === 400 && /numeric id/.test(r.body.error), r.body);
+
+r = await call('POST', '/stock-policy/no-order-deductions');
+const trackingOff = shopifyCalls.find((c) => c.pathName === 'variants/9001.json'
+  && c.method === 'PUT' && c.body?.variant?.inventory_management === null);
+check('stock policy disables order-time inventory tracking',
+  r.status === 200 && r.body.policy === 'no-order-deductions' && r.body.updated === 1
+  && trackingOff, r.body);
 
 r = await call('POST', '/inventory/set', { variantId: '9001', available: 3 });
 const setCall = shopifyCalls.filter((c) => c.pathName === 'inventory_levels/set.json').pop();
