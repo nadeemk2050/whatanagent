@@ -3,7 +3,7 @@ import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { collection, doc, runTransaction, updateDoc } from "firebase/firestore";
-import { FaTrash, FaPlus, FaSave } from "react-icons/fa";
+import { FaTrash, FaPlus, FaSave, FaCamera, FaUpload } from "react-icons/fa";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import { MAX_INVOICE_IMAGES, prepareInvoiceImages, uploadInvoiceImages } from "../../connectivity/invoiceImages";
@@ -21,6 +21,7 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
     const [images, setImages] = useState([]);
     const [loading, setLoading] = useState(false);
     const imageInputRef = useRef(null);
+    const cameraInputRef = useRef(null);
 
     if (!isOpen) return null;
 
@@ -265,19 +266,38 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                         </button>
                     </div>
 
-                    {/* Slip photos — up to 15, compressed in the browser to under 100 KB each */}
+                    {/* Slip photos — camera shot or gallery/device upload, up to 15, compressed to under 100 KB each */}
                     <div className="txn-images">
                         <div className="txn-images-head">
                             <span>Slip images <small>({images.length}/{MAX_INVOICE_IMAGES})</small></span>
-                            <button
-                                type="button"
-                                className="btn btn-secondary txn-add-item-btn"
-                                onClick={() => imageInputRef.current?.click()}
-                                disabled={images.length >= MAX_INVOICE_IMAGES}
-                                title="Attach photos of the slip"
-                            >
-                                <FaPlus size={11} /> Photo
-                            </button>
+                            <div className="txn-images-actions">
+                                <button
+                                    type="button"
+                                    className="btn btn-secondary txn-add-item-btn"
+                                    onClick={() => cameraInputRef.current?.click()}
+                                    disabled={images.length >= MAX_INVOICE_IMAGES}
+                                    title="Take a photo of the slip with the camera"
+                                >
+                                    <FaCamera size={11} /> Camera
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn btn-secondary txn-add-item-btn"
+                                    onClick={() => imageInputRef.current?.click()}
+                                    disabled={images.length >= MAX_INVOICE_IMAGES}
+                                    title="Upload photos from this device"
+                                >
+                                    <FaUpload size={11} /> Upload
+                                </button>
+                            </div>
+                            <input
+                                ref={cameraInputRef}
+                                type="file"
+                                accept="image/*"
+                                capture="environment"
+                                style={{ display: 'none' }}
+                                onChange={handleImagesPicked}
+                            />
                             <input
                                 ref={imageInputRef}
                                 type="file"

@@ -214,6 +214,8 @@
 
 .txn-images-head small { font-weight: 500; color: #78909c; }
 
+.txn-images-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
 .txn-thumbs {
   display: flex;
   gap: 8px;
