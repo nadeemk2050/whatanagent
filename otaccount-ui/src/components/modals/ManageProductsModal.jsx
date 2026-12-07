@@ -258,7 +258,6 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
 
     function handleDeleteProduct(product) {
         if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
-        if (!confirmProductPassword("delete")) return;
         const productId = product.id;
 
         // Check for associated transactions
@@ -286,7 +285,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
             } catch (err) {
                 showMessageBox("Error", err.message);
             }
-        }, null, true);
+        }, null, true, "abcd");
     }
 
     /* ── Compact "add product" dialog used when opened from a purchase/sales voucher ── */
