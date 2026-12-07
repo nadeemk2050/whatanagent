@@ -1,17 +1,20 @@
-import { useState, useMemo, useEffect } from "react";
+import { Fragment, useState, useMemo, useEffect } from "react";
 import { useData } from "../../context/DataContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import jsPDF from "jspdf";
 import "jspdf-autotable";
 import * as XLSX from "xlsx";
 import SearchableSelect from "../SearchableSelect";
-import { FaArrowLeft, FaFilePdf, FaFileExcel, FaTimes } from "react-icons/fa";
+import { FaArrowLeft, FaFilePdf, FaFileExcel, FaTimes, FaListUl, FaAlignLeft } from "react-icons/fa";
 
 export default function ProductLedgerModal({ isOpen, onClose, initialProductId, onViewTransaction }) {
     const { products, purchaseInvoices, salesVouchers } = useData();
     const { showMessageBox } = useMessageBox();
 
     const [selectedProductId, setSelectedProductId] = useState(initialProductId || "");
+    // Compact (cond) shows one line per movement; detailed (detl) adds the narration
+    // under each line. Compact is the default so the table stays narrow on phones.
+    const [detailed, setDetailed] = useState(false);
 
     useEffect(() => {
         if (isOpen && initialProductId) {
@@ -104,12 +107,12 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
             bal += entry.balanceChange;
             const purQty = entry.type === 'Purchase' ? entry.quantity : '';
             const saleQty = entry.type === 'Sale' ? entry.quantity : '';
-            return [entry.date, entry.type, purQty, saleQty, entry.refNo, entry.party, entry.narration, bal];
+            return [entry.date, entry.refNo, purQty, saleQty, bal, entry.party, entry.narration];
         });
 
         doc.autoTable({
             startY: 45,
-            head: [["Date", "Type", "Pur Qty", "Sale Qty", "Ref No.", "Party", "Narration", "Balance"]],
+            head: [["Date", "Ref", "Pur Qty", "Sold Qty", "Balance", "Party", "Narration"]],
             body: body,
         });
         doc.save(`ledger_${product.name}.pdf`);
@@ -125,12 +128,12 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
             [`Total Purchased: ${summaryStats.totalPurchased}`, `Records: ${summaryStats.purchaseCount}`],
             [`Total Sold: ${summaryStats.totalSold}`, `Records: ${summaryStats.saleCount}`],
             [],
-            ["Date", "Type", "Pur Qty", "Sale Qty", "Ref No.", "Party", "Narration", "Balance"],
+            ["Date", "Ref", "Pur Qty", "Sold Qty", "Balance", "Party", "Narration"],
             ...ledgerEntries.map(entry => {
                 bal += entry.balanceChange;
                 const purQty = entry.type === 'Purchase' ? entry.quantity : '';
                 const saleQty = entry.type === 'Sale' ? entry.quantity : '';
-                return [entry.date, entry.type, purQty, saleQty, entry.refNo, entry.party, entry.narration, bal];
+                return [entry.date, entry.refNo, purQty, saleQty, bal, entry.party, entry.narration];
             })
         ];
 
@@ -157,6 +160,16 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                     </div>
                 </div>
                 <div className="rpt-actions">
+                    <button
+                        type="button"
+                        className={`rpt-toggle-btn ${detailed ? 'active' : ''}`}
+                        onClick={() => setDetailed(v => !v)}
+                        title={detailed ? "Switch to compact view" : "Switch to detailed view (shows narration)"}
+                        aria-pressed={detailed}
+                    >
+                        {detailed ? <FaListUl size={13} /> : <FaAlignLeft size={13} />}
+                        {detailed ? "Cond" : "Detl"}
+                    </button>
                     <button className="rpt-icon-btn red" onClick={handleDownloadPDF}
                         disabled={!selectedProductId || ledgerEntries.length === 0}
                         title="Download PDF" aria-label="Download PDF">
@@ -205,40 +218,47 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                 </div>
 
                 <div className="rpt-scroll">
-                    <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '800px' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '680px' }}>
                         <thead style={{ position: 'sticky', top: 0, backgroundColor: '#007bff', color: 'white', zIndex: 10 }}>
                             <tr>
                                 <th style={{ padding: '10px' }}>Date</th>
-                                <th style={{ padding: '10px' }}>Type</th>
+                                <th style={{ padding: '10px' }}>Ref</th>
                                 <th style={{ padding: '10px', textAlign: 'right' }}>Pur Qty</th>
                                 <th style={{ padding: '10px', textAlign: 'right' }}>Sold Qty</th>
-                                <th style={{ padding: '10px' }}>Ref</th>
-                                <th style={{ padding: '10px' }}>Party</th>
-                                <th style={{ padding: '10px' }}>Narration</th>
                                 <th style={{ padding: '10px', textAlign: 'right' }}>Balance</th>
+                                <th style={{ padding: '10px' }}>Party</th>
                             </tr>
                         </thead>
                         <tbody>
                             {ledgerEntries.length === 0 ? (
-                                <tr><td colSpan="8" style={{ textAlign: 'center', padding: '20px' }}>No transactions found.</td></tr>
+                                <tr><td colSpan="6" style={{ textAlign: 'center', padding: '20px' }}>No transactions found.</td></tr>
                             ) : (
                                 ledgerEntries.map((entry, idx) => {
                                     runningBalance += entry.balanceChange;
+                                    const balance = runningBalance;
                                     return (
-                                        <tr key={idx}
-                                            onClick={() => onViewTransaction && onViewTransaction(entry.originalRef, entry.type)}
-                                            style={{ borderBottom: '1px solid #eee', cursor: 'pointer' }}
-                                            title="Click to view details"
-                                        >
-                                            <td style={{ padding: '10px' }}>{entry.date}</td>
-                                            <td style={{ padding: '10px', color: entry.type === 'Purchase' ? 'orange' : 'green' }}>{entry.type}</td>
-                                            <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold' }}>{entry.type === 'Purchase' ? entry.quantity : '-'}</td>
-                                            <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold' }}>{entry.type === 'Sale' ? entry.quantity : '-'}</td>
-                                            <td style={{ padding: '10px' }}>{entry.refNo}</td>
-                                            <td style={{ padding: '10px' }}>{entry.party}</td>
-                                            <td style={{ padding: '10px' }}>{entry.narration}</td>
-                                            <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold' }}>{runningBalance}</td>
-                                        </tr>
+                                        <Fragment key={idx}>
+                                            <tr
+                                                onClick={() => onViewTransaction && onViewTransaction(entry.originalRef, entry.type)}
+                                                style={{ borderBottom: detailed ? 'none' : '1px solid #eee', cursor: 'pointer' }}
+                                                title="Click to view details"
+                                            >
+                                                <td style={{ padding: '10px' }}>{entry.date}</td>
+                                                <td style={{ padding: '10px' }}>{entry.refNo}</td>
+                                                <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#b45309' }}>{entry.type === 'Purchase' ? entry.quantity : '-'}</td>
+                                                <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#047857' }}>{entry.type === 'Sale' ? entry.quantity : '-'}</td>
+                                                <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold' }}>{balance}</td>
+                                                <td style={{ padding: '10px' }}>{entry.party}</td>
+                                            </tr>
+                                            {detailed && (
+                                                <tr className="ledger-detail-row">
+                                                    <td colSpan="6">
+                                                        <span className="ledger-detail-label">{entry.type}</span>
+                                                        {entry.narration ? entry.narration : <em style={{ color: '#94a3b8' }}>No narration</em>}
+                                                    </td>
+                                                </tr>
+                                            )}
+                                        </Fragment>
                                     );
                                 })
                             )}

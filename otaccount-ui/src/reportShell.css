@@ -97,6 +97,51 @@
   box-shadow: none;
 }
 
+/* Compact / detailed toggle (Product Ledger) */
+.rpt-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #4338ca;
+  font-weight: 800;
+  font-size: 0.76rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.rpt-toggle-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14); }
+.rpt-toggle-btn.active { background: linear-gradient(135deg, #6366f1, #8b5cf6); border-color: transparent; color: #ffffff; }
+
+/* Narration line revealed in detailed mode */
+.ledger-detail-row td {
+  background: #f8fafc !important;
+  border-bottom: 1px solid #eef2f7;
+  padding: 8px 15px !important;
+  font-size: 0.82rem;
+  color: #475569;
+}
+
+.ledger-detail-label {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-weight: 800;
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
 .rpt-search {
   display: flex;
   align-items: center;
@@ -353,6 +398,7 @@
   .rpt-shell { padding: 10px; gap: 10px; }
   .rpt-head { gap: 8px; }
   .rpt-icon-btn { width: 38px; height: 38px; border-radius: 10px; }
+  .rpt-toggle-btn { height: 38px; padding: 0 11px; }
   .rpt-sub { font-size: 0.74rem; }
   .rpt-body table { font-size: 0.8rem; }
   .rpt-body th, .rpt-body td { padding: 8px 10px !important; }
