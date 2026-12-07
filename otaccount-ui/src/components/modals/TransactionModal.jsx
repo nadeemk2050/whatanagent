@@ -6,7 +6,7 @@ import { collection, doc, runTransaction, updateDoc } from "firebase/firestore";
 import { FaTrash, FaPlus, FaSave, FaCamera, FaUpload } from "react-icons/fa";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
-import { MAX_INVOICE_IMAGES, prepareInvoiceImages, uploadInvoiceImages } from "../../connectivity/invoiceImages";
+import { MAX_INVOICE_IMAGES, prepareInvoiceImage, uploadInvoiceImages } from "../../connectivity/invoiceImages";
 import SearchableSelect from "../SearchableSelect";
 
 export default function TransactionModal({ isOpen, onClose, type, onAddNewProduct }) {
@@ -19,6 +19,7 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
     const [narration, setNarration] = useState("");
     const [items, setItems] = useState([{ productId: "", quantity: 1, key: Date.now() }]);
     const [images, setImages] = useState([]);
+    const [preparingImages, setPreparingImages] = useState(false);
     const [loading, setLoading] = useState(false);
     const imageInputRef = useRef(null);
     const cameraInputRef = useRef(null);
@@ -41,14 +42,43 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
     }
 
     async function handleImagesPicked(event) {
-        const files = event.target.files;
-        event.target.value = "";
-        if (!files || !files.length) return;
+        const input = event.target;
+        // Snapshot the files before clearing the input. Clearing it empties a live
+        // FileList on WebKit/Blink, which silently dropped every pick.
+        const files = Array.from(input.files || []);
+        input.value = "";
+        if (!files.length) return;
+
+        const room = MAX_INVOICE_IMAGES - images.length;
+        if (room <= 0) {
+            showMessageBox("Image limit reached", `You can attach up to ${MAX_INVOICE_IMAGES} images per voucher.`);
+            return;
+        }
+        const batch = files.slice(0, room);
+
+        setPreparingImages(true);
+        const prepared = [];
+        const failed = [];
         try {
-            const prepared = await prepareInvoiceImages(files, images.length);
-            setImages((list) => [...list, ...prepared].slice(0, MAX_INVOICE_IMAGES));
-        } catch (error) {
-            showMessageBox("Image not attached", error.message);
+            for (const file of batch) {
+                try {
+                    prepared.push(await prepareInvoiceImage(file));
+                } catch (error) {
+                    failed.push(`${file.name || "image"}: ${error.message}`);
+                }
+            }
+            if (prepared.length) {
+                setImages((list) => [...list, ...prepared].slice(0, MAX_INVOICE_IMAGES));
+            }
+        } finally {
+            setPreparingImages(false);
+        }
+
+        const skipped = files.length - batch.length;
+        if (failed.length || skipped > 0) {
+            const notes = failed.slice();
+            if (skipped > 0) notes.push(`${skipped} more file(s) ignored - ${MAX_INVOICE_IMAGES} images per voucher.`);
+            showMessageBox(prepared.length ? "Some images were skipped" : "Image not attached", notes.join(" "));
         }
     }
 
@@ -269,13 +299,16 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                     {/* Slip photos — camera shot or gallery/device upload, up to 15, compressed to under 100 KB each */}
                     <div className="txn-images">
                         <div className="txn-images-head">
-                            <span>Slip images <small>({images.length}/{MAX_INVOICE_IMAGES})</small></span>
+                            <span>
+                                Slip images <small>({images.length}/{MAX_INVOICE_IMAGES})</small>
+                                {preparingImages && <small className="txn-images-busy"> Optimising…</small>}
+                            </span>
                             <div className="txn-images-actions">
                                 <button
                                     type="button"
                                     className="btn btn-secondary txn-add-item-btn"
                                     onClick={() => cameraInputRef.current?.click()}
-                                    disabled={images.length >= MAX_INVOICE_IMAGES}
+                                    disabled={preparingImages || images.length >= MAX_INVOICE_IMAGES}
                                     title="Take a photo of the slip with the camera"
                                 >
                                     <FaCamera size={11} /> Camera
@@ -284,7 +317,7 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                                     type="button"
                                     className="btn btn-secondary txn-add-item-btn"
                                     onClick={() => imageInputRef.current?.click()}
-                                    disabled={images.length >= MAX_INVOICE_IMAGES}
+                                    disabled={preparingImages || images.length >= MAX_INVOICE_IMAGES}
                                     title="Upload photos from this device"
                                 >
                                     <FaUpload size={11} /> Upload

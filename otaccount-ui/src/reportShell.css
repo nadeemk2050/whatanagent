@@ -213,6 +213,7 @@
 }
 
 .txn-images-head small { font-weight: 500; color: #78909c; }
+.txn-images-head small.txn-images-busy { color: #2563eb; font-weight: 700; }
 
 .txn-images-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 
