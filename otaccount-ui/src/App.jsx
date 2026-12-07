@@ -15,8 +15,7 @@ import ManageTeamModal from "./components/modals/ManageTeamModal";
 import RolePowersModal from "./components/modals/RolePowersModal";
 import LogHistoryModal from "./components/modals/LogHistoryModal";
 import ConnectivitySettingsModal from "./components/modals/ConnectivitySettingsModal";
-import InventoryFilterBar from "./components/inventory/InventoryFilterBar";
-import { applyFilters } from "./connectivity/inventoryFilters";
+import ProductSearchGroup from "./components/views/ProductSearchGroup";
 
 import EditPurchaseModal from "./components/modals/EditPurchaseModal";
 import PurchaseRegisterModal from "./components/modals/PurchaseRegisterModal";
@@ -66,8 +65,8 @@ export default function App() {
   // Inventory Search State
   const [searchTerm, setSearchTerm] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  // Unlimited multi-filter state: { mode: 'and'|'or', rows: [...] }
-  const [inventoryFilters, setInventoryFilters] = useState({ mode: "and", rows: [] });
+  // Each pinned search becomes an independent list stacked down the dashboard.
+  const [searchLayers, setSearchLayers] = useState([]);
 
   // Invoices Search & Sort State
   const [invoiceSearchTerm, setInvoiceSearchTerm] = useState("");
@@ -77,7 +76,7 @@ export default function App() {
   // Ledger Product State
   const [ledgerProductId, setLedgerProductId] = useState(null);
 
-  // Derived filtered products: header search first, then the multi-filter set
+  // Derived filtered products: the header search is the only filter.
   const filteredProducts = useMemo(() => {
     if (!products) return [];
     const term = String(searchTerm || "").trim().toLowerCase();
@@ -86,8 +85,8 @@ export default function App() {
         || String(p.sku || "").toLowerCase().includes(term)
         || String(p.id || "").toLowerCase().includes(term))
       : products;
-    return [...applyFilters(searched, inventoryFilters)].sort((a, b) => (Number(b.stock) || 0) - (Number(a.stock) || 0));
-  }, [products, searchTerm, inventoryFilters]);
+    return [...searched].sort((a, b) => (Number(b.stock) || 0) - (Number(a.stock) || 0));
+  }, [products, searchTerm]);
 
   const totalStock = filteredProducts.reduce((sum, p) => sum + (Number(p.stock) || 0), 0);
 
@@ -128,10 +127,32 @@ export default function App() {
   function toggleSearch() {
     const next = !isSearchOpen;
     setIsSearchOpen(next);
-    if (!next) {
-      setSearchTerm("");
-      setInventoryFilters({ mode: "and", rows: [] });
-    }
+    if (!next) setSearchTerm("");
+  }
+
+  // Freeze the current result list at the top and clear the search box so the
+  // operator can type the next search, which renders under the saved lists.
+  function pinSearch() {
+    const term = String(searchTerm || "").trim();
+    if (!term || !filteredProducts.length) return;
+    setSearchLayers((layers) => [
+      ...layers,
+      {
+        key: `${Date.now().toString(36)}-${layers.length}`,
+        term,
+        productIds: filteredProducts.map(p => p.id),
+      },
+    ]);
+    setSearchTerm("");
+  }
+
+  function removeSearchLayer(key) {
+    setSearchLayers((layers) => layers.filter(layer => layer.key !== key));
+  }
+
+  function productsInLayer(layer) {
+    const byId = new Map((products || []).map(p => [p.id, p]));
+    return layer.productIds.map(id => byId.get(id)).filter(Boolean);
   }
 
   function toggleInvoiceSearch() {
@@ -142,6 +163,13 @@ export default function App() {
   function handleAccessSalesOnDemand() {
     setIsPasswordModalOpen(true);
   }
+
+  const openLedgerForProduct = can('reports.ledger')
+    ? (productId) => {
+        setLedgerProductId(productId);
+        handleOpenModal('ledger');
+      }
+    : undefined;
 
   function handleDownloadPDF() {
     const doc = new jsPDF();
@@ -313,23 +341,51 @@ export default function App() {
         )}
         {activeView === 'inventory' && (
           <div id="inventory-overview">
-            {isSearchOpen && (
-              <InventoryFilterBar
-                filtered={filteredProducts}
-                filters={inventoryFilters}
-                onChange={setInventoryFilters}
-                totalQty={totalStock}
-              />
+            {searchTerm.trim() && filteredProducts.length > 0 && (
+              <div className="search-next-prompt">
+                <div className="search-next-text">
+                  <strong>{filteredProducts.length} product(s)</strong> match “{searchTerm.trim()}”.
+                  Want to add more filters on top of this search?
+                </div>
+                <div className="search-next-actions">
+                  <button type="button" className="search-next-add" onClick={pinSearch}>
+                    Yes, add another list
+                  </button>
+                  <button type="button" className="search-next-done" onClick={() => setSearchTerm("")}>
+                    No, done
+                  </button>
+                </div>
+              </div>
             )}
-            <InventoryView
-              isActive={true}
-              data={filteredProducts}
-              totalStock={totalStock}
-              onRowClick={can('reports.ledger') ? (productId) => {
-                setLedgerProductId(productId);
-                handleOpenModal('ledger');
-              } : undefined}
-            />
+
+            {searchLayers.length === 0 ? (
+              <InventoryView
+                isActive={true}
+                data={filteredProducts}
+                totalStock={totalStock}
+                onRowClick={openLedgerForProduct}
+              />
+            ) : (
+              <>
+                {searchLayers.map(layer => (
+                  <ProductSearchGroup
+                    key={layer.key}
+                    label={`Search: ${layer.term}`}
+                    products={productsInLayer(layer)}
+                    onRemove={() => removeSearchLayer(layer.key)}
+                    onRowClick={openLedgerForProduct}
+                  />
+                ))}
+                {searchTerm.trim() && (
+                  <ProductSearchGroup
+                    label={`Search: ${searchTerm.trim()} (new)`}
+                    products={filteredProducts}
+                    onRemove={() => setSearchTerm("")}
+                    onRowClick={openLedgerForProduct}
+                  />
+                )}
+              </>
+            )}
 
             {anyQuickAction && (
               <>

@@ -545,7 +545,7 @@ export default function Header({
                             />
                         </div>
 
-                        <button className="btn-icon" onClick={onSearchToggle} title={isSearchOpen ? "Close search and filters" : "Search and filter"}>
+                        <button className="btn-icon" onClick={onSearchToggle} title={isSearchOpen ? "Close search" : "Search products"}>
                             {isSearchOpen ? <FiX size={20} /> : <FiSearch size={20} />}
                         </button>
 
