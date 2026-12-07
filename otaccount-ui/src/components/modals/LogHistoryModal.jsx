@@ -3,7 +3,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
 import { collection, query, onSnapshot } from "firebase/firestore";
 import { db } from "../../firebase";
-import { FaHistory, FaSearch, FaTimes, FaSortAmountDown, FaSortAmountUp } from "react-icons/fa";
+import { FaHistory, FaSearch, FaTimes, FaSortAmountDown, FaSortAmountUp, FaFileExcel, FaArrowLeft } from "react-icons/fa";
 import * as XLSX from "xlsx";
 
 export default function LogHistoryModal({ isOpen, onClose }) {
@@ -150,78 +150,82 @@ export default function LogHistoryModal({ isOpen, onClose }) {
     }
 
     return (
-        <div className="modal-overlay" onClick={onClose} style={{ alignItems: 'flex-start', padding: 0 }}>
-            <div
-                className="modal-content"
-                onClick={e => e.stopPropagation()}
-                style={{
-                    width: '100vw',
-                    height: '100vh',
-                    maxWidth: 'none',
-                    maxHeight: 'none',
-                    borderRadius: 0,
-                    margin: 0,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    padding: '16px',
-                    backgroundColor: '#f4f6f8'
-                }}
-            >
-                {/* Header */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                    <h2 style={{ margin: 0, color: '#2c3e50', fontSize: '1.3rem', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        <FaHistory /> Transaction Log History
-                    </h2>
-                    <button onClick={onClose} className="btn-icon" style={{ background: '#e2e8f0', borderRadius: '50%', padding: '8px', display: 'flex' }}><FaTimes size={18} /></button>
-                </div>
-
-                {/* Toolbar */}
-                <div style={{ display: 'flex', gap: '10px', marginBottom: '15px', alignItems: 'center', flexWrap: 'wrap' }}>
-
-                    {/* Search Toggle & Input */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flex: 1 }}>
-                        <button
-                            className="btn btn-secondary"
-                            onClick={() => {
-                                setIsSearchOpen(!isSearchOpen);
-                                if (isSearchOpen) setSearchTerm("");
-                            }}
-                            title="Toggle Search"
-                            style={{ display: 'flex', alignItems: 'center', gap: '5px' }}
-                        >
-                            <FaSearch /> {isSearchOpen ? "Close Search" : "Search"}
-                        </button>
-
-                        {isSearchOpen && (
-                            <div className="search-box" style={{ flex: 1, maxWidth: '300px', display: 'flex', alignItems: 'center', backgroundColor: '#fff', padding: '8px 15px', borderRadius: '5px', border: '1px solid #ddd' }}>
-                                <input
-                                    type="text"
-                                    placeholder="Search logs..."
-                                    value={searchTerm}
-                                    onChange={e => setSearchTerm(e.target.value)}
-                                    autoFocus
-                                    style={{ border: 'none', outline: 'none', width: '100%' }}
-                                />
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Sort Toggle */}
-                    <button
-                        className="btn btn-secondary"
-                        onClick={() => setSortOrder(prev => prev === 'desc' ? 'asc' : 'desc')}
-                        title="Sort by Date"
-                        style={{ display: 'flex', alignItems: 'center', gap: '5px' }}
-                    >
-                        {sortOrder === 'desc' ? <FaSortAmountDown /> : <FaSortAmountUp />}
-                        {sortOrder === 'desc' ? "Latest First" : "Oldest First"}
+        <div className="rpt-shell" role="dialog" aria-modal="true" aria-label="Transaction Log History">
+            <div className="rpt-head">
+                <div className="rpt-head-left">
+                    <button className="rpt-icon-btn" onClick={onClose} title="Back" aria-label="Back">
+                        <FaArrowLeft size={16} />
                     </button>
-
-                    <button className="btn btn-secondary" onClick={handleExportExcel}>Export Excel</button>
+                    <div style={{ minWidth: 0 }}>
+                        <h2 className="rpt-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <FaHistory /> Transaction Log History
+                        </h2>
+                        <p className="rpt-sub">
+                            <strong>{filteredLogs.length}</strong> record(s) · vouchers and product activity
+                        </p>
+                    </div>
                 </div>
+                <div className="rpt-actions">
+                    {isSearchOpen && (
+                        <div className="rpt-search">
+                            <FaSearch size={13} color="#94a3b8" />
+                            <input
+                                type="text"
+                                placeholder="Search logs..."
+                                value={searchTerm}
+                                onChange={e => setSearchTerm(e.target.value)}
+                                autoFocus
+                            />
+                            <button
+                                type="button"
+                                onClick={() => { setSearchTerm(""); setIsSearchOpen(false); }}
+                                className="rpt-icon-btn"
+                                style={{ width: 28, height: 28, borderRadius: 8, boxShadow: 'none' }}
+                                title="Clear search"
+                                aria-label="Clear search"
+                            >
+                                <FaTimes size={12} />
+                            </button>
+                        </div>
+                    )}
+                    <button
+                        type="button"
+                        className={`rpt-icon-btn ${isSearchOpen ? 'active' : ''}`}
+                        onClick={() => {
+                            setIsSearchOpen(!isSearchOpen);
+                            if (isSearchOpen) setSearchTerm("");
+                        }}
+                        title="Search"
+                        aria-label="Search"
+                    >
+                        <FaSearch size={16} />
+                    </button>
+                    <button
+                        type="button"
+                        className="rpt-icon-btn"
+                        onClick={() => setSortOrder(prev => prev === 'desc' ? 'asc' : 'desc')}
+                        title={sortOrder === 'desc' ? "Sorted: latest first" : "Sorted: oldest first"}
+                        aria-label="Toggle sort order"
+                    >
+                        {sortOrder === 'desc' ? <FaSortAmountDown size={16} /> : <FaSortAmountUp size={16} />}
+                    </button>
+                    <button
+                        type="button"
+                        className="rpt-icon-btn green"
+                        onClick={handleExportExcel}
+                        title="Export Excel"
+                        aria-label="Export Excel"
+                    >
+                        <FaFileExcel size={16} />
+                    </button>
+                    <button type="button" className="rpt-icon-btn" onClick={onClose} title="Close" aria-label="Close">
+                        <FaTimes size={16} />
+                    </button>
+                </div>
+            </div>
 
-                {/* Table */}
-                <div style={{ flex: 1, overflow: 'auto', backgroundColor: '#fff', borderRadius: '8px', boxShadow: '0 2px 5px rgba(0,0,0,0.05)' }}>
+            <div className="rpt-body">
+                <div className="rpt-scroll">
                     <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '900px' }}>
                         <thead style={{ position: 'sticky', top: 0, backgroundColor: '#f8f9fa', zIndex: 1 }}>
                             <tr style={{ color: '#555', fontSize: '0.85em', textTransform: 'uppercase', letterSpacing: '0.5px' }}>

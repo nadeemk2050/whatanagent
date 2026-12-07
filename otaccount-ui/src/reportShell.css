@@ -1,0 +1,171 @@
+/* ==========================================================================
+   Report shell — Product Ledger, Log History, registers, statistics
+   One full-bleed, mobile-friendly frame: sticky header, icon action buttons on
+   the right, and a scrollable body that never pushes the page sideways.
+   ========================================================================== */
+
+.rpt-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px clamp(10px, 2vw, 22px);
+  background: #f1f5f9;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.rpt-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.rpt-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.rpt-title {
+  margin: 0;
+  font-size: clamp(1.05rem, 2.4vw, 1.35rem);
+  font-weight: 800;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rpt-sub {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rpt-sub strong { color: #0f172a; }
+
+.rpt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
+.rpt-icon-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.rpt-icon-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14); }
+.rpt-icon-btn:active { transform: none; }
+
+.rpt-icon-btn.active { background: #eef2ff; border-color: #c7d2fe; color: #4338ca; }
+.rpt-icon-btn.primary { background: linear-gradient(135deg, #6366f1, #8b5cf6); border-color: transparent; color: #fff; }
+.rpt-icon-btn.blue { color: #2563eb; }
+.rpt-icon-btn.green { color: #16a34a; }
+.rpt-icon-btn.red { color: #dc2626; }
+.rpt-icon-btn.purple { color: #7c3aed; }
+
+.rpt-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.rpt-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 4px 8px;
+  min-width: 0;
+}
+
+.rpt-search input {
+  border: none;
+  outline: none;
+  font-size: 0.9rem;
+  padding: 6px 2px;
+  background: transparent;
+  min-width: 150px;
+  width: min(38vw, 260px);
+  color: #0f172a;
+}
+
+.rpt-body {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: #ffffff;
+  border-radius: 14px;
+  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.08);
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rpt-body-pad { padding: 14px clamp(10px, 2vw, 18px); }
+
+.rpt-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.rpt-scroll table { min-width: 760px; }
+/* Inside the shell the body itself scrolls, so the table's sticky head tracks it. */
+.rpt-body .rpt-scroll { overflow: visible; }
+
+/* Ledger/statistics cards used inside the shell */
+.rpt-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; }
+
+/* Full-bleed page container (All Invoices and other non-inventory views) */
+.container.container-full {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: 14px clamp(10px, 2vw, 22px);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  min-height: calc(100vh - 96px);
+}
+
+.container.container-full #all-invoices-table { margin-top: 0; }
+
+@media (max-width: 768px) {
+  .rpt-shell { padding: 10px; gap: 10px; }
+  .rpt-head { gap: 8px; }
+  .rpt-icon-btn { width: 38px; height: 38px; border-radius: 10px; }
+  .rpt-sub { font-size: 0.74rem; }
+  .rpt-body table { font-size: 0.8rem; }
+  .rpt-body th, .rpt-body td { padding: 8px 10px !important; }
+  .rpt-search { flex: 1 1 100%; }
+  .rpt-search input { width: 100%; min-width: 0; }
+}
+
+@media (max-width: 420px) {
+  .rpt-icon-btn { width: 36px; height: 36px; }
+  .rpt-actions { gap: 6px; }
+}

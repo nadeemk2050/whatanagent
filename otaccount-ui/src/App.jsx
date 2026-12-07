@@ -283,7 +283,7 @@ export default function App() {
         }}
       />
 
-      <div className="container">
+      <div className={activeView === 'inventory' ? 'container' : 'container container-full'}>
         {shared && (
           <div style={{
             margin: '10px 0', padding: '10px 12px', borderRadius: '8px',

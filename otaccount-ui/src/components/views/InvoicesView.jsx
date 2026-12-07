@@ -1,19 +1,21 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo } from "react";
 import { useData } from "../../context/DataContext";
-import { useMessageBox } from "../../context/MessageBoxContext";
-import { FaEdit, FaEye, FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight } from "react-icons/fa";
+import { FaEdit, FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight } from "react-icons/fa";
 
 export default function InvoicesView({ isActive, searchTerm, sortOption, onEditInvoice, onViewInvoice }) {
     const { purchaseInvoices, salesVouchers } = useData();
-    const { showMessageBox } = useMessageBox();
 
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 15;
 
-    // Reset page when search changes
-    useEffect(() => {
+    // Reset to the first page when the search or sort changes. Adjusting state
+    // during render avoids an extra effect pass on every keystroke.
+    const filterKey = `${searchTerm}|${sortOption}`;
+    const [lastFilterKey, setLastFilterKey] = useState(filterKey);
+    if (filterKey !== lastFilterKey) {
+        setLastFilterKey(filterKey);
         setCurrentPage(1);
-    }, [searchTerm, sortOption]);
+    }
 
     const invoices = useMemo(() => {
         const all = [
@@ -48,7 +50,7 @@ export default function InvoicesView({ isActive, searchTerm, sortOption, onEditI
 
     return (
         <div className="section active" style={{ display: 'block', paddingTop: '10px' }}>
-            <div className="table-responsive">
+            <div className="table-responsive rpt-scroll">
                 <table id="all-invoices-table">
                     <thead>
                         <tr>

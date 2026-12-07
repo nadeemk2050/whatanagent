@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
-import { FaEdit, FaTrash, FaSearch, FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight, FaCalendarAlt } from "react-icons/fa";
+import { FaEdit, FaTrash, FaSearch, FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight, FaCalendarAlt, FaListAlt, FaTimes } from "react-icons/fa";
 import { doc, runTransaction } from "firebase/firestore";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
@@ -25,10 +25,14 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
 
     const targetScope = dataScopeId || ownerId || currentUser?.uid;
 
-    // Reset page when filter/sort changes
-    useEffect(() => {
+    // Reset to the first page when the filter or sort changes. Adjusting state
+    // during render avoids an extra effect pass on every keystroke.
+    const filterKey = `${searchTerm}|${JSON.stringify(sortConfig)}|${JSON.stringify(dateFilter)}`;
+    const [lastFilterKey, setLastFilterKey] = useState(filterKey);
+    if (filterKey !== lastFilterKey) {
+        setLastFilterKey(filterKey);
         setCurrentPage(1);
-    }, [searchTerm, sortConfig, dateFilter]);
+    }
 
     useEffect(() => {
         function handleKeyDown(e) {
@@ -163,50 +167,40 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
     }
 
     return (
-        <div className="modal-overlay" onClick={onClose} style={{ alignItems: 'flex-start' }}>
-            <div className="modal-content" onClick={e => { e.stopPropagation(); setShowDateMenu(false); }} style={{
-                width: '100vw',
-                height: '100vh',
-                maxWidth: 'none',
-                maxHeight: 'none',
-                borderRadius: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                margin: 0,
-                backgroundColor: '#fff'
-            }}>
-                <button className="modal-close-btn" onClick={onClose}>&times;</button>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', paddingRight: '40px' }}>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '15px' }}>
-                        <h2 style={{ margin: 0 }}>
-                            Sales Register
-                            {dateFilter.type !== 'all' && <span style={{ fontSize: '0.6em', color: '#666', marginLeft: '10px' }}>
-                                ({dateFilter.type === 'today' ? 'Today' : (dateFilter.type === 'single' ? dateFilter.value : `${dateFilter.value?.start} to ${dateFilter.value?.end}`)})
-                            </span>}
-                        </h2>
-                        <div style={{ fontSize: '1.1em', fontWeight: 'bold', color: '#007bff' }}>
-                            Total Qty: {totalQuantity}
-                        </div>
+        <div className="rpt-shell" role="dialog" aria-modal="true" aria-label="Sales Register">
+            <div className="rpt-head">
+                <div className="rpt-head-left">
+                    <button className="rpt-icon-btn" onClick={onClose} title="Back" aria-label="Back">
+                        <FaArrowLeft size={16} />
+                    </button>
+                    <div style={{ minWidth: 0 }}>
+                        <h2 className="rpt-title">Sales Register</h2>
+                        <p className="rpt-sub">
+                            Total qty <strong>{totalQuantity}</strong>
+                            {dateFilter.type !== 'all' && (
+                                <> · {dateFilter.type === 'today' ? 'Today' : (dateFilter.type === 'single' ? dateFilter.value : `${dateFilter.value?.start} to ${dateFilter.value?.end}`)}</>
+                            )}
+                        </p>
                     </div>
+                </div>
 
-                    <div className="controls-row" style={{ display: 'flex', gap: '15px', alignItems: 'center' }}>
-                        {/* Date Filter */}
-                        <div style={{ position: 'relative' }}>
+                <div className="rpt-actions">
+                    <div style={{ position: 'relative' }}>
                             <button
+                                type="button"
                                 onClick={(e) => { e.stopPropagation(); setShowDateMenu(!showDateMenu); }}
-                                className="icon-btn"
-                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#555', padding: '8px', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '1.2em' }}
-                                title="Date Filter"
+                                className={`rpt-icon-btn ${dateFilter.type !== 'all' || showDateMenu ? 'active' : ''}`}
+                                title="Date filter"
+                                aria-label="Date filter"
                             >
-                                <FaCalendarAlt size={18} />
+                                <FaCalendarAlt size={16} />
                             </button>
                             {showDateMenu && (
                                 <div style={{
-                                    position: 'absolute', top: '100%', right: 0, marginTop: '5px',
-                                    backgroundColor: 'white', border: '1px solid #ddd', borderRadius: '5px',
-                                    boxShadow: '0 4px 10px rgba(0,0,0,0.1)', zIndex: 1000, width: '200px',
-                                    textAlign: 'left', fontSize: '1rem', color: '#333'
+                                    position: 'absolute', top: '100%', right: 0, marginTop: '6px',
+                                    backgroundColor: 'white', border: '1px solid #e2e8f0', borderRadius: '10px',
+                                    boxShadow: '0 12px 30px rgba(15,23,42,0.16)', zIndex: 1000, width: '210px',
+                                    textAlign: 'left', fontSize: '0.9rem', color: '#333', overflow: 'hidden'
                                 }}>
                                     <div
                                         onClick={(e) => { e.stopPropagation(); setDateFilter({ type: 'today', value: null }); setShowDateMenu(false); }}
@@ -236,78 +230,59 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
                             )}
                         </div>
 
-                        <div className="search-box-container" style={{ display: 'flex', alignItems: 'center' }}>
-                            {!isSearchOpen ? (
-                                <button
-                                    onClick={() => setIsSearchOpen(true)}
-                                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#555', padding: '8px' }}
-                                    title="Search"
-                                >
-                                    <FaSearch size={18} />
-                                </button>
-                            ) : (
-                                <div className="search-box" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                                    <FaSearch style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#888' }} />
-                                    <input
-                                        autoFocus
-                                        type="text"
-                                        placeholder="Search..."
-                                        value={searchTerm}
-                                        onChange={e => setSearchTerm(e.target.value)}
-                                        onBlur={() => !searchTerm && setIsSearchOpen(false)}
-                                        style={{
-                                            paddingLeft: '35px',
-                                            paddingRight: '30px',
-                                            width: '220px',
-                                            paddingTop: '8px',
-                                            paddingBottom: '8px',
-                                            border: '1px solid #ccc',
-                                            borderRadius: '20px',
-                                            outline: 'none'
-                                        }}
-                                    />
-                                    <button
-                                        onClick={() => { setSearchTerm(''); setIsSearchOpen(false); }}
-                                        style={{
-                                            position: 'absolute',
-                                            right: '8px',
-                                            top: '50%',
-                                            transform: 'translateY(-50%)',
-                                            background: 'none',
-                                            border: 'none',
-                                            cursor: 'pointer',
-                                            color: '#999',
-                                            fontSize: '16px'
-                                        }}
-                                    >
-                                        &times;
-                                    </button>
-                                </div>
-                            )}
+                    {isSearchOpen ? (
+                        <div className="rpt-search">
+                            <FaSearch size={13} color="#94a3b8" />
+                            <input
+                                autoFocus
+                                type="text"
+                                placeholder="Search sales..."
+                                value={searchTerm}
+                                onChange={e => setSearchTerm(e.target.value)}
+                                onBlur={() => !searchTerm && setIsSearchOpen(false)}
+                            />
+                            <button
+                                type="button"
+                                onClick={() => { setSearchTerm(''); setIsSearchOpen(false); }}
+                                className="rpt-icon-btn"
+                                style={{ width: 28, height: 28, borderRadius: 8, boxShadow: 'none' }}
+                                title="Clear search"
+                                aria-label="Clear search"
+                            >
+                                <FaTimes size={12} />
+                            </button>
                         </div>
-
-                        <span
-                            onClick={() => setIsDetailedView(prev => !prev)}
-                            style={{
-                                cursor: 'pointer',
-                                color: '#007bff',
-                                fontWeight: '500',
-                                marginLeft: '10px',
-                                fontSize: '0.95em',
-                                textDecoration: 'none',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '5px'
-                            }}
-                            title="Toggle Detailed View (F2)"
+                    ) : (
+                        <button
+                            type="button"
+                            className="rpt-icon-btn"
+                            onClick={() => setIsSearchOpen(true)}
+                            title="Search"
+                            aria-label="Search"
                         >
-                            Detailed
-                        </span>
-                    </div>
-                </div>
+                            <FaSearch size={16} />
+                        </button>
+                    )}
 
-                <div style={{ overflow: 'auto', flex: 1, width: '100%' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                    <button
+                        type="button"
+                        className={`rpt-icon-btn ${isDetailedView ? 'active' : ''}`}
+                        onClick={() => setIsDetailedView(prev => !prev)}
+                        title="Toggle detailed view (F2)"
+                        aria-label="Toggle detailed view"
+                    >
+                        <FaListAlt size={16} />
+                    </button>
+
+                    <button type="button" className="rpt-icon-btn" onClick={onClose} title="Close" aria-label="Close">
+                        <FaTimes size={16} />
+                    </button>
+                </div>
+            </div>
+
+            <div className="rpt-body">
+                <div className="rpt-scroll">
+                    <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '680px' }}>
                         <thead style={{ position: 'sticky', top: 0, backgroundColor: '#f8f9fa', zIndex: 10 }}>
                             <tr>
                                 <th
@@ -353,6 +328,7 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
                         </tbody>
                     </table>
                 </div>
+            </div>
 
                 {filteredVouchers.length > 0 && (
                     <div className="pagination-controls">
@@ -400,7 +376,6 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
                         setActiveDateModal(null);
                     }}
                 />
-            </div>
         </div>
     );
 }

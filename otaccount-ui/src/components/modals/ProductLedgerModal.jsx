@@ -5,6 +5,7 @@ import jsPDF from "jspdf";
 import "jspdf-autotable";
 import * as XLSX from "xlsx";
 import SearchableSelect from "../SearchableSelect";
+import { FaArrowLeft, FaFilePdf, FaFileExcel, FaTimes } from "react-icons/fa";
 
 export default function ProductLedgerModal({ isOpen, onClose, initialProductId, onViewTransaction }) {
     const { products, purchaseInvoices, salesVouchers } = useData();
@@ -140,21 +141,41 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
     }
 
     return (
-        <div className="modal-overlay" onClick={onClose} style={{ alignItems: 'flex-start', padding: 0 }}>
-            <div className="modal-content ledger-modal" onClick={e => e.stopPropagation()} style={{
-                width: '100%',
-                height: '100vh',
-                maxWidth: 'none',
-                maxHeight: 'none',
-                borderRadius: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                margin: 0
-            }}>
-                <button className="modal-close-btn" onClick={onClose}>&times;</button>
-                <h2>Product Ledger</h2>
+        <div className="rpt-shell" role="dialog" aria-modal="true" aria-label="Product Ledger">
+            <div className="rpt-head">
+                <div className="rpt-head-left">
+                    <button className="rpt-icon-btn" onClick={onClose} title="Back" aria-label="Back">
+                        <FaArrowLeft size={16} />
+                    </button>
+                    <div style={{ minWidth: 0 }}>
+                        <h2 className="rpt-title">Product Ledger</h2>
+                        <p className="rpt-sub">
+                            {product
+                                ? <><strong>{product.name}</strong> · balance {product.stock}</>
+                                : "Pick a product to see every movement"}
+                        </p>
+                    </div>
+                </div>
+                <div className="rpt-actions">
+                    <button className="rpt-icon-btn red" onClick={handleDownloadPDF}
+                        disabled={!selectedProductId || ledgerEntries.length === 0}
+                        title="Download PDF" aria-label="Download PDF">
+                        <FaFilePdf size={17} />
+                    </button>
+                    <button className="rpt-icon-btn green" onClick={handleDownloadExcel}
+                        disabled={!selectedProductId || ledgerEntries.length === 0}
+                        title="Download Excel" aria-label="Download Excel">
+                        <FaFileExcel size={17} />
+                    </button>
+                    <button className="rpt-icon-btn" onClick={onClose} title="Close" aria-label="Close">
+                        <FaTimes size={16} />
+                    </button>
+                </div>
+            </div>
 
-                <div className="form-group">
+            <div className="rpt-body">
+                <div className="rpt-body-pad">
+                    <div className="form-group">
                     <label>Select Product:</label>
                     <SearchableSelect
                         options={products}
@@ -181,7 +202,9 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                     </div>
                 )}
 
-                <div style={{ overflowX: 'auto', maxHeight: '100%', flex: 1, marginTop: '10px' }}>
+                </div>
+
+                <div className="rpt-scroll">
                     <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '800px' }}>
                         <thead style={{ position: 'sticky', top: 0, backgroundColor: '#007bff', color: 'white', zIndex: 10 }}>
                             <tr>
@@ -223,10 +246,6 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                     </table>
                 </div>
 
-                <div style={{ textAlign: 'center', marginTop: '20px' }}>
-                    <button className="btn btn-secondary" onClick={handleDownloadPDF} disabled={!selectedProductId}>Download PDF</button>
-                    <button className="btn btn-secondary" onClick={handleDownloadExcel} disabled={!selectedProductId}>Download Excel</button>
-                </div>
             </div>
         </div>
     );
