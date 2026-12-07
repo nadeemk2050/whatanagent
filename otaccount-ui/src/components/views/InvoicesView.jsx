@@ -1,11 +1,17 @@
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../../context/DataContext";
-import { FaEdit, FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight } from "react-icons/fa";
+import {
+    FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight, FaEdit, FaEye,
+} from "react-icons/fa";
+import RowActionSheet from "../ui/RowActionSheet";
+
+const rowQty = (inv) => (inv.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 
 export default function InvoicesView({ isActive, searchTerm, sortOption, onEditInvoice, onViewInvoice }) {
     const { purchaseInvoices, salesVouchers } = useData();
 
     const [currentPage, setCurrentPage] = useState(1);
+    const [actionItem, setActionItem] = useState(null);
     const itemsPerPage = 15;
 
     // Reset to the first page when the search or sort changes. Adjusting state
@@ -23,7 +29,7 @@ export default function InvoicesView({ isActive, searchTerm, sortOption, onEditI
             ...salesVouchers.map(v => ({ ...v, type: 'Sale', refOrBuyer: v.buyerName }))
         ];
 
-        let filtered = all.filter(inv =>
+        const filtered = all.filter(inv =>
             (inv.date && inv.date.includes(searchTerm)) ||
             (inv.type && inv.type.toLowerCase().includes(searchTerm.toLowerCase())) ||
             (inv.refOrBuyer && inv.refOrBuyer.toLowerCase().includes(searchTerm.toLowerCase())) ||
@@ -35,8 +41,8 @@ export default function InvoicesView({ isActive, searchTerm, sortOption, onEditI
             if (sortOption === 'dateAsc') return new Date(a.timestamp) - new Date(b.timestamp);
             if (sortOption === 'refOrBuyerAsc') return (a.refOrBuyer || '').localeCompare(b.refOrBuyer || '');
             if (sortOption === 'refOrBuyerDesc') return (b.refOrBuyer || '').localeCompare(a.refOrBuyer || '');
-            if (sortOption === 'totalQuantityDesc') return (b.items?.length || 0) - (a.items?.length || 0);
-            if (sortOption === 'totalQuantityAsc') return (a.items?.length || 0) - (b.items?.length || 0);
+            if (sortOption === 'totalQuantityDesc') return rowQty(b) - rowQty(a);
+            if (sortOption === 'totalQuantityAsc') return rowQty(a) - rowQty(b);
             return 0;
         });
 
@@ -59,39 +65,19 @@ export default function InvoicesView({ isActive, searchTerm, sortOption, onEditI
                             <th>Ref. No. / Buyer</th>
                             <th>Total Quantity</th>
                             <th>Narration</th>
-                            <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                         {invoicesToShow.length === 0 ? (
-                            <tr><td colSpan="6" style={{ textAlign: 'center', padding: '20px', color: '#888' }}>No invoices found.</td></tr>
+                            <tr><td colSpan="5" style={{ textAlign: 'center', padding: '20px', color: '#888' }}>No invoices found.</td></tr>
                         ) : (
                             invoicesToShow.map(inv => (
-                                <tr
+                                <InvoiceRow
                                     key={inv.id}
-                                    className={inv.type === 'Sale' ? 'sales-row' : ''}
-                                    style={{ cursor: 'pointer' }}
-                                    onClick={() => onViewInvoice && onViewInvoice(inv)}
-                                >
-                                    <td style={{ whiteSpace: 'nowrap' }}>{inv.date}</td>
-                                    <td className={inv.type === 'Purchase' ? 'purchase-text' : 'sales-text'}>{inv.type}</td>
-                                    <td>{inv.refOrBuyer}</td>
-                                    <td>{inv.items.reduce((acc, item) => acc + (Number(item.quantity) || 0), 0)}</td>
-                                    <td>{inv.narration}</td>
-                                    <td>
-                                        <button
-                                            className="btn-icon"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                onEditInvoice && onEditInvoice(inv);
-                                            }}
-                                            title="Edit Invoice"
-                                            style={{ color: '#007bff' }}
-                                        >
-                                            <FaEdit size={18} />
-                                        </button>
-                                    </td>
-                                </tr>
+                                    inv={inv}
+                                    onView={() => onViewInvoice && onViewInvoice(inv)}
+                                    onLongPress={setActionItem}
+                                />
                             ))
                         )}
                     </tbody>
@@ -133,6 +119,73 @@ export default function InvoicesView({ isActive, searchTerm, sortOption, onEditI
                     <FaAngleDoubleRight size={12} />
                 </button>
             </div>
+
+            <RowActionSheet
+                open={!!actionItem}
+                onClose={() => setActionItem(null)}
+                title={actionItem ? `${actionItem.type} · ${actionItem.refOrBuyer || 'Unknown'}` : ""}
+                subtitle={actionItem ? `${actionItem.date} · ${rowQty(actionItem)} pcs` : ""}
+                actions={actionItem ? [
+                    {
+                        label: "View details",
+                        icon: <FaEye size={15} />,
+                        onClick: () => onViewInvoice && onViewInvoice(actionItem),
+                    },
+                    {
+                        label: "Edit invoice",
+                        icon: <FaEdit size={15} />,
+                        onClick: () => onEditInvoice && onEditInvoice(actionItem),
+                    },
+                ] : []}
+            />
         </div>
+    );
+}
+
+/** One invoice row. Tap opens it; a long press raises the Edit / View sheet. */
+function InvoiceRow({ inv, onView, onLongPress }) {
+    const timer = useRef(null);
+    const fired = useRef(false);
+
+    useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+    function startPress(e) {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        fired.current = false;
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => {
+            fired.current = true;
+            if (navigator.vibrate) navigator.vibrate(15);
+            onLongPress(inv);
+        }, 450);
+    }
+
+    function endPress() {
+        if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    }
+
+    function activate() {
+        if (fired.current) { fired.current = false; return; }
+        onView();
+    }
+
+    return (
+        <tr
+            className={inv.type === 'Sale' ? 'sales-row' : ''}
+            style={{ cursor: 'pointer' }}
+            onPointerDown={startPress}
+            onPointerUp={endPress}
+            onPointerLeave={endPress}
+            onPointerCancel={endPress}
+            onContextMenu={(e) => { e.preventDefault(); onLongPress(inv); }}
+            onClick={activate}
+            title="Tap to view · long press for actions"
+        >
+            <td style={{ whiteSpace: 'nowrap' }}>{inv.date}</td>
+            <td className={inv.type === 'Purchase' ? 'purchase-text' : 'sales-text'}>{inv.type}</td>
+            <td>{inv.refOrBuyer}</td>
+            <td>{rowQty(inv)}</td>
+            <td>{inv.narration}</td>
+        </tr>
     );
 }

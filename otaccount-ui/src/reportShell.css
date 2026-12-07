@@ -155,7 +155,95 @@
 .container.container-full #all-invoices-table { margin-top: 0; }
 
 /* ==========================================================================
-   Stock list — append-style (vertical) pagination
+   Long-press row action sheet
+   ========================================================================== */
+.ras-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1900;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  animation: qaFade 0.15s ease-out;
+}
+
+.ras-sheet {
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  border-radius: 18px 18px 14px 14px;
+  padding: 10px 12px 12px;
+  box-shadow: 0 -10px 40px rgba(15, 23, 42, 0.25);
+  animation: rasUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes rasUp {
+  from { transform: translateY(28px); opacity: 0.4; }
+  to { transform: none; opacity: 1; }
+}
+
+.ras-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 4px 4px 8px; }
+.ras-head-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ras-head-text strong { font-size: 0.98rem; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ras-head-text span { font-size: 0.78rem; color: #64748b; }
+
+.ras-actions { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
+
+.ras-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #eef2f7;
+  border-radius: 12px;
+  background: #f8fafc;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: #1f2937;
+  text-align: left;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.ras-action:hover { background: #eef2ff; transform: translateX(2px); }
+
+.ras-action-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #e0e7ff;
+  color: #4338ca;
+  flex: 0 0 auto;
+}
+
+.ras-action.danger { color: #b91c1c; }
+.ras-action.danger .ras-action-icon { background: #fee2e2; color: #b91c1c; }
+
+.ras-cancel {
+  width: 100%;
+  padding: 11px;
+  border: none;
+  border-radius: 12px;
+  background: #e2e8f0;
+  color: #334155;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ras-cancel:hover { background: #cbd5e1; }
+
+@media (min-width: 641px) {
+  .ras-backdrop { align-items: center; }
+  .ras-sheet { border-radius: 18px; padding-bottom: 14px; }
+}
+
+/* Stock list — append-style (vertical) pagination
    ========================================================================== */
 .inv-pager {
   display: flex;

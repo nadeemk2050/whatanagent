@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
@@ -6,6 +6,7 @@ import { FaEdit, FaTrash, FaSearch, FaArrowLeft, FaArrowRight, FaAngleDoubleLeft
 import { doc, runTransaction } from "firebase/firestore";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
+import RowActionSheet from "../ui/RowActionSheet";
 import DateFilterModal from "./DateFilterModal";
 
 export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onViewVoucher }) {
@@ -22,6 +23,8 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
     const [dateFilter, setDateFilter] = useState({ type: 'all', value: null });
     const [activeDateModal, setActiveDateModal] = useState(null);
     const [showDateMenu, setShowDateMenu] = useState(false);
+    // Long-press target: the voucher whose action sheet is open.
+    const [actionItem, setActionItem] = useState(null);
 
     const targetScope = dataScopeId || ownerId || currentUser?.uid;
 
@@ -112,6 +115,18 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
     }, [filteredVouchers]);
 
     if (!isOpen) return null;
+
+    function requestEdit(v) {
+        showMessageBox(
+            "Confirm Edit",
+            "Enter password to edit this voucher.",
+            'confirm',
+            () => { onClose(); onEditVoucher(v); },
+            null,
+            true,
+            "abcd"
+        );
+    }
 
     async function handleDelete(voucher) {
         if (!currentUser) return;
@@ -298,7 +313,6 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
                                     Buyer Name {sortConfig.key === 'buyerName' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : ''}
                                 </th>
                                 <th style={{ padding: '10px', textAlign: 'right', borderBottom: '2px solid #ddd' }}>Total Qty</th>
-                                <th style={{ padding: '10px', textAlign: 'center', borderBottom: '2px solid #ddd' }}>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -312,15 +326,12 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
                                             isDetailedView={isDetailedView}
                                             products={products}
                                             onViewVoucher={onViewVoucher}
-                                            onEditVoucher={onEditVoucher}
-                                            handleDelete={handleDelete}
-                                            onClose={onClose}
-                                            showMessageBox={showMessageBox}
+                                            onLongPress={setActionItem}
                                         />
                                     ))
                             ) : (
                                 <tr>
-                                    <td colSpan="4" style={{ textAlign: 'center', padding: '20px', color: '#888' }}>
+                                    <td colSpan="3" style={{ textAlign: 'center', padding: '20px', color: '#888' }}>
                                         No sales vouchers found.
                                     </td>
                                 </tr>
@@ -376,57 +387,68 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
                         setActiveDateModal(null);
                     }}
                 />
+
+                <RowActionSheet
+                    open={!!actionItem}
+                    onClose={() => setActionItem(null)}
+                    title={actionItem ? `Sale ${actionItem.buyerName || actionItem.id}` : ""}
+                    subtitle={actionItem ? `${actionItem.date} · ${(actionItem.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)} pcs` : ""}
+                    actions={actionItem ? [
+                        { label: "Edit voucher", icon: <FaEdit size={15} />, onClick: () => requestEdit(actionItem) },
+                        { label: "Delete voucher", icon: <FaTrash size={15} />, danger: true, onClick: () => handleDelete(actionItem) },
+                    ] : []}
+                />
         </div>
     );
 }
 
-function ViewRow({ v, isDetailedView, products, onViewVoucher, onEditVoucher, handleDelete, onClose, showMessageBox }) {
+function ViewRow({ v, isDetailedView, products, onViewVoucher, onLongPress }) {
+    const timer = useRef(null);
+    const fired = useRef(false);
+
+    useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+    function startPress(e) {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        fired.current = false;
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => {
+            fired.current = true;
+            if (navigator.vibrate) navigator.vibrate(15);
+            onLongPress(v);
+        }, 450);
+    }
+
+    function endPress() {
+        if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    }
+
+    function activate() {
+        if (fired.current) { fired.current = false; return; }
+        onViewVoucher(v);
+    }
+
     return (
         <>
-            <tr style={{ borderBottom: isDetailedView ? 'none' : '1px solid #eee', cursor: 'pointer', backgroundColor: isDetailedView ? '#fdfdfd' : 'transparent' }} onClick={() => onViewVoucher(v)}>
+            <tr
+                style={{ borderBottom: isDetailedView ? 'none' : '1px solid #eee', cursor: 'pointer', backgroundColor: isDetailedView ? '#fdfdfd' : 'transparent' }}
+                onPointerDown={startPress}
+                onPointerUp={endPress}
+                onPointerLeave={endPress}
+                onPointerCancel={endPress}
+                onContextMenu={(e) => { e.preventDefault(); onLongPress(v); }}
+                onClick={activate}
+                title="Tap to view · long press for edit / delete"
+            >
                 <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal' }}>{v.date}</td>
                 <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal' }}>{v.buyerName}</td>
                 <td style={{ padding: '12px 15px', textAlign: 'right', fontWeight: isDetailedView ? 'bold' : 'normal' }}>
                     {v.items ? v.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0) : 0}
                 </td>
-                <td style={{ padding: '8px 15px', verticalAlign: 'middle' }}>
-                    <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-                        <button
-                            className="btn-icon"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                showMessageBox(
-                                    "Confirm Edit",
-                                    "Enter password to edit this voucher.",
-                                    'confirm',
-                                    () => {
-                                        onClose();
-                                        onEditVoucher(v);
-                                    },
-                                    null,
-                                    true,
-                                    "abcd"
-                                );
-                            }}
-                            title="Edit"
-                            style={{ color: '#007bff' }}
-                        >
-                            <FaEdit size={16} />
-                        </button>
-                        <button
-                            className="btn-icon"
-                            onClick={(e) => { e.stopPropagation(); handleDelete(v); }}
-                            title="Remove"
-                            style={{ color: '#dc3545' }}
-                        >
-                            <FaTrash size={16} />
-                        </button>
-                    </div>
-                </td>
             </tr>
             {isDetailedView && v.items && v.items.length > 0 && (
-                <tr style={{ borderBottom: '1px solid #f1f3f5', backgroundColor: '#f9f9f9' }} onClick={() => onViewVoucher(v)}>
-                    <td colSpan="4" style={{ padding: '0 20px 20px 20px' }}>
+                <tr style={{ borderBottom: '1px solid #f1f3f5', backgroundColor: '#f9f9f9' }} onClick={activate}>
+                    <td colSpan="3" style={{ padding: '0 20px 20px 20px' }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                             {v.items.map((item, idx) => {
                                 const product = products.find(p => p.id === item.productId);
