@@ -89,6 +89,8 @@ export const CAPABILITIES = [
     hint: 'Remove a sale and return its stock.', defaults: matrix('manager', 'accountant') },
   { id: 'sales.onDemand', group: 'sales', label: 'Use Sales on Demand',
     hint: 'The password-protected on-demand selling screen.', defaults: matrix('manager', 'sales') },
+  { id: 'invoices.shareValue', group: 'sales', label: 'Share invoice value',
+    hint: 'Allow prices and totals to appear when an invoice is shared or saved as a PDF — otherwise only quantities are shown.', defaults: matrix('manager', 'accountant') },
 
   // ------------------------------------------------------------------ reports
   { id: 'reports.invoices', group: 'reports', label: 'All invoice details',

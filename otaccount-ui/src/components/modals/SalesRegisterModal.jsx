@@ -2,11 +2,12 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
-import { FaEdit, FaTrash, FaSearch, FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight, FaCalendarAlt, FaListAlt, FaTimes } from "react-icons/fa";
+import { FaEdit, FaTrash, FaSearch, FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight, FaCalendarAlt, FaListAlt, FaTimes, FaShareAlt } from "react-icons/fa";
 import { doc, runTransaction } from "firebase/firestore";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import RowActionSheet from "../ui/RowActionSheet";
+import ShareInvoiceModal from "./ShareInvoiceModal";
 import DateFilterModal from "./DateFilterModal";
 
 export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onViewVoucher }) {
@@ -25,6 +26,7 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
     const [showDateMenu, setShowDateMenu] = useState(false);
     // Long-press target: the voucher whose action sheet is open.
     const [actionItem, setActionItem] = useState(null);
+    const [shareItem, setShareItem] = useState(null);
 
     const targetScope = dataScopeId || ownerId || currentUser?.uid;
 
@@ -394,9 +396,18 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
                     title={actionItem ? `Sale ${actionItem.buyerName || actionItem.id}` : ""}
                     subtitle={actionItem ? `${actionItem.date} · ${(actionItem.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)} pcs` : ""}
                     actions={actionItem ? [
+                        { label: "Share voucher", icon: <FaShareAlt size={15} />, onClick: () => setShareItem(actionItem) },
                         { label: "Edit voucher", icon: <FaEdit size={15} />, onClick: () => requestEdit(actionItem) },
                         { label: "Delete voucher", icon: <FaTrash size={15} />, danger: true, onClick: () => handleDelete(actionItem) },
                     ] : []}
+                />
+
+                <ShareInvoiceModal
+                    open={!!shareItem}
+                    onClose={() => setShareItem(null)}
+                    invoice={shareItem}
+                    kind="sales"
+                    products={products}
                 />
         </div>
     );

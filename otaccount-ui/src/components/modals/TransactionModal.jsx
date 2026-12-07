@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
-import { collection, doc, runTransaction } from "firebase/firestore";
+import { collection, doc, runTransaction, updateDoc } from "firebase/firestore";
 import { FaTrash, FaPlus, FaSave } from "react-icons/fa";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
+import { MAX_INVOICE_IMAGES, prepareInvoiceImages, uploadInvoiceImages } from "../../connectivity/invoiceImages";
 import SearchableSelect from "../SearchableSelect";
 
 export default function TransactionModal({ isOpen, onClose, type, onAddNewProduct }) {
@@ -17,7 +18,9 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
     const [refOrBuyer, setRefOrBuyer] = useState("");
     const [narration, setNarration] = useState("");
     const [items, setItems] = useState([{ productId: "", quantity: 1, key: Date.now() }]);
+    const [images, setImages] = useState([]);
     const [loading, setLoading] = useState(false);
+    const imageInputRef = useRef(null);
 
     if (!isOpen) return null;
 
@@ -34,6 +37,22 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
     function handleRemoveItem(index) {
         const newItems = items.filter((_, i) => i !== index);
         setItems(newItems);
+    }
+
+    async function handleImagesPicked(event) {
+        const files = event.target.files;
+        event.target.value = "";
+        if (!files || !files.length) return;
+        try {
+            const prepared = await prepareInvoiceImages(files, images.length);
+            setImages((list) => [...list, ...prepared].slice(0, MAX_INVOICE_IMAGES));
+        } catch (error) {
+            showMessageBox("Image not attached", error.message);
+        }
+    }
+
+    function removeImage(index) {
+        setImages((list) => list.filter((_, i) => i !== index));
     }
 
     function handleItemChange(index, field, value) {
@@ -68,6 +87,7 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
         }
 
         setLoading(true);
+        let savedInvoiceId = null;
 
         try {
             await runTransaction(db, async (transaction) => {
@@ -123,7 +143,28 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
 
                 const newInvoiceRef = doc(collection(db, `artifacts/${appId}/users/${targetScope}/${collectionName}`));
                 transaction.set(newInvoiceRef, invoiceData);
+                savedInvoiceId = newInvoiceRef.id;
             });
+
+            // Slip photos are filed under the reference number: original on Drive,
+            // thumbnail on the VPS. A failure here never loses the voucher itself.
+            let imageNote = "";
+            if (images.length && savedInvoiceId) {
+                try {
+                    const uploaded = await uploadInvoiceImages({
+                        kind: isPurchase ? 'purchase' : 'sales',
+                        ref: refOrBuyer,
+                        prepared: images,
+                    });
+                    await updateDoc(
+                        doc(db, `artifacts/${appId}/users/${targetScope}/${collectionName}`, savedInvoiceId),
+                        { images: uploaded },
+                    );
+                    imageNote = ` ${uploaded.length} slip image(s) attached.`;
+                } catch (error) {
+                    imageNote = ` Slip images could not be saved (${error.message}).`;
+                }
+            }
 
             const sync = await pushLocalProducts({
                 appId,
@@ -132,13 +173,14 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                 fields: ["stock"],
             });
 
-            showMessageBox("Success", `${title} saved successfully!${syncNote(sync)}`);
+            showMessageBox("Success", `${title} saved successfully!${syncNote(sync)}${imageNote}`);
             onClose();
             // Reset form
             setDate(new Date().toISOString().split('T')[0]);
             setRefOrBuyer("");
             setNarration("");
             setItems([{ productId: "", quantity: 1, key: Date.now() }]);
+            setImages([]);
         } catch (error) {
             showMessageBox("Error", "Failed to save transaction: " + error.message);
         } finally {
@@ -221,6 +263,43 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                         <button type="button" className="btn btn-secondary txn-add-item-btn" onClick={handleAddItem} title="Add item">
                             <FaPlus size={11} /> Item
                         </button>
+                    </div>
+
+                    {/* Slip photos — up to 15, compressed in the browser to under 100 KB each */}
+                    <div className="txn-images">
+                        <div className="txn-images-head">
+                            <span>Slip images <small>({images.length}/{MAX_INVOICE_IMAGES})</small></span>
+                            <button
+                                type="button"
+                                className="btn btn-secondary txn-add-item-btn"
+                                onClick={() => imageInputRef.current?.click()}
+                                disabled={images.length >= MAX_INVOICE_IMAGES}
+                                title="Attach photos of the slip"
+                            >
+                                <FaPlus size={11} /> Photo
+                            </button>
+                            <input
+                                ref={imageInputRef}
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                style={{ display: 'none' }}
+                                onChange={handleImagesPicked}
+                            />
+                        </div>
+                        {images.length > 0 && (
+                            <div className="txn-thumbs">
+                                {images.map((img, index) => (
+                                    <div className="txn-thumb" key={`${img.name}-${index}`}>
+                                        <img src={img.preview} alt={`Slip ${index + 1}`} />
+                                        <button type="button" onClick={() => removeImage(index)} title="Remove image" aria-label="Remove image">
+                                            <FaTrash size={9} />
+                                        </button>
+                                        <span>{(img.size / 1024).toFixed(0)} KB</span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
                     <div className="txn-bottom-bar">

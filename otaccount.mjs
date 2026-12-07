@@ -25,6 +25,7 @@ import { STORE_PROVIDERS, storeApiCatalogFor, storeApiPathAllowed } from './stor
 import { buildManifest, normaliseSite, pwaIconSvg, pwaProfile } from './pwaProfile.mjs';
 import { namesFor } from './appNames.mjs';
 import { capabilityForWrite, requireCapability, rolePowersFor, sanitizeWrite } from './otaccountPermissions.mjs';
+import { MAX_INVOICE_IMAGES, resolveInvoiceImagePath, saveInvoiceImage } from './otaccountMedia.mjs';
 import { normaliseProductName } from './otaccount-ui/src/utils/productName.js';
 import { optimizeProductFields } from './otaccountProductOptimize.mjs';
 
@@ -758,6 +759,65 @@ export function registerOtAccountRoutes(app) {
     } catch (e) {
       res.status(502).json({ ok: false, error: e.message });
     }
+  });
+
+  // ---- invoice slip images ----------------------------------------------
+  // Up to 15 photos per purchase/sales voucher. The browser compresses each to
+  // <=100 KB and sends a thumbnail too; originals go to Drive, thumbnails stay on
+  // the VPS (served below through a session token).
+  app.post(base + '/invoice-images', async (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    try {
+      const body = await readJsonBody(req);
+      const kind = String(body.kind || '').toLowerCase();
+      const ref = String(body.ref || '').trim().slice(0, 120);
+      const list = Array.isArray(body.images) ? body.images : [];
+      if (kind !== 'purchase' && kind !== 'sales') {
+        return res.status(400).json({ ok: false, error: 'Unknown voucher kind' });
+      }
+      if (!ref) return res.status(400).json({ ok: false, error: 'Reference number is required' });
+      if (!list.length) return res.status(400).json({ ok: false, error: 'No images received' });
+      if (list.length > MAX_INVOICE_IMAGES) {
+        return res.status(400).json({ ok: false, error: `Up to ${MAX_INVOICE_IMAGES} images per voucher` });
+      }
+
+      const state = load(ctx.site);
+      const needed = kind === 'purchase' ? 'purchase.create' : 'sales.create';
+      if (!requireCapability(state, ctx.sess.uid, needed, res)) return;
+
+      const accountName = String(
+        (state.binding && (state.binding.name || state.binding.key)) || ctx.site,
+      );
+
+      const saved = [];
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i] || {};
+        saved.push(await saveInvoiceImage({
+          dataDir: DATA_DIR,
+          site: ctx.site,
+          accountName,
+          kind,
+          ref,
+          index: i,
+          name: item.name,
+          image: item.image,
+          thumb: item.thumb,
+        }));
+      }
+      res.json({ ok: true, images: saved });
+    } catch (e) {
+      res.status(400).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.get(base + '/invoice-image', (req, res) => {
+    const ctx = requireSession(req, res);
+    if (!ctx) return;
+    const abs = resolveInvoiceImagePath(DATA_DIR, ctx.site, req.query.path);
+    if (!abs || !fs.existsSync(abs)) return res.status(404).json({ ok: false, error: 'not found' });
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.sendFile(abs);
   });
 
   app.delete(base + '/docs', (req, res) => {
