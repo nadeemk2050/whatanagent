@@ -154,6 +154,113 @@
 
 .container.container-full #all-invoices-table { margin-top: 0; }
 
+/* ==========================================================================
+   Stock list — append-style (vertical) pagination
+   ========================================================================== */
+.inv-pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  margin: 18px 0 6px;
+}
+
+.inv-pager-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid #dbe3ec;
+  background: #ffffff;
+  color: #334155;
+  font-weight: 600;
+  font-size: 0.84rem;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.inv-pager-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12); }
+.inv-pager-btn:active:not(:disabled) { transform: none; }
+
+.inv-pager-btn.primary {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
+}
+
+.inv-pager-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.inv-pager-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 0.82rem;
+}
+
+.inv-pager-jump input {
+  width: 64px;
+  padding: 6px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  outline: none;
+  color: #0f172a;
+}
+
+.inv-pager-jump input:focus { border-color: #a5b4fc; box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15); }
+.inv-pager-of { white-space: nowrap; }
+
+.inv-pager-go {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: #eef2ff;
+  color: #4338ca;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.inv-pager-go:hover { background: #e0e7ff; }
+
+/* Masthead row that introduces every stacked page */
+.inv-page-divider td {
+  background: #eef2ff !important;
+  border-top: 1px solid #c7d2fe;
+  border-bottom: 1px solid #c7d2fe;
+  padding: 6px 15px !important;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #4338ca;
+}
+
+.inv-page-count { font-weight: 500; letter-spacing: 0; text-transform: none; color: #6366f1; }
+
+@media (max-width: 640px) {
+  .inv-pager { gap: 8px; }
+  .inv-pager-jump { width: 100%; justify-content: center; }
+  .inv-pager-btn { flex: 1 1 auto; justify-content: center; }
+}
+
 @media (max-width: 768px) {
   .rpt-shell { padding: 10px; gap: 10px; }
   .rpt-head { gap: 8px; }
