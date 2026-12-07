@@ -300,6 +300,71 @@ function storeMergeProductDoc(data, product, site, nowIso) {
  * Apply one Shopify webhook to a workspace. Called by the e-commerce agent; returns a
  * small plain object so the HTTP route can answer Shopify truthfully.
  */
+export function applyShopifyOrder({ site, payload } = {}) {
+  const requested = normaliseSite(site);
+  if (!requested || !SITE_RE.test(requested)) return { ok: false, error: 'bad site' };
+  const resolved = [requested, 'www.' + requested].find((key) => fs.existsSync(siteFile(key)));
+  if (!resolved) return { ok: false, error: 'workspace not found' };
+  const state = load(resolved);
+  if (!state.binding?.connected) return { ok: false, error: 'workspace not connected' };
+  const pathName = storeProductsPath(state);
+  if (!pathName) return { ok: false, error: 'no product collection' };
+  const prefix = pathName + '\u0000';
+  const orderId = String(payload?.id || payload?.order?.id || '');
+  if (!orderId) return { ok: false, error: 'missing order id' };
+  const order = payload?.order && typeof payload.order === 'object' ? payload.order : payload;
+  const salesPath = prefix.replace(/products\u0000$/, 'salesVouchers');
+  const id = 'shopify-' + orderId;
+  if (state.docs[salesPath + '\u0000' + id]) {
+    return { ok: true, topic: 'orders/create', duplicate: true, orderId };
+  }
+  const items = [];
+  for (const line of (Array.isArray(order.line_items) ? order.line_items : [])) {
+    const variantId = String(line.variant_id || '');
+    const sku = String(line.sku || '').trim().toUpperCase();
+    const title = String(line.title || line.name || '').trim();
+    const quantity = Number(line.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) continue;
+    let matched = null;
+    for (const [key, entry] of Object.entries(state.docs)) {
+      if (!key.startsWith(prefix)) continue;
+      const data = entry.data || {};
+      if (variantId && String(data.websiteVariantId || '') === variantId) { matched = entry; break; }
+      if (sku && storeCleanSku(data.sku) === sku) { matched = entry; break; }
+      if (title && storeCleanName(data.name) === storeCleanName(title)) { matched = entry; break; }
+    }
+    if (!matched) continue;
+    items.push({ productId: matched.id, quantity });
+  }
+  const createdAt = String(order.created_at || new Date().toISOString());
+  const date = createdAt.slice(0, 10) || new Date().toISOString().slice(0, 10);
+  const buyerName = String(order.customer?.display_name
+    || [order.customer?.first_name, order.customer?.last_name].filter(Boolean).join(' ')
+    || order.shipping_address?.name
+    || order.email
+    || ('Shopify order #' + String(order.order_number || orderId))).trim();
+  state.docs[salesPath + '\u0000' + id] = {
+    id,
+    data: {
+      date,
+      buyerName,
+      narration: `Website order #${String(order.order_number || orderId)} — stock-neutral`,
+      items,
+      timestamp: createdAt,
+      createdBy: 'Shopify website',
+      lastEditedBy: 'Shopify website',
+      editCount: 0,
+      status: 'Created',
+      websiteOrderId: orderId,
+      websiteOrderNumber: String(order.order_number || ''),
+      stockNeutral: true,
+    },
+    updatedAt: new Date().toISOString(),
+  };
+  touch(resolved);
+  return { ok: true, topic: 'orders/create', orderId, recorded: 1, items: items.length };
+}
+
 export function applyShopifyStoreEvent({ site, topic, payload, meta = {} } = {}) {
   const requested = normaliseSite(site);
   if (!requested || !SITE_RE.test(requested)) return { ok: false, error: 'bad site' };
@@ -307,6 +372,11 @@ export function applyShopifyStoreEvent({ site, topic, payload, meta = {} } = {})
   if (!resolved) return { ok: false, error: 'workspace not found' };
   const state = load(resolved);
   if (!state.binding?.connected) return { ok: false, error: 'workspace not connected' };
+  if (topic === 'inventory_levels/update') {
+    // Inventory levels are changed by Shopify for cart/order activity too. They must
+    // never alter OTACCOUNT stock or create accounting transactions.
+    return { ok: true, topic, skipped: 'stock-neutral-ordering' };
+  }
   const pathName = storeProductsPath(state);
   if (!pathName) return { ok: false, error: 'no product collection' };
   const prefix = pathName + '\u0000';

@@ -291,7 +291,7 @@ const PUBLIC_BASE_URL = String(
   process.env.PUBLIC_BASE_URL
   || (process.env.NODE_ENV === 'production' ? 'https://whatanagent.duckdns.org' : '')
 ).replace(/\/+$/, '');
-const WEBHOOK_TOPICS = ['products/create', 'products/update', 'products/delete', 'inventory_levels/update'];
+const WEBHOOK_TOPICS = ['products/create', 'products/update', 'products/delete', 'inventory_levels/update', 'orders/create'];
 const webhookState = new Map();   // store key -> { address, registered, error, locationCount, primaryLocationId, at }
 const EVENT_CLIENTS = new Map();  // store key -> Set(Express response) for SSE
 
@@ -376,6 +376,40 @@ export function webhookStatus() {
   }));
 }
 
+async function restoreStockNeutralOrder(store, order) {
+  const lines = Array.isArray(order?.line_items) ? order.line_items : [];
+  let restored = 0;
+  const locations = await shopifyAdmin(store, 'GET', 'locations.json').catch(() => ({ locations: [] }));
+  const location = (locations.locations || []).find((entry) => entry.active !== false) || (locations.locations || [])[0];
+  if (!location?.id) return { ok: false, restored: 0, error: 'no Shopify location' };
+
+  for (const line of lines) {
+    const variantId = Number(line?.variant_id);
+    const quantity = Number(line?.quantity);
+    if (!Number.isInteger(variantId) || !Number.isInteger(quantity) || quantity <= 0) continue;
+    try {
+      await shopifyAdmin(store, 'PUT', `variants/${variantId}.json`, {
+        variant: { id: variantId, inventory_management: 'shopify' },
+      });
+      const variant = await shopifyAdmin(store, 'GET', `variants/${variantId}.json`);
+      const inventoryItemId = Number(variant?.variant?.inventory_item_id);
+      if (!inventoryItemId) continue;
+      await shopifyAdmin(store, 'POST', 'inventory_levels/adjust.json', {
+        inventory_item_id: inventoryItemId,
+        location_id: Number(location.id),
+        available_adjustment: quantity,
+      });
+      await shopifyAdmin(store, 'PUT', `variants/${variantId}.json`, {
+        variant: { id: variantId, inventory_management: null },
+      });
+      restored += quantity;
+    } catch (error) {
+      console.warn('[ORDER] stock-neutral restoration failed:', error.message);
+    }
+  }
+  return { ok: true, restored };
+}
+
 function broadcastStoreChange(storeKey, topic, productId = '') {
   const clients = EVENT_CLIENTS.get(storeKey);
   if (!clients || !clients.size) return;
@@ -440,41 +474,35 @@ async function handleShopifyWebhook(req, res) {
       }
     }
 
-    // A product change invalidates the list; a per-location inventory event can be
-    // patched in place, so a sale does not force a full catalogue refetch.
+    // Inventory webhooks are informational only. They must never patch the store
+    // cache or OTACCOUNT stock because cart and order activity is stock-neutral.
+    // Product webhooks still invalidate the catalogue normally.
     const info = webhookState.get(store.key) || {};
-    if (topic === 'inventory_levels/update' && Number(info.locationCount || 0) <= 1) {
-      const itemId = String(payload.inventory_item_id || '');
-      const available = Number(payload.available);
-      const cached = PRODUCT_CACHE.get(store.key);
-      let patched = false;
-      if (cached && Array.isArray(cached.products) && itemId && Number.isFinite(available)) {
-        for (const product of cached.products) {
-          for (const variant of product.variants || []) {
-            if (String(variant.inventory_item_id) !== itemId) continue;
-            variant.inventory_quantity = available;
-            product.stockTotal = (product.variants || [])
-              .reduce((sum, v) => sum + (Number(v.inventory_quantity) || 0), 0);
-            patched = true;
-          }
-        }
-      }
-      if (!patched) PRODUCT_CACHE.delete(store.key);
-    } else {
-      PRODUCT_CACHE.delete(store.key);
-    }
+    if (topic !== 'inventory_levels/update') PRODUCT_CACHE.delete(store.key);
 
     let applied = { ok: true, skipped: 'not-applied' };
-    try {
-      const { applyShopifyStoreEvent } = await import('../otaccount.mjs');
-      applied = applyShopifyStoreEvent({
-        site: store.key,
-        topic,
-        payload: eventPayload,
-        meta: { locationCount: info.locationCount || 0, primaryLocationId: info.primaryLocationId || '' },
-      });
-    } catch (e) {
-      console.warn('[WEBHOOK] workspace update skipped:', e.message);
+    if (topic === 'orders/create') {
+      try {
+        const restoration = await restoreStockNeutralOrder(store, payload);
+        const { applyShopifyOrder } = await import('../otaccount.mjs');
+        applied = applyShopifyOrder({ site: store.key, payload });
+        applied = { ...applied, restoration };
+      } catch (e) {
+        console.warn('[ORDER] stock-neutral order handling failed:', e.message);
+      }
+    }
+    if (topic !== 'orders/create') {
+      try {
+        const { applyShopifyStoreEvent } = await import('../otaccount.mjs');
+        applied = applyShopifyStoreEvent({
+          site: store.key,
+          topic,
+          payload: eventPayload,
+          meta: { locationCount: info.locationCount || 0, primaryLocationId: info.primaryLocationId || '' },
+        });
+      } catch (e) {
+        console.warn('[WEBHOOK] workspace update skipped:', e.message);
+      }
     }
 
     const prev = webhookState.get(store.key) || {};
@@ -10714,6 +10742,18 @@ app.post('/api/webhooks/orders-create', async (req, res) => {
     if (!order || !order.id) return;
 
     const orderId = order.id;
+    const stockStore = resolveStore(req);
+    if (stockStore) {
+      restoreStockNeutralOrder(stockStore, order).catch((error) => {
+        console.warn('[ORDER] direct stock-neutral restoration failed:', error.message);
+      });
+      try {
+        const { applyShopifyOrder } = await import('../otaccount.mjs');
+        applyShopifyOrder({ site: stockStore.key, payload: order });
+      } catch (error) {
+        console.warn('[ORDER] direct OTACCOUNT recording failed:', error.message);
+      }
+    }
     const gateway = (order.gateway || '').toLowerCase();
     const financialStatus = (order.financial_status || '').toLowerCase();
     const isCOD = gateway === 'cod' || gateway === 'cash_on_delivery' || gateway === 'cash on delivery (cod)' || financialStatus === 'cod';

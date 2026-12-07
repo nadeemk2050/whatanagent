@@ -122,7 +122,7 @@ const stub = http.createServer((req, res) => {
 await new Promise((resolve) => stub.listen(0, '127.0.0.1', resolve));
 process.env.OT_STORE_AGENT_URL = `http://127.0.0.1:${stub.address().port}/ecommerce`;
 
-const { registerOtAccountRoutes, applyShopifyStoreEvent } = await import('../otaccount.mjs');
+const { registerOtAccountRoutes, applyShopifyStoreEvent, applyShopifyOrder } = await import('../otaccount.mjs');
 
 const app = express();
 app.use(express.json({ limit: '30mb' }));   // exactly like index.js
@@ -254,9 +254,27 @@ event = applyShopifyStoreEvent({
   payload: { inventory_item_id: 777, location_id: 1, available: 12 },
   meta: { locationCount: 1 },
 });
-check('an inventory webhook updates the stock instantly', event.ok && event.updated === 1, event);
+check('an inventory webhook never changes OTACCOUNT stock', event.ok && event.skipped === 'stock-neutral-ordering', event);
 r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
-check('the webhook stock is stored', Number(r.body.doc.data.stock) === 12, r.body.doc.data);
+check('the inventory webhook leaves OTACCOUNT stock unchanged', Number(r.body.doc.data.stock) === 3, r.body.doc.data);
+
+event = applyShopifyOrder({
+  site: SITE,
+  payload: {
+    id: 456789,
+    order_number: 1001,
+    created_at: '2026-12-07T14:00:00Z',
+    customer: { first_name: 'Trial', last_name: 'Buyer' },
+    line_items: [{ variant_id: 9001, sku: 'ABH-CLB-LV', title: 'ABH Lip Velvet', quantity: 1 }],
+  },
+});
+check('a Shopify order creates a separate OTACCOUNT website order', event.ok && event.recorded === 1 && event.items === 1, event);
+r = await request('GET', '/docs?path=' + encodeURIComponent('artifacts/brandsinvent-599bb/users/shared/salesVouchers') + '&id=shopify-456789', undefined, owner);
+check('the order is stock-neutral and does not contain a stock deduction',
+  r.status === 200 && r.body.doc.data.stockNeutral === true
+  && r.body.doc.data.items[0].quantity === 1, r.body.doc.data);
+r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
+check('recording the website order leaves product stock unchanged', Number(r.body.doc.data.stock) === 3, r.body.doc.data);
 
 event = applyShopifyStoreEvent({ site: SITE, topic: 'products/delete', payload: { id: 501 } });
 check('a delete webhook flags the row without erasing it', event.ok && event.updated === 1, event);
