@@ -1,7 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
-import { useMessageBox } from "../../context/MessageBoxContext";
 import { collection, query, onSnapshot } from "firebase/firestore";
 import { db } from "../../firebase";
 import { FaHistory, FaSearch, FaTimes, FaSortAmountDown, FaSortAmountUp } from "react-icons/fa";
@@ -10,10 +9,8 @@ import * as XLSX from "xlsx";
 export default function LogHistoryModal({ isOpen, onClose }) {
     const { currentUser } = useAuth();
     const { appId, dataScopeId, ownerId } = useData();
-    const { showMessageBox } = useMessageBox();
 
     const [logs, setLogs] = useState([]);
-    const [filteredLogs, setFilteredLogs] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState("");
     const [sortOrder, setSortOrder] = useState('desc');
@@ -24,16 +21,16 @@ export default function LogHistoryModal({ isOpen, onClose }) {
     useEffect(() => {
         if (!isOpen || !currentUser || !targetScope) return;
 
-        setLoading(true);
-
         const qPurchase = query(collection(db, `artifacts/${appId}/users/${targetScope}/purchaseInvoices`));
         const qSales = query(collection(db, `artifacts/${appId}/users/${targetScope}/salesVouchers`));
+        const qProductLogs = query(collection(db, `artifacts/${appId}/users/${targetScope}/productLogs`));
 
         let purchaseLogs = [];
         let salesLogs = [];
+        let productLogs = [];
 
         function mergeAndSet() {
-            const all = [...purchaseLogs, ...salesLogs];
+            const all = [...purchaseLogs, ...salesLogs, ...productLogs];
             all.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
             setLogs(all);
             setLoading(false);
@@ -74,16 +71,46 @@ export default function LogHistoryModal({ isOpen, onClose }) {
             setLoading(false);
         });
 
+        // Catalogue activity (created / changed / deleted / imported) is appended to
+        // productLogs by the product screens, so it appears inline with the vouchers.
+        const unsubProductLogs = onSnapshot(qProductLogs, (snapshot) => {
+            productLogs = snapshot.docs.map(docSnap => {
+                const data = docSnap.data();
+                const action = String(data.action || "").toLowerCase();
+                const status = action === 'created' ? 'Created'
+                    : action === 'deleted' ? 'Deleted'
+                        : action === 'imported' ? 'Imported'
+                            : 'Updated';
+                const at = data.timestamp || new Date().toISOString();
+                return {
+                    id: docSnap.id,
+                    ...data,
+                    type: 'Product',
+                    partyName: data.productName || data.productId || "Unknown product",
+                    refNo: data.productId || "-",
+                    totalQty: Number(data.stock) || 0,
+                    status,
+                    createdBy: data.by || "Unknown",
+                    date: at,
+                    timestamp: at,
+                    isProductLog: true,
+                };
+            });
+            mergeAndSet();
+        }, (err) => {
+            console.error("Log history product log listener error:", err);
+        });
+
         return () => {
             unsubPurchase();
             unsubSales();
+            unsubProductLogs();
         };
     }, [isOpen, currentUser, appId, targetScope]);
 
-    useEffect(() => {
-        if (!logs) return;
+    const filteredLogs = useMemo(() => {
         const lower = searchTerm.toLowerCase();
-        let result = logs.filter(log =>
+        const result = logs.filter(log =>
             (log.partyName && log.partyName.toLowerCase().includes(lower)) ||
             (log.refNo && log.refNo.toLowerCase().includes(lower)) ||
             (log.id && log.id.toLowerCase().includes(lower)) ||
@@ -98,8 +125,8 @@ export default function LogHistoryModal({ isOpen, onClose }) {
             return sortOrder === 'desc' ? dateB - dateA : dateA - dateB;
         });
 
-        setFilteredLogs(result);
-    }, [searchTerm, logs, sortOrder]);
+        return result;
+    }, [logs, searchTerm, sortOrder]);
 
     if (!isOpen) return null;
 
@@ -112,6 +139,7 @@ export default function LogHistoryModal({ isOpen, onClose }) {
             "Ref No.": log.refNo || "-",
             "Qty": log.totalQty,
             "Status": log.status || (log.editCount > 0 ? "Edited" : "Created"),
+            "Details": log.type === 'Product' && Array.isArray(log.fields) ? log.fields.join(', ') : "",
             "By Whom": log.editCount > 0 ? (log.lastEditedBy || "Unknown") : (log.createdBy || "Unknown")
         }));
 
@@ -216,7 +244,13 @@ export default function LogHistoryModal({ isOpen, onClose }) {
                                     <td colSpan="7" style={{ textAlign: 'center', padding: '30px', color: '#888' }}>No logs found.</td>
                                 </tr>
                             ) : (
-                                filteredLogs.map(log => (
+                                filteredLogs.map(log => {
+                                    const statusLabel = log.status || (log.editCount > 0 ? "Edited" : "Created");
+                                    const typeIsPurchase = log.type === 'Purchase';
+                                    const typeIsProduct = log.type === 'Product';
+                                    const isDeleted = statusLabel === 'Deleted';
+                                    const isWarn = !isDeleted && (statusLabel === 'Updated' || statusLabel === 'Edited' || log.editCount > 0);
+                                    return (
                                     <tr key={log.id} style={{ borderBottom: '1px solid #eee', fontSize: '0.9em' }}>
                                         <td style={{ padding: '12px 15px' }}>
                                             <div style={{ fontWeight: 'bold' }}>{new Date(log.date).toLocaleDateString()}</div>
@@ -226,35 +260,43 @@ export default function LogHistoryModal({ isOpen, onClose }) {
                                             <span style={{
                                                 padding: '4px 8px',
                                                 borderRadius: '4px',
-                                                backgroundColor: log.type === 'Purchase' ? '#e3f2fd' : '#e8f5e9',
-                                                color: log.type === 'Purchase' ? '#1976d2' : '#2e7d32',
+                                                backgroundColor: typeIsPurchase ? '#e3f2fd' : typeIsProduct ? (isDeleted ? '#ffebee' : '#f3e5f5') : '#e8f5e9',
+                                                color: typeIsPurchase ? '#1976d2' : typeIsProduct ? (isDeleted ? '#c62828' : '#6a1b9a') : '#2e7d32',
                                                 fontWeight: 'bold',
                                                 fontSize: '0.85em'
                                             }}>
                                                 {log.type}
                                             </span>
                                         </td>
-                                        <td style={{ padding: '12px 15px', fontWeight: '500' }}>{log.partyName}</td>
+                                        <td style={{ padding: '12px 15px', fontWeight: '500' }}>
+                                            {log.partyName}
+                                            {typeIsProduct && Array.isArray(log.fields) && log.fields.length > 0 && (
+                                                <div style={{ fontSize: '0.8em', color: '#888', fontWeight: '400' }}>
+                                                    {log.fields.join(', ')}
+                                                </div>
+                                            )}
+                                        </td>
                                         <td style={{ padding: '12px 15px', color: '#555' }}>{log.refNo || "-"}</td>
                                         <td style={{ padding: '12px 15px', textAlign: 'right', fontWeight: 'bold' }}>{log.totalQty}</td>
                                         <td style={{ padding: '12px 15px', textAlign: 'center' }}>
                                             <span style={{
                                                 padding: '4px 10px',
                                                 borderRadius: '20px',
-                                                backgroundColor: (log.editCount > 0) ? '#fff3e0' : '#f0f4c3',
-                                                color: (log.editCount > 0) ? '#e65100' : '#33691e',
+                                                backgroundColor: isDeleted ? '#ffebee' : isWarn ? '#fff3e0' : '#f0f4c3',
+                                                color: isDeleted ? '#c62828' : isWarn ? '#e65100' : '#33691e',
                                                 fontSize: '0.8em',
                                                 fontWeight: 'bold',
                                                 whiteSpace: 'nowrap'
                                             }}>
-                                                {log.status || (log.editCount > 0 ? "Edited" : "Created")}
+                                                {statusLabel}
                                             </span>
                                         </td>
                                         <td style={{ padding: '12px 15px', color: '#444' }}>
                                             {(log.editCount > 0 ? (log.lastEditedBy || "Unknown") : (log.createdBy || "Unknown"))}
                                         </td>
                                     </tr>
-                                ))
+                                    );
+                                })
                             )}
                         </tbody>
                     </table>

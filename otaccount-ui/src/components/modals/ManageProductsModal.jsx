@@ -5,13 +5,14 @@ import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, addDoc, collection, updateDoc, deleteDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote, createWebsiteProduct, deleteWebsiteProduct, createNote, deleteNote } from "../../connectivity/syncToWebsite";
+import { logProductActivity } from "../../connectivity/productLog";
 import { optimizeProductFields } from "../../connectivity/productOptimize";
 import { normaliseProductName } from "../../utils/productName";
 import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt } from "react-icons/fa";
 
 export default function ManageProductsModal({ isOpen, onClose, isOverlay = false, autoCloseOnAdd = false }) {
     const { products, appId, dataScopeId, ownerId, purchaseInvoices, salesVouchers } = useData();
-    const { currentUser } = useAuth();
+    const { currentUser, userProfile } = useAuth();
     const { showMessageBox } = useMessageBox();
 
     const [newProductName, setNewProductName] = useState("");
@@ -56,6 +57,9 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
     }
 
     const targetScope = dataScopeId || ownerId || currentUser?.uid;
+    const actorName = (userProfile?.name && userProfile.name.trim() !== "")
+        ? userProfile.name
+        : (currentUser?.displayName || currentUser?.email || "Unknown");
 
     const filteredProducts = useMemo(() => {
         if (!isOpen) return [];
@@ -143,6 +147,10 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                 optimizedAt: new Date().toISOString(),
             };
             const finalId = (await addDoc(collection(db, productsPath), record)).id;
+            await logProductActivity({
+                appId, scope: targetScope, action: "created",
+                productId: finalId, productName: record.name, stock: 0, by: actorName,
+            });
 
             // 3. Publish the same finished record on the live website.
             setOptimizeStep("Adding the optimised product to the website…");
@@ -243,6 +251,11 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
             const patch = { name };
             if (price !== undefined) patch.price = price;
             await updateDoc(docRef, patch);
+            await logProductActivity({
+                appId, scope: targetScope, action: "updated",
+                productId: editingProduct.id, productName: name, stock: editingProduct.stock,
+                fields: price !== undefined ? ["name", "price"] : ["name"], by: actorName,
+            });
             const sync = await pushLocalProducts({
                 appId,
                 scope: targetScope,
@@ -281,6 +294,10 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
             try {
                 const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, productId);
                 await deleteDoc(docRef);
+                await logProductActivity({
+                    appId, scope: targetScope, action: "deleted",
+                    productId, productName: product.name, stock: product.stock, by: actorName,
+                });
                 showMessageBox("Success", `Product deleted.${deleteNote(website)}`);
             } catch (err) {
                 showMessageBox("Error", err.message);

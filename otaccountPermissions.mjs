@@ -203,6 +203,17 @@ export function capabilityForWrite(state, pathName, id, method, uid, data) {
     if (current && email && String(current.data?.email || '').toLowerCase() === email) return 'profile.password';
   }
 
+  if (collection === 'productLogs') {
+    // Append-only audit rows are written next to the product action the caller was
+    // already allowed to perform. Editing or removing a row is never granted to
+    // staff - those verbs fall through to the owner-only rule below.
+    if (verb !== 'create') return null;
+    for (const cap of ['products.edit', 'products.create', 'products.delete']) {
+      if (can(state, uid, cap)) return cap;
+    }
+    return null;
+  }
+
   const row = WRITE_MAP[collection];
   return row ? row[verb] : null;
 }

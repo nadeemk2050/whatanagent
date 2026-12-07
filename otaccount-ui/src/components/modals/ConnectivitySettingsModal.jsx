@@ -8,6 +8,7 @@ import { useMessageBox } from "../../context/MessageBoxContext";
 import InventorySyncPanel from "../connectivity/InventorySyncPanel";
 import { linkLocalProducts, pushLocalProducts, summarisePush } from "../../connectivity/syncToWebsite";
 import { compareInventories, buildWebsiteSeedDocs } from "../../connectivity/inventorySync";
+import { logProductActivity } from "../../connectivity/productLog";
 
 const NEAR_LABEL = {
   spacing: "Space or punctuation only",
@@ -29,6 +30,9 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   const { can } = usePermissions();
   const { showMessageBox } = useMessageBox();
   const canOverride = can("stock.override");
+  const actorName = (userProfile?.name && userProfile.name.trim() !== "")
+    ? userProfile.name
+    : (userProfile?.email || "Unknown");
   const [tab, setTab] = useState("agent");
   const [status, setStatus] = useState(null);
   const [statusError, setStatusError] = useState(null);
@@ -517,6 +521,11 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
           websiteProductId: editing.id,
           websiteVariantId: editing.variantId,
           websiteSyncedAt: new Date().toISOString(),
+        });
+        await logProductActivity({
+          appId, scope: dataScopeId, action: "updated",
+          productId: editing.local.id, productName: editing.title.trim(), stock: quantity,
+          fields: ["name", "stock", ...(price !== undefined ? ["price"] : [])], by: actorName,
         });
       }
       setWebsiteProducts((rows) => rows.map((row) => row.id === editing.id

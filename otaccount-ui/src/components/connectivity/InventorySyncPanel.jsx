@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { collection, deleteDoc, doc, getDocs, setDoc, updateDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { useData } from "../../context/DataContext";
+import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import {
   analyseRows, buildImportDocs, buildWebsiteProductPayload, buildWebsiteSeedDocs, chunk, cleanName, cleanSku,
   parseInventoryFile, solutionRecord,
 } from "../../connectivity/inventorySync";
 import { describeBackup, normalizeBackup, safeLocalCache } from "../../connectivity/backupFormat";
+import { logProductActivity } from "../../connectivity/productLog";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -68,8 +70,12 @@ function Chip({ status }) {
  */
 export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts }) {
   const { products, appId, dataScopeId } = useData();
+  const { currentUser, userProfile } = useAuth();
   const { showMessageBox } = useMessageBox();
   const scope = dataScopeId;
+  const actorName = (userProfile?.name && userProfile.name.trim() !== "")
+    ? userProfile.name
+    : (currentUser?.displayName || currentUser?.email || "OTACCOUNT");
   const productsPath = `artifacts/${appId}/users/${scope}/products`;
   const solutionPath = `artifacts/${appId}/users/${scope}/solutionCentre`;
   const siteBase = (typeof window !== "undefined" && (
@@ -177,6 +183,13 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
         return;
       }
       await importDocs(docs);
+      if (created > 0) {
+        await logProductActivity({
+          appId, scope, action: "imported",
+          productName: `Fetched ${created} new product(s) from the website`,
+          by: actorName,
+        });
+      }
       setShowFetch(false);
       showMessageBox(
         "Saved to OTACCOUNT",
@@ -275,6 +288,13 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
         rows: usable, localProducts: products, appId, scope, date: today(), createInvoices: false, actor: "OTACCOUNT", siteBase,
       });
       await importDocs(docs);
+      if (created + updated > 0) {
+        await logProductActivity({
+          appId, scope, action: "imported",
+          productName: `Inventory file import — ${created} new, ${updated} updated`,
+          by: actorName,
+        });
+      }
 
       // Everything the file could not settle goes to the Solution Centre now,
       // so a decision is not lost if the operator reloads the page.
@@ -454,6 +474,10 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
       const local = (products || []).find((product) => String(product.websiteProductId) === String(item.websiteProductId));
       if (local) {
         await updateDoc(doc(db, productsPath, local.id), { name: title, websiteSyncedAt: new Date().toISOString() });
+        await logProductActivity({
+          appId, scope, action: "updated", productId: local.id, productName: title,
+          stock: local.stock, fields: ["name"], by: actorName,
+        });
       }
       await removeSolution(item.id);
       setCreator(null);
@@ -523,12 +547,20 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
       const local = findLocal(creator.item);
       if (local) {
         await updateDoc(doc(db, productsPath, local.id), patch);
+        await logProductActivity({
+          appId, scope, action: "updated", productId: local.id, productName: patch.name,
+          stock: quantity, fields: ["name", "stock", "website link"], by: actorName,
+        });
       } else {
         await window.OT.importDocs([{
           path: productsPath,
           id: `web-${product.id}`,
           data: { ...patch, source: "solution", importedAt: new Date().toISOString() },
         }]);
+        await logProductActivity({
+          appId, scope, action: "created", productId: `web-${product.id}`,
+          productName: patch.name, stock: quantity, by: actorName,
+        });
       }
       await removeSolution(creator.item.id);
       setCreator(null);
@@ -581,6 +613,10 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
         const local = findLocal(item);
         if (!local) return showMessageBox("Not in OTACCOUNT", "No matching OTACCOUNT item. Use “Fix in imported data” instead.");
         await updateDoc(doc(db, productsPath, local.id), { stock: qty });
+        await logProductActivity({
+          appId, scope, action: "updated", productId: local.id, productName: local.name || item.name,
+          stock: qty, fields: ["stock"], by: actorName,
+        });
       } else if (item.websiteProductId && item.websiteVariantId) {
         await window.OT.connectivity.updateProduct({
           productId: item.websiteProductId,
@@ -589,7 +625,13 @@ export default function InventorySyncPanel({ websiteProducts, onWebsiteProducts 
         });
       } else {
         const local = findLocal(item);
-        if (local) await updateDoc(doc(db, productsPath, local.id), { stock: qty });
+        if (local) {
+          await updateDoc(doc(db, productsPath, local.id), { stock: qty });
+          await logProductActivity({
+            appId, scope, action: "updated", productId: local.id, productName: local.name || item.name,
+            stock: qty, fields: ["stock"], by: actorName,
+          });
+        }
       }
       await removeSolution(item.id);
       showMessageBox("Fixed", where === "otaccount" ? "OTACCOUNT stock corrected." : "Website stock corrected from the imported value.");
