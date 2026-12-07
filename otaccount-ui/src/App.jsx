@@ -45,6 +45,9 @@ export default function App() {
   const [showProductManagerOverlay, setShowProductManagerOverlay] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [selectedOrder, setSelectedOrder] = useState(null);
+  // When an invoice is opened from a register, closing the invoice returns to that
+  // register instead of dropping the operator back on the dashboard.
+  const [returnModal, setReturnModal] = useState(null);
   const [showQuickActions, setShowQuickActions] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
@@ -116,7 +119,9 @@ export default function App() {
   }
 
   function handleCloseModal() {
-    setActiveModal(null);
+    const back = returnModal;
+    setReturnModal(null);
+    setActiveModal(back || null);
     setLedgerProductId(null);
   }
 
@@ -250,10 +255,12 @@ export default function App() {
         onClose={handleCloseModal}
         onEditInvoice={(inv) => {
           setSelectedInvoice(inv);
+          setReturnModal('purchase-register');
           setActiveModal('edit-purchase');
         }}
         onViewInvoice={(inv) => {
           setSelectedInvoice(inv);
+          setReturnModal('purchase-register');
           setActiveModal('view-purchase');
         }}
       />
@@ -262,10 +269,12 @@ export default function App() {
         onClose={handleCloseModal}
         onEditVoucher={(v) => {
           setSelectedInvoice(v);
+          setReturnModal('sales-register');
           setActiveModal('edit-sales');
         }}
         onViewVoucher={(v) => {
           setSelectedInvoice(v);
+          setReturnModal('sales-register');
           setActiveModal('view-sales');
         }}
       />

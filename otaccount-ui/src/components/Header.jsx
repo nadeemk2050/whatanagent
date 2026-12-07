@@ -5,7 +5,7 @@ import { useMessageBox } from "../context/MessageBoxContext";
 import { useData } from "../context/DataContext";
 import { APP_ID, describeBackup, normalizeBackup, safeLocalCache } from "../connectivity/backupFormat";
 
-import { FiMenu, FiHome, FiLogOut, FiLogIn, FiDownload, FiUpload, FiSearch, FiX } from "react-icons/fi";
+import { FiMenu, FiLogOut, FiLogIn, FiDownload, FiUpload, FiSearch, FiX } from "react-icons/fi";
 import { FaBoxOpen, FaBook, FaFileInvoice, FaDatabase, FaChartBar, FaFilePdf, FaFileExcel, FaArrowLeft, FaSortAmountDown, FaUsers, FaHistory, FaUserCircle, FaLink, FaUserShield } from "react-icons/fa";
 
 export default function Header({
@@ -131,7 +131,7 @@ export default function Header({
             const response = await fetch(window.OT.exportUrl());
             if (!response.ok) throw new Error("Backup server returned " + response.status);
             const backupData = await response.json();
-            backupData.ui = "OTACCOUNTS v2.1";
+            backupData.ui = "OTACCOUNTS v2.3";
             backupData.localCache = {};
             for (let i = 0; i < localStorage.length; i += 1) {
                 const key = localStorage.key(i);
@@ -394,7 +394,7 @@ export default function Header({
                     {/* SUB-LINE: VERSION + USER PROFILE BADGE */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
                         <span style={{ fontSize: '0.65rem', color: '#546e7a', fontWeight: 'bold', letterSpacing: '1.5px', textTransform: 'uppercase' }}>
-                            v2.1
+                            v2.3
                         </span>
 
                         {currentUser ? (
@@ -495,16 +495,11 @@ export default function Header({
 
             <div className="header-center">
                 {activeView === 'inventory' ? (
-                    <>
-                        <button className="nav-btn home-btn" onClick={() => window.location.reload()}>
-                            <FiHome size={18} /> <span>Home</span>
+                    !isStandalone && (
+                        <button className="nav-btn install-btn" onClick={handleInstallClick} style={{ backgroundColor: '#e2e8f0' }}>
+                            <FiDownload size={18} /> <span>Install App</span>
                         </button>
-                        {!isStandalone && (
-                            <button className="nav-btn install-btn" onClick={handleInstallClick} style={{ marginLeft: '10px', backgroundColor: '#e2e8f0' }}>
-                                <FiDownload size={18} /> <span>Install App</span>
-                            </button>
-                        )}
-                    </>
+                    )
                 ) : (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                         <button
