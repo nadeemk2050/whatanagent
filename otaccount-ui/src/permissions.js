@@ -66,7 +66,7 @@ export const CAPABILITIES = [
   { id: 'stock.override', group: 'inventory', label: 'Override stock from website',
     hint: 'Wipe OTACCOUNTS stock, sales and vouchers, then rebuild the catalogue and opening purchase invoices from the live website. A server backup is taken first.', defaults: matrix('manager') },
   { id: 'products.sellPrice', group: 'inventory', label: 'Set & see sell price',
-    hint: 'The price a product is sold at, added on purchase invoices and started from the website price.', defaults: matrix('manager') },
+    hint: 'The price a product is sold at. It is set from the AI Agent stock inventory (or the website), not from a purchase voucher.', defaults: matrix('manager') },
 
   // ---------------------------------------------------------------- purchases
   { id: 'purchase.create', group: 'purchases', label: 'Create purchase invoices',

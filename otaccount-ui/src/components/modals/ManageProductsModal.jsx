@@ -2,12 +2,12 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
-import { doc, setDoc, addDoc, collection, updateDoc, deleteDoc, getDoc } from "firebase/firestore";
+import { doc, addDoc, collection, updateDoc, deleteDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote, createWebsiteProduct, deleteWebsiteProduct, createNote, deleteNote } from "../../connectivity/syncToWebsite";
 import { optimizeProductFields } from "../../connectivity/productOptimize";
 import { normaliseProductName } from "../../utils/productName";
-import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaHashtag, FaCube, FaCloudUploadAlt } from "react-icons/fa";
+import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt } from "react-icons/fa";
 
 export default function ManageProductsModal({ isOpen, onClose, isOverlay = false, autoCloseOnAdd = false }) {
     const { products, appId, dataScopeId, ownerId, purchaseInvoices, salesVouchers } = useData();
@@ -15,7 +15,6 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
     const { showMessageBox } = useMessageBox();
 
     const [newProductName, setNewProductName] = useState("");
-    const [newProductId, setNewProductId] = useState("");
     const [searchTerm, setSearchTerm] = useState("");
     const [editingProduct, setEditingProduct] = useState(null);
     const [editName, setEditName] = useState("");
@@ -119,13 +118,6 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         }
 
         const productsPath = `artifacts/${appId}/users/${targetScope}/products`;
-        let productId = newProductId.trim();
-        if (productId) {
-            const existing = await getDoc(doc(db, productsPath, productId));
-            if (existing.exists()) {
-                return showMessageBox("Duplicate ID", "Product with this ID already exists.");
-            }
-        }
 
         const startedAt = startOptimizeProgress(name);
         try {
@@ -150,13 +142,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                 handle: fields.handle || "",
                 optimizedAt: new Date().toISOString(),
             };
-            let finalId = productId;
-            if (finalId) {
-                await setDoc(doc(db, productsPath, finalId), record);
-            } else {
-                const created = await addDoc(collection(db, productsPath), record);
-                finalId = created.id;
-            }
+            const finalId = (await addDoc(collection(db, productsPath), record)).id;
 
             // 3. Publish the same finished record on the live website.
             setOptimizeStep("Adding the optimised product to the website…");
@@ -174,7 +160,6 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
             });
 
             setNewProductName("");
-            setNewProductId("");
             finishOptimizeProgress();
             // Let the bar visibly reach 100% and never flash past on a fast reply.
             await new Promise((resolve) => setTimeout(resolve, Math.max(600, MIN_VISIBLE_MS - (Date.now() - startedAt))));
@@ -189,8 +174,22 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         }
     }
 
+    // Editing or deleting a catalogue item is guarded by a shared password so a
+    // shared login cannot silently rewrite or remove products. This is a UI gate
+    // only — Firestore rules remain the real authority over writes.
+    const PRODUCT_ACTION_PASSWORD = "abcd";
+
+    function confirmProductPassword(action) {
+        const entered = window.prompt(`Enter the password to ${action} this product:`);
+        if (entered === null) return false;
+        if (entered.trim() === PRODUCT_ACTION_PASSWORD) return true;
+        showMessageBox("Wrong Password", "The password you entered is incorrect.");
+        return false;
+    }
+
     function handleEditProduct(product) {
         if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
+        if (!confirmProductPassword("edit")) return;
         setEditingProduct(product);
         setEditName(product.name || "");
         setEditPrice(product.price === undefined || product.price === null ? "" : String(product.price));
@@ -259,6 +258,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
 
     function handleDeleteProduct(product) {
         if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
+        if (!confirmProductPassword("delete")) return;
         const productId = product.id;
 
         // Check for associated transactions
@@ -308,16 +308,6 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                         </div>
                     </div>
                     <form onSubmit={handleAddProduct}>
-                        <label className="mp-field">
-                            <span>Product ID <em>(optional)</em></span>
-                            <input
-                                type="text"
-                                id="productIdInput"
-                                placeholder="Auto-generated if left blank"
-                                value={newProductId}
-                                onChange={(e) => setNewProductId(e.target.value)}
-                            />
-                        </label>
                         <label className="mp-field">
                             <span>Product Name</span>
                             <input
@@ -389,17 +379,6 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                     <p>Enter a name — the rest is optimized and published automatically.</p>
                                 </div>
                             </div>
-
-                            <label className="mp-field">
-                                <span><FaHashtag size={11} /> Product ID <em>(optional)</em></span>
-                                <input
-                                    type="text"
-                                    id="productIdInput"
-                                    placeholder="Auto-generated if left blank"
-                                    value={newProductId}
-                                    onChange={(e) => setNewProductId(e.target.value)}
-                                />
-                            </label>
 
                             <label className="mp-field">
                                 <span>Product Name</span>

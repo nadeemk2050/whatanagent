@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
-import { usePermissions } from "../../context/PermissionsContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, runTransaction } from "firebase/firestore";
 import { FaTrash, FaPlus, FaSave, FaCalendarAlt, FaHashtag } from "react-icons/fa";
@@ -21,8 +20,6 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
     const { products, appId, dataScopeId, ownerId } = useData();
     const { currentUser, userProfile } = useAuth();
     const { showMessageBox } = useMessageBox();
-    const { can } = usePermissions();
-    const showSellPrice = can('products.sellPrice');
 
     const [date, setDate] = useState("");
     const [refNo, setRefNo] = useState("");
@@ -37,13 +34,7 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
             setDate(invoiceToEdit.date);
             setRefNo(invoiceToEdit.refNo);
             setNarration(invoiceToEdit.narration || "");
-            setItems(invoiceToEdit.items.map(item => {
-                const product = products.find(p => p.id === item.productId);
-                const started = item.sellPrice !== undefined && item.sellPrice !== null
-                    ? item.sellPrice
-                    : (product && product.price !== undefined && product.price !== null ? product.price : "");
-                return { ...item, sellPrice: started, key: Math.random() };
-            }));
+            setItems(invoiceToEdit.items.map(item => ({ ...item, key: Math.random() })));
         }
     }, [invoiceToEdit]);
 
@@ -52,7 +43,7 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
     const totalQty = items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 
     function handleAddItem() {
-        setItems([...items, { productId: "", quantity: 1, sellPrice: "", key: Math.random() }]);
+        setItems([...items, { productId: "", quantity: 1, key: Math.random() }]);
     }
 
     function handleRemoveItem(index) {
@@ -62,12 +53,6 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
     function handleItemChange(index, field, value) {
         const newItems = [...items];
         newItems[index][field] = value;
-        if (field === 'productId' && showSellPrice) {
-            const product = products.find(p => p.id === value);
-            newItems[index].sellPrice = product && product.price !== undefined && product.price !== null
-                ? String(product.price)
-                : "";
-        }
         setItems(newItems);
     }
 
@@ -77,10 +62,6 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
         // Validation
         if (!date || !refNo) return showMessageBox("Input Error", "Date and Reference No. are required.");
         if (items.some(i => !i.productId || i.quantity <= 0)) return showMessageBox("Input Error", "Invalid items.");
-        if (showSellPrice && items.some(i => i.sellPrice !== "" && i.sellPrice !== undefined && i.sellPrice !== null
-            && (!Number.isFinite(Number(i.sellPrice)) || Number(i.sellPrice) < 0))) {
-            return showMessageBox("Input Error", "Sell price must be zero or more, or left empty.");
-        }
 
         setLoading(true);
 
@@ -99,15 +80,6 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                     productChanges[item.productId] = (productChanges[item.productId] || 0) + Number(item.quantity);
                 });
 
-                const priceByProduct = {};
-                if (showSellPrice) {
-                    for (const item of items) {
-                        if (item.productId && item.sellPrice !== "" && item.sellPrice !== undefined && item.sellPrice !== null) {
-                            priceByProduct[item.productId] = Number(item.sellPrice);
-                        }
-                    }
-                }
-
                 // Read all affected products
                 for (const productId of Object.keys(productChanges)) {
                     const productRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, productId);
@@ -119,10 +91,7 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
 
                     if (newStock < 0) throw new Error(`Stock would become negative for product ${productId}`);
 
-                    transaction.update(productRef, {
-                        stock: newStock,
-                        ...(Number.isFinite(priceByProduct[productId]) ? { price: priceByProduct[productId] } : {}),
-                    });
+                    transaction.update(productRef, { stock: newStock });
                 }
 
                 const auditUserName = (userProfile?.name && userProfile.name.trim() !== "")
@@ -137,6 +106,7 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                     items: items.map(item => ({
                         productId: item.productId,
                         quantity: Number(item.quantity),
+                        // Keep any historical sell price already stored on this line; never set a new one.
                         ...(item.sellPrice !== "" && item.sellPrice !== undefined && item.sellPrice !== null
                             ? { sellPrice: Number(item.sellPrice) } : {}),
                     })),
@@ -246,9 +216,6 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                                     <>
                                         <span className="doc-item-name">{product ? product.name : 'Unknown Product'}</span>
                                         <span className="doc-qty-badge">{Number(item.quantity) || 0} pcs</span>
-                                        {showSellPrice && item.sellPrice !== undefined && item.sellPrice !== null && item.sellPrice !== "" && (
-                                            <span className="doc-qty-badge" title="Sell price">Sell: {Number(item.sellPrice).toFixed(2)}</span>
-                                        )}
                                     </>
                                 ) : (
                                     <>
@@ -272,18 +239,6 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                                             title="Quantity"
                                             className="txn-qty-input"
                                         />
-                                        {showSellPrice && (
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                step="0.01"
-                                                value={item.sellPrice ?? ""}
-                                                onChange={e => handleItemChange(index, 'sellPrice', e.target.value)}
-                                                title="Sell price for this product"
-                                                placeholder="Sell"
-                                                className="txn-qty-input txn-sell-input"
-                                            />
-                                        )}
                                         <button type="button" onClick={() => handleRemoveItem(index)} title="Remove item" className="txn-remove-btn">
                                             <FaTrash size={14} />
                                         </button>
