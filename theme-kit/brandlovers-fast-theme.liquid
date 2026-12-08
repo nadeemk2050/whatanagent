@@ -41,6 +41,8 @@
     {% endif %}
 
     {% assign category_blocks = section.blocks | where: "type", "category" %}
+    {% assign show_categories = true %}
+    {% if section.settings.category_boxes_enabled and category_blocks.size == 0 %}{% assign show_categories = false %}{% endif %}
     {% assign makeup = collections[section.settings.makeup_collection] %}
     {% assign skincare = collections[section.settings.skincare_collection] %}
     {% assign kbeauty = collections[section.settings.kbeauty_collection] %}
@@ -48,6 +50,7 @@
     {% assign bodycare = collections[section.settings.bodycare_collection] %}
     {% assign fragrances = collections[section.settings.fragrance_collection] %}
 
+    {% if show_categories %}
     <div class="bl-fast-section">
       <div class="bl-fast-section-heading">
         <div>
@@ -114,6 +117,7 @@
         {% endif %}
       </div>
     </div>
+    {% endif %}
 
     {% assign best_sellers = collections[section.settings.best_sellers_collection] %}
     {% if best_sellers != blank %}
@@ -217,6 +221,7 @@
     {"type":"url","id":"announcement_link","label":"Announcement link"},
     {"type":"color","id":"accent_primary","label":"Primary accent","default":"#EC4899"},
     {"type":"color","id":"accent_hover","label":"Hover accent","default":"#DB2777"},
+    {"type":"checkbox","id":"category_boxes_enabled","label":"Use editable category boxes","default":false},
     {"type":"collection","id":"makeup_collection","label":"Makeup collection"},
     {"type":"collection","id":"skincare_collection","label":"Skincare collection"},
     {"type":"collection","id":"kbeauty_collection","label":"K-Beauty collection"},

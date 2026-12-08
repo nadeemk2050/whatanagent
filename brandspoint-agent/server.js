@@ -3544,6 +3544,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             announcement_link: theme.announcementLink || '/collections/all',
             accent_primary: theme.accentPrimary || '#EC4899',
             accent_hover: theme.accentHover || '#DB2777',
+            category_boxes_enabled: true,
             makeup_collection: theme.makeupCollection || 'makeup',
             skincare_collection: theme.skincareCollection || 'skincare',
             kbeauty_collection: theme.kbeautyCollection || 'k-beauty',
