@@ -1,0 +1,701 @@
+{% comment %}
+  Brand Lovers — Fast, global header and announcement.
+  Rendered after <body> on every template. It deliberately hides the old theme header.
+{% endcomment %}
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+<style>
+  :root {
+    --bl-accent-primary: #EC4899;
+    --bl-accent-hover: #DB2777;
+    --bl-accent-soft: #FFF7FA;
+    --bl-pink-100: #FCE7F3;
+    --bl-pink-200: #FBCFE8;
+    --bl-banner-bg: #FCE7F3;
+    --bl-banner-text: #831843;
+    --bl-text-main: #1F2937;
+    --bl-text-dark: #111827;
+  }
+  html { scroll-behavior: smooth; }
+  body { font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  #header,
+  .promo_topbar,
+  .menu_moblie,
+  .box_contentmenu_background,
+  .enj-minicart-ajax,
+  .popup_random_prod,
+  .popup-cookie,
+  .menu_toolbar,
+  .bb-menu,
+  [id^="gb-widget"],
+  [class*="getbutton"],
+  [class*="get-button"] {
+    display: none !important;
+  }
+  .bl-fast-global-header {
+    position: sticky;
+    top: 0;
+    z-index: 10030;
+    background: #fff;
+  }
+  .bl-fast-announcement-global {
+    min-height: 44px;
+    background: #FCE7F3;
+    color: #831843;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 8px 16px;
+    text-align: center;
+    font-size: 13px;
+  }
+  .bl-fast-announcement-global .bl-fast-badge {
+    background: #DB2777;
+    color: #fff;
+    text-transform: uppercase;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .03em;
+    border-radius: 999px;
+    padding: 5px 10px;
+    white-space: nowrap;
+  }
+  .bl-fast-announcement-global a {
+    color: #831843;
+    font-weight: 700;
+    text-decoration: none;
+  }
+  .bl-fast-header-main {
+    background: rgba(255,255,255,.98);
+    border-bottom: 1px solid #FCE7F3;
+    position: sticky;
+    top: 0;
+    z-index: 10031;
+  }
+  .bl-fast-header-row {
+    max-width: 1280px;
+    margin: 0 auto;
+    height: 82px;
+    padding: 0 24px;
+    display: grid;
+    grid-template-columns: 260px minmax(320px, 620px) 260px;
+    align-items: center;
+    gap: 18px;
+  }
+  .bl-fast-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    color: #111827;
+    text-decoration: none;
+  }
+  .bl-fast-brand-mark {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #DB2777, #EC4899);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-family: 'Playfair Display', serif;
+    font-size: 26px;
+    font-style: italic;
+    font-weight: 700;
+    flex: 0 0 auto;
+  }
+  .bl-fast-brand img {
+    max-width: 210px;
+    max-height: 58px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+  }
+  .bl-fast-brand-text {
+    display: flex;
+    flex-direction: column;
+    line-height: 1;
+  }
+  .bl-fast-brand-text strong {
+    font-family: 'Playfair Display', serif;
+    font-size: 22px;
+  }
+  .bl-fast-brand-text strong span { color: #DB2777; }
+  .bl-fast-brand-text small {
+    margin-top: 5px;
+    color: #9CA3AF;
+    font-size: 8px;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+  }
+  .bl-fast-search-wrap { position: relative; width: 100%; }
+  .bl-fast-search-form {
+    position: relative;
+    display: block;
+  }
+  .bl-fast-search-input {
+    width: 100%;
+    height: 46px;
+    border: 1px solid #FBCFE8;
+    background: #FFF7FA;
+    border-radius: 999px;
+    padding: 0 48px 0 18px;
+    outline: none;
+    color: #1F2937;
+    font-size: 13px;
+  }
+  .bl-fast-search-input:focus {
+    background: #fff;
+    border-color: #EC4899;
+    box-shadow: 0 0 0 3px rgba(236,72,153,.10);
+  }
+  .bl-fast-search-submit {
+    position: absolute;
+    right: 7px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 50%;
+    background: #DB2777;
+    color: #fff;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .bl-fast-predictive {
+    position: absolute;
+    left: -6px;
+    width: calc(100% + 12px);
+    top: calc(100% + 8px);
+    background: #fff;
+    border: 1px solid #FBCFE8;
+    border-radius: 14px;
+    box-shadow: 0 18px 44px rgba(17,24,39,.16);
+    display: none;
+    max-height: 520px;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    z-index: 10050;
+  }
+  .bl-fast-predictive.open { display: block; }
+  .bl-fast-predictive::-webkit-scrollbar { width: 6px; }
+  .bl-fast-predictive::-webkit-scrollbar-thumb { background: #F9A8D4; border-radius: 999px; }
+  .bl-fast-predictive::-webkit-scrollbar-track { background: transparent; }
+  .bl-fast-predictive a {
+    display: grid;
+    grid-template-columns: 48px 1fr auto;
+    gap: 10px;
+    align-items: center;
+    padding: 9px 16px 9px 12px;
+    color: #111827;
+    text-decoration: none;
+    border-bottom: 1px solid #FCE7F3;
+  }
+  .bl-fast-predictive a:last-child { border-bottom: 0; }
+  .bl-fast-predictive img {
+    width: 48px;
+    height: 48px;
+    object-fit: cover;
+    border-radius: 8px;
+  }
+  .bl-fast-predictive-thumb {
+    position: relative;
+    width: 48px;
+    height: 48px;
+    display: block;
+    border-radius: 8px;
+    background: #FFF7FA;
+  }
+  .bl-fast-predictive-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 8px;
+    display: block;
+  }
+  .bl-fast-predictive-noimg {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    border-radius: 8px;
+    color: #DB2777;
+    font-size: 11px;
+    font-weight: 800;
+    background: #FFF7FA;
+  }
+  .bl-fast-predictive-add {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: #DB2777;
+    color: #fff;
+    font-size: 14px;
+    line-height: 1;
+    font-weight: 700;
+    border: 1.5px solid #fff;
+    box-shadow: 0 2px 6px rgba(17,24,39,.28);
+    cursor: pointer;
+    z-index: 2;
+    transition: transform .15s ease, background .15s ease;
+  }
+  .bl-fast-predictive-add:hover { transform: scale(1.12); }
+  .bl-fast-predictive-add.loading { opacity: .7; pointer-events: none; }
+  .bl-fast-predictive-add.added { background: #16A34A; }
+  .bl-fast-predictive-add.failed { background: #DC2626; }
+  .bl-fast-predictive-title {
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .bl-fast-predictive-price {
+    color: #DB2777;
+    font-size: 12px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+  .bl-fast-predictive-all {
+    display: block !important;
+    text-align: center;
+    background: #FFF7FA;
+    color: #DB2777 !important;
+    font-size: 12px;
+    font-weight: 800;
+  }
+  .bl-fast-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .bl-fast-action {
+    min-height: 38px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border-radius: 999px;
+    padding: 8px 12px;
+    color: #374151;
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .bl-fast-action:hover { background: #FFF7FA; color: #DB2777; }
+  .bl-fast-bag {
+    background: #FFF7FA;
+    color: #DB2777;
+    border: 1px solid #FBCFE8;
+  }
+  .bl-fast-cart-count {
+    min-width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: #DB2777;
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+  }
+  .bl-fast-category-nav {
+    border-top: 1px solid #FCE7F3;
+    background: #fff;
+  }
+  .bl-fast-category-nav-inner {
+    max-width: 1280px;
+    margin: 0 auto;
+    height: 44px;
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+  .bl-fast-category-nav a {
+    color: #374151;
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 999px;
+    padding: 7px 10px;
+    white-space: nowrap;
+  }
+  .bl-fast-category-nav a:hover,
+  .bl-fast-category-nav a.active { background: #FFF7FA; color: #DB2777; }
+  .bl-fast-category-nav a.hot { color: #E11D48; }
+  .bl-fast-mobile-search,
+  .bl-fast-menu-button { display: none; }
+  .bl-fast-mobile-menu {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: min(330px, 86vw);
+    background: #fff;
+    z-index: 10080;
+    transform: translateX(-102%);
+    transition: transform .25s ease;
+    box-shadow: 18px 0 44px rgba(17,24,39,.18);
+    padding: 18px;
+  }
+  .bl-fast-mobile-menu.open { transform: translateX(0); }
+  .bl-fast-bag-backdrop { position:fixed; inset:0; background:rgba(17,24,39,.55); z-index:10085; display:none; }
+  .bl-fast-bag-backdrop.open { display:block; }
+  .bl-fast-bag-drawer { position:fixed; right:0; top:0; bottom:0; width:min(380px,92vw); background:#fff; z-index:10090; transform:translateX(102%); transition:transform .25s ease; box-shadow:-12px 0 36px rgba(17,24,39,.16); display:flex; flex-direction:column; }
+  .bl-fast-bag-drawer.open { transform:translateX(0); }
+  .bl-fast-bag-head { min-height:76px; display:flex; justify-content:space-between; align-items:center; padding:14px 16px; background:#FFF7FA; border-bottom:1px solid #FCE7F3; }
+  .bl-fast-bag-head div { display:flex; flex-direction:column; }
+  .bl-fast-bag-head small { color:#6B7280; margin-top:3px; }
+  .bl-fast-bag-head button { border:0; background:transparent; font-size:24px; cursor:pointer; }
+  .bl-fast-bag-items { flex:1; overflow-y:auto; padding:12px 16px; }
+  .bl-fast-bag-row { display:grid; grid-template-columns:58px 1fr auto; gap:10px; align-items:center; border:1px solid #FCE7F3; border-radius:12px; padding:8px; margin-bottom:8px; }
+  .bl-fast-bag-row img { width:58px; height:58px; object-fit:cover; border-radius:8px; background:#FFF7FA; }
+  .bl-fast-bag-row strong { display:block; font-size:12px; line-height:1.35; }
+  .bl-fast-bag-row span { color:#DB2777; font-size:12px; font-weight:800; }
+  .bl-fast-bag-foot { border-top:1px solid #FCE7F3; background:#FFF7FA; padding:16px; }
+  .bl-fast-bag-foot div { display:flex; justify-content:space-between; margin-bottom:12px; }
+  .bl-fast-bag-foot a { display:block; text-align:center; background:#DB2777; color:#fff; text-decoration:none; font-size:13px; font-weight:800; border-radius:10px; padding:12px; }
+  .bl-fast-mobile-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(17,24,39,.55);
+    z-index: 10070;
+    display: none;
+  }
+  .bl-fast-mobile-backdrop.open { display: block; }
+  .bl-fast-mobile-menu a {
+    display: block;
+    color: #1F2937;
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 700;
+    padding: 11px 4px;
+    border-bottom: 1px solid #FCE7F3;
+  }
+  @media (max-width: 989px) {
+    .bl-fast-header-row { grid-template-columns: 190px minmax(260px, 1fr) 190px; height: 74px; padding: 0 16px; }
+  }
+  @media (max-width: 767px) {
+    .bl-fast-announcement-global { min-height: 42px; font-size: 11px; padding: 7px 10px; }
+    .bl-fast-header-row { height: 64px; grid-template-columns: 44px 1fr auto; padding: 0 12px; }
+    .bl-fast-header-row > .bl-fast-search-wrap { display: none; }
+    .bl-fast-brand img { max-width: 150px; max-height: 48px; }
+    .bl-fast-menu-button { display: grid !important; width: 38px; height: 38px; place-items: center; border: 0; background: transparent; color: #111827; }
+    .bl-fast-brand-mark { width: 40px; height: 40px; }
+    .bl-fast-actions .bl-fast-account { display: none; }
+    .bl-fast-mobile-search {
+      display: block;
+      padding: 8px 12px 10px;
+      background: #fff;
+      border-top: 1px solid #FCE7F3;
+      position: relative;
+    }
+    .bl-fast-mobile-search .bl-fast-predictive { left: 12px; right: 12px; width: auto; }
+    .bl-fast-category-nav-inner {
+      height: 44px;
+      padding: 0 12px;
+      justify-content: flex-start;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .bl-fast-category-nav-inner::-webkit-scrollbar { display: none; }
+  }
+</style>
+
+<div class="bl-fast-global-header" role="banner">
+  <div class="bl-fast-announcement-global">
+    <span class="bl-fast-badge">FLASH DEAL</span>
+    <a href="/collections/all">Free Nationwide Shipping Over Rs. 5,000</a>
+  </div>
+  <div class="bl-fast-header-main">
+    <div class="bl-fast-header-row">
+      <button class="bl-fast-menu-button" type="button" aria-label="Open menu" data-bl-menu-open>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <a class="bl-fast-brand" href="/" aria-label="Brand Lovers home">
+        {% if shop.brand.logo != blank %}
+          <img src="{{ shop.brand.logo | image_url: width: 260 }}" alt="{{ shop.name | escape }}" width="260" height="58">
+        {% elsif settings.logo != blank %}
+          {{ settings.logo | image_url: width: 260 | image_tag: loading: 'eager', alt: shop.name, width: 260, height: 58 }}
+        {% else %}
+          <img src="//brandloversofficialpk.com/cdn/shop/files/Brand_Lovers_logo.png?v=1664202147" alt="{{ shop.name | escape }}" width="260" height="58" loading="eager">
+        {% endif %}
+      </a>
+      <div class="bl-fast-search-wrap">
+        <form class="bl-fast-search-form" action="{{ routes.search_url }}" method="get" role="search">
+          <input type="hidden" name="type" value="product">
+          <input class="bl-fast-search-input" name="q" type="search" placeholder="Search AXIS-Y, Anua, Glow Recipe, Medicube, lip tints..." autocomplete="off" data-bl-search="desktop">
+          <button class="bl-fast-search-submit" type="submit" aria-label="Search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+          </button>
+        </form>
+        <div class="bl-fast-predictive" data-bl-results="desktop"></div>
+      </div>
+      <div class="bl-fast-actions">
+        <a class="bl-fast-action bl-fast-account" href="{{ routes.account_url }}" aria-label="Account">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="7" r="4"/><path d="M5 21a7 7 0 0114 0"/></svg>
+          <span>Account</span>
+        </a>
+        <button type="button" class="bl-fast-action bl-fast-bag" data-bl-bag-open aria-label="Shopping bag">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
+          <span>Bag</span>
+          <span class="bl-fast-cart-count" data-bl-cart-count>{{ cart.item_count }}</span>
+        </button>
+      </div>
+    </div>
+    <div class="bl-fast-mobile-search">
+      <form class="bl-fast-search-form" action="{{ routes.search_url }}" method="get" role="search">
+        <input type="hidden" name="type" value="product">
+        <input class="bl-fast-search-input" name="q" type="search" placeholder="Search skincare, K-Beauty, makeup..." autocomplete="off" data-bl-search="mobile">
+        <button class="bl-fast-search-submit" type="submit" aria-label="Search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+        </button>
+      </form>
+      <div class="bl-fast-predictive" data-bl-results="mobile"></div>
+    </div>
+  </div>
+  <nav class="bl-fast-category-nav" aria-label="Main categories">
+    <div class="bl-fast-category-nav-inner">
+      <a href="/collections/best-selling-products">Best Sellers</a>
+      <a href="/collections/glow-recipe">Glow Recipe</a>
+      <a class="hot" href="/collections/hot-deals">Hot Deals</a>
+      <a href="/collections/makeup">Makeup</a>
+      <a href="/collections/skincare">Skincare</a>
+      <a href="/collections/k-beauty">K-Beauty</a>
+      <a href="/collections/haircare">Haircare</a>
+      <a href="/collections/body-care">Body Care</a>
+      <a href="/collections/fragrances">Fragrances</a>
+    </div>
+  </nav>
+</div>
+
+<div class="bl-fast-mobile-backdrop" data-bl-menu-backdrop></div>
+<aside class="bl-fast-mobile-menu" data-bl-mobile-menu aria-label="Mobile menu">
+  <button type="button" data-bl-menu-close aria-label="Close menu" style="float:right;border:0;background:none;font-size:24px;">×</button>
+  <div style="height:38px;"></div>
+  <a href="/">Home page</a>
+  <a href="/collections/all">Categories</a>
+  <a href="/collections/best-selling-products">Best Sellers</a>
+  <a href="/collections/glow-recipe">Glow Recipe</a>
+  <a href="/collections/hot-deals">Hot Deals</a>
+  <a href="/collections/makeup">Makeup</a>
+  <a href="/collections/skincare">Skincare</a>
+  <a href="/collections/k-beauty">K-Beauty</a>
+  <a href="/collections/haircare">Haircare</a>
+  <a href="/collections/body-care">Body Care</a>
+  <a href="/collections/fragrances">Fragrances</a>
+  <a href="/pages/contact-us">Contact Us</a>
+</aside>
+
+<div class="bl-fast-bag-backdrop" data-bl-bag-backdrop></div>
+<aside class="bl-fast-bag-drawer" data-bl-bag-drawer aria-label="Shopping bag">
+  <div class="bl-fast-bag-head">
+    <div><strong>BrandLovers Bag</strong><small>100% Authentic Beauty &amp; Skincare</small></div>
+    <button type="button" data-bl-bag-close aria-label="Close bag">×</button>
+  </div>
+  <div class="bl-fast-bag-items" data-bl-bag-items></div>
+  <div class="bl-fast-bag-foot">
+    <div><strong>Subtotal</strong><strong data-bl-bag-subtotal>Rs.0</strong></div>
+    <a href="/checkout">Proceed to Checkout</a>
+  </div>
+</aside>
+
+<script>
+  (() => {
+    const escapeHtml = (value) => String(value || '').replace(/[&<>"']/g, (char) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
+    const formatMoney = (cents, currency) => {
+      try {
+        const raw = String(cents || '');
+        const amount = raw.includes('.') ? Number(raw) : Number(raw) / 100;
+        return new Intl.NumberFormat('en-PK', { style: 'currency', currency: currency || 'PKR', maximumFractionDigits: 0 }).format(amount);
+      } catch (_) {
+        const raw = String(cents || '');
+        const amount = raw.includes('.') ? Number(raw) : Number(raw) / 100;
+        return 'Rs.' + amount.toLocaleString('en-PK');
+      }
+    };
+    const formatPredictivePrice = (amount, currency) => {
+      try {
+        return new Intl.NumberFormat('en-PK', { style: 'currency', currency: currency || 'PKR', maximumFractionDigits: 0 }).format(Number(amount));
+      } catch (_) {
+        return 'Rs.' + Number(amount).toLocaleString('en-PK');
+      }
+    };
+    const updateCart = async () => {
+      try {
+        const response = await fetch('/cart.js', { headers: { 'Accept': 'application/json' } });
+        if (!response.ok) return;
+        const cart = await response.json();
+        document.querySelectorAll('[data-bl-cart-count]').forEach((node) => { node.textContent = String(cart.item_count || 0); });
+      } catch (_) {}
+    };
+    updateCart();
+    document.addEventListener('cart:updated', updateCart);
+
+    const bagDrawer = document.querySelector('[data-bl-bag-drawer]');
+    const bagBackdrop = document.querySelector('[data-bl-bag-backdrop]');
+    const bagItems = document.querySelector('[data-bl-bag-items]');
+    const bagSubtotal = document.querySelector('[data-bl-bag-subtotal]');
+    const openBag = async () => {
+      try {
+        const response = await fetch('/cart.js', { headers: { 'Accept': 'application/json' } });
+        const cart = await response.json();
+        document.querySelectorAll('[data-bl-cart-count]').forEach((node) => { node.textContent = String(cart.item_count || 0); });
+        if (bagSubtotal) bagSubtotal.textContent = formatMoney(cart.items_subtotal_price, cart.currency);
+        if (bagItems) {
+          bagItems.innerHTML = cart.items?.length ? cart.items.map((item) => `
+            <div class="bl-fast-bag-row">
+              <img src="${escapeHtml(item.featured_image?.url || item.image || '')}" alt="${escapeHtml(item.title)}" loading="lazy">
+              <div><strong>${escapeHtml(item.title)}</strong><span>${formatMoney(item.final_line_price, cart.currency)}</span></div>
+              <span>×${item.quantity}</span>
+            </div>
+          `).join('') : '<div style="padding:36px;color:#6B7280;text-align:center;font-size:12px;">Your bag is empty.</div>';
+        }
+      } catch (_) {}
+      bagDrawer?.classList.add('open');
+      bagBackdrop?.classList.add('open');
+    };
+    const closeBag = () => {
+      bagDrawer?.classList.remove('open');
+      bagBackdrop?.classList.remove('open');
+    };
+    document.querySelector('[data-bl-bag-open]')?.addEventListener('click', openBag);
+    document.querySelector('[data-bl-bag-close]')?.addEventListener('click', closeBag);
+    bagBackdrop?.addEventListener('click', closeBag);
+    document.addEventListener('submit', async (event) => {
+      const form = event.target.closest?.('.bl-fast-add-form');
+      if (!form) return;
+      event.preventDefault();
+      try {
+        const formData = new FormData(form);
+        const response = await fetch('/cart/add.js', {
+          method: 'POST',
+          headers: { 'Accept': 'application/json' },
+          body: formData,
+        });
+        if (!response.ok) throw new Error('Could not add item');
+        await updateCart();
+        openBag();
+      } catch (_) {}
+    });
+
+    const menu = document.querySelector('[data-bl-mobile-menu]');
+    const backdrop = document.querySelector('[data-bl-menu-backdrop]');
+    const openMenu = () => { menu?.classList.add('open'); backdrop?.classList.add('open'); };
+    const closeMenu = () => { menu?.classList.remove('open'); backdrop?.classList.remove('open'); };
+    document.querySelector('[data-bl-menu-open]')?.addEventListener('click', openMenu);
+    document.querySelector('[data-bl-menu-close]')?.addEventListener('click', closeMenu);
+    backdrop?.addEventListener('click', closeMenu);
+
+    const searchInputs = document.querySelectorAll('[data-bl-search]');
+    searchInputs.forEach((input) => {
+      const kind = input.dataset.blSearch;
+      const results = document.querySelector(`[data-bl-results="${kind}"]`);
+      let timer = null;
+      const close = () => results?.classList.remove('open');
+      const run = async () => {
+        const query = input.value.trim();
+        if (!query) { close(); return; }
+        try {
+          const params = new URLSearchParams();
+          params.set('q', query);
+          params.set('resources[type]', 'product,collection');
+          params.set('resources[limit]', '8');
+          params.set('resources[options][unavailable_products]', 'last');
+          params.set('resources[options][fields]', 'title,product_type,variants.title');
+          const response = await fetch('/search/suggest.json?' + params.toString(), { headers: { 'Accept': 'application/json' } });
+          if (!response.ok) throw new Error('Search unavailable');
+          const data = await response.json();
+          const products = (data.resources?.results?.products || []);
+          if (!products.length) {
+            results.innerHTML = '<div style="padding:16px;color:#6B7280;font-size:12px;">No products found.</div>';
+            results.classList.add('open');
+            return;
+          }
+          results.innerHTML = products.map((product) => {
+            const image = product.featured_image?.url || product.image || '';
+            const handle = product.handle || String(product.url || '').split('/products/')[1]?.split('?')[0] || '';
+            const initials = escapeHtml(String(product.vendor || product.title || 'BL').trim().slice(0, 2).toUpperCase() || 'BL');
+            return `
+            <a href="${escapeHtml(product.url)}">
+              <span class="bl-fast-predictive-thumb">
+                ${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(product.title)}" loading="lazy">` : `<span class="bl-fast-predictive-noimg">${initials}</span>`}
+                ${product.available !== false && handle ? `<span class="bl-fast-predictive-add" role="button" tabindex="0" title="Add to bag" aria-label="Add ${escapeHtml(product.title)} to bag" data-bl-quick-add="${escapeHtml(handle)}">+</span>` : ''}
+              </span>
+              <span class="bl-fast-predictive-title">${escapeHtml(product.title)}</span>
+              <span class="bl-fast-predictive-price">${formatPredictivePrice(product.price, product.currency)}</span>
+            </a>
+          `;
+          }).join('') + `<a class="bl-fast-predictive-all" href="/search?q=${encodeURIComponent(query)}&type=product">View all results</a>`;
+          results.classList.add('open');
+        } catch (_) {
+          close();
+        }
+      };
+      input.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(run, 220);
+      });
+      input.addEventListener('focus', run);
+    });
+    document.addEventListener('click', (event) => {
+      if (!event.target.closest('.bl-fast-search-wrap') && !event.target.closest('.bl-fast-mobile-search')) {
+        document.querySelectorAll('.bl-fast-predictive.open').forEach((node) => node.classList.remove('open'));
+      }
+    });
+
+    // Quick add from a predictive-search thumbnail. The search API does not expose
+    // variant ids, so fetch the product once and use its first available variant.
+    document.addEventListener('click', async (event) => {
+      const addButton = event.target.closest?.('[data-bl-quick-add]');
+      if (!addButton) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (addButton.classList.contains('loading') || addButton.classList.contains('added')) return;
+      const handle = addButton.getAttribute('data-bl-quick-add');
+      if (!handle) return;
+      addButton.classList.add('loading');
+      addButton.textContent = '…';
+      try {
+        const productResponse = await fetch(`/products/${encodeURIComponent(handle)}.js`, { headers: { 'Accept': 'application/json' } });
+        if (!productResponse.ok) throw new Error('Product unavailable');
+        const product = await productResponse.json();
+        const variants = Array.isArray(product.variants) ? product.variants : [];
+        const variant = variants.find((v) => v.available) || variants[0];
+        if (!variant || !variant.id) throw new Error('No variant');
+        const addResponse = await fetch('/cart/add.js', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ id: variant.id, quantity: 1 }),
+        });
+        if (!addResponse.ok) throw new Error('Could not add');
+        addButton.classList.remove('loading');
+        addButton.classList.add('added');
+        addButton.textContent = '✓';
+        await updateCart();
+        openBag();
+        setTimeout(() => { addButton.classList.remove('added'); addButton.textContent = '+'; }, 1400);
+      } catch (_) {
+        addButton.classList.remove('loading');
+        addButton.classList.add('failed');
+        addButton.textContent = '!';
+        setTimeout(() => { addButton.classList.remove('failed'); addButton.textContent = '+'; }, 1400);
+      }
+    });
+    document.addEventListener('keydown', (event) => {
+      if ((event.key === 'Enter' || event.key === ' ') && event.target.matches?.('[data-bl-quick-add]')) {
+        event.preventDefault();
+        event.target.click();
+      }
+    });
+  })();
+</script>
