@@ -1349,6 +1349,7 @@ function App() {
   // Expanded Discovery Metafields
   const [suggestedCustomProduct, setSuggestedCustomProduct] = useState(false);
   const [suggestedSearchProductBoosts, setSuggestedSearchProductBoosts] = useState('');
+  const [suggestedSearchAliases, setSuggestedSearchAliases] = useState('');
   const [suggestedRelatedProductsSettings, setSuggestedRelatedProductsSettings] = useState('ahead');
   const [suggestedComplementaryProducts, setSuggestedComplementaryProducts] = useState([]);
   const [suggestedRelatedProducts, setSuggestedRelatedProducts] = useState([]);
@@ -1392,6 +1393,7 @@ function App() {
     customLabel4: true,
     customProduct: true,
     searchProductBoosts: true,
+    searchAliases: true,
     relatedProductsSettings: true,
     complementaryProducts: true,
     relatedProducts: true
@@ -4449,7 +4451,9 @@ Brands Point AE
 
         // Expanded Discovery Metafields
         setSuggestedCustomProduct(!!data.googleMetafields?.custom_product);
-        setSuggestedSearchProductBoosts(data.searchProductBoosts ? (Array.isArray(data.searchProductBoosts) ? data.searchProductBoosts.join(', ') : data.searchProductBoosts) : '');
+        const boostValue = data.searchProductBoosts || data.searchAliases;
+        setSuggestedSearchProductBoosts(boostValue ? (Array.isArray(boostValue) ? boostValue.join(', ') : boostValue) : '');
+        setSuggestedSearchAliases(data.searchAliases ? (Array.isArray(data.searchAliases) ? data.searchAliases.join(', ') : data.searchAliases) : '');
         setSuggestedRelatedProductsSettings(data.relatedProductsSettings || 'ahead');
         setSuggestedComplementaryProducts([]); 
         setSuggestedRelatedProducts([]); 
@@ -4564,6 +4568,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
     // Expanded Discovery Metafields
     if (selectedFields.customProduct) payload.customProduct = suggestedCustomProduct;
     if (selectedFields.searchProductBoosts) payload.searchProductBoosts = suggestedSearchProductBoosts;
+    if (selectedFields.searchAliases) payload.searchAliases = suggestedSearchAliases;
     if (selectedFields.relatedProductsSettings) payload.relatedProductsSettings = suggestedRelatedProductsSettings;
     if (selectedFields.complementaryProducts) payload.complementaryProducts = suggestedComplementaryProducts;
     if (selectedFields.relatedProducts) payload.relatedProducts = suggestedRelatedProducts;
@@ -15379,6 +15384,29 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 onChange={(e) => setSuggestedSearchProductBoosts(e.target.value)}
                                 disabled={!selectedFields.searchProductBoosts}
                               />
+                            </div>
+
+                            <div className="field-box" style={{ marginBottom: '1rem' }}>
+                              <div className="field-header-row">
+                                <input
+                                  type="checkbox"
+                                  className="checkbox-custom"
+                                  checked={selectedFields.searchAliases}
+                                  onChange={(e) => setSelectedFields({ ...selectedFields, searchAliases: e.target.checked })}
+                                />
+                                <span className="field-label" style={{ fontSize: '0.75rem' }}>Search Aliases / Nicknames (Comma Separated)</span>
+                              </div>
+                              <input
+                                className="editable-suggested"
+                                style={{ padding: '0.4rem 0.6rem' }}
+                                type="text"
+                                value={suggestedSearchAliases}
+                                onChange={(e) => setSuggestedSearchAliases(e.target.value)}
+                                disabled={!selectedFields.searchAliases}
+                              />
+                              <p style={{ margin: '0.4rem 0 0', fontSize: '0.72rem', opacity: 0.75 }}>
+                                Saved as <code>custom.search_aliases</code> and rendered by the theme as <code>alternateName</code>. Also include the top aliases in the description so Google can see them.
+                              </p>
                             </div>
 
                             <div className="field-box" style={{ marginBottom: '1rem' }}>

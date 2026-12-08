@@ -67,6 +67,10 @@
   "@type": "Product",
   "name": {{ product.title | json }},
   "url": {{ bl_url | append: product.url | json }}
+  {%- assign bl_aliases = product.metafields.custom.search_aliases.value %}
+  {%- if bl_aliases != blank %}
+  ,"alternateName": [{% for alias in bl_aliases limit: 5 %}{{ alias | json }}{% unless forloop.last %},{% endunless %}{% endfor %}]
+  {%- endif %}
   {%- if product.featured_image %}
   ,"image": [{{ product.featured_image | image_url: width: 1200 | prepend: "https:" | json }}]
   {%- endif %}

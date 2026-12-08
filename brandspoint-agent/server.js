@@ -5112,10 +5112,10 @@ ACCURACY FIRST
 
 1) PRODUCT TITLE
 - Formula: Brand + Product name + key attribute + size/form. Proper nouns in correct case (NARS, not Nars). No ALL CAPS, no promo words, no emoji.
-- Keep the real product name first so shoppers and Google match the entity.
+- Keep the real product name first so shoppers and Google match the entity. If the current title buries the common name (for example "Morphe Blend of 8 Package 8 Colors Brush Set"), lead with the phrase shoppers actually use ("Morphe 8-Piece Brush Set") and keep the variant details after it.
 
 2) SEO TITLE
-- Maximum 60 characters including the brand. Lead with the primary keyword. One differentiator is allowed (size, coverage, shade count).
+- Maximum 60 characters including the brand. Lead with the primary keyword — usually the short alias shoppers type, not the long catalogue name. One differentiator is allowed (size, coverage, shade count).
 
 3) META DESCRIPTION
 - 150-160 characters. Benefit + differentiator + soft CTA. Include the primary keyword naturally. No truncation, no clickbait.
@@ -5151,6 +5151,14 @@ ACCURACY FIRST
 
 10) MERCHANT CENTER
 - Complete SKU, brand, product_type, condition, price and availability consistently; promotional text never belongs in the title.
+
+11) SEARCH ALIASES / NICKNAMES
+- Generate 8-12 short, natural phrases a real shopper would type to find this exact product.
+- Mix common short names, category synonyms, attribute variants and spelling variants (e.g. "morphe brush set", "makeup brush kit", "8 piece blending brush set").
+- All lowercase, 2-8 words, no punctuation, no emoji.
+- Every alias must be true for this product. Never invent a shade, size, ingredient or claim, and never use another brand's trademark as an alias.
+- Do not repeat the exact product title. Do not pad aliases with city names unless the product data already targets that city.
+- Also weave 2-3 of these alternate names naturally into the description (for example: "Also known as a ..."). This makes the aliases visible to Google; metafields alone are not crawled.
 
 Return STRICT JSON only, no markdown.`;
 
@@ -5205,6 +5213,10 @@ function computeSeoAudit({ seo, input, faqTotal, minWords }) {
   add(Boolean(seo.sku || input.sku), 'medium', 'SKU', 'No SKU on the product.', 'Add a stable SKU like BRAND-CATEGORY-SIZE-SHADE.');
   add(Boolean(barcode) || customProduct, 'medium', 'GTIN/barcode', 'No GTIN/barcode available.', 'Add official barcodes where known, or mark identifier_exists=no. Never invent digits.');
   add(tags.length >= 5 && !tagText.includes('sold-out') && !tagText.includes('back-soon'), 'medium', 'Tags', `Product has ${tags.length} tags or contradictory state tags.`, 'Use 8-12 clean tags and remove sold-out/back-soon unless fully out of stock.');
+  const aliases = asArray(seo.searchAliases).map((a) => String(a).trim()).filter(Boolean);
+  add(aliases.length >= 5, 'medium', 'Search aliases', `Only ${aliases.length} search aliases generated.`, 'Generate 8-12 natural shopper phrases (nicknames, category synonyms, spelling variants).');
+  const aliasInDescription = aliases.some((a) => plain.toLowerCase().includes(a.toLowerCase()));
+  add(aliases.length === 0 || aliasInDescription, 'medium', 'Search aliases', 'No alias appears in the visible description.', 'Mention 2-3 aliases naturally in the description so Google can see them; metafields alone are not crawled.');
   add(emptyAlts === 0, 'high', 'Image alt text', `${emptyAlts} image(s) have empty alt text.`, 'Add a unique descriptive alt to every image.');
   add(dupAlts === 0, 'medium', 'Image alt text', `${dupAlts} duplicate alt text value(s).`, 'Describe each image differently (shade, angle, swatch, before/after).');
   if (faqTotal > 0) add(faqs.length >= Math.min(3, faqTotal), 'medium', 'FAQ', 'Few or no FAQs generated.', 'Add practical FAQs for the product page.');
@@ -5537,6 +5549,7 @@ Provide a response in strict JSON format. Do not write any markdown code blocks 
     "custom_product": false
   },
   "searchProductBoosts": ["boost keyword 1", "boost keyword 2", "boost keyword 3"],
+  "searchAliases": ["8-12 lowercase shopper phrases (nicknames, category synonyms, spelling variants)"],
   "relatedProductsSettings": "ahead",
   "images": [
     {
@@ -5590,10 +5603,20 @@ Ensure every image alt is unique and describes that specific image (product bott
       const rawMeta = String(seoData.seoDescription || '');
       const finalTitle = rawTitle.length > 60 ? clipAtWord(rawTitle, 60) : rawTitle;
       const finalMeta = rawMeta.length > 160 ? clipAtWord(rawMeta, 160) : rawMeta;
+      // Normalise aliases: lowercase, single-spaced, deduped and capped. The same
+      // list feeds Shopify search boosts, the custom metafield and Product JSON-LD.
+      const rawAliases = Array.isArray(seoData.searchAliases)
+        ? seoData.searchAliases
+        : String(seoData.searchAliases || '').split(',');
+      const cleanAliases = [...new Set(rawAliases
+        .map((a) => String(a || '').toLowerCase().replace(/\s+/g, ' ').trim())
+        .filter((a) => a.length >= 3 && a.length <= 80))]
+        .slice(0, 12);
       const seoFinal = {
         ...seoData,
         seoTitle: finalTitle,
         seoDescription: finalMeta,
+        searchAliases: cleanAliases,
       };
       const faqs = Array.isArray(seoData.faqs) ? seoData.faqs.slice(0, 15) : [];
       const input = { title, description, tags, images, sku, barcode, brand, price, currency, productUrl, availability };
@@ -6257,6 +6280,7 @@ Write 1000 words or more of factual, useful English HTML copy for this cosmetics
 Preserve the product name exactly. Do not rename or translate the storefront title.
 Do not invent ingredients, certifications, medical claims, shade data, or package size. Use only the title and existing description as evidence.
 Do not change price or inventory.
+Generate 8-12 true search aliases (common short names and category synonyms) and mention 2-3 of them naturally in the description.
 The response must be strict JSON only, with no markdown.
 
 Generate exactly ${faqCount} FAQs and these fields:
@@ -6265,6 +6289,7 @@ Generate exactly ${faqCount} FAQs and these fields:
   "seoDescription": "120-160 characters",
   "optimizedDescription": "at least 1000 English words in SEO HTML with an answer summary, quick facts, benefits, suitable-for, how-to-use, ingredients or formulation only when known, care, authenticity, and conclusion",
   "optimizedTags": ["8 to 12 clean search tags"],
+  "searchAliases": ["8-12 lowercase shopper phrases (nicknames, category synonyms, spelling variants)"],
   "productType": "specific product category",
   "vendor": "the actual product brand only; never use Brand Lovers, Brand Lover PK, BRPK, WhatAnAgent, or the retailer name",
   "faqs": [{"question":"...","answer":"1-3 factual sentences"}]
@@ -6349,6 +6374,33 @@ FAQ count: ${faqCount}`;
           body: JSON.stringify({ product: productPayload })
         });
         if (!updateRes.ok) throw new Error(await updateRes.text());
+
+        // Search aliases: storefront search boosts + a theme metafield. Best-effort:
+        // a metafield failure must never lose the optimized description.
+        const aliasList = (Array.isArray(seo.searchAliases) ? seo.searchAliases : [])
+          .map((alias) => String(alias || '').toLowerCase().replace(/\s+/g, ' ').trim())
+          .filter((alias) => alias.length >= 3 && alias.length <= 80)
+          .slice(0, 12);
+        if (aliasList.length) {
+          try {
+            await fetch(`${baseUrl}/products/${product.id}/metafields.json`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ metafield: {
+                namespace: 'custom', key: 'search_aliases',
+                value: JSON.stringify(aliasList), type: 'list.single_line_text_field'
+              } })
+            });
+            await fetch(`${baseUrl}/products/${product.id}/metafields.json`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ metafield: {
+                namespace: 'shopify--discovery--product_search_boost', key: 'queries',
+                value: JSON.stringify(aliasList), type: 'list.single_line_text_field'
+              } })
+            });
+          } catch (e) { /* aliases are additive; keep the optimized product */ }
+        }
 
         for (const variant of product.variants || []) {
           await fetch(`${baseUrl}/variants/${variant.id}.json`, {
@@ -6877,6 +6929,7 @@ app.post('/api/update-product', async (req, res) => {
     original,
     // New fields
     searchProductBoosts,
+    searchAliases,
     relatedProductsSettings,
     complementaryProducts,
     relatedProducts,
@@ -7241,7 +7294,7 @@ app.post('/api/update-product', async (req, res) => {
     }
 
     // 5b. Update expanded product-level metafields
-    if (customProduct !== undefined || relatedProductsSettings !== undefined || searchProductBoosts !== undefined || complementaryProducts !== undefined || relatedProducts !== undefined) {
+    if (customProduct !== undefined || relatedProductsSettings !== undefined || searchProductBoosts !== undefined || searchAliases !== undefined || complementaryProducts !== undefined || relatedProducts !== undefined) {
       const metafieldsUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/products/${id}/metafields.json`;
       
       if (customProduct !== undefined) {
@@ -7333,6 +7386,43 @@ app.post('/api/update-product', async (req, res) => {
           errorMsg = e.message;
         }
         logChange('Search Product Boosts', original?.searchProductBoosts ? JSON.stringify(original.searchProductBoosts) : '(Empty)', JSON.stringify(boostList), success ? 'success' : 'failed', errorMsg);
+      }
+
+      if (searchAliases !== undefined) {
+        let success = true;
+        let errorMsg = null;
+        // Stored for the theme's Product JSON-LD alternateName. Google cannot see a
+        // metafield on its own, so the optimized description also carries a few
+        // aliases visibly; this list additionally feeds the search boosts above.
+        const aliasList = (Array.isArray(searchAliases) ? searchAliases : String(searchAliases).split(','))
+          .map((a) => String(a || '').toLowerCase().replace(/\s+/g, ' ').trim())
+          .filter((a) => a.length >= 3 && a.length <= 80)
+          .slice(0, 20);
+        try {
+          const res = await fetch(metafieldsUrl, {
+            method: 'POST',
+            headers: {
+              'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              metafield: {
+                namespace: 'custom',
+                key: 'search_aliases',
+                value: JSON.stringify(aliasList),
+                type: 'list.single_line_text_field'
+              }
+            })
+          });
+          if (!res.ok) {
+            success = false;
+            errorMsg = await res.text();
+          }
+        } catch (e) {
+          success = false;
+          errorMsg = e.message;
+        }
+        logChange('Search Aliases', original?.searchAliases ? JSON.stringify(original.searchAliases) : '(Empty)', JSON.stringify(aliasList), success ? 'success' : 'failed', errorMsg);
       }
 
       if (complementaryProducts !== undefined) {
