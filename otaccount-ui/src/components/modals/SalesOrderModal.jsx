@@ -6,7 +6,12 @@ import { collection, addDoc, doc, updateDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import SearchableSelect from "../SearchableSelect";
 import StatusDetailModal from "./StatusDetailModal";
-import { FaFileInvoice, FaArrowLeft, FaDownload, FaSave } from "react-icons/fa";
+import {
+    FaFileInvoice, FaArrowLeft, FaDownload, FaSave, FaTimes, FaUser, FaMapMarkerAlt,
+    FaPhone, FaCalendarAlt, FaCalendarCheck, FaTruck, FaStore, FaBoxOpen, FaPlus,
+    FaTrash, FaMoneyBillWave, FaBarcode, FaClipboardCheck, FaCheck, FaPen,
+    FaHourglassHalf, FaHashtag, FaInfoCircle,
+} from "react-icons/fa";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
@@ -231,47 +236,38 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
     }
 
     return (
-        <div className="modal-overlay" onClick={onClose} style={{ alignItems: 'flex-start', paddingTop: '0' }}>
-            <div className="modal-content" onClick={e => e.stopPropagation()} style={{ width: '100vw', maxWidth: '100vw', height: '100vh', maxHeight: '100vh', padding: '0', borderRadius: '0', display: 'flex', flexDirection: 'column' }}>
-                <div style={{ padding: '20px', borderBottom: '1px solid #eee', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+        <div className="modal-overlay order-overlay" onClick={onClose}>
+            <div className="modal-content order-modal" onClick={e => e.stopPropagation()}>
+                <div className="order-top-bar">
+                    <div className="order-heading">
                         {showReview && (
-                            <button
-                                onClick={() => setShowReview(false)}
-                                style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '1.2em', display: 'flex', alignItems: 'center' }}
-                                title="Back to Form"
-                            >
-                                <FaArrowLeft />
+                            <button type="button" className="order-icon-btn" onClick={() => setShowReview(false)} title="Back to form" aria-label="Back to form">
+                                <FaArrowLeft size={14} />
                             </button>
                         )}
-                        <h2 style={{ margin: 0, fontFamily: '"Playfair Display", serif', fontStyle: 'italic', fontSize: '2.5em', color: '#8b5e3c' }}>
-                            {showReview ? "Royal Invoice Review" : "Royal Order Form"}
-                        </h2>
+                        <div className="order-heading-text">
+                            <h2 className="order-title">
+                                {showReview ? 'Royal Invoice Review' : 'Royal Order Form'}
+                                {!showReview && <span className="doc-badge">SALES ORDER</span>}
+                            </h2>
+                            <p className="order-sub">
+                                {showReview ? 'Preview before saving or downloading' : 'Preorder · customer wish list · does not change stock'}
+                            </p>
+                        </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+                    <div className="order-top-actions">
                         {!showReview && (
-                            <button
-                                type="button"
-                                onClick={() => setShowReview(true)}
-                                style={{
-                                    background: 'none',
-                                    border: 'none',
-                                    cursor: 'pointer',
-                                    color: '#007bff',
-                                    fontSize: '1.5em',
-                                    display: 'flex',
-                                    alignItems: 'center'
-                                }}
-                                title="Generate Sales Order Invoice"
-                            >
-                                <FaFileInvoice />
+                            <button type="button" className="order-icon-btn" onClick={() => setShowReview(true)} title="Invoice review & PDF" aria-label="Invoice review and PDF">
+                                <FaFileInvoice size={15} />
                             </button>
                         )}
-                        <button className="modal-close-btn" onClick={onClose} style={{ position: 'static' }}>&times;</button>
+                        <button type="button" className="order-icon-btn order-close" onClick={onClose} title="Close" aria-label="Close">
+                            <FaTimes size={15} />
+                        </button>
                     </div>
                 </div>
 
-                <div style={{ padding: '30px', maxHeight: 'calc(100vh - 150px)', overflowY: 'auto' }}>
+                <div className="order-body">
                     {showReview ? (
                         <InvoiceReview
                             customer={customer}
@@ -284,12 +280,13 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                             onSaveAndDownload={() => generatePDF(true)}
                         />
                     ) : (
-                        <form onSubmit={handleSubmit} style={{ fontFamily: 'serif' }}>
-                            {/* Header Section */}
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '30px', marginBottom: '30px', padding: '20px', background: '#fff9e6', borderRadius: '12px', border: '1px solid #e0d5c1' }}>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                    <div className="form-group">
-                                        <label>CUSTOMER:</label>
+                        <>
+                        <form id="sales-order-form" onSubmit={handleSubmit} className="order-form">
+                            <section className="order-card">
+                                <div className="order-card-head"><FaUser size={12} /> Customer</div>
+                                <div className="order-grid">
+                                    <label className="order-field order-field-wide">
+                                        <span className="order-label"><FaUser size={9} /> Customer name</span>
                                         <SearchableSelect
                                             options={customerOptions}
                                             value={customer.name}
@@ -297,157 +294,182 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                                             onAddNew={(term) => {
                                                 if (term) setCustomer({ ...customer, name: term });
                                             }}
-                                            placeholder="Select or Search Customer"
+                                            placeholder="Select or search customer"
                                             addNewLabel="Add New Customer (Ctrl+C)"
                                         />
-                                        {/* Fallback/Correction: Add simple input if they want to type a name not in list manually? */}
-                                    </div>
-                                    <div className="form-group"><label>ADDRESS:</label><input type="text" value={customer.address} onChange={e => setCustomer({ ...customer, address: e.target.value })} /></div>
-                                    <div className="form-group"><label>PHONE / EMAIL:</label><input type="text" value={customer.phone} onChange={e => setCustomer({ ...customer, phone: e.target.value })} /></div>
+                                    </label>
+                                    <label className="order-field">
+                                        <span className="order-label"><FaMapMarkerAlt size={9} /> Address</span>
+                                        <input type="text" value={customer.address} onChange={e => setCustomer({ ...customer, address: e.target.value })} placeholder="Delivery address" />
+                                    </label>
+                                    <label className="order-field">
+                                        <span className="order-label"><FaPhone size={9} /> Phone / email</span>
+                                        <input type="text" value={customer.phone} onChange={e => setCustomer({ ...customer, phone: e.target.value })} placeholder="Contact number or email" />
+                                    </label>
                                 </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                    <div className="form-group"><label>DATE PLACED:</label><input type="date" value={dates.placed} onChange={e => setDates({ ...dates, placed: e.target.value })} /></div>
-                                    <div className="form-group"><label>DATE NEEDED:</label><input type="date" value={dates.needed} onChange={e => setDates({ ...dates, needed: e.target.value })} /></div>
-                                    <div className="form-group">
-                                        <label>PICKUP / DELIVERY:</label>
-                                        <div style={{ display: 'flex', gap: '20px', marginTop: '5px' }}>
-                                            <label><input type="radio" checked={deliveryMode === 'Pickup'} onChange={() => setDeliveryMode('Pickup')} /> Pickup</label>
-                                            <label><input type="radio" checked={deliveryMode === 'Delivery'} onChange={() => setDeliveryMode('Delivery')} /> Delivery</label>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
+                            </section>
 
-                            <div style={{ textAlign: 'center', marginBottom: '20px' }}>
-                                <h3 style={{ color: '#8b5e3c', letterSpacing: '2px', textTransform: 'uppercase' }}>Itemized Products</h3>
-                            </div>
-                            <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20px', background: '#fff' }}>
-                                <thead>
-                                    <tr style={{ background: '#8b5e3c', color: '#fff' }}>
-                                        <th style={{ textAlign: 'left', padding: '5px' }}>ITEM#</th>
-                                        <th style={{ textAlign: 'left', padding: '5px', width: '35%' }}>DESCRIPTION</th>
-                                        <th style={{ textAlign: 'center', padding: '5px' }}>QTY</th>
-                                        <th style={{ textAlign: 'center', padding: '5px' }}>DELIVERED</th>
-                                        <th style={{ textAlign: 'center', padding: '5px' }}>REMAINING</th>
-                                        <th style={{ textAlign: 'right', padding: '5px' }}>UNIT PRICE</th>
-                                        <th style={{ textAlign: 'right', padding: '5px' }}>AMOUNT</th>
-                                        <th></th>
-                                    </tr>
-                                </thead>
-                                <tbody>
+                            <section className="order-card">
+                                <div className="order-card-head"><FaCalendarAlt size={12} /> Schedule</div>
+                                <div className="order-grid">
+                                    <label className="order-field">
+                                        <span className="order-label"><FaCalendarAlt size={9} /> Date placed</span>
+                                        <input type="date" value={dates.placed} onChange={e => setDates({ ...dates, placed: e.target.value })} />
+                                    </label>
+                                    <label className="order-field">
+                                        <span className="order-label"><FaCalendarCheck size={9} /> Date needed</span>
+                                        <input type="date" value={dates.needed} onChange={e => setDates({ ...dates, needed: e.target.value })} />
+                                    </label>
+                                </div>
+                                <div className="order-delivery">
+                                    <span className="order-label"><FaTruck size={9} /> Fulfilment</span>
+                                    <div className="order-segment" role="group" aria-label="Pickup or delivery">
+                                        <button type="button" className={deliveryMode === 'Pickup' ? 'on' : ''} aria-pressed={deliveryMode === 'Pickup'} onClick={() => setDeliveryMode('Pickup')}>
+                                            <FaStore size={10} /> Pickup
+                                        </button>
+                                        <button type="button" className={deliveryMode === 'Delivery' ? 'on' : ''} aria-pressed={deliveryMode === 'Delivery'} onClick={() => setDeliveryMode('Delivery')}>
+                                            <FaTruck size={10} /> Delivery
+                                        </button>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section className="order-card order-items-card">
+                                <div className="order-items-head">
+                                    <div className="order-card-head"><FaBoxOpen size={12} /> Itemized products <span className="order-count">({items.length})</span></div>
+                                    <span className="order-total-chip">Total {totalAmount.toFixed(2)}</span>
+                                </div>
+                                <div className="order-item-list">
                                     {items.map((item, idx) => {
                                         const delivered = Number(item.delivered) || 0;
                                         const quantity = Number(item.quantity) || 0;
                                         const remaining = quantity - delivered;
-
                                         return (
-                                            <tr key={item.key} style={{ borderBottom: '1px solid #f0f0f0' }}>
-                                                <td style={{ padding: '5px' }}>{idx + 1}</td>
-                                                <td style={{ padding: '5px' }}>
-                                                    <SearchableSelect
-                                                        options={products}
-                                                        value={item.productId}
-                                                        onChange={(val) => handleItemChange(idx, 'productId', val)}
-                                                        placeholder="Select Item"
-                                                    />
-                                                </td>
-                                                <td style={{ padding: '5px', textAlign: 'center' }}>
-                                                    <input type="number" min="1" value={item.quantity} onChange={e => handleItemChange(idx, 'quantity', e.target.value)} style={{ width: '50px', textAlign: 'center' }} />
-                                                </td>
-                                                <td style={{ padding: '5px', textAlign: 'center' }}>
-                                                    <input
-                                                        type="number"
-                                                        min="0"
-                                                        max={item.quantity}
-                                                        value={item.delivered || 0}
-                                                        onChange={e => handleItemChange(idx, 'delivered', e.target.value)}
-                                                        style={{ width: '50px', textAlign: 'center', borderColor: remaining === 0 ? '#28a745' : '#ced4da' }}
-                                                    />
-                                                </td>
-                                                <td style={{ padding: '5px', textAlign: 'center', color: remaining > 0 ? '#dc3545' : '#28a745', fontWeight: 'bold' }}>
-                                                    {remaining}
-                                                </td>
-                                                <td style={{ padding: '5px', textAlign: 'right' }}>
-                                                    <input type="number" min="0" value={item.unitPrice} onChange={e => handleItemChange(idx, 'unitPrice', e.target.value)} style={{ width: '80px', textAlign: 'right' }} />
-                                                </td>
-                                                <td style={{ padding: '5px', textAlign: 'right' }}>
-                                                    {Number(item.amount).toFixed(2)}
-                                                </td>
-                                                <td style={{ padding: '5px' }}>
-                                                    <button type="button" onClick={() => handleRemoveItem(idx)} style={{ color: 'red', border: 'none', background: 'none', cursor: 'pointer' }}>&times;</button>
-                                                </td>
-                                            </tr>
+                                            <div className="order-item" key={item.key}>
+                                                <div className="order-item-top">
+                                                    <span className="order-item-no">{idx + 1}</span>
+                                                    <div className="order-item-product">
+                                                        <SearchableSelect
+                                                            options={products}
+                                                            value={item.productId}
+                                                            onChange={(val) => handleItemChange(idx, 'productId', val)}
+                                                            placeholder="Select item"
+                                                        />
+                                                    </div>
+                                                    <button type="button" className="txn-remove-btn" onClick={() => handleRemoveItem(idx)} title="Remove item" aria-label="Remove item">
+                                                        <FaTrash size={12} />
+                                                    </button>
+                                                </div>
+                                                <div className="order-item-grid">
+                                                    <label className="order-mini">
+                                                        <span><FaHashtag size={8} /> Qty</span>
+                                                        <input type="number" min="1" inputMode="numeric" value={item.quantity} onChange={e => handleItemChange(idx, 'quantity', e.target.value)} />
+                                                    </label>
+                                                    <label className="order-mini">
+                                                        <span><FaTruck size={8} /> Delivered</span>
+                                                        <input type="number" min="0" max={item.quantity} inputMode="numeric" value={item.delivered || 0} onChange={e => handleItemChange(idx, 'delivered', e.target.value)} style={{ borderColor: remaining === 0 ? '#28a745' : undefined }} />
+                                                    </label>
+                                                    <div className="order-mini order-remaining">
+                                                        <span><FaHourglassHalf size={8} /> Remaining</span>
+                                                        <strong style={{ color: remaining > 0 ? '#dc3545' : '#28a745' }}>{remaining}</strong>
+                                                    </div>
+                                                    <label className="order-mini">
+                                                        <span><FaMoneyBillWave size={8} /> Unit price</span>
+                                                        <input type="number" min="0" inputMode="decimal" value={item.unitPrice} onChange={e => handleItemChange(idx, 'unitPrice', e.target.value)} />
+                                                    </label>
+                                                    <div className="order-mini order-amount">
+                                                        <span>Amount</span>
+                                                        <strong>{Number(item.amount).toFixed(2)}</strong>
+                                                    </div>
+                                                </div>
+                                            </div>
                                         );
                                     })}
-                                </tbody>
-                            </table>
-
-                            <div style={{ textAlign: 'left', marginBottom: '20px' }}>
-                                <button type="button" onClick={handleAddItem} className="btn btn-secondary" style={{ fontSize: '0.9em' }}>+ Add Line Item</button>
-                            </div>
-
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '30px' }}>
-                                <div style={{ width: '300px', borderTop: '2px solid #ddd', paddingTop: '10px', display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
-                                    <span>TOTAL:</span>
-                                    <span>{totalAmount.toFixed(2)}</span>
                                 </div>
-                            </div>
+                                <button type="button" className="btn btn-secondary txn-add-item-btn order-add-item" onClick={handleAddItem}>
+                                    <FaPlus size={10} /> Add item
+                                </button>
+                            </section>
 
-                            {/* Footer Section */}
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '30px', padding: '20px', backgroundColor: '#f9f9f9', borderRadius: '8px' }}>
-                                <div className="form-group"><label>PAYMENT METHOD:</label><input type="text" value={payment.method} onChange={e => setPayment({ ...payment, method: e.target.value })} /></div>
-                                <div className="form-group"><label>SHIPPING DATE:</label><input type="date" value={payment.shippingDate} onChange={e => setPayment({ ...payment, shippingDate: e.target.value })} /></div>
-                                <div className="form-group"><label>TRACKING:</label><input type="text" value={payment.tracking} onChange={e => setPayment({ ...payment, tracking: e.target.value })} /></div>
-                                <div className="form-group"><label>ARRIVAL DATE:</label><input type="date" value={payment.arrivalDate} onChange={e => setPayment({ ...payment, arrivalDate: e.target.value })} /></div>
-                            </div>
+                            <section className="order-card">
+                                <div className="order-card-head"><FaMoneyBillWave size={12} /> Payment & shipping</div>
+                                <div className="order-grid">
+                                    <label className="order-field">
+                                        <span className="order-label"><FaMoneyBillWave size={9} /> Payment method</span>
+                                        <input type="text" value={payment.method} onChange={e => setPayment({ ...payment, method: e.target.value })} placeholder="Cash, card, transfer…" />
+                                    </label>
+                                    <label className="order-field">
+                                        <span className="order-label"><FaCalendarAlt size={9} /> Shipping date</span>
+                                        <input type="date" value={payment.shippingDate} onChange={e => setPayment({ ...payment, shippingDate: e.target.value })} />
+                                    </label>
+                                    <label className="order-field">
+                                        <span className="order-label"><FaBarcode size={9} /> Tracking</span>
+                                        <input type="text" value={payment.tracking} onChange={e => setPayment({ ...payment, tracking: e.target.value })} placeholder="Courier tracking no." />
+                                    </label>
+                                    <label className="order-field">
+                                        <span className="order-label"><FaCalendarCheck size={9} /> Arrival date</span>
+                                        <input type="date" value={payment.arrivalDate} onChange={e => setPayment({ ...payment, arrivalDate: e.target.value })} />
+                                    </label>
+                                </div>
+                            </section>
 
-                            <div className="form-group" style={{ marginTop: '20px' }}>
-                                <label>ORDER STATUS:</label>
-                                <div style={{ display: 'flex', gap: '20px', marginTop: '5px', flexWrap: 'wrap' }}>
+                            <section className="order-card">
+                                <div className="order-card-head"><FaClipboardCheck size={12} /> Order status</div>
+                                <div className="order-status-grid">
                                     {[
                                         { val: 0, label: 'Packed' },
                                         { val: 33, label: 'Shipped' },
                                         { val: 66, label: 'Delivered' },
                                         { val: 100, label: 'Cash Recvd' }
-                                    ].map(step => (
-                                        <label key={step.label} style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer', padding: '5px 10px', backgroundColor: completedStatuses.includes(step.label) ? '#e8f5e9' : '#f8f9fa', borderRadius: '20px', border: completedStatuses.includes(step.label) ? '1px solid #28a745' : '1px solid #ddd' }}>
-                                            <input
-                                                type="checkbox"
-                                                checked={completedStatuses.includes(step.label)}
-                                                onChange={() => handleStatusClick(step)}
-                                                style={{ cursor: 'pointer', accentColor: '#28a745' }}
-                                            />
-                                            <span style={{ fontWeight: completedStatuses.includes(step.label) ? 'bold' : 'normal', color: completedStatuses.includes(step.label) ? '#28a745' : '#555' }}>
+                                    ].map(step => {
+                                        const on = completedStatuses.includes(step.label);
+                                        return (
+                                            <button
+                                                key={step.label}
+                                                type="button"
+                                                className={`order-status ${on ? 'on' : ''}`}
+                                                aria-pressed={on}
+                                                onClick={() => handleStatusClick(step)}
+                                            >
+                                                <span className="order-status-dot">{on ? <FaCheck size={8} /> : null}</span>
                                                 {step.label}
-                                            </span>
-                                        </label>
-                                    ))}
+                                            </button>
+                                        );
+                                    })}
                                 </div>
-                            </div>
+                            </section>
 
-                            {/* Status Modal */}
-                            <StatusDetailModal
-                                isOpen={!!activeStatusModal}
-                                onClose={() => setActiveStatusModal(null)}
-                                title={activeStatusModal}
-                                data={isUndoMode ? statusDetails[`${activeStatusModal}_Undo`] : statusDetails[activeStatusModal]}
-                                onSave={handleStatusSave}
-                                isUndo={isUndoMode}
-                            />
-
-                            <div className="form-group" style={{ marginTop: '20px' }}>
-                                <label>NOTES:</label>
-                                <textarea value={notes} onChange={e => setNotes(e.target.value)} rows="3" style={{ width: '100%' }}></textarea>
-                            </div>
-
-                            <div style={{ marginTop: '30px', textAlign: 'center' }}>
-                                <button type="submit" className="btn btn-primary" disabled={loading} style={{ padding: '12px 40px', fontSize: '1.1em' }}>
-                                    {loading ? "Saving..." : "Save Order Record"}
-                                </button>
-                            </div>
+                            <section className="order-card">
+                                <label className="order-field order-field-wide">
+                                    <span className="order-label"><FaPen size={9} /> Notes</span>
+                                    <textarea value={notes} onChange={e => setNotes(e.target.value)} rows="3" placeholder="Customer wish, reminder or delivery note…" />
+                                </label>
+                                <div className="order-note"><FaInfoCircle size={10} /> This is a preorder record; it does not deduct or change main stock.</div>
+                            </section>
                         </form>
+                        <StatusDetailModal
+                            isOpen={!!activeStatusModal}
+                            onClose={() => setActiveStatusModal(null)}
+                            title={activeStatusModal}
+                            data={isUndoMode ? statusDetails[`${activeStatusModal}_Undo`] : statusDetails[activeStatusModal]}
+                            onSave={handleStatusSave}
+                            isUndo={isUndoMode}
+                        />
+                        </>
                     )}
                 </div>
+
+                {!showReview && (
+                    <div className="order-footer">
+                        <div className="order-footer-total">
+                            <span>Order total</span>
+                            <strong>{totalAmount.toFixed(2)}</strong>
+                        </div>
+                        <button type="submit" form="sales-order-form" className="btn btn-success order-save" disabled={loading}>
+                            <FaSave size={14} /> {loading ? 'Saving…' : 'Save order'}
+                        </button>
+                    </div>
+                )}
             </div>
         </div>
     );
@@ -573,8 +595,8 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
 
     function InvoiceReview({ customer, dates, items, totalAmount, payment, notes, onDownloadOnly, onSaveAndDownload }) {
         return (
-            <div style={{ background: '#121212', borderRadius: '15px', padding: '40px', display: 'flex', justifyContent: 'center', perspective: '1000px', width: '100%' }}>
-                <div style={{
+            <div className="royal-review" style={{ background: '#121212', borderRadius: '15px', padding: '40px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', perspective: '1000px', width: '100%' }}>
+                <div className="royal-card" style={{
                     width: '100%',
                     maxWidth: '850px',
                     background: 'linear-gradient(145deg, #580a0a 0%, #2a0202 100%)', // Deep Leather Red
@@ -592,7 +614,7 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                     <div style={{ position: 'absolute', bottom: '-5px', right: '-5px', width: '70px', height: '70px', background: 'radial-gradient(circle at bottom right, #ffd700 0%, #b8860b 50%, #8b5e3c 100%)', clipPath: 'polygon(100% 100%, 0 100%, 100% 0%)', borderRadius: '0 0 12px 0', zIndex: 10 }}></div>
 
                     {/* Inner Paper Section */}
-                    <div style={{
+                    <div className="royal-paper" style={{
                         background: '#fdfbf2',
                         borderRadius: '4px',
                         padding: '60px',
@@ -602,7 +624,7 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                         border: '3px solid #d4af37'
                     }}>
                         <div style={{ textAlign: 'center', marginBottom: '60px' }}>
-                            <h1 style={{
+                            <h1 className="royal-title" style={{
                                 color: '#8b5e3c',
                                 margin: 0,
                                 fontSize: '4.5em',
@@ -617,7 +639,7 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                             <div style={{ height: '2px', background: 'linear-gradient(to right, transparent, #d4af37, transparent)', width: '300px', margin: '20px auto' }}></div>
                         </div>
 
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0', marginBottom: '60px', border: '1px solid #d4af37', background: '#fff' }}>
+                        <div className="royal-meta" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0', marginBottom: '60px', border: '1px solid #d4af37', background: '#fff' }}>
                             <div style={{ padding: '20px', borderRight: '1px solid #d4af37' }}>
                                 <h4 style={{ margin: '0 0 15px 0', fontSize: '0.8em', textTransform: 'uppercase', color: '#d4af37' }}>Customer Information</h4>
                                 <div style={{ fontSize: '1.1em', fontWeight: '500', marginBottom: '8px' }}>{customer.name}</div>
@@ -634,7 +656,8 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                             </div>
                         </div>
 
-                        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '60px' }}>
+                        <div className="royal-table-wrap">
+                        <table className="royal-table" style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '60px' }}>
                             <thead>
                                 <tr style={{ background: 'linear-gradient(to right, #e0c068, #d4af37)', color: '#4a3321' }}>
                                     <th style={{ padding: '20px', textAlign: 'left', border: '1px solid #d4af37' }}>Description</th>
@@ -654,6 +677,20 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                                 ))}
                             </tbody>
                         </table>
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '-36px', marginBottom: '30px' }}>
+                            <div style={{ minWidth: '240px', borderTop: '2px solid #d4af37', paddingTop: '10px', display: 'flex', justifyContent: 'space-between', gap: '18px', color: '#4a3321', fontWeight: 700 }}>
+                                <span>Grand total</span>
+                                <span>{Number(totalAmount || 0).toFixed(2)}</span>
+                            </div>
+                        </div>
+
+                        {notes ? (
+                            <div style={{ marginBottom: '20px', fontSize: '0.95em', color: '#555', whiteSpace: 'pre-wrap' }}>
+                                <strong>Notes:</strong> {notes}
+                            </div>
+                        ) : null}
 
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '60px' }}>
                             <div style={{ color: '#888', fontStyle: 'italic', fontSize: '1.2em', maxWidth: '350px' }}>
@@ -666,7 +703,7 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                     </div>
                 </div>
 
-                <div style={{ position: 'fixed', bottom: '40px', right: '40px', display: 'flex', gap: '20px', zIndex: 100 }}>
+                <div className="royal-actions">
                     <button onClick={onDownloadOnly} className="btn btn-secondary" style={{ padding: '15px 30px', borderRadius: '50px' }}><FaDownload /> Only Download</button>
                     <button onClick={onSaveAndDownload} className="btn btn-primary" style={{ padding: '15px 30px', borderRadius: '50px', background: 'linear-gradient(to right, #d4af37, #8b5e3c)', border: 'none' }}><FaSave /> Save & Download</button>
                 </div>
