@@ -897,7 +897,15 @@ let homepageLayout = {
     haircareCollection: "haircare",
     bodycareCollection: "body-care",
     fragranceCollection: "fragrances"
-  }
+  },
+  categories: [
+    { id: 'cat-skincare', title: 'Skincare', subtitle: 'Collection', collection: 'skincare', link: '/collections/skincare', image: '', badge: '', active: true },
+    { id: 'cat-makeup', title: 'Makeup', subtitle: 'Collection', collection: 'makeup', link: '/collections/makeup', image: '', badge: '', active: true },
+    { id: 'cat-kbeauty', title: 'K-Beauty', subtitle: 'Collection', collection: 'k-beauty', link: '/collections/k-beauty', image: '', badge: '', active: true },
+    { id: 'cat-haircare', title: 'Haircare', subtitle: 'Collection', collection: 'haircare', link: '/collections/haircare', image: '', badge: '', active: true },
+    { id: 'cat-bodycare', title: 'Body Care', subtitle: 'Collection', collection: 'body-care', link: '/collections/body-care', image: '', badge: '', active: true },
+    { id: 'cat-fragrances', title: 'Fragrances', subtitle: 'Collection', collection: 'fragrances', link: '/collections/fragrances', image: '', badge: '', active: true },
+  ]
 };
 
 // The deploy workflow restarts the service. Keep controller settings in a small
@@ -3336,7 +3344,7 @@ app.get('/api/shopify/theme/homepage', (req, res) => {
 
 // POST /api/shopify/theme/homepage
 app.post('/api/shopify/theme/homepage', (req, res) => {
-  const { announcementBar, heroBanners, featuredCollection, brandsShowcase, trustBadges, newsletterSection, theme } = req.body;
+  const { announcementBar, heroBanners, featuredCollection, brandsShowcase, trustBadges, newsletterSection, theme, categories } = req.body;
   
   if (announcementBar !== undefined) homepageLayout.announcementBar = announcementBar;
   if (heroBanners !== undefined) homepageLayout.heroBanners = heroBanners;
@@ -3345,6 +3353,7 @@ app.post('/api/shopify/theme/homepage', (req, res) => {
   if (trustBadges !== undefined) homepageLayout.trustBadges = trustBadges;
   if (newsletterSection !== undefined) homepageLayout.newsletterSection = newsletterSection;
   if (theme !== undefined) homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme };
+  if (categories !== undefined) homepageLayout.categories = Array.isArray(categories) ? categories : [];
 
   saveHomepageLayout();
   console.log("[Shopify Theme Layout] Updated complete active layout schema:", homepageLayout);
@@ -3427,6 +3436,7 @@ app.get('/api/shopify/theme/brandlovers/status', async (req, res) => {
           title: collection.title,
           handle: collection.handle,
           productsCount: collection.products_count || 0,
+          image: collection.image?.src || '',
         }))
         .sort((a, b) => a.title.localeCompare(b.title));
     } catch (e) {
@@ -3475,6 +3485,20 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     const sectionId = 'brandlovers-fast-theme';
     const blockIds = ['promo-1', 'promo-2', 'promo-3', 'promo-4'];
     const heroBanners = Array.isArray(req.body.heroBanners) ? req.body.heroBanners : [];
+    const allCategories = (Array.isArray(req.body.categories)
+      ? req.body.categories
+      : Array.isArray(theme.categories)
+        ? theme.categories
+        : Array.isArray(homepageLayout.categories)
+          ? homepageLayout.categories
+          : []).slice(0, 24);
+    const categories = allCategories
+      .filter((category) => category && String(category.title || '').trim() && category.active !== false)
+      .slice(0, 12);
+    const safeHttp = (value) => {
+      const text = String(value || '').trim();
+      return /^(\/|https?:\/\/)/i.test(text) ? text : '';
+    };
     const blocks = {};
     blockIds.forEach((id, index) => {
       const hero = heroBanners[index] || {};
@@ -3490,6 +3514,24 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
         },
       };
     });
+
+    const categoryBlockIds = [];
+    categories.forEach((category, index) => {
+      const id = `category-${index + 1}`;
+      categoryBlockIds.push(id);
+      blocks[id] = {
+        type: 'category',
+        settings: {
+          title: String(category.title || '').trim().slice(0, 80),
+          subtitle: String(category.subtitle || 'Collection').trim().slice(0, 80),
+          badge: String(category.badge || '').trim().slice(0, 24),
+          collection: String(category.collection || '').trim().slice(0, 100),
+          link: safeHttp(category.link),
+          image_url: safeHttp(category.image || category.imageUrl),
+        },
+      };
+    });
+    const blockOrder = [...blockIds, ...categoryBlockIds];
 
     const indexTemplate = {
       sections: {
@@ -3522,7 +3564,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             hot_limit: 8,
           },
           blocks,
-          block_order: blockIds,
+          block_order: blockOrder,
         },
       },
       order: [sectionId],
@@ -3539,6 +3581,16 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     });
 
     homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, enabled: true };
+    homepageLayout.categories = allCategories.map((category, index) => ({
+      id: category.id || `cat-${index + 1}`,
+      title: String(category.title || '').trim(),
+      subtitle: String(category.subtitle || 'Collection').trim(),
+      collection: String(category.collection || '').trim(),
+      link: String(category.link || '').trim(),
+      image: String(category.image || category.imageUrl || '').trim(),
+      badge: String(category.badge || '').trim(),
+      active: category.active !== false,
+    }));
     saveHomepageLayout();
     res.json({
       ok: true,

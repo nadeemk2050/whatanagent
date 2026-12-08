@@ -1214,6 +1214,8 @@ function App() {
   const [themePreviewError, setThemePreviewError] = useState('');
   const [themePreviewInteractive, setThemePreviewInteractive] = useState(false);
   const [themePreviewLoadedAt, setThemePreviewLoadedAt] = useState('');
+  const [categoryDraft, setCategoryDraft] = useState(null);
+  const [categoryEditIndex, setCategoryEditIndex] = useState(-1);
   
   // View mode and history state
   // The agent opens on the Stock Inventory Summary; the optimization workspace
@@ -3764,6 +3766,94 @@ Brands Point AE
     await saveHomepageBanner();
   };
 
+  // Category boxes are stored in homepageLayout.categories, persisted by the server
+  // and deployed to the homepage section as category blocks.
+  const persistThemeLayout = async (layout) => {
+    try {
+      await fetch('/api/shopify/theme/homepage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(layout),
+      });
+    } catch (e) {
+      // The local state still holds the edit; Save Settings can retry.
+    }
+  };
+
+  const categoryCollectionImage = (handle) => {
+    const collection = (themeControllerStatus?.collections || []).find((c) => c.handle === handle);
+    return collection?.image || '';
+  };
+
+  const startNewCategory = () => {
+    setCategoryDraft({ id: `cat-${Date.now()}`, title: '', subtitle: 'Collection', collection: '', link: '', image: '', badge: '', active: true });
+    setCategoryEditIndex(-1);
+  };
+
+  const editCategory = (index) => {
+    const category = (homepageLayout?.categories || [])[index];
+    if (!category) return;
+    setCategoryDraft({ ...category });
+    setCategoryEditIndex(index);
+  };
+
+  const applyCategoryCollection = (handle) => {
+    const collection = (themeControllerStatus?.collections || []).find((c) => c.handle === handle);
+    setCategoryDraft((prev) => ({
+      ...(prev || {}),
+      collection: handle,
+      title: (prev && prev.title) || collection?.title || '',
+      link: (prev && prev.link) || (handle ? `/collections/${handle}` : ''),
+      image: (prev && prev.image) || collection?.image || '',
+    }));
+  };
+
+  const saveCategoryDraft = async () => {
+    if (!categoryDraft || !String(categoryDraft.title || '').trim()) {
+      showToast('Give the category a title before saving.', 'error');
+      return;
+    }
+    const clean = {
+      ...categoryDraft,
+      title: String(categoryDraft.title).trim(),
+      subtitle: String(categoryDraft.subtitle || 'Collection').trim(),
+      collection: String(categoryDraft.collection || '').trim(),
+      link: String(categoryDraft.link || '').trim(),
+      image: String(categoryDraft.image || '').trim(),
+      badge: String(categoryDraft.badge || '').trim(),
+      active: categoryDraft.active !== false,
+    };
+    const list = [...(homepageLayout?.categories || [])];
+    if (categoryEditIndex >= 0) list[categoryEditIndex] = clean;
+    else list.push(clean);
+    const nextLayout = { ...(homepageLayout || {}), categories: list };
+    setHomepageLayout(nextLayout);
+    setCategoryDraft(null);
+    setCategoryEditIndex(-1);
+    await persistThemeLayout(nextLayout);
+    showToast('Category saved. Publish Fast Theme to show it on the website.', 'success');
+  };
+
+  const removeCategory = async (index) => {
+    if (!window.confirm('Remove this category box?')) return false;
+    const list = (homepageLayout?.categories || []).filter((_, i) => i !== index);
+    const nextLayout = { ...(homepageLayout || {}), categories: list };
+    setHomepageLayout(nextLayout);
+    await persistThemeLayout(nextLayout);
+    showToast('Category removed.', 'success');
+    return true;
+  };
+
+  const moveCategory = async (index, direction) => {
+    const list = [...(homepageLayout?.categories || [])];
+    const target = index + direction;
+    if (target < 0 || target >= list.length) return;
+    [list[index], list[target]] = [list[target], list[index]];
+    const nextLayout = { ...(homepageLayout || {}), categories: list };
+    setHomepageLayout(nextLayout);
+    await persistThemeLayout(nextLayout);
+  };
+
   const deployBrandLoversTheme = async () => {
     setThemeControllerBusy(true);
     try {
@@ -3778,6 +3868,7 @@ Brands Point AE
         body: JSON.stringify({
           theme: homepageLayout?.theme || {},
           heroBanners: homepageLayout?.heroBanners || [],
+          categories: homepageLayout?.categories || [],
         }),
       });
       const data = await res.json();
@@ -10976,6 +11067,130 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   The preview is a read-only copy rendered without store cookies. Buttons and apps that need a Shopify session may not work; use “Open live page” for the real interactive store.
                 </p>
               </div>
+            </div>
+
+            {/* Category boxes — editable tiles for the homepage "Shop by Category" row */}
+            <div className="panel">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Category Details</h3>
+                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    These boxes appear in the “Shop by Category” row. Clicking one on the website opens its collection or custom link.
+                  </p>
+                </div>
+                <button type="button" className="btn btn-primary" onClick={startNewCategory}>+ Add more category box</button>
+              </div>
+
+              {categoryDraft && (
+                <div style={{ border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.85rem', marginBottom: '0.85rem', background: 'rgba(99,102,241,0.05)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.6rem' }}>
+                    <strong style={{ fontSize: '0.85rem' }}>{categoryEditIndex >= 0 ? 'Edit category box' : 'New category box'}</strong>
+                    <button type="button" className="btn btn-secondary" onClick={() => { setCategoryDraft(null); setCategoryEditIndex(-1); }} style={{ padding: '0.25rem 0.6rem', fontSize: '0.7rem' }}>Close</button>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: '0.65rem' }}>
+                    <div className="form-group">
+                      <label style={{ fontSize: '0.78rem' }}>Title *</label>
+                      <input className="form-input" value={categoryDraft.title || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, title: e.target.value })} placeholder="Makeup" />
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: '0.78rem' }}>Subtitle</label>
+                      <input className="form-input" value={categoryDraft.subtitle || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, subtitle: e.target.value })} placeholder="Lips, eyes & face" />
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: '0.78rem' }}>Badge (optional)</label>
+                      <input className="form-input" value={categoryDraft.badge || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, badge: e.target.value })} placeholder="New" />
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: '0.78rem' }}>Collection</label>
+                      <select className="form-input" value={categoryDraft.collection || ''} onChange={(e) => applyCategoryCollection(e.target.value)}>
+                        <option value="">— Custom link (no collection) —</option>
+                        {(themeControllerStatus?.collections || []).map((collection) => (
+                          <option key={collection.id} value={collection.handle}>{collection.title}{collection.productsCount ? ` (${collection.productsCount})` : ''}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: '0.78rem' }}>Link (click destination)</label>
+                      <input className="form-input" value={categoryDraft.link || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, link: e.target.value })} placeholder="/collections/makeup" />
+                    </div>
+                    <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+                      <label style={{ fontSize: '0.78rem' }}>Image URL</label>
+                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <input className="form-input" style={{ flex: '1 1 240px' }} value={categoryDraft.image || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, image: e.target.value })} placeholder="https://cdn.shopify.com/... or leave empty" />
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => {
+                            const image = categoryCollectionImage(categoryDraft.collection);
+                            if (image) setCategoryDraft({ ...categoryDraft, image });
+                            else showToast('Pick a collection with a featured image first.', 'error');
+                          }}
+                        >
+                          Use collection image
+                        </button>
+                      </div>
+                      <p style={{ margin: '0.3rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>Leave empty to use the selected collection’s featured image.</p>
+                      {(categoryDraft.image || categoryCollectionImage(categoryDraft.collection)) && (
+                        <img
+                          src={categoryDraft.image || categoryCollectionImage(categoryDraft.collection)}
+                          alt="Category preview"
+                          style={{ width: '100%', maxWidth: '180px', height: '110px', objectFit: 'cover', borderRadius: '8px', marginTop: '0.4rem', border: '1px solid var(--border-color)' }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', marginTop: '0.55rem' }}>
+                    <input type="checkbox" checked={categoryDraft.active !== false} onChange={(e) => setCategoryDraft({ ...categoryDraft, active: e.target.checked })} /> Show this box on the homepage
+                  </label>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+                    <button type="button" className="btn btn-primary" onClick={saveCategoryDraft}>Save category</button>
+                    <button type="button" className="btn btn-secondary" onClick={() => { setCategoryDraft(null); setCategoryEditIndex(-1); }}>Cancel</button>
+                    {categoryEditIndex >= 0 && (
+                      <button type="button" className="btn btn-danger" onClick={async () => { if (await removeCategory(categoryEditIndex)) { setCategoryDraft(null); setCategoryEditIndex(-1); } }}>Delete</button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(230px,1fr))', gap: '0.75rem' }}>
+                {(homepageLayout?.categories || []).map((category, index) => {
+                  const image = category.image || categoryCollectionImage(category.collection);
+                  return (
+                    <div key={category.id || index} style={{ border: '1px solid var(--border-color)', borderRadius: '10px', overflow: 'hidden', background: 'rgba(255,255,255,0.02)', opacity: category.active === false ? 0.55 : 1 }}>
+                      <div style={{ height: '96px', background: 'rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        {image ? (
+                          <img src={image} alt={category.title || 'Category'} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        ) : (
+                          <span style={{ fontSize: '1.5rem' }}>🛍️</span>
+                        )}
+                      </div>
+                      <div style={{ padding: '0.6rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.4rem', alignItems: 'center' }}>
+                          <strong style={{ fontSize: '0.82rem' }}>{category.title || 'Untitled'}</strong>
+                          {category.active === false && <span style={{ fontSize: '0.62rem', color: 'var(--accent-red)' }}>Hidden</span>}
+                        </div>
+                        <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                          {category.subtitle || 'Collection'}{category.collection ? ` · ${category.collection}` : ''}
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+                          <button type="button" className="btn btn-secondary" onClick={() => editCategory(index)} style={{ padding: '0.25rem 0.5rem', fontSize: '0.68rem' }}>Edit</button>
+                          <button type="button" className="btn btn-secondary" onClick={() => moveCategory(index, -1)} disabled={index === 0} style={{ padding: '0.25rem 0.45rem', fontSize: '0.68rem' }} title="Move up">↑</button>
+                          <button type="button" className="btn btn-secondary" onClick={() => moveCategory(index, 1)} disabled={index === (homepageLayout?.categories || []).length - 1} style={{ padding: '0.25rem 0.45rem', fontSize: '0.68rem' }} title="Move down">↓</button>
+                          <button type="button" className="btn btn-secondary" onClick={() => removeCategory(index)} style={{ padding: '0.25rem 0.5rem', fontSize: '0.68rem', color: 'var(--accent-red)' }}>Delete</button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {(homepageLayout?.categories || []).length === 0 && (
+                <p style={{ margin: '0.5rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>No category boxes yet. Click “Add more category box” to create the first one.</p>
+              )}
+
+              <p style={{ margin: '0.65rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                Saving a category stores it here; press “Publish Fast Theme” to push the boxes to the live homepage. If an image is left empty, the collection’s featured image is used.
+              </p>
             </div>
           </div>
         ) : viewMode === 'pages-management' ? (

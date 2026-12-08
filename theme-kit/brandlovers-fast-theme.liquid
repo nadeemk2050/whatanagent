@@ -40,6 +40,7 @@
       </div>
     {% endif %}
 
+    {% assign category_blocks = section.blocks | where: "type", "category" %}
     {% assign makeup = collections[section.settings.makeup_collection] %}
     {% assign skincare = collections[section.settings.skincare_collection] %}
     {% assign kbeauty = collections[section.settings.kbeauty_collection] %}
@@ -55,41 +56,61 @@
         </div>
       </div>
       <div class="bl-fast-categories">
-        {% if skincare != blank %}
-          <a href="{{ skincare.url }}" class="bl-fast-category">
-            {% if skincare.featured_image != blank %}<img src="{{ skincare.featured_image | image_url: width: 500 }}" alt="{{ skincare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
-            <strong>{{ skincare.title }}</strong><span>Collection</span>
-          </a>
-        {% endif %}
-        {% if makeup != blank %}
-          <a href="{{ makeup.url }}" class="bl-fast-category">
-            {% if makeup.featured_image != blank %}<img src="{{ makeup.featured_image | image_url: width: 500 }}" alt="{{ makeup.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
-            <strong>{{ makeup.title }}</strong><span>Collection</span>
-          </a>
-        {% endif %}
-        {% if kbeauty != blank %}
-          <a href="{{ kbeauty.url }}" class="bl-fast-category">
-            {% if kbeauty.featured_image != blank %}<img src="{{ kbeauty.featured_image | image_url: width: 500 }}" alt="{{ kbeauty.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
-            <strong>{{ kbeauty.title }}</strong><span>Collection</span>
-          </a>
-        {% endif %}
-        {% if haircare != blank %}
-          <a href="{{ haircare.url }}" class="bl-fast-category">
-            {% if haircare.featured_image != blank %}<img src="{{ haircare.featured_image | image_url: width: 500 }}" alt="{{ haircare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
-            <strong>{{ haircare.title }}</strong><span>Collection</span>
-          </a>
-        {% endif %}
-        {% if bodycare != blank %}
-          <a href="{{ bodycare.url }}" class="bl-fast-category">
-            {% if bodycare.featured_image != blank %}<img src="{{ bodycare.featured_image | image_url: width: 500 }}" alt="{{ bodycare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
-            <strong>{{ bodycare.title }}</strong><span>Collection</span>
-          </a>
-        {% endif %}
-        {% if fragrances != blank %}
-          <a href="{{ fragrances.url }}" class="bl-fast-category">
-            {% if fragrances.featured_image != blank %}<img src="{{ fragrances.featured_image | image_url: width: 500 }}" alt="{{ fragrances.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
-            <strong>{{ fragrances.title }}</strong><span>Collection</span>
-          </a>
+        {% if category_blocks.size > 0 %}
+          {% for block in category_blocks %}
+            {% assign cat_collection = collections[block.settings.collection] %}
+            {% assign cat_title = block.settings.title | default: cat_collection.title | default: 'Shop' %}
+            {% assign cat_subtitle = block.settings.subtitle | default: 'Collection' %}
+            {% assign cat_link = block.settings.link | default: cat_collection.url | default: '/collections/all' %}
+            <a href="{{ cat_link | escape }}" class="bl-fast-category" {{ block.shopify_attributes }}>
+              {% if block.settings.image_url != blank %}
+                <img src="{{ block.settings.image_url | escape }}" alt="{{ cat_title | escape }}" loading="lazy" width="500" height="500">
+              {% elsif cat_collection.featured_image != blank %}
+                <img src="{{ cat_collection.featured_image | image_url: width: 500 }}" alt="{{ cat_title | escape }}" loading="lazy" width="500" height="500">
+              {% else %}
+                <div class="bl-fast-category-placeholder" aria-hidden="true"></div>
+              {% endif %}
+              {% if block.settings.badge != blank %}<span class="bl-fast-category-badge">{{ block.settings.badge | escape }}</span>{% endif %}
+              <strong>{{ cat_title | escape }}</strong><span>{{ cat_subtitle | escape }}</span>
+            </a>
+          {% endfor %}
+        {% else %}
+          {% if skincare != blank %}
+            <a href="{{ skincare.url }}" class="bl-fast-category">
+              {% if skincare.featured_image != blank %}<img src="{{ skincare.featured_image | image_url: width: 500 }}" alt="{{ skincare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              <strong>{{ skincare.title }}</strong><span>Collection</span>
+            </a>
+          {% endif %}
+          {% if makeup != blank %}
+            <a href="{{ makeup.url }}" class="bl-fast-category">
+              {% if makeup.featured_image != blank %}<img src="{{ makeup.featured_image | image_url: width: 500 }}" alt="{{ makeup.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              <strong>{{ makeup.title }}</strong><span>Collection</span>
+            </a>
+          {% endif %}
+          {% if kbeauty != blank %}
+            <a href="{{ kbeauty.url }}" class="bl-fast-category">
+              {% if kbeauty.featured_image != blank %}<img src="{{ kbeauty.featured_image | image_url: width: 500 }}" alt="{{ kbeauty.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              <strong>{{ kbeauty.title }}</strong><span>Collection</span>
+            </a>
+          {% endif %}
+          {% if haircare != blank %}
+            <a href="{{ haircare.url }}" class="bl-fast-category">
+              {% if haircare.featured_image != blank %}<img src="{{ haircare.featured_image | image_url: width: 500 }}" alt="{{ haircare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              <strong>{{ haircare.title }}</strong><span>Collection</span>
+            </a>
+          {% endif %}
+          {% if bodycare != blank %}
+            <a href="{{ bodycare.url }}" class="bl-fast-category">
+              {% if bodycare.featured_image != blank %}<img src="{{ bodycare.featured_image | image_url: width: 500 }}" alt="{{ bodycare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              <strong>{{ bodycare.title }}</strong><span>Collection</span>
+            </a>
+          {% endif %}
+          {% if fragrances != blank %}
+            <a href="{{ fragrances.url }}" class="bl-fast-category">
+              {% if fragrances.featured_image != blank %}<img src="{{ fragrances.featured_image | image_url: width: 500 }}" alt="{{ fragrances.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              <strong>{{ fragrances.title }}</strong><span>Collection</span>
+            </a>
+          {% endif %}
         {% endif %}
       </div>
     </div>
@@ -161,16 +182,25 @@
   .bl-fast-section-heading p { margin:4px 0 0; color:#6b7280; font-size:12px; }
   .bl-fast-section-heading a { color:var(--bl-accent-hover); font-size:12px; font-weight:800; white-space:nowrap; }
   .bl-fast-categories { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px; }
-  .bl-fast-category { border:1px solid #fbcfe8; background:#fff; border-radius:14px; padding:10px; text-align:center; color:#111827; text-decoration:none; }
+  .bl-fast-category { position:relative; border:1px solid #fbcfe8; background:#fff; border-radius:14px; padding:10px; text-align:center; color:#111827; text-decoration:none; }
   .bl-fast-category img { width:100%; aspect-ratio:1/1; height:auto; object-fit:cover; border-radius:10px; background:#fff7fa; }
+  .bl-fast-category-placeholder { width:100%; aspect-ratio:1/1; border-radius:10px; background:linear-gradient(135deg,#fce7f3 0%,#fdf2f8 55%,#fce7f3 100%); }
   .bl-fast-category strong { display:block; margin-top:8px; font-size:12px; }
   .bl-fast-category span { display:block; color:#9ca3af; font-size:10px; }
+  .bl-fast-category-badge { position:absolute; top:6px; right:6px; display:inline-block !important; width:auto !important; background:var(--bl-accent) !important; color:#fff !important; font-size:9px !important; font-weight:800; text-transform:uppercase; letter-spacing:.04em; border-radius:999px; padding:2px 7px; }
   .bl-fast-products { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+  .bl-fast-product-card { position:relative; border:1px solid #f3dce5; background:#fff; border-radius:14px; overflow:hidden; }
+  .bl-fast-product-card .bl-fast-product { display:block; border:0; border-radius:0; overflow:visible; }
+  .bl-fast-product-card .bl-fast-add-form { position:absolute; left:10px; right:10px; bottom:84px; padding:0; z-index:2; }
+  .bl-fast-product-card .bl-fast-add-form button { width:auto; min-width:112px; min-height:32px; margin:0 auto; display:flex; align-items:center; justify-content:center; border:1px solid rgba(251,207,232,.9); border-radius:999px; background:rgba(255,247,250,.96); color:var(--bl-accent-hover); font-size:11px; line-height:1; font-weight:800; cursor:pointer; box-shadow:0 5px 14px rgba(131,24,67,.12); }
+  .bl-fast-product-card .bl-fast-add-form button:disabled { color:#9CA3AF; cursor:not-allowed; }
   .bl-fast-product { border:1px solid #f3dce5; background:#fff; border-radius:14px; overflow:hidden; text-decoration:none; color:#111827; }
   .bl-fast-product img { width:100%; aspect-ratio:1/1; height:auto; object-fit:cover; background:#fff7fa; display:block; }
   .bl-fast-product div { padding:12px; }
   .bl-fast-product strong { display:block; min-height:38px; font-size:13px; line-height:1.35; }
   .bl-fast-product span { display:block; color:var(--bl-accent-hover); font-weight:800; margin-top:7px; }
+  .bl-fast-add-form { padding:0 12px 12px; }
+  .bl-fast-add-form button { width:100%; min-height:38px; border:1px solid #FBCFE8; border-radius:10px; background:#FFF7FA; color:var(--bl-accent-hover); font-size:12px; font-weight:800; cursor:pointer; }
   @media (max-width:989px) { .bl-fast-promos{grid-template-columns:repeat(2,minmax(0,1fr));} .bl-fast-categories{grid-template-columns:repeat(3,minmax(0,1fr));} .bl-fast-products{grid-template-columns:repeat(3,minmax(0,1fr));} }
   @media (max-width:749px) { .bl-fast-wrap{padding:12px 12px 32px;} .bl-fast-promos{grid-template-columns:repeat(2,minmax(0,1fr));} .bl-fast-promo{min-height:185px;padding:12px;} .bl-fast-promo h2{font-size:15px;} .bl-fast-promo p{font-size:10px;} .bl-fast-promo img{width:58px;height:58px;} .bl-fast-categories{grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:calc((100% - 20px)/3);overflow-x:auto;scroll-snap-type:x mandatory;} .bl-fast-category{scroll-snap-align:start;} .bl-fast-products{grid-template-columns:repeat(2,minmax(0,1fr));} }
 </style>
@@ -214,6 +244,14 @@
       {"type":"image_picker","id":"image","label":"Image"},
       {"type":"text","id":"button_label","label":"Button label","default":"Shop now"},
       {"type":"url","id":"button_link","label":"Button link"}
+    ]},
+    {"type":"category","name":"Category box","settings":[
+      {"type":"text","id":"title","label":"Title","default":"Makeup"},
+      {"type":"text","id":"subtitle","label":"Subtitle","default":"Collection"},
+      {"type":"text","id":"badge","label":"Badge (optional)"},
+      {"type":"collection","id":"collection","label":"Collection"},
+      {"type":"url","id":"link","label":"Custom link (overrides collection)"},
+      {"type":"text","id":"image_url","label":"Image URL (overrides collection image)"}
     ]}
   ],
   "presets": [{"name":"Brand Lovers Fast Homepage","category":"Image"}]
