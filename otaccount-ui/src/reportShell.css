@@ -1154,6 +1154,29 @@
   padding: 7px 9px;
 }
 
+/* Add-new-customer dialog launched from the customer picker */
+.order-customer-overlay { z-index: 1200; padding: 16px; }
+
+.order-customer-modal {
+  background: #ffffff;
+  width: min(520px, calc(100% - 8px));
+  max-width: 520px;
+  padding: 18px;
+  border: 1px solid #d8efe0;
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.order-customer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.order-customer-head h3 { margin: 0; font-size: 1.05rem; font-weight: 800; color: #1b7a43; }
+.order-customer-head p { margin: 3px 0 0; font-size: 0.72rem; color: #607d8b; }
+.order-customer-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 10px; }
+.order-customer-fields .order-field-wide { grid-column: 1 / -1; }
+.order-customer-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+
 .order-footer {
   flex: 0 0 auto;
   display: flex;
@@ -1200,6 +1223,9 @@
   .order-thumb { width: 60px; height: 60px; }
   .order-images-actions .txn-add-item-btn { flex: 1 1 auto; justify-content: center; }
   .royal-attachments-row img { width: 64px; height: 64px; }
+  .order-customer-fields { grid-template-columns: 1fr; }
+  .order-customer-actions { flex-direction: column-reverse; }
+  .order-customer-actions .btn { width: 100%; justify-content: center; }
 }
 
 @media (max-width: 640px) {

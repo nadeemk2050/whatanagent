@@ -5,28 +5,21 @@ import { FaChevronDown, FaSearch, FaHistory, FaPlus } from "react-icons/fa";
 export default function SearchableSelect({ options, value, onChange, placeholder = "Select Item", storageKey, onAddNew, addNewLabel = "New (Ctrl+C)", compact = false }) {
     const [isOpen, setIsOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState("");
-    const [recentIds, setRecentIds] = useState([]);
+    const [recentIds, setRecentIds] = useState(() => {
+        if (!storageKey) return [];
+        try {
+            const stored = localStorage.getItem(storageKey);
+            if (!stored) return [];
+            return [...new Set(JSON.parse(stored))];
+        } catch (e) {
+            console.error("Failed to load recent items", e);
+            return [];
+        }
+    });
     const searchInputRef = useRef(null);
 
     // Get selected item name
     const selectedItem = options.find(opt => opt.id === value);
-
-    // Load Recents
-    useEffect(() => {
-        if (storageKey) {
-            try {
-                const stored = localStorage.getItem(storageKey);
-                if (stored) {
-                    const parsed = JSON.parse(stored);
-                    // Deduplicate
-                    const unique = [...new Set(parsed)];
-                    setRecentIds(unique);
-                }
-            } catch (e) {
-                console.error("Failed to load recent items", e);
-            }
-        }
-    }, [storageKey]);
 
     // Save Recent
     function addToRecent(id) {
@@ -56,10 +49,17 @@ export default function SearchableSelect({ options, value, onChange, placeholder
             // Small timeout to ensure render
             setTimeout(() => searchInputRef.current.focus(), 50);
         }
-        if (!isOpen) {
-            setSearchTerm(""); // Reset search on close
-        }
     }, [isOpen]);
+
+    function closePicker() {
+        setIsOpen(false);
+        setSearchTerm("");
+    }
+
+    // Keyboard hints only make sense on devices with a real keyboard.
+    const showKeyboardHints = typeof window !== 'undefined' && window.matchMedia
+        ? window.matchMedia('(pointer: fine)').matches
+        : true;
 
     // Handle Keyboard Events
     useEffect(() => {
@@ -67,14 +67,17 @@ export default function SearchableSelect({ options, value, onChange, placeholder
             if (!isOpen) return;
 
             if (e.key === 'Escape') {
-                setIsOpen(false);
+                closePicker();
                 return;
             }
 
             // Ctrl+C to Add New (Only if onAddNew is provided)
             if (onAddNew && (e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
                 e.preventDefault(); // Prevent copy
-                onAddNew(searchTerm);
+                const term = searchTerm;
+                setIsOpen(false);
+                setSearchTerm("");
+                onAddNew(term);
                 return;
             }
         }
@@ -82,13 +85,12 @@ export default function SearchableSelect({ options, value, onChange, placeholder
         // We attach to window to catch it globally when modal is open
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onAddNew]);
+    }, [isOpen, onAddNew, searchTerm]);
 
     function handleSelect(id) {
         onChange(id);
         addToRecent(id);
-        setIsOpen(false);
-        setSearchTerm("");
+        closePicker();
     }
 
     const renderOption = (opt, isRecent = false) => (
@@ -127,7 +129,7 @@ export default function SearchableSelect({ options, value, onChange, placeholder
     const dropdownContent = (
         <div
             className="searchable-select-overlay"
-            onMouseDown={() => setIsOpen(false)} // Close on backdrop click
+            onMouseDown={closePicker} // Close on backdrop click
             style={{
                 position: 'fixed',
                 inset: 0,
@@ -184,7 +186,14 @@ export default function SearchableSelect({ options, value, onChange, placeholder
                     {onAddNew && (
                         <button
                             type="button"
-                            onClick={() => onAddNew(searchTerm)}
+                            onClick={() => {
+                                // Close the picker before handing control to the host's
+                                // add-new form, so this overlay never sits on top of it.
+                                const term = searchTerm;
+                                setIsOpen(false);
+                                setSearchTerm("");
+                                onAddNew(term);
+                            }}
                             style={{
                                 padding: '6px 12px',
                                 backgroundColor: '#e0e7ff',
@@ -199,7 +208,7 @@ export default function SearchableSelect({ options, value, onChange, placeholder
                                 gap: '6px',
                                 whiteSpace: 'nowrap'
                             }}
-                            title="Add New Item (Ctrl+C)"
+                            title={showKeyboardHints ? "Add New Item (Ctrl+C)" : "Add New Item"}
                         >
                             <FaPlus size={10} /> {addNewLabel}
                         </button>
@@ -282,7 +291,11 @@ export default function SearchableSelect({ options, value, onChange, placeholder
                     justifyContent: 'space-between'
                 }}>
                     <span>{filteredOptions.length} results</span>
-                    <span>Press <b>ESC</b> to close{onAddNew ? `, Ctrl+C to Add New` : ''}</span>
+                    <span>
+                        {showKeyboardHints
+                            ? <>Press <b>ESC</b> to close{onAddNew ? ', Ctrl+C to Add New' : ''}</>
+                            : 'Tap a result to select'}
+                    </span>
                 </div>
             </div>
             <style>{`

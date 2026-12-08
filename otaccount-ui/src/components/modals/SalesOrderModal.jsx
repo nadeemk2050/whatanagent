@@ -16,8 +16,91 @@ import {
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
+function NewCustomerModal({ initialName, onClose, onSave }) {
+    const [form, setForm] = useState(() => ({
+        name: initialName || "",
+        address: "",
+        phone: "",
+        email: "",
+    }));
+
+    function handleSubmit(e) {
+        e.preventDefault();
+        const name = form.name.trim();
+        if (!name) return;
+        onSave({
+            name,
+            address: form.address.trim(),
+            phone: form.phone.trim(),
+            email: form.email.trim(),
+        });
+    }
+
+    return (
+        <div className="modal-overlay order-customer-overlay" onClick={onClose}>
+            <form className="modal-content order-customer-modal" onClick={e => e.stopPropagation()} onSubmit={handleSubmit}>
+                <div className="order-customer-head">
+                    <div>
+                        <h3>New customer</h3>
+                        <p>Saved with this wish-list order · never changes stock</p>
+                    </div>
+                    <button type="button" className="order-icon-btn order-close" onClick={onClose} title="Close" aria-label="Close">
+                        <FaTimes size={14} />
+                    </button>
+                </div>
+                <div className="order-customer-fields">
+                    <label className="order-field order-field-wide">
+                        <span className="order-label"><FaUser size={9} /> Customer name</span>
+                        <input
+                            type="text"
+                            value={form.name}
+                            onChange={e => setForm({ ...form, name: e.target.value })}
+                            placeholder="Customer full name"
+                            autoFocus
+                            required
+                        />
+                    </label>
+                    <label className="order-field order-field-wide">
+                        <span className="order-label"><FaMapMarkerAlt size={9} /> Address</span>
+                        <input
+                            type="text"
+                            value={form.address}
+                            onChange={e => setForm({ ...form, address: e.target.value })}
+                            placeholder="Delivery address"
+                        />
+                    </label>
+                    <label className="order-field">
+                        <span className="order-label"><FaPhone size={9} /> Phone</span>
+                        <input
+                            type="tel"
+                            value={form.phone}
+                            onChange={e => setForm({ ...form, phone: e.target.value })}
+                            placeholder="Contact number"
+                        />
+                    </label>
+                    <label className="order-field">
+                        <span className="order-label"><FaPhone size={9} /> Email</span>
+                        <input
+                            type="email"
+                            value={form.email}
+                            onChange={e => setForm({ ...form, email: e.target.value })}
+                            placeholder="Email address"
+                        />
+                    </label>
+                </div>
+                <div className="order-customer-actions">
+                    <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+                    <button type="submit" className="btn btn-success" disabled={!form.name.trim()}>
+                        <FaCheck size={11} /> Use this customer
+                    </button>
+                </div>
+            </form>
+        </div>
+    );
+}
+
 export default function SalesOrderModal({ isOpen, onClose, order }) {
-    const { products, salesVouchers, appId, ownerId } = useData();
+    const { products, salesVouchers, salesOrders, appId, ownerId } = useData();
     const { currentUser } = useAuth();
     const { showMessageBox } = useMessageBox();
 
@@ -36,6 +119,8 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
     const [activeStatusModal, setActiveStatusModal] = useState(null);
     const [showReview, setShowReview] = useState(false);
     const [isUndoMode, setIsUndoMode] = useState(false);
+    const [showCustomerForm, setShowCustomerForm] = useState(false);
+    const [newCustomerName, setNewCustomerName] = useState("");
 
     // Attachments: originals on Drive (sales on demand orders folder), thumbnails
     // on the VPS. Saved images come back from the order document; new ones wait
@@ -47,15 +132,37 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
     const cameraInputRef = useRef(null);
     const totalImageCount = savedImages.length + newImages.length;
 
-    // Derived unique customers from previous sales vouchers for the dropdown
+    // Known customers come from saved preorders first (they carry address and
+    // phone), then from purchase/sales vouchers. A customer added once is
+    // therefore reusable on every later order.
+    const knownCustomers = useMemo(() => {
+        const map = new Map();
+        salesOrders.forEach(o => {
+            const d = o.customerDetails || {};
+            const name = d.name || o.customerId;
+            if (!name) return;
+            const existing = map.get(name) || {};
+            map.set(name, {
+                ...existing,
+                ...d,
+                name,
+                address: d.address || existing.address || "",
+                phone: d.phone || existing.phone || "",
+                email: d.email || existing.email || "",
+            });
+        });
+        salesVouchers.forEach(v => {
+            const name = v.buyerName;
+            if (name && !map.has(name)) map.set(name, { name });
+        });
+        return map;
+    }, [salesOrders, salesVouchers]);
+
     const customerOptions = useMemo(() => {
-        const uniqueNames = new Set(salesVouchers.map(v => v.buyerName).filter(Boolean));
-        // Allow adding the currently typed customer if not in list
-        if (customer.name && !uniqueNames.has(customer.name)) {
-            uniqueNames.add(customer.name);
-        }
-        return Array.from(uniqueNames).map(name => ({ id: name, name: name }));
-    }, [salesVouchers, customer.name]);
+        const names = new Set(knownCustomers.keys());
+        if (customer.name) names.add(customer.name);
+        return Array.from(names).map(name => ({ id: name, name }));
+    }, [knownCustomers, customer.name]);
 
     useEffect(() => {
         if (order) {
@@ -97,6 +204,7 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
             setSavedImages([]);
             setNewImages([]);
         }
+        setShowCustomerForm(false);
     }, [order, isOpen]);
 
 
@@ -113,6 +221,30 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
     function handleRemoveItem(index) {
         const newItems = items.filter((_, i) => i !== index);
         setItems(newItems);
+    }
+
+    function handleCustomerSelect(name) {
+        const known = knownCustomers.get(name);
+        if (known) {
+            setCustomer({
+                name,
+                address: known.address || "",
+                phone: known.phone || "",
+                email: known.email || "",
+            });
+        } else {
+            setCustomer({ ...customer, name });
+        }
+    }
+
+    function handleAddNewCustomer(term) {
+        setNewCustomerName(String(term || "").trim());
+        setShowCustomerForm(true);
+    }
+
+    function handleSaveNewCustomer(details) {
+        setCustomer(details);
+        setShowCustomerForm(false);
     }
 
     async function handleImagesPicked(event) {
@@ -380,12 +512,10 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                                         <SearchableSelect
                                             options={customerOptions}
                                             value={customer.name}
-                                            onChange={(val) => setCustomer({ ...customer, name: val })}
-                                            onAddNew={(term) => {
-                                                if (term) setCustomer({ ...customer, name: term });
-                                            }}
+                                            onChange={handleCustomerSelect}
+                                            onAddNew={handleAddNewCustomer}
                                             placeholder="Select or search customer"
-                                            addNewLabel="Add New Customer (Ctrl+C)"
+                                            addNewLabel="Add New Customer"
                                         />
                                     </label>
                                     <label className="order-field">
@@ -606,6 +736,13 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                                 <div className="order-note"><FaInfoCircle size={10} /> Keep customer references, screenshots or payment slips with this wish-list record. Stored on Drive and the VPS only - never in stock.</div>
                             </section>
                         </form>
+                        {showCustomerForm && (
+                            <NewCustomerModal
+                                initialName={newCustomerName}
+                                onClose={() => setShowCustomerForm(false)}
+                                onSave={handleSaveNewCustomer}
+                            />
+                        )}
                         <StatusDetailModal
                             isOpen={!!activeStatusModal}
                             onClose={() => setActiveStatusModal(null)}
