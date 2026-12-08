@@ -2,7 +2,7 @@ import { Fragment, useState, useMemo, useEffect } from "react";
 import { useData } from "../../context/DataContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import jsPDF from "jspdf";
-import "jspdf-autotable";
+import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import SearchableSelect from "../SearchableSelect";
 import { FaArrowLeft, FaFilePdf, FaFileExcel, FaTimes, FaListUl, FaAlignLeft } from "react-icons/fa";
@@ -110,7 +110,7 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
             return [entry.date, entry.refNo, purQty, saleQty, bal, entry.party, entry.narration];
         });
 
-        doc.autoTable({
+        autoTable(doc, {
             startY: 45,
             head: [["Date", "Ref", "Pur Qty", "Sold Qty", "Balance", "Party", "Narration"]],
             body: body,

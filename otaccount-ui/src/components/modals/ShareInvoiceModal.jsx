@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import jsPDF from "jspdf";
-import "jspdf-autotable";
+import autoTable from "jspdf-autotable";
 import { FaTimes, FaImage, FaLock, FaFilePdf, FaShareAlt, FaCheck } from "react-icons/fa";
 import { usePermissions } from "../../context/PermissionsContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
@@ -108,7 +108,7 @@ export default function ShareInvoiceModal({ open, onClose, invoice, kind = 'sale
             : [line.name, line.qty]);
 
         const startY = invoice.narration ? 38 : 34;
-        doc.autoTable({ startY, head, body, styles: { fontSize: 9 } });
+        autoTable(doc, { startY, head, body, styles: { fontSize: 9 } });
 
         let y = (doc.lastAutoTable?.finalY || startY + 20) + 8;
         doc.setFontSize(10);

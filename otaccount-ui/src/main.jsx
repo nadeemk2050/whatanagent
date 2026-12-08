@@ -11,6 +11,19 @@ import { DataProvider } from './context/DataContext';
 import { MessageBoxProvider } from './context/MessageBoxContext';
 import { PermissionsProvider } from './context/PermissionsContext';
 
+// A tab can stay open across a deploy. The new service worker claims it (skipWaiting +
+// clientsClaim), but the running page still points at the previous build's hashed
+// CSS/JS. Reload once when control changes so it fetches the current index.html
+// instead of requesting files the build has already deleted.
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+}
+
 createRoot(document.getElementById('root')).render(
   <AuthProvider>
     <DataProvider>
