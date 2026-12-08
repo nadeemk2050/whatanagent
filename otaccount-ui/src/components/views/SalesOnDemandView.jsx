@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { useData } from "../../context/DataContext";
-import { FaCalendarAlt, FaCheckSquare, FaRegSquare } from "react-icons/fa";
+import { FaCalendarAlt, FaCheckSquare, FaRegSquare, FaArrowLeft, FaPlus, FaBoxes, FaListUl, FaAlignLeft } from "react-icons/fa";
 import DateFilterModal from "../modals/DateFilterModal";
 import { db } from "../../firebase";
 import { doc, updateDoc } from "firebase/firestore";
@@ -15,7 +15,7 @@ const getQuantities = (order) => {
     return { total, delivered, remaining: total - delivered };
 };
 
-function StatusCheckboxes({ status, completedStatuses, orderId }) {
+function StatusCheckboxes({ status, completedStatuses }) {
     const steps = [
         { val: 0, label: 'Packed' },
         { val: 33, label: 'Shipped' },
@@ -44,7 +44,7 @@ function StatusCheckboxes({ status, completedStatuses, orderId }) {
     );
 }
 
-function CompletionPromptModal({ isOpen, onClose, onConfirm, order }) {
+function CompletionPromptModal({ isOpen, onClose, onConfirm }) {
     if (!isOpen) return null;
     return (
         <div className="modal-overlay" style={{
@@ -85,8 +85,8 @@ function CompletionPromptModal({ isOpen, onClose, onConfirm, order }) {
     );
 }
 
-export default function SalesOnDemandView({ isActive, onOpenSalesOrder, onEditOrder }) {
-    const { salesOrders, appId, currentUserId, ownerId, products } = useData();
+export default function SalesOnDemandView({ isActive, onOpenSalesOrder, onEditOrder, onBack }) {
+    const { salesOrders, appId, ownerId, products } = useData();
 
     const [showDetails, setShowDetails] = useState(false);
     const [dateFilter, setDateFilter] = useState({ type: 'all', value: null }); // type: 'all', 'today', 'single', 'range'
@@ -205,134 +205,83 @@ export default function SalesOnDemandView({ isActive, onOpenSalesOrder, onEditOr
 
 
     return (
-        <div style={{
-            backgroundColor: '#f8f9fa', // Light grey theme
-            minHeight: '100vh',
-            padding: '20px',
-            fontFamily: 'Segoe UI, Tahoma, Geneva, Verdana, sans-serif'
-        }} onClick={() => setShowDateMenu(false)}>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', backgroundColor: '#fff', padding: '15px', borderRadius: '8px', boxShadow: '0 2px 4px rgba(0,0,0,0.05)' }}>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: '15px' }}>
-                    <h2 style={{ margin: 0, color: '#333' }}>
-                        Sales Order Register
-                        {dateFilter.type !== 'all' && <span style={{ fontSize: '0.6em', color: '#666', marginLeft: '10px' }}>
-                            ({dateFilter.type === 'today' ? 'Today' : (dateFilter.type === 'single' ? dateFilter.value : `${dateFilter.value?.start} to ${dateFilter.value?.end}`)})
-                        </span>}
-                    </h2>
-                    <div style={{ display: 'flex', gap: '10px', marginLeft: '20px' }}>
-                        <button
-                            onClick={() => setActiveTab('Pending')}
-                            style={{
-                                padding: '8px 15px', borderRadius: '20px', border: 'none', cursor: 'pointer',
-                                backgroundColor: activeTab === 'Pending' ? '#007bff' : '#eee',
-                                color: activeTab === 'Pending' ? 'white' : '#555',
-                                fontWeight: 'bold', transition: 'all 0.3s'
-                            }}
-                        >
-                            Pending
-                        </button>
-                        <button
-                            onClick={() => setActiveTab('Completed')}
-                            style={{
-                                padding: '8px 15px', borderRadius: '20px', border: 'none', cursor: 'pointer',
-                                backgroundColor: activeTab === 'Completed' ? '#28a745' : '#eee',
-                                color: activeTab === 'Completed' ? 'white' : '#555',
-                                fontWeight: 'bold', transition: 'all 0.3s'
-                            }}
-                        >
-                            Completed Orders
-                        </button>
-                        <button
-                            onClick={() => setActiveTab('Cancelled')}
-                            style={{
-                                padding: '8px 15px', borderRadius: '20px', border: 'none', cursor: 'pointer',
-                                backgroundColor: activeTab === 'Cancelled' ? '#f0ad4e' : '#eee',
-                                color: activeTab === 'Cancelled' ? 'white' : '#555',
-                                fontWeight: 'bold', transition: 'all 0.3s'
-                            }}
-                        >
-                            Cancelled
-                        </button>
-                        <button
-                            onClick={() => setActiveTab('Disputed')}
-                            style={{
-                                padding: '8px 15px', borderRadius: '20px', border: 'none', cursor: 'pointer',
-                                backgroundColor: activeTab === 'Disputed' ? '#d9534f' : '#eee',
-                                color: activeTab === 'Disputed' ? 'white' : '#555',
-                                fontWeight: 'bold', transition: 'all 0.3s'
-                            }}
-                        >
-                            Disputed
-                        </button>
+        <div className="od-register" onClick={() => setShowDateMenu(false)}>
+            <div className="od-topbar">
+                <div className="od-left">
+                    <button type="button" className="od-icon-btn od-back" onClick={onBack} title="Back to dashboard" aria-label="Back to dashboard">
+                        <FaArrowLeft size={14} />
+                    </button>
+                    <div className="od-tabs" role="tablist" aria-label="Order status">
+                        {[
+                            { key: 'Pending', label: 'Pending' },
+                            { key: 'Completed', label: 'Completed Orders' },
+                            { key: 'Cancelled', label: 'Cancelled' },
+                            { key: 'Disputed', label: 'Disputed' },
+                        ].map(tab => (
+                            <button
+                                key={tab.key}
+                                type="button"
+                                role="tab"
+                                aria-selected={activeTab === tab.key}
+                                data-tab={tab.key}
+                                className={`od-tab ${activeTab === tab.key ? 'on' : ''}`}
+                                onClick={() => setActiveTab(tab.key)}
+                            >
+                                {tab.label}
+                            </button>
+                        ))}
                     </div>
-                    <div style={{ fontSize: '1.1em', fontWeight: 'bold', color: '#007bff' }}>
-                        Total Qty: {totalQuantity}
-                    </div>
+                    <span className="od-total" title="Total quantity in this view"><FaBoxes size={11} /> Qty {totalQuantity}</span>
                 </div>
 
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                    <div style={{ position: 'relative' }}>
+                <div className="od-center">
+                    <button type="button" className="od-new" onClick={onOpenSalesOrder} title="New Sales Order" aria-label="New Sales Order">
+                        <FaPlus size={16} />
+                    </button>
+                </div>
+
+                <div className="od-right">
+                    <span className="od-date-label">
+                        {dateFilter.type !== 'all' && (
+                            dateFilter.type === 'today' ? 'Today'
+                                : dateFilter.type === 'single' ? dateFilter.value
+                                    : `${dateFilter.value?.start} – ${dateFilter.value?.end}`
+                        )}
+                    </span>
+                    <div className="od-date-wrap">
                         <button
+                            type="button"
                             onClick={(e) => { e.stopPropagation(); setShowDateMenu(!showDateMenu); }}
-                            className="btn"
-                            style={{ backgroundColor: '#fff', border: '1px solid #ddd', padding: '10px', borderRadius: '5px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}
-                            title="Date Filter"
+                            className="od-icon-btn"
+                            title="Date filter"
+                            aria-label="Date filter"
                         >
-                            <FaCalendarAlt color="#555" />
+                            <FaCalendarAlt size={14} />
                         </button>
                         {showDateMenu && (
-                            <div style={{
-                                position: 'absolute', top: '100%', right: 0, marginTop: '5px',
-                                backgroundColor: 'white', border: '1px solid #ddd', borderRadius: '5px',
-                                boxShadow: '0 4px 10px rgba(0,0,0,0.1)', zIndex: 1000, width: '200px'
-                            }}>
-                                <div
-                                    onClick={() => setDateFilter({ type: 'today', value: null })}
-                                    style={{ padding: '10px 15px', cursor: 'pointer', borderBottom: '1px solid #eee' }}
-                                >
-                                    Today
-                                </div>
-                                <div
-                                    onClick={() => setActiveDateModal('single')}
-                                    style={{ padding: '10px 15px', cursor: 'pointer', borderBottom: '1px solid #eee' }}
-                                >
-                                    Change Date (F2)
-                                </div>
-                                <div
-                                    onClick={() => setActiveDateModal('range')}
-                                    style={{ padding: '10px 15px', cursor: 'pointer' }}
-                                >
-                                    Change Period (Alt+F2)
-                                </div>
-                                <div
-                                    onClick={() => setDateFilter({ type: 'all', value: null })}
-                                    style={{ padding: '10px 15px', cursor: 'pointer', borderTop: '1px solid #eee', color: '#007bff' }}
-                                >
-                                    Show All
-                                </div>
+                            <div className="od-date-menu">
+                                <button type="button" onClick={() => setDateFilter({ type: 'today', value: null })}>Today</button>
+                                <button type="button" onClick={() => setActiveDateModal('single')}>Change Date (F2)</button>
+                                <button type="button" onClick={() => setActiveDateModal('range')}>Change Period (Alt+F2)</button>
+                                <button type="button" className="show-all" onClick={() => setDateFilter({ type: 'all', value: null })}>Show All</button>
                             </div>
                         )}
                     </div>
-
                     <button
+                        type="button"
                         onClick={() => setShowDetails(!showDetails)}
-                        className="btn"
-                        style={{ backgroundColor: showDetails ? '#6c757d' : '#e9ecef', color: showDetails ? 'white' : '#333', padding: '10px 20px', borderRadius: '5px', cursor: 'pointer', border: '1px solid #ced4da', fontWeight: 'bold' }}
+                        className={`od-icon-btn ${showDetails ? 'on' : ''}`}
+                        title={showDetails ? 'Hide item details' : 'Show item details'}
+                        aria-label={showDetails ? 'Hide item details' : 'Show item details'}
+                        aria-pressed={showDetails}
                     >
-                        {showDetails ? 'Hide Details' : 'Detailed View'}
-                    </button>
-                    <button
-                        onClick={onOpenSalesOrder}
-                        className="btn"
-                        style={{ backgroundColor: '#007bff', color: 'white', padding: '10px 20px', borderRadius: '5px', cursor: 'pointer', border: 'none', fontWeight: 'bold' }}
-                    >
-                        + New Sales Order
+                        {showDetails ? <FaListUl size={13} /> : <FaAlignLeft size={13} />}
                     </button>
                 </div>
             </div>
 
-            <div style={{ backgroundColor: '#fff', padding: '20px', borderRadius: '8px', boxShadow: '0 2px 4px rgba(0,0,0,0.05)', overflowX: 'auto' }}>
+            <div className="od-scroll">
+                <div className="od-table-card">
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <thead>
                         <tr style={{ borderBottom: '2px solid #ddd', color: '#8b5e3c', textAlign: 'left' }}>
@@ -437,6 +386,7 @@ export default function SalesOnDemandView({ isActive, onOpenSalesOrder, onEditOr
                         )}
                     </tbody>
                 </table>
+                </div>
             </div>
 
             <CompletionPromptModal

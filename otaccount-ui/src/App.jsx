@@ -196,6 +196,7 @@ export default function App() {
 
   return (
     <div className={activeView === 'inventory' ? 'app-container dashboard-bleed' : 'app-container'}>
+      {activeView !== 'sales-on-demand' && (
       <Header
         activeView={activeView}
         onBack={() => setActiveView('inventory')}
@@ -229,6 +230,7 @@ export default function App() {
         invoiceSortOption={invoiceSortOption}
         onInvoiceSortChange={setInvoiceSortOption}
       />
+      )}
 
       <AuthModal
         isOpen={activeModal === 'auth'}
@@ -471,6 +473,7 @@ export default function App() {
         {activeView === 'sales-on-demand' && (
           <SalesOnDemandView
             isActive={true}
+            onBack={() => setActiveView('inventory')}
             onOpenSalesOrder={() => { setSelectedOrder(null); handleOpenModal('sales-order'); }}
             onEditOrder={(order) => { setSelectedOrder(order); handleOpenModal('sales-order'); }}
           />
