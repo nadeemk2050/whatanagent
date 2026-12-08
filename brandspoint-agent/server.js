@@ -3510,12 +3510,14 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
 
     const sectionPath = path.join(process.cwd(), 'theme-kit', 'brandlovers-fast-theme.liquid');
     const productCardPath = path.join(process.cwd(), 'theme-kit', 'bl-product-card.liquid');
-    if (!fs.existsSync(sectionPath) || !fs.existsSync(productCardPath)) {
+    const headerPath = path.join(process.cwd(), 'theme-kit', 'brandlovers-fast-header.liquid');
+    if (!fs.existsSync(sectionPath) || !fs.existsSync(productCardPath) || !fs.existsSync(headerPath)) {
       return res.status(500).json({ ok: false, error: 'Brand Lovers theme kit files are missing on the server.' });
     }
 
     const sectionSource = fs.readFileSync(sectionPath, 'utf8');
     const productCardSource = fs.readFileSync(productCardPath, 'utf8');
+    const headerSource = fs.readFileSync(headerPath, 'utf8');
     const indexAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=templates/index.json`);
     const oldIndex = indexAsset.asset?.value || '';
 
@@ -3627,6 +3629,9 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     });
     await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
       asset: { key: 'snippets/bl-product-card.liquid', value: productCardSource },
+    });
+    await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
+      asset: { key: 'snippets/brandlovers-fast-header.liquid', value: headerSource },
     });
     await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
       asset: { key: 'templates/index.json', value: JSON.stringify(indexTemplate, null, 2) },
