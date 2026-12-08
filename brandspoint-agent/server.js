@@ -900,6 +900,33 @@ let homepageLayout = {
   }
 };
 
+// The deploy workflow restarts the service. Keep controller settings in a small
+// JSON file so a restart does not silently reset the homepage configuration.
+const HOMEPAGE_LAYOUT_FILE = path.join(process.cwd(), 'data', 'brandlovers-theme-layout.json');
+try {
+  if (fs.existsSync(HOMEPAGE_LAYOUT_FILE)) {
+    const saved = JSON.parse(fs.readFileSync(HOMEPAGE_LAYOUT_FILE, 'utf8'));
+    if (saved && typeof saved === 'object') {
+      homepageLayout = {
+        ...homepageLayout,
+        ...saved,
+        theme: { ...(homepageLayout.theme || {}), ...(saved.theme || {}) },
+      };
+    }
+  }
+} catch (e) {
+  console.warn('[Theme Controller] Could not load saved layout:', e.message);
+}
+
+function saveHomepageLayout() {
+  try {
+    fs.mkdirSync(path.dirname(HOMEPAGE_LAYOUT_FILE), { recursive: true });
+    fs.writeFileSync(HOMEPAGE_LAYOUT_FILE, JSON.stringify(homepageLayout, null, 2), 'utf8');
+  } catch (e) {
+    console.warn('[Theme Controller] Could not save layout:', e.message);
+  }
+}
+
 let mockStandardPages = [
   {
     id: "giveaway",
@@ -3319,6 +3346,7 @@ app.post('/api/shopify/theme/homepage', (req, res) => {
   if (newsletterSection !== undefined) homepageLayout.newsletterSection = newsletterSection;
   if (theme !== undefined) homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme };
 
+  saveHomepageLayout();
   console.log("[Shopify Theme Layout] Updated complete active layout schema:", homepageLayout);
   res.json({ success: true, message: "Homepage active layout updated successfully!", layout: homepageLayout });
 });
@@ -3511,6 +3539,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     });
 
     homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, enabled: true };
+    saveHomepageLayout();
     res.json({
       ok: true,
       deployed: true,
@@ -3538,6 +3567,7 @@ app.post('/api/shopify/theme/brandlovers/restore', async (req, res) => {
       asset: { key: 'templates/index.json', value: oldIndex },
     });
     homepageLayout.theme = { ...(homepageLayout.theme || {}), enabled: false };
+    saveHomepageLayout();
     res.json({ ok: true, restored: true, message: 'Previous homepage template restored.' });
   } catch (error) {
     res.status(500).json({ ok: false, error: error.message });

@@ -10865,7 +10865,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   <button className="btn btn-primary" onClick={deployBrandLoversTheme} disabled={themeControllerBusy}>
                     {themeControllerBusy ? 'Deploying…' : '⚡ Publish Fast Theme'}
                   </button>
-                  <button className="btn btn-secondary" onClick={saveThemeSettings} disabled={themeControllerBusy}>
+                  <button className="btn btn-secondary" onClick={saveThemeSettings} disabled={themeControllerBusy} title="Saves the settings on the server. Publish Fast Theme pushes them to the live Shopify theme.">
                     💾 Save Settings
                   </button>
                   <button className="btn btn-secondary" onClick={restoreBrandLoversTheme} disabled={themeControllerBusy}>
