@@ -21,7 +21,6 @@ import EditPurchaseModal from "./components/modals/EditPurchaseModal";
 import PurchaseRegisterModal from "./components/modals/PurchaseRegisterModal";
 import SalesRegisterModal from "./components/modals/SalesRegisterModal";
 import EditSalesModal from "./components/modals/EditSalesModal";
-import PasswordModal from "./components/modals/PasswordModal";
 
 import { useAuth } from "./context/AuthContext";
 import { usePermissions } from "./context/PermissionsContext";
@@ -48,7 +47,6 @@ export default function App() {
   // register instead of dropping the operator back on the dashboard.
   const [returnModal, setReturnModal] = useState(null);
   const [showQuickActions, setShowQuickActions] = useState(false);
-  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
   useEffect(() => {
     if (!showQuickActions) return undefined;
@@ -161,7 +159,9 @@ export default function App() {
   }
 
   function handleAccessSalesOnDemand() {
-    setIsPasswordModalOpen(true);
+    // Access is already limited by the sales.onDemand capability, so no second
+    // password prompt is needed every time the screen is opened.
+    setActiveView('sales-on-demand');
   }
 
   const openLedgerForProduct = can('reports.ledger')
@@ -304,19 +304,6 @@ export default function App() {
           setSelectedInvoice(v);
           setReturnModal('sales-register');
           setActiveModal('view-sales');
-        }}
-      />
-
-      <PasswordModal
-        isOpen={isPasswordModalOpen}
-        onClose={() => setIsPasswordModalOpen(false)}
-        onSubmit={(password, callback) => {
-          if (password === 'talha') {
-            callback(true);
-            setActiveView('sales-on-demand');
-          } else {
-            callback(false);
-          }
         }}
       />
 
