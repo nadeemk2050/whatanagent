@@ -874,7 +874,7 @@
   box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16);
 }
 
-.order-field .searchable-select-trigger { border-color: #d8efe0; border-radius: 8px; }
+.order-field .searchable-select-trigger { border-color: #d8efe0; border-radius: 8px; min-height: 38px !important; height: 38px; }
 
 .order-delivery {
   margin-top: 10px;
@@ -1095,6 +1095,8 @@
     font-size: 16px !important;
   }
   .order-field textarea { height: auto !important; min-height: 80px !important; }
+  .order-mini strong { height: 42px; }
+  .order-field .searchable-select-trigger { min-height: 42px !important; height: 42px; }
 }
 
 @media (max-width: 640px) {
