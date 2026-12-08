@@ -1,0 +1,9 @@
+<a class="bl-fast-product" href="{{ product.url }}">
+  {% if product.featured_image != blank %}
+    <img src="{{ product.featured_image | image_url: width: 700 }}" alt="{{ product.featured_image.alt | default: product.title | escape }}" loading="lazy" width="700" height="700">
+  {% endif %}
+  <div>
+    <strong>{{ product.title }}</strong>
+    <span>{{ product.price | money }}</span>
+  </div>
+</a>

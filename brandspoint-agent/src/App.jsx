@@ -1205,6 +1205,9 @@ function App() {
   const [expandedBannerId, setExpandedBannerId] = useState('b1');
   const [homepageSuggestions, setHomepageSuggestions] = useState({});
   const [loadingSectionSuggestion, setLoadingSectionSuggestion] = useState(null);
+  const [themeControllerStatus, setThemeControllerStatus] = useState(null);
+  const [themeControllerBusy, setThemeControllerBusy] = useState(false);
+  const [themePreviewMode, setThemePreviewMode] = useState('desktop');
   
   // View mode and history state
   // The agent opens on the Stock Inventory Summary; the optimization workspace
@@ -3712,6 +3715,59 @@ Brands Point AE
     }
   };
 
+  const fetchThemeControllerStatus = async () => {
+    try {
+      const res = await fetch('/api/shopify/theme/brandlovers/status');
+      const data = await res.json();
+      setThemeControllerStatus(data);
+    } catch (error) {
+      setThemeControllerStatus({ ok: false, error: 'Could not check theme status.' });
+    }
+  };
+
+  const deployBrandLoversTheme = async () => {
+    setThemeControllerBusy(true);
+    try {
+      await fetch('/api/shopify/theme/homepage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(homepageLayout),
+      }).catch(() => null);
+      const res = await fetch('/api/shopify/theme/brandlovers/deploy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          theme: homepageLayout?.theme || {},
+          heroBanners: homepageLayout?.heroBanners || [],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Theme deployment failed.');
+      showToast(data.message || 'Brand Lovers homepage deployed.', 'success');
+      await fetchThemeControllerStatus();
+    } catch (error) {
+      showToast(error.message || 'Theme deployment failed.', 'error');
+    } finally {
+      setThemeControllerBusy(false);
+    }
+  };
+
+  const restoreBrandLoversTheme = async () => {
+    if (!window.confirm('Restore the previous homepage template?')) return;
+    setThemeControllerBusy(true);
+    try {
+      const res = await fetch('/api/shopify/theme/brandlovers/restore', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Theme restore failed.');
+      showToast(data.message || 'Previous homepage restored.', 'success');
+      await fetchThemeControllerStatus();
+    } catch (error) {
+      showToast(error.message || 'Theme restore failed.', 'error');
+    } finally {
+      setThemeControllerBusy(false);
+    }
+  };
+
   const runPageAudit = async (pageUrl) => {
     setLoadingAudit(true);
     try {
@@ -5346,6 +5402,17 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
               }}
             >
               <span>📄</span> Pages Management
+            </button>
+            <button
+              className={`menu-nav-item ${viewMode === 'theme-controller' ? 'active' : ''}`}
+              onClick={() => {
+                setViewMode('theme-controller');
+                fetchHomepageBanner();
+                fetchThemeControllerStatus();
+                setMenuOpen(false);
+              }}
+            >
+              <span>🎨</span> Theme Controller
             </button>
             <button 
               className={`menu-nav-item ${viewMode === 'settings' ? 'active' : ''}`}
@@ -10574,7 +10641,203 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               </div>
             </div>
           );
-        })() : viewMode === 'pages-management' ? (
+        })() : viewMode === 'theme-controller' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', width: '100%', minHeight: '600px', textAlign: 'left' }}>
+            <div className="panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+              <div>
+                <h2 style={{ margin: 0, fontWeight: 700 }}>🎨 Brand Lovers Theme Controller</h2>
+                <p style={{ margin: '0.35rem 0 0', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                  Live homepage theme, collection mapping and fast storefront controls.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => setThemePreviewMode('desktop')}
+                  style={{ background: themePreviewMode === 'desktop' ? 'rgba(99,102,241,0.12)' : undefined }}
+                >
+                  Desktop
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => setThemePreviewMode('mobile')}
+                  style={{ background: themePreviewMode === 'mobile' ? 'rgba(99,102,241,0.12)' : undefined }}
+                >
+                  Mobile
+                </button>
+                <button className="btn btn-secondary" onClick={fetchThemeControllerStatus}>Refresh Status</button>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 0.75fr) minmax(420px, 1.25fr)', gap: '1.25rem', alignItems: 'start' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div className="panel" style={{ borderColor: themeControllerStatus?.deployed ? 'rgba(16,185,129,0.35)' : undefined }}>
+                  <h3 style={{ margin: '0 0 0.75rem', fontSize: '0.95rem' }}>Deployment Status</h3>
+                  {themeControllerStatus ? (
+                    <div style={{ display: 'grid', gap: '0.5rem', fontSize: '0.82rem' }}>
+                      <div><strong>Theme:</strong> {themeControllerStatus.theme?.name || 'Unknown'}</div>
+                      <div><strong>Fast homepage:</strong> {themeControllerStatus.deployed ? 'Deployed' : 'Not deployed'}</div>
+                      <div><strong>Section asset:</strong> {themeControllerStatus.sectionInstalled ? 'Installed' : 'Missing'}</div>
+                      <div><strong>Backup:</strong> {themeControllerStatus.backupAvailable ? 'Available' : 'Not created yet'}</div>
+                    </div>
+                  ) : (
+                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', margin: 0 }}>Checking live theme…</p>
+                  )}
+                  {themeControllerStatus?.error && (
+                    <p style={{ color: 'var(--accent-red)', fontSize: '0.82rem', marginTop: '0.75rem' }}>{themeControllerStatus.error}</p>
+                  )}
+                </div>
+
+                {homepageLayout?.theme && (
+                  <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                    <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Theme Settings</h3>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={homepageLayout.theme.enabled !== false}
+                        onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, enabled: e.target.checked } })}
+                      />
+                      Enable fast homepage
+                    </label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                      <div className="form-group">
+                        <label style={{ fontSize: '0.78rem' }}>Primary accent</label>
+                        <input className="form-input" type="color" value={homepageLayout.theme.accentPrimary || '#EC4899'}
+                          onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, accentPrimary: e.target.value } })} />
+                      </div>
+                      <div className="form-group">
+                        <label style={{ fontSize: '0.78rem' }}>Hover accent</label>
+                        <input className="form-input" type="color" value={homepageLayout.theme.accentHover || '#DB2777'}
+                          onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, accentHover: e.target.value } })} />
+                      </div>
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: '0.78rem' }}>Announcement badge</label>
+                      <input className="form-input" value={homepageLayout.theme.announcementBadge || ''}
+                        onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, announcementBadge: e.target.value } })} />
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: '0.78rem' }}>Announcement copy</label>
+                      <input className="form-input" value={homepageLayout.theme.announcementText || ''}
+                        onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, announcementText: e.target.value } })} />
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: '0.78rem' }}>Announcement link</label>
+                      <input className="form-input" value={homepageLayout.theme.announcementLink || ''}
+                        onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, announcementLink: e.target.value } })} />
+                    </div>
+                  </div>
+                )}
+
+                {homepageLayout?.theme && (
+                  <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                    <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Collection Mapping</h3>
+                    {[
+                      ['bestSellersCollection', 'Best Sellers'],
+                      ['glowCollection', 'Glow Recipe'],
+                      ['hotDealsCollection', 'Hot Deals'],
+                      ['makeupCollection', 'Makeup'],
+                      ['skincareCollection', 'Skincare'],
+                      ['kbeautyCollection', 'K-Beauty'],
+                      ['haircareCollection', 'Haircare'],
+                      ['bodycareCollection', 'Body Care'],
+                      ['fragranceCollection', 'Fragrances'],
+                    ].map(([key, label]) => (
+                      <div className="form-group" key={key}>
+                        <label style={{ fontSize: '0.78rem' }}>{label} collection handle</label>
+                        <input
+                          className="form-input"
+                          value={homepageLayout.theme[key] || ''}
+                          placeholder="collection-handle"
+                          onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, [key]: e.target.value.trim() } })}
+                        />
+                      </div>
+                    ))}
+                    {themeControllerStatus?.collections && (
+                      <div style={{ marginTop: '0.25rem', padding: '0.65rem', borderRadius: '6px', background: 'rgba(255,255,255,0.03)', maxHeight: '180px', overflowY: 'auto' }}>
+                        <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.4rem' }}>Existing Shopify collections</div>
+                        {themeControllerStatus.collections.map((collection) => (
+                          <button
+                            type="button"
+                            key={collection.id}
+                            className="btn btn-secondary"
+                            onClick={() => {
+                              const handle = collection.handle;
+                              const candidateKeys = [
+                                'makeupCollection','skincareCollection','kbeautyCollection','haircareCollection','bodycareCollection','fragranceCollection',
+                                'bestSellersCollection','glowCollection','hotDealsCollection'
+                              ];
+                              const title = String(collection.title || '').toLowerCase();
+                              let key = '';
+                              if (/makeup|beauty/.test(title) && !/glow/.test(title)) key = 'makeupCollection';
+                              if (/skincare|skin care|face/.test(title)) key = 'skincareCollection';
+                              if (/k.?beauty|korean/.test(title)) key = 'kbeautyCollection';
+                              if (/hair/.test(title)) key = 'haircareCollection';
+                              if (/body|bath/.test(title)) key = 'bodycareCollection';
+                              if (/fragrance|perfume|parfum/.test(title)) key = 'fragranceCollection';
+                              if (/glow/.test(title)) key = 'glowCollection';
+                              if (/hot deal|sale|deal/.test(title)) key = 'hotDealsCollection';
+                              if (/best seller|frontpage|front page/.test(title)) key = 'bestSellersCollection';
+                              if (!key) key = candidateKeys[0];
+                              setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, [key]: handle } });
+                              showToast(`${collection.title} mapped to ${key.replace(/Collection$/, '')}.`, 'success');
+                            }}
+                            style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: '0.35rem', padding: '0.35rem 0.5rem', fontSize: '0.72rem' }}
+                          >
+                            {collection.title} <span style={{ color: 'var(--text-secondary)' }}>({collection.handle})</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="panel" style={{ background: 'rgba(16,185,129,0.05)', borderColor: 'rgba(16,185,129,0.25)' }}>
+                  <h3 style={{ margin: '0 0 0.6rem', fontSize: '0.95rem' }}>How to manage the homepage</h3>
+                  <ol style={{ margin: 0, paddingLeft: '1.1rem', color: 'var(--text-secondary)', fontSize: '0.78rem', lineHeight: 1.65 }}>
+                    <li>Create or open each Shopify collection shown under Collection Mapping.</li>
+                    <li>Enter the exact collection handle, for example <code>glow-recipe</code>.</li>
+                    <li>Add or remove products inside Shopify Collections; the homepage reads them automatically.</li>
+                    <li>Add the collection featured image for category tiles. Product images come from Shopify product media.</li>
+                    <li>Update the promo images and copy in Shopify Theme Editor after the section is deployed.</li>
+                  </ol>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <button className="btn btn-primary" onClick={deployBrandLoversTheme} disabled={themeControllerBusy}>
+                    {themeControllerBusy ? 'Deploying…' : '⚡ Publish Fast Theme'}
+                  </button>
+                  <button className="btn btn-secondary" onClick={restoreBrandLoversTheme} disabled={themeControllerBusy}>
+                    Restore Previous Homepage
+                  </button>
+                </div>
+              </div>
+
+              <div className="panel" style={{ padding: '0.75rem', overflow: 'hidden' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Live Store Preview</h3>
+                  <a className="btn btn-secondary" href="https://brandloversofficialpk.com/" target="_blank" rel="noreferrer">Open live store</a>
+                </div>
+                <div style={{
+                  width: themePreviewMode === 'mobile' ? '390px' : '100%',
+                  maxWidth: '100%',
+                  height: '720px',
+                  margin: '0 auto',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: '12px',
+                  overflow: 'hidden',
+                  background: '#fff',
+                }}>
+                  <iframe
+                    title="Brand Lovers live theme preview"
+                    src="https://brandloversofficialpk.com/"
+                    style={{ width: '100%', height: '100%', border: 0 }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : viewMode === 'pages-management' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', width: '100%', minHeight: '600px', textAlign: 'left' }}>
             
             {/* Header section */}

@@ -880,6 +880,23 @@ let homepageLayout = {
     title: "Sign Up For Free Giveaways!",
     subtitle: "Subscribe to get exclusive cosmetic deals, launches and discount codes.",
     buttonText: "Subscribe Now"
+  },
+  theme: {
+    enabled: false,
+    accentPrimary: "#EC4899",
+    accentHover: "#DB2777",
+    announcementBadge: "FLASH DEAL",
+    announcementText: "Free Nationwide Shipping Over Rs. 5,000",
+    announcementLink: "/collections/all",
+    bestSellersCollection: "frontpage",
+    glowCollection: "glow-recipe",
+    hotDealsCollection: "hot-deals",
+    makeupCollection: "makeup",
+    skincareCollection: "skincare",
+    kbeautyCollection: "k-beauty",
+    haircareCollection: "haircare",
+    bodycareCollection: "body-care",
+    fragranceCollection: "fragrances"
   }
 };
 
@@ -3292,7 +3309,7 @@ app.get('/api/shopify/theme/homepage', (req, res) => {
 
 // POST /api/shopify/theme/homepage
 app.post('/api/shopify/theme/homepage', (req, res) => {
-  const { announcementBar, heroBanners, featuredCollection, brandsShowcase, trustBadges, newsletterSection } = req.body;
+  const { announcementBar, heroBanners, featuredCollection, brandsShowcase, trustBadges, newsletterSection, theme } = req.body;
   
   if (announcementBar !== undefined) homepageLayout.announcementBar = announcementBar;
   if (heroBanners !== undefined) homepageLayout.heroBanners = heroBanners;
@@ -3300,9 +3317,183 @@ app.post('/api/shopify/theme/homepage', (req, res) => {
   if (brandsShowcase !== undefined) homepageLayout.brandsShowcase = brandsShowcase;
   if (trustBadges !== undefined) homepageLayout.trustBadges = trustBadges;
   if (newsletterSection !== undefined) homepageLayout.newsletterSection = newsletterSection;
+  if (theme !== undefined) homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme };
 
   console.log("[Shopify Theme Layout] Updated complete active layout schema:", homepageLayout);
   res.json({ success: true, message: "Homepage active layout updated successfully!", layout: homepageLayout });
+});
+
+// Theme Controller: inspect and deploy the Brand Lovers Fast & Light homepage.
+app.get('/api/shopify/theme/brandlovers/status', async (req, res) => {
+  const store = resolveStore(req);
+  if (!store) return res.status(400).json({ ok: false, error: 'No Shopify store is resolved for this request.' });
+  try {
+    const themes = await shopifyAdmin(store, 'GET', 'themes.json');
+    const main = (themes.themes || []).find((theme) => theme.role === 'main') || null;
+    if (!main) return res.status(404).json({ ok: false, error: 'No live main theme was found.' });
+
+    const indexAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=templates/index.json`);
+    const sectionAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=sections/brandlovers-fast-theme.liquid`);
+    const indexValue = indexAsset.asset?.value || '';
+    let indexTemplate = null;
+    try { indexTemplate = JSON.parse(indexValue); } catch (e) { indexTemplate = null; }
+
+    const deployed = Boolean(indexTemplate && Object.values(indexTemplate.sections || {})
+      .some((section) => section.type === 'brandlovers-fast-theme'));
+
+    let collections = [];
+    try {
+      const custom = await shopifyAdmin(store, 'GET', 'custom_collections.json?limit=250');
+      const smart = await shopifyAdmin(store, 'GET', 'smart_collections.json?limit=250');
+      collections = [...(custom.custom_collections || []), ...(smart.smart_collections || [])]
+        .map((collection) => ({
+          id: collection.id,
+          title: collection.title,
+          handle: collection.handle,
+          productsCount: collection.products_count || 0,
+        }))
+        .sort((a, b) => a.title.localeCompare(b.title));
+    } catch (e) {
+      collections = [];
+    }
+
+    res.json({
+      ok: true,
+      theme: { id: main.id, name: main.name, role: main.role },
+      deployed,
+      sectionInstalled: Boolean(sectionAsset.asset?.value),
+      indexTemplate: indexTemplate,
+      collections,
+      backupAvailable: fs.existsSync(path.join(process.cwd(), 'backups', 'theme', 'brandlovers', 'index.json')),
+    });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
+app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
+  const store = resolveStore(req);
+  if (!store) return res.status(400).json({ ok: false, error: 'No Shopify store is resolved for this request.' });
+
+  try {
+    const themes = await shopifyAdmin(store, 'GET', 'themes.json');
+    const main = (themes.themes || []).find((theme) => theme.role === 'main') || null;
+    if (!main) return res.status(404).json({ ok: false, error: 'No live main theme was found.' });
+
+    const sectionPath = path.join(process.cwd(), 'theme-kit', 'brandlovers-fast-theme.liquid');
+    const productCardPath = path.join(process.cwd(), 'theme-kit', 'bl-product-card.liquid');
+    if (!fs.existsSync(sectionPath) || !fs.existsSync(productCardPath)) {
+      return res.status(500).json({ ok: false, error: 'Brand Lovers theme kit files are missing on the server.' });
+    }
+
+    const sectionSource = fs.readFileSync(sectionPath, 'utf8');
+    const productCardSource = fs.readFileSync(productCardPath, 'utf8');
+    const indexAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=templates/index.json`);
+    const oldIndex = indexAsset.asset?.value || '';
+
+    const backupDir = path.join(process.cwd(), 'backups', 'theme', 'brandlovers');
+    fs.mkdirSync(backupDir, { recursive: true });
+    if (oldIndex) fs.writeFileSync(path.join(backupDir, 'index.json'), oldIndex, 'utf8');
+
+    const theme = req.body.theme || homepageLayout.theme || {};
+    const sectionId = 'brandlovers-fast-theme';
+    const blockIds = ['promo-1', 'promo-2', 'promo-3', 'promo-4'];
+    const heroBanners = Array.isArray(req.body.heroBanners) ? req.body.heroBanners : [];
+    const blocks = {};
+    blockIds.forEach((id, index) => {
+      const hero = heroBanners[index] || {};
+      blocks[id] = {
+        type: 'promo',
+        settings: {
+          badge: index === 0 ? '100% Authentic' : index === 1 ? 'Skincare Edit' : index === 2 ? 'Glow Recipe' : 'Daily Essentials',
+          heading: hero.title || ['Korean Beauty Store', 'For Every Skin Concern', 'Dewy Watermelon Glow', 'Healthy Skin Everyday'][index],
+          text: hero.subtitle || ['', 'Hydration, barrier and glow serums', 'Niacinamide drops and plump creams', 'Cleansers, SPF and body treats'][index],
+          image: hero.image || '',
+          button_label: 'Shop now',
+          button_link: hero.link || '/collections/all',
+        },
+      };
+    });
+
+    const indexTemplate = {
+      sections: {
+        [sectionId]: {
+          type: 'brandlovers-fast-theme',
+          settings: {
+            announcement_enabled: theme.enabled !== false,
+            announcement_badge: theme.announcementBadge || 'FLASH DEAL',
+            announcement_text: theme.announcementText || 'Free Nationwide Shipping',
+            announcement_link: theme.announcementLink || '/collections/all',
+            accent_primary: theme.accentPrimary || '#EC4899',
+            accent_hover: theme.accentHover || '#DB2777',
+            makeup_collection: theme.makeupCollection || 'makeup',
+            skincare_collection: theme.skincareCollection || 'skincare',
+            kbeauty_collection: theme.kbeautyCollection || 'k-beauty',
+            haircare_collection: theme.haircareCollection || 'haircare',
+            bodycare_collection: theme.bodycareCollection || 'body-care',
+            fragrance_collection: theme.fragranceCollection || 'fragrances',
+            best_sellers_collection: theme.bestSellersCollection || 'frontpage',
+            best_sellers_title: 'Best Sellers',
+            best_sellers_subtitle: 'Top-rated favorites',
+            best_sellers_limit: 8,
+            glow_collection: theme.glowCollection || 'glow-recipe',
+            glow_title: 'Glow Recipe',
+            glow_subtitle: 'Fruit-forward hydration',
+            glow_limit: 8,
+            hot_collection: theme.hotDealsCollection || 'hot-deals',
+            hot_title: 'Hot Deals',
+            hot_subtitle: 'Limited-time offers',
+            hot_limit: 8,
+          },
+          blocks,
+          block_order: blockIds,
+        },
+      },
+      order: [sectionId],
+    };
+
+    await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
+      asset: { key: 'sections/brandlovers-fast-theme.liquid', value: sectionSource },
+    });
+    await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
+      asset: { key: 'snippets/bl-product-card.liquid', value: productCardSource },
+    });
+    await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
+      asset: { key: 'templates/index.json', value: JSON.stringify(indexTemplate, null, 2) },
+    });
+
+    homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, enabled: true };
+    res.json({
+      ok: true,
+      deployed: true,
+      theme: { id: main.id, name: main.name, role: main.role },
+      liveUrl: `https://${store.key.replace(/^www\./, '')}/`,
+      message: 'Brand Lovers Fast & Light homepage deployed to the live main theme.',
+    });
+  } catch (error) {
+    console.error('[Theme Controller] Brand Lovers deploy failed:', error);
+    res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
+app.post('/api/shopify/theme/brandlovers/restore', async (req, res) => {
+  const store = resolveStore(req);
+  if (!store) return res.status(400).json({ ok: false, error: 'No Shopify store is resolved for this request.' });
+  try {
+    const backupPath = path.join(process.cwd(), 'backups', 'theme', 'brandlovers', 'index.json');
+    if (!fs.existsSync(backupPath)) return res.status(404).json({ ok: false, error: 'No homepage backup is available.' });
+    const oldIndex = fs.readFileSync(backupPath, 'utf8');
+    const themes = await shopifyAdmin(store, 'GET', 'themes.json');
+    const main = (themes.themes || []).find((theme) => theme.role === 'main') || null;
+    if (!main) return res.status(404).json({ ok: false, error: 'No live main theme was found.' });
+    await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
+      asset: { key: 'templates/index.json', value: oldIndex },
+    });
+    homepageLayout.theme = { ...(homepageLayout.theme || {}), enabled: false };
+    res.json({ ok: true, restored: true, message: 'Previous homepage template restored.' });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
 });
 
 // GET /api/shopify/pages/audit
