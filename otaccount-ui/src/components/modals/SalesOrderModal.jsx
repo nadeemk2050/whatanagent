@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
@@ -6,11 +6,12 @@ import { collection, addDoc, doc, updateDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import SearchableSelect from "../SearchableSelect";
 import StatusDetailModal from "./StatusDetailModal";
+import { MAX_INVOICE_IMAGES, prepareInvoiceImage, uploadInvoiceImages, invoiceImageSrc } from "../../connectivity/invoiceImages";
 import {
     FaFileInvoice, FaArrowLeft, FaDownload, FaSave, FaTimes, FaUser, FaMapMarkerAlt,
     FaPhone, FaCalendarAlt, FaCalendarCheck, FaTruck, FaStore, FaBoxOpen, FaPlus,
     FaTrash, FaMoneyBillWave, FaBarcode, FaClipboardCheck, FaCheck, FaPen,
-    FaHourglassHalf, FaHashtag, FaInfoCircle,
+    FaHourglassHalf, FaHashtag, FaInfoCircle, FaCamera, FaUpload,
 } from "react-icons/fa";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -35,6 +36,16 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
     const [activeStatusModal, setActiveStatusModal] = useState(null);
     const [showReview, setShowReview] = useState(false);
     const [isUndoMode, setIsUndoMode] = useState(false);
+
+    // Attachments: originals on Drive (sales on demand orders folder), thumbnails
+    // on the VPS. Saved images come back from the order document; new ones wait
+    // in memory until Save, exactly like the purchase/sales voucher forms.
+    const [savedImages, setSavedImages] = useState([]);
+    const [newImages, setNewImages] = useState([]);
+    const [preparingImages, setPreparingImages] = useState(false);
+    const imageInputRef = useRef(null);
+    const cameraInputRef = useRef(null);
+    const totalImageCount = savedImages.length + newImages.length;
 
     // Derived unique customers from previous sales vouchers for the dropdown
     const customerOptions = useMemo(() => {
@@ -72,6 +83,8 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
             }
 
             setStatusDetails(order.statusDetails || {});
+            setSavedImages(Array.isArray(order.images) ? order.images : []);
+            setNewImages([]);
         } else {
             // Reset for new order
             setCustomer({ name: "", address: "", phone: "", email: "" });
@@ -81,6 +94,8 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
             setNotes("");
             setCompletedStatuses([]);
             setStatusDetails({});
+            setSavedImages([]);
+            setNewImages([]);
         }
     }, [order, isOpen]);
 
@@ -98,6 +113,55 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
     function handleRemoveItem(index) {
         const newItems = items.filter((_, i) => i !== index);
         setItems(newItems);
+    }
+
+    async function handleImagesPicked(event) {
+        const input = event.target;
+        // Snapshot the files before clearing the input. Clearing it empties a live
+        // FileList on WebKit/Blink, which silently dropped every pick.
+        const files = Array.from(input.files || []);
+        input.value = "";
+        if (!files.length) return;
+
+        const room = MAX_INVOICE_IMAGES - totalImageCount;
+        if (room <= 0) {
+            showMessageBox("Image limit reached", `You can attach up to ${MAX_INVOICE_IMAGES} images per order.`);
+            return;
+        }
+        const batch = files.slice(0, room);
+
+        setPreparingImages(true);
+        const prepared = [];
+        const failed = [];
+        try {
+            for (const file of batch) {
+                try {
+                    prepared.push(await prepareInvoiceImage(file));
+                } catch (error) {
+                    failed.push(`${file.name || "image"}: ${error.message}`);
+                }
+            }
+            if (prepared.length) {
+                setNewImages((list) => [...list, ...prepared].slice(0, MAX_INVOICE_IMAGES - savedImages.length));
+            }
+        } finally {
+            setPreparingImages(false);
+        }
+
+        const skipped = files.length - batch.length;
+        if (failed.length || skipped > 0) {
+            const notes = failed.slice();
+            if (skipped > 0) notes.push(`${skipped} more file(s) ignored - ${MAX_INVOICE_IMAGES} images per order.`);
+            showMessageBox(prepared.length ? "Some images were skipped" : "Image not attached", notes.join(" "));
+        }
+    }
+
+    function removeSavedImage(index) {
+        setSavedImages((list) => list.filter((_, i) => i !== index));
+    }
+
+    function removeNewImage(index) {
+        setNewImages((list) => list.filter((_, i) => i !== index));
     }
 
     function handleItemChange(index, field, value) {
@@ -191,6 +255,7 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
         if (items.length === 0) return showMessageBox("Input Error", "Please add at least one item.");
 
         setLoading(true);
+        let savedOrderId = null;
         try {
             const orderData = {
                 customerId: customer.name, // Using name as ID for simplicity if free text
@@ -219,13 +284,38 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                 // UPDATE existing order
                 const orderRef = doc(db, `artifacts/${appId}/users/${ownerId}/salesOrders`, order.id);
                 await updateDoc(orderRef, orderData);
-                showMessageBox("Success", "Sales Order updated successfully!");
             } else {
                 // CREATE new order
-                await addDoc(collection(db, `artifacts/${appId}/users/${ownerId}/salesOrders`), orderData);
-                showMessageBox("Success", "Sales Order saved successfully!");
+                const created = await addDoc(collection(db, `artifacts/${appId}/users/${ownerId}/salesOrders`), orderData);
+                savedOrderId = created.id;
+            }
+            if (order && order.id) savedOrderId = order.id;
+
+            // Photos are filed under the order's short number: original on Drive's
+            // "sales on demand orders" folder, thumbnail on the VPS. A failure here
+            // never loses the order itself.
+            let imageNote = "";
+            const removedSavedImage = savedImages.length !== (Array.isArray(order?.images) ? order.images.length : 0);
+            if (savedOrderId && (newImages.length || removedSavedImage)) {
+                try {
+                    const uploaded = newImages.length
+                        ? await uploadInvoiceImages({
+                            kind: 'sales-on-demand',
+                            ref: `SO-${savedOrderId.substr(0, 6).toUpperCase()}`,
+                            prepared: newImages,
+                        })
+                        : [];
+                    await updateDoc(
+                        doc(db, `artifacts/${appId}/users/${ownerId}/salesOrders`, savedOrderId),
+                        { images: [...savedImages, ...uploaded] },
+                    );
+                    if (uploaded.length) imageNote = ` ${uploaded.length} image(s) attached.`;
+                } catch (error) {
+                    imageNote = ` Images could not be saved (${error.message}).`;
+                }
             }
 
+            showMessageBox("Success", `Sales Order ${order && order.id ? 'updated' : 'saved'} successfully!${imageNote}`);
             onClose();
         } catch (error) {
             console.error(error);
@@ -445,6 +535,75 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                                     <textarea value={notes} onChange={e => setNotes(e.target.value)} rows="3" placeholder="Customer wish, reminder or delivery note…" />
                                 </label>
                                 <div className="order-note"><FaInfoCircle size={10} /> This is a preorder record; it does not deduct or change main stock.</div>
+                            </section>
+
+                            <section className="order-card">
+                                <div className="order-images-head">
+                                    <div className="order-card-head">
+                                        <FaCamera size={12} /> Attachments <span className="order-count">({totalImageCount}/{MAX_INVOICE_IMAGES})</span>
+                                    </div>
+                                    <div className="order-images-actions">
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary txn-add-item-btn"
+                                            onClick={() => cameraInputRef.current?.click()}
+                                            disabled={preparingImages || totalImageCount >= MAX_INVOICE_IMAGES}
+                                            title="Take a photo with the camera"
+                                        >
+                                            <FaCamera size={11} /> Camera
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary txn-add-item-btn"
+                                            onClick={() => imageInputRef.current?.click()}
+                                            disabled={preparingImages || totalImageCount >= MAX_INVOICE_IMAGES}
+                                            title="Upload photos from this device"
+                                        >
+                                            <FaUpload size={11} /> Upload
+                                        </button>
+                                    </div>
+                                    <input
+                                        ref={cameraInputRef}
+                                        type="file"
+                                        accept="image/*"
+                                        capture="environment"
+                                        style={{ display: 'none' }}
+                                        onChange={handleImagesPicked}
+                                    />
+                                    <input
+                                        ref={imageInputRef}
+                                        type="file"
+                                        accept="image/*"
+                                        multiple
+                                        style={{ display: 'none' }}
+                                        onChange={handleImagesPicked}
+                                    />
+                                </div>
+                                {preparingImages && (
+                                    <div className="order-images-busy"><FaHourglassHalf size={10} /> Optimising images…</div>
+                                )}
+                                {totalImageCount > 0 && (
+                                    <div className="order-thumbs">
+                                        {savedImages.map((img, index) => (
+                                            <div className="order-thumb" key={`saved-${img.id || index}`}>
+                                                <img src={invoiceImageSrc(img)} alt={`Attachment ${index + 1}`} />
+                                                <button type="button" onClick={() => removeSavedImage(index)} title="Remove image" aria-label="Remove image">
+                                                    <FaTrash size={9} />
+                                                </button>
+                                            </div>
+                                        ))}
+                                        {newImages.map((img, index) => (
+                                            <div className="order-thumb" key={`new-${img.name}-${index}`}>
+                                                <img src={img.preview} alt={`Attachment ${savedImages.length + index + 1}`} />
+                                                <button type="button" onClick={() => removeNewImage(index)} title="Remove image" aria-label="Remove image">
+                                                    <FaTrash size={9} />
+                                                </button>
+                                                <span>{(img.size / 1024).toFixed(0)} KB</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                                <div className="order-note"><FaInfoCircle size={10} /> Keep customer references, screenshots or payment slips with this wish-list record. Stored on Drive and the VPS only - never in stock.</div>
                             </section>
                         </form>
                         <StatusDetailModal
@@ -691,6 +850,20 @@ export default function SalesOrderModal({ isOpen, onClose, order }) {
                                 <strong>Notes:</strong> {notes}
                             </div>
                         ) : null}
+
+                        {(savedImages.length > 0 || newImages.length > 0) && (
+                            <div className="royal-attachments">
+                                <h4>Attachments</h4>
+                                <div className="royal-attachments-row">
+                                    {savedImages.map((img, index) => (
+                                        <img key={`saved-${img.id || index}`} src={invoiceImageSrc(img)} alt={`Attachment ${index + 1}`} />
+                                    ))}
+                                    {newImages.map((img, index) => (
+                                        <img key={`new-${img.name}-${index}`} src={img.preview} alt={`Attachment ${savedImages.length + index + 1}`} />
+                                    ))}
+                                </div>
+                            </div>
+                        )}
 
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '60px' }}>
                             <div style={{ color: '#888', fontStyle: 'italic', fontSize: '1.2em', maxWidth: '350px' }}>

@@ -762,9 +762,9 @@ export function registerOtAccountRoutes(app) {
   });
 
   // ---- invoice slip images ----------------------------------------------
-  // Up to 15 photos per purchase/sales voucher. The browser compresses each to
-  // <=100 KB and sends a thumbnail too; originals go to Drive, thumbnails stay on
-  // the VPS (served below through a session token).
+  // Up to 15 photos per purchase/sales voucher or sales-on-demand order. The
+  // browser compresses each to <=100 KB and sends a thumbnail too; originals go
+  // to Drive, thumbnails stay on the VPS (served below through a session token).
   app.post(base + '/invoice-images', async (req, res) => {
     const ctx = requireSession(req, res);
     if (!ctx) return;
@@ -773,7 +773,7 @@ export function registerOtAccountRoutes(app) {
       const kind = String(body.kind || '').toLowerCase();
       const ref = String(body.ref || '').trim().slice(0, 120);
       const list = Array.isArray(body.images) ? body.images : [];
-      if (kind !== 'purchase' && kind !== 'sales') {
+      if (kind !== 'purchase' && kind !== 'sales' && kind !== 'sales-on-demand') {
         return res.status(400).json({ ok: false, error: 'Unknown voucher kind' });
       }
       if (!ref) return res.status(400).json({ ok: false, error: 'Reference number is required' });
@@ -783,7 +783,11 @@ export function registerOtAccountRoutes(app) {
       }
 
       const state = load(ctx.site);
-      const needed = kind === 'purchase' ? 'purchase.create' : 'sales.create';
+      const needed = kind === 'purchase'
+        ? 'purchase.create'
+        : kind === 'sales'
+          ? 'sales.create'
+          : 'sales.onDemand';
       if (!requireCapability(state, ctx.sess.uid, needed, res)) return;
 
       const accountName = String(

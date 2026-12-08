@@ -6,6 +6,7 @@
 //
 // Storage:
 //   originals  -> Google Drive  <Account>OTACCOUNTS / <purchase|sales> invoice images
+//                                 <Account>OTACCOUNTS / sales on demand orders
 //   thumbnails -> VPS           data/otaccount/<site>/invoice-images/<kind>/<ref>/thumbs
 //
 // Google Drive is used when the shared CANDL OAuth credentials are configured on
@@ -21,7 +22,7 @@ const require = createRequire(import.meta.url);
 
 export const MAX_INVOICE_IMAGES = 15;
 const MAX_ONE_IMAGE_BYTES = 2 * 1024 * 1024;   // already compressed; this is the ceiling
-const KINDS = new Set(['purchase', 'sales']);
+const KINDS = new Set(['purchase', 'sales', 'sales-on-demand']);
 
 const folderCache = new Map();                 // "<site>|<kind>" -> drive folder id
 
@@ -70,7 +71,10 @@ async function driveUpload({ accountName, kind, ref, absPath, fileName }) {
       let root = (roots && roots[0] && roots[0].id) || '';
       if (!root) root = await drive.createFolder(`${rootName}otaccounts`, 'root');
       if (!root || String(root).startsWith('folder_')) return { status: 'not-configured' };
-      folderId = await drive.getOrCreateSubfolder(root, `${kind} invoice images`);
+      // Sales-on-demand orders are wish-list records, so their photos live in
+      // their own clearly named folder rather than among the invoice images.
+      const folderName = kind === 'sales-on-demand' ? 'sales on demand orders' : `${kind} invoice images`;
+      folderId = await drive.getOrCreateSubfolder(root, folderName);
       if (!folderId || String(folderId).startsWith('folder_')) return { status: 'not-configured' };
       folderCache.set(key, folderId);
     }
