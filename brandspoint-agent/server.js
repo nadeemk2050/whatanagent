@@ -3372,40 +3372,82 @@ function publicStoreDomain(store) {
 
 app.get('/api/shopify/theme/brandlovers/preview', async (req, res) => {
   const store = resolveStore(req);
-  const domain = publicStoreDomain(store);
   const rawPath = String(req.query.path || '/');
   if (!rawPath.startsWith('/') || rawPath.startsWith('//') || rawPath.includes('..') || rawPath.includes('\\')) {
     return res.status(400).json({ ok: false, error: 'Invalid preview path.' });
   }
-  try {
-    const upstream = await fetch(`https://${domain}${rawPath}`, {
-      headers: {
-        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
-        accept: 'text/html,application/xhtml+xml',
-        'accept-language': 'en-PK,en;q=0.9',
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!upstream.ok) {
-      return res.status(502).json({ ok: false, error: `The storefront answered HTTP ${upstream.status}.` });
+
+  // Try the public domain first, then the myshopify domain. Some hosts block
+  // datacenter IPs on the custom domain while the Shopify domain still answers.
+  const candidates = [];
+  const addCandidate = (value) => {
+    const domain = String(value || '').replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
+    if (domain && !candidates.includes(domain)) candidates.push(domain);
+  };
+  addCandidate(publicStoreDomain(store));
+  addCandidate(store && store.domain);
+  if (candidates[0] && !candidates[0].startsWith('www.')) addCandidate(`www.${candidates[0]}`);
+
+  const headers = {
+    'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+    accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+    'accept-language': 'en-PK,en-US;q=0.9,en;q=0.8',
+    'cache-control': 'no-cache',
+    pragma: 'no-cache',
+    'sec-fetch-dest': 'document',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-site': 'none',
+    'upgrade-insecure-requests': '1',
+  };
+
+  let html = '';
+  let usedDomain = '';
+  let lastError = '';
+  for (const candidate of candidates) {
+    try {
+      const upstream = await fetch(`https://${candidate}${rawPath}`, {
+        headers,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(15000),
+      });
+      const body = await upstream.text();
+      if (!upstream.ok) {
+        lastError = `${candidate} returned HTTP ${upstream.status}`;
+        continue;
+      }
+      if (!/<html[\s>]/i.test(body) || body.length < 500) {
+        lastError = `${candidate} returned an unexpected page`;
+        continue;
+      }
+      if (/cf-challenge|captcha|access denied|request blocked/i.test(body) && body.length < 8000) {
+        lastError = `${candidate} returned a bot challenge`;
+        continue;
+      }
+      html = body;
+      usedDomain = candidate;
+      break;
+    } catch (error) {
+      lastError = `${candidate}: ${error.message}`;
     }
-    let html = await upstream.text();
-    // A meta CSP would treat the sandboxed copy as the agent's origin.
-    html = html.replace(/<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*>/gi, '');
-    const base = `<base href="https://${domain}/">`;
-    html = /<head[^>]*>/i.test(html)
-      ? html.replace(/<head([^>]*)>/i, `<head$1>${base}`)
-      : base + html;
-    // Preview-only navigation rule: links open in a new tab, form posts are blocked.
-    const helper = `<script>(function(){document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a)return;var href=a.getAttribute('href')||'';if(!href||href.charAt(0)==='#'||/^(javascript|mailto|tel):/i.test(href))return;try{var u=new URL(href,document.baseURI);e.preventDefault();window.open(u.href,'_blank','noopener');}catch(err){}},true);document.addEventListener('submit',function(e){e.preventDefault();},true);})();</script>`;
-    html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${helper}</body>`) : html + helper;
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Preview-Domain', domain);
-    res.type('html').send(html);
-  } catch (error) {
-    res.status(502).json({ ok: false, error: `Preview fetch failed: ${error.message}` });
   }
+
+  if (!html) {
+    console.warn('[Theme Preview] all fetch attempts failed:', lastError);
+    return res.status(502).json({ ok: false, error: `Could not fetch the live storefront. ${lastError}` });
+  }
+
+  // A meta CSP would treat the sandboxed copy as the agent's origin.
+  html = html.replace(/<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*>/gi, '');
+  const base = `<base href="https://${usedDomain}/">`;
+  html = /<head[^>]*>/i.test(html)
+    ? html.replace(/<head([^>]*)>/i, `<head$1>${base}`)
+    : base + html;
+  // Preview-only navigation rule: links open in a new tab, form posts are blocked.
+  const helper = `<script>(function(){document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a)return;var href=a.getAttribute('href')||'';if(!href||href.charAt(0)==='#'||/^(javascript|mailto|tel):/i.test(href))return;try{var u=new URL(href,document.baseURI);e.preventDefault();window.open(u.href,'_blank','noopener');}catch(err){}},true);document.addEventListener('submit',function(e){e.preventDefault();},true);})();</script>`;
+  html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${helper}</body>`) : html + helper;
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Preview-Domain', usedDomain);
+  res.type('html').send(html);
 });
 
 // Theme Controller: inspect and deploy the Brand Lovers Fast & Light homepage.
@@ -3499,6 +3541,15 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       const text = String(value || '').trim();
       return /^(\/|https?:\/\/)/i.test(text) ? text : '';
     };
+    // A promo block's `image` is an image_picker setting: Shopify only accepts
+    // Shopify-hosted images there. External URLs (for example the Unsplash
+    // defaults) make the whole index.json PUT fail with 422.
+    const shopifyImage = (value) => {
+      const text = String(value || '').trim();
+      if (/^shopify:\/\//i.test(text)) return text;
+      if (/^https?:\/\/(?:cdn\.shopify\.com|[^/]+\/cdn\/shop)\//i.test(text)) return text;
+      return '';
+    };
     const blocks = {};
     blockIds.forEach((id, index) => {
       const hero = heroBanners[index] || {};
@@ -3508,7 +3559,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
           badge: index === 0 ? '100% Authentic' : index === 1 ? 'Skincare Edit' : index === 2 ? 'Glow Recipe' : 'Daily Essentials',
           heading: hero.title || ['Korean Beauty Store', 'For Every Skin Concern', 'Dewy Watermelon Glow', 'Healthy Skin Everyday'][index],
           text: hero.subtitle || ['', 'Hydration, barrier and glow serums', 'Niacinamide drops and plump creams', 'Cleansers, SPF and body treats'][index],
-          image: hero.image || '',
+          image: shopifyImage(hero.image),
           button_label: 'Shop now',
           button_link: hero.link || '/collections/all',
         },
