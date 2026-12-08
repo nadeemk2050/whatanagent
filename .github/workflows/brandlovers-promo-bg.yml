@@ -1,0 +1,101 @@
+name: Brand Lovers — remove promo placeholder
+
+# The live landing page shows a grey 1920x200 placeholder image behind the
+# "Cash on Delivery" promo topbar. This removes ONLY that decorative background and
+# keeps the announcement, Shop Now button and close button untouched.
+#
+# Default run = inspect only (pulls the live theme, patches the local copy, shows what
+# would change, pushes nothing). Tick "apply" to push the changed file to the LIVE theme.
+#
+# Uses the same SHOPIFY_THEME_TOKEN secret as the theme kit workflow. Duplicate the live
+# theme in Shopify admin first if you want a one-click rollback.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Push the change to the LIVE theme'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: brandlovers-promo-bg
+  cancel-in-progress: false
+
+jobs:
+  promo-bg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHOPIFY_FLAG_STORE: brandloversofficial.myshopify.com
+      SHOPIFY_CLI_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
+    steps:
+      - name: Check the theme token is configured
+        run: |
+          if [ -z "$SHOPIFY_CLI_THEME_TOKEN" ]; then
+            echo "::error::SHOPIFY_THEME_TOKEN is not set."
+            exit 1
+          fi
+          case "$SHOPIFY_CLI_THEME_TOKEN" in
+            shptka_*) echo "theme token present" ;;
+            *) echo "::error::SHOPIFY_THEME_TOKEN does not start with shptka_"; exit 1 ;;
+          esac
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Shopify CLI
+        run: npm install --global @shopify/cli@latest
+
+      - name: Pull the live theme
+        run: |
+          mkdir -p theme
+          shopify theme pull --store "$SHOPIFY_FLAG_STORE" --path theme --live --force
+
+      - name: Remove the placeholder background in the local copy
+        id: patch
+        run: |
+          node scripts/brandlovers-promo-bg.mjs theme | tee patch.log
+          CHANGED=$(sed -n 's/^CHANGED_FILES=//p' patch.log | tail -n 1)
+          echo "changed=$CHANGED" >> "$GITHUB_OUTPUT"
+
+      - name: Show the promo topbar source
+        if: always()
+        run: |
+          echo '--- snippets/promo-topbar.liquid (relevant lines) ---'
+          grep -n -i 'promo_topbar\|background\|placeholder\|style=' theme/snippets/promo-topbar.liquid || true
+
+      - name: Push the change to the LIVE theme
+        if: ${{ inputs.apply && steps.patch.outputs.changed != '' }}
+        run: |
+          echo "Pushing: ${{ steps.patch.outputs.changed }}"
+          shopify theme push \
+            --store "$SHOPIFY_FLAG_STORE" \
+            --path theme \
+            --live \
+            --allow-live \
+            --only "${{ steps.patch.outputs.changed }}" \
+            --force
+
+      - name: Verify the live page
+        if: ${{ inputs.apply }}
+        run: |
+          for i in $(seq 1 12); do
+            HTML=$(curl -s -L 'https://brandloversofficialpk.com/collections/all' || true)
+            if echo "$HTML" | grep -q 'promo_topbar'; then
+              if ! echo "$HTML" | grep -q 'via.placeholder.com/1920x200'; then
+                echo 'OK: the 1920x200 placeholder is gone and the promo topbar is still present.'
+                exit 0
+              fi
+            fi
+            echo "attempt $i: placeholder still cached, waiting..."
+            sleep 8
+          done
+          echo '::error::The placeholder is still visible. The live push may have failed or Shopify is serving a cached page.'
+          exit 1
