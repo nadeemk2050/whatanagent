@@ -1014,6 +1014,9 @@ function App() {
   const [stockSortField, setStockSortField] = useState('name');
   const [stockSortDir, setStockSortDir] = useState('asc');
   const [stockStatusFilter, setStockStatusFilter] = useState('all');
+  // Exact image-count filter typed in the Images column header: 0 shows products
+  // with no images, 1 with one image, 2 with two, and empty means every count.
+  const [stockImageFilter, setStockImageFilter] = useState('');
   const [stockSearchEverywhere, setStockSearchEverywhere] = useState(false);
   const [showStockVariants, setShowStockVariants] = useState(false);
   const [stockActionsOpen, setStockActionsOpen] = useState(false);
@@ -2154,6 +2157,30 @@ function App() {
     }
   };
 
+  // One filter pipeline for the stock summary so the table, header totals and the
+  // downloads always agree — including the exact image count typed in the Images
+  // column header (0 = no images, 1 = one image, 2 = two, ...).
+  const filterStockSummaryProducts = (list) => {
+    const term = searchTerm.trim().toLowerCase();
+    const wantedImages = stockImageFilter.trim() === '' ? null : Number(stockImageFilter);
+    return (list || []).filter((p) => {
+      if (term) {
+        const title = String(p.title || '').toLowerCase();
+        const vendor = String(p.vendor || '').toLowerCase();
+        const tags = String(p.tags || '').toLowerCase();
+        const hit = stockSearchEverywhere
+          ? title.includes(term) || vendor.includes(term) || tags.includes(term)
+          : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
+        if (!hit) return false;
+      }
+      if (stockStatusFilter === 'active' && p.status !== 'active') return false;
+      if (stockStatusFilter === 'draft' && p.status === 'active') return false;
+      if (stockStatusFilter === 'outofstock' && productStock(p).stockTotal > 0) return false;
+      if (wantedImages !== null && Number.isFinite(wantedImages) && (p.images || []).length !== wantedImages) return false;
+      return true;
+    });
+  };
+
   // Generate PDF report of stock inventory
   const generateStockPDF = (JsPDF, filteredList, totalStock, totalValue, totalProducts, currency = 'AED') => {
     try {
@@ -2176,7 +2203,7 @@ function App() {
       doc.text(`Products: ${totalProducts}  |  Total Stock: ${totalStock.toLocaleString()} PCS  |  Total Value: ${currency} ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`, pageWidth / 2, 30, { align: 'center' });
       
       // Filter info
-      const filterText = `Filter: ${stockStatusFilter === 'all' ? 'All' : stockStatusFilter} | Search: "${searchTerm || 'none'}" | Sorted by: ${stockSortField} ${stockSortDir}`;
+      const filterText = `Filter: ${stockStatusFilter === 'all' ? 'All' : stockStatusFilter}${stockImageFilter.trim() === '' ? '' : ` | Images: ${stockImageFilter}`} | Search: "${searchTerm || 'none'}" | Sorted by: ${stockSortField} ${stockSortDir}`;
       doc.setFontSize(8);
       doc.setTextColor(150);
       doc.text(filterText, pageWidth / 2, 36, { align: 'center' });
@@ -2203,7 +2230,9 @@ function App() {
         const dir = stockSortDir === 'asc' ? 1 : -1;
         if (stockSortField === 'name') return a.title.localeCompare(b.title) * dir;
         if (stockSortField === 'stock') return (productStock(a).stockTotal - productStock(b).stockTotal) * dir;
+        if (stockSortField === 'images') return (((a.images || []).length) - ((b.images || []).length)) * dir;
         if (stockSortField === 'price') return ((parseFloat(a.variants?.[0]?.price) || 0) - (parseFloat(b.variants?.[0]?.price) || 0)) * dir;
+        if (stockSortField === 'total') return (productStockValue(a) - productStockValue(b)) * dir;
         return 0;
       });
       
@@ -2267,7 +2296,7 @@ function App() {
         ['Stock Inventory Summary'],
         [`Generated: ${new Date().toLocaleString()}`],
         [`Products: ${totalProducts}`, `Total Stock: ${totalStock} PCS`, `Total Inventory Value: ${currency} ${totalValue.toFixed(2)}`],
-        [`Filter: ${stockStatusFilter === 'all' ? 'All' : stockStatusFilter}`, `Search: ${searchTerm || 'none'}`, `Sorted by: ${stockSortField} ${stockSortDir}`],
+        [`Filter: ${stockStatusFilter === 'all' ? 'All' : stockStatusFilter}${stockImageFilter.trim() === '' ? '' : ` | Images: ${stockImageFilter}`}`, `Search: ${searchTerm || 'none'}`, `Sorted by: ${stockSortField} ${stockSortDir}`],
         [],
         ['#', 'Product Name', 'Vendor', 'SKU', 'Status', 'Images', 'Stock (PCS)', `Selling Price (${currency})`, `Total Value (${currency})`],
         ...sorted.map((p, idx) => {
@@ -5376,22 +5405,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                 📊 Stock Inventory Summary
               </h1>
               {(() => {
-                const term = searchTerm.trim().toLowerCase();
-                const filtered = products.filter((p) => {
-                  if (!term) return true;
-                  const title = String(p.title || '').toLowerCase();
-                  const vendor = String(p.vendor || '').toLowerCase();
-                  const tags = String(p.tags || '').toLowerCase();
-                  return stockSearchEverywhere
-                    ? title.includes(term) || vendor.includes(term) || tags.includes(term)
-                    : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
-                }).filter(p => stockStatusFilter === 'active'
-                  ? p.status === 'active'
-                  : stockStatusFilter === 'draft'
-                    ? p.status !== 'active'
-                    : stockStatusFilter === 'outofstock'
-                      ? productStock(p).stockTotal <= 0
-                      : true);
+                const filtered = filterStockSummaryProducts(products);
                 const stock = filtered.reduce((sum, p) => sum + productStock(p).stockTotal, 0);
                 const value = filtered.reduce((sum, p) => sum + productStockValue(p), 0);
                 return (
@@ -5493,22 +5507,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                 title="Download filtered report as PDF"
                 aria-label="Download PDF"
                 onClick={() => {
-                  const term = searchTerm.trim().toLowerCase();
-                  const filtered = products.filter((p) => {
-                    if (!term) return true;
-                    const title = String(p.title || '').toLowerCase();
-                    const vendor = String(p.vendor || '').toLowerCase();
-                    const tags = String(p.tags || '').toLowerCase();
-                    return stockSearchEverywhere
-                      ? title.includes(term) || vendor.includes(term) || tags.includes(term)
-                      : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
-                  }).filter(p => stockStatusFilter === 'active'
-                    ? p.status === 'active'
-                    : stockStatusFilter === 'draft'
-                      ? p.status !== 'active'
-                      : stockStatusFilter === 'outofstock'
-                        ? productStock(p).stockTotal <= 0
-                        : true);
+                  const filtered = filterStockSummaryProducts(products);
                   const stock = filtered.reduce((sum, p) => sum + productStock(p).stockTotal, 0);
                   const value = filtered.reduce((sum, p) => sum + productStockValue(p), 0);
                   const { jsPDF } = window.jspdf || {};
@@ -5530,22 +5529,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                 title="Download filtered report as Excel"
                 aria-label="Download Excel"
                 onClick={() => {
-                  const term = searchTerm.trim().toLowerCase();
-                  const filtered = products.filter((p) => {
-                    if (!term) return true;
-                    const title = String(p.title || '').toLowerCase();
-                    const vendor = String(p.vendor || '').toLowerCase();
-                    const tags = String(p.tags || '').toLowerCase();
-                    return stockSearchEverywhere
-                      ? title.includes(term) || vendor.includes(term) || tags.includes(term)
-                      : title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
-                  }).filter(p => stockStatusFilter === 'active'
-                    ? p.status === 'active'
-                    : stockStatusFilter === 'draft'
-                      ? p.status !== 'active'
-                      : stockStatusFilter === 'outofstock'
-                        ? productStock(p).stockTotal <= 0
-                        : true);
+                  const filtered = filterStockSummaryProducts(products);
                   const stock = filtered.reduce((sum, p) => sum + productStock(p).stockTotal, 0);
                   const value = filtered.reduce((sum, p) => sum + productStockValue(p), 0);
                   generateStockExcel(filtered, stock, value, filtered.length, storeCurrency);
@@ -12143,24 +12127,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   {/* Compute filtered data */}
                   {(() => {
                     // Use the filtered set for all calculations
-                    const getFilteredProducts = () => {
-                      const term = searchTerm.trim().toLowerCase();
-                      let filtered = term
-                        ? products.filter((p) => {
-                            const title = String(p.title || '').toLowerCase();
-                            const vendor = String(p.vendor || '').toLowerCase();
-                            const tags = String(p.tags || '').toLowerCase();
-                            if (stockSearchEverywhere) {
-                              return title.includes(term) || vendor.includes(term) || tags.includes(term);
-                            }
-                            return title.startsWith(term) || vendor.startsWith(term) || tags.startsWith(term);
-                          })
-                        : [...products];
-                      if (stockStatusFilter === 'active') filtered = filtered.filter(p => p.status === 'active');
-                      else if (stockStatusFilter === 'draft') filtered = filtered.filter(p => p.status !== 'active');
-                      else if (stockStatusFilter === 'outofstock') filtered = filtered.filter(p => productStock(p).stockTotal <= 0);
-                      return filtered;
-                    };
+                    const getFilteredProducts = () => filterStockSummaryProducts(products);
                     const filteredProductsList = getFilteredProducts();
                     const totalStock = filteredProductsList.reduce((s, p) => s + productStock(p).stockTotal, 0);
                     const totalValue = filteredProductsList.reduce((s, p) => s + productStockValue(p), 0);
@@ -12224,6 +12191,16 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         {/* Sort indicator */}
                         <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
                           ↕ Click column headers to sort | Currently: <strong>{stockSortField}</strong> ({stockSortDir === 'asc' ? '▲ Asc' : '▼ Desc'})
+                          {stockImageFilter !== '' && (
+                            <>
+                              {' '}· Images = <strong>{stockImageFilter}</strong>{' '}
+                              <button
+                                type="button"
+                                onClick={() => setStockImageFilter('')}
+                                style={{ border: 'none', background: 'transparent', color: '#a78bfa', cursor: 'pointer', fontSize: '0.72rem', padding: 0 }}
+                              >clear</button>
+                            </>
+                          )}
                         </div>
 
                         {/* Table */}
@@ -12241,11 +12218,39 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 </th>
                                 <th style={{ padding: '0.55rem 0.35rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '82px' }}>Status</th>
                                 <th
-                                  style={{ padding: '0.55rem 0.35rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '72px', cursor: 'pointer', userSelect: 'none' }}
+                                  style={{ padding: '0.4rem 0.3rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '96px', cursor: 'pointer', userSelect: 'none' }}
                                   onClick={() => { const dir = stockSortField === 'images' && stockSortDir === 'asc' ? 'desc' : 'asc'; setStockSortField('images'); setStockSortDir(dir); }}
-                                  title="Images on the product — click a count to view or add one"
+                                  title="Click to sort by image count — type 0, 1 or 2 below to show only products with that many images"
                                 >
-                                  Images {stockSortField === 'images' ? (stockSortDir === 'asc' ? '▲' : '▼') : '↕'}
+                                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.25rem' }}>
+                                    <span>Images {stockSortField === 'images' ? (stockSortDir === 'asc' ? '▲' : '▼') : '↕'}</span>
+                                    <span
+                                      onClick={(e) => e.stopPropagation()}
+                                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px', cursor: 'default' }}
+                                    >
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        aria-label="Show only products with this exact number of images"
+                                        title="Type 0, 1, 2 … to show only products with that many images. Leave empty for all."
+                                        placeholder="all"
+                                        value={stockImageFilter}
+                                        onClick={(e) => e.stopPropagation()}
+                                        onChange={(e) => setStockImageFilter(e.target.value.replace(/[^0-9]/g, ''))}
+                                        style={{ width: '46px', height: '22px', boxSizing: 'border-box', padding: '0 0.25rem', fontSize: '0.68rem', textAlign: 'center', background: stockImageFilter !== '' ? 'rgba(139,92,246,0.2)' : 'rgba(255,255,255,0.04)', border: stockImageFilter !== '' ? '1px solid #a78bfa' : '1px solid var(--border-color)', borderRadius: '5px', color: 'var(--text-primary)' }}
+                                      />
+                                      {stockImageFilter !== '' && (
+                                        <button
+                                          type="button"
+                                          title="Clear the image filter"
+                                          aria-label="Clear the image filter"
+                                          onClick={(e) => { e.stopPropagation(); setStockImageFilter(''); }}
+                                          style={{ border: 'none', background: 'transparent', color: '#a78bfa', cursor: 'pointer', padding: 0, fontSize: '0.66rem', lineHeight: 1 }}
+                                        >✕</button>
+                                      )}
+                                    </span>
+                                  </div>
                                 </th>
                                 <th
                                   style={{ padding: '0.55rem 0.35rem', textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)', width: '78px', cursor: 'pointer', userSelect: 'none' }}
