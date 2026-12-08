@@ -3323,6 +3323,54 @@ app.post('/api/shopify/theme/homepage', (req, res) => {
   res.json({ success: true, message: "Homepage active layout updated successfully!", layout: homepageLayout });
 });
 
+// Theme Controller preview proxy. Shopify sends X-Frame-Options / CSP that make a
+// direct iframe blank, so the agent fetches the public page and serves a sanitised
+// copy. The SPA renders it in a sandboxed iframe; links open in a new tab and the
+// copy cannot reach the agent's session.
+function publicStoreDomain(store) {
+  const key = String(store && store.key || '').replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
+  if (key && key.includes('.') && !key.endsWith('.myshopify.com')) return key;
+  return 'brandloversofficialpk.com';
+}
+
+app.get('/api/shopify/theme/brandlovers/preview', async (req, res) => {
+  const store = resolveStore(req);
+  const domain = publicStoreDomain(store);
+  const rawPath = String(req.query.path || '/');
+  if (!rawPath.startsWith('/') || rawPath.startsWith('//') || rawPath.includes('..') || rawPath.includes('\\')) {
+    return res.status(400).json({ ok: false, error: 'Invalid preview path.' });
+  }
+  try {
+    const upstream = await fetch(`https://${domain}${rawPath}`, {
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+        accept: 'text/html,application/xhtml+xml',
+        'accept-language': 'en-PK,en;q=0.9',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!upstream.ok) {
+      return res.status(502).json({ ok: false, error: `The storefront answered HTTP ${upstream.status}.` });
+    }
+    let html = await upstream.text();
+    // A meta CSP would treat the sandboxed copy as the agent's origin.
+    html = html.replace(/<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*>/gi, '');
+    const base = `<base href="https://${domain}/">`;
+    html = /<head[^>]*>/i.test(html)
+      ? html.replace(/<head([^>]*)>/i, `<head$1>${base}`)
+      : base + html;
+    // Preview-only navigation rule: links open in a new tab, form posts are blocked.
+    const helper = `<script>(function(){document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a)return;var href=a.getAttribute('href')||'';if(!href||href.charAt(0)==='#'||/^(javascript|mailto|tel):/i.test(href))return;try{var u=new URL(href,document.baseURI);e.preventDefault();window.open(u.href,'_blank','noopener');}catch(err){}},true);document.addEventListener('submit',function(e){e.preventDefault();},true);})();</script>`;
+    html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${helper}</body>`) : html + helper;
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Preview-Domain', domain);
+    res.type('html').send(html);
+  } catch (error) {
+    res.status(502).json({ ok: false, error: `Preview fetch failed: ${error.message}` });
+  }
+});
+
 // Theme Controller: inspect and deploy the Brand Lovers Fast & Light homepage.
 app.get('/api/shopify/theme/brandlovers/status', async (req, res) => {
   const store = resolveStore(req);

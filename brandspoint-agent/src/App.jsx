@@ -1208,6 +1208,12 @@ function App() {
   const [themeControllerStatus, setThemeControllerStatus] = useState(null);
   const [themeControllerBusy, setThemeControllerBusy] = useState(false);
   const [themePreviewMode, setThemePreviewMode] = useState('desktop');
+  const [themePreviewPath, setThemePreviewPath] = useState('/');
+  const [themePreviewHtml, setThemePreviewHtml] = useState('');
+  const [themePreviewLoading, setThemePreviewLoading] = useState(false);
+  const [themePreviewError, setThemePreviewError] = useState('');
+  const [themePreviewInteractive, setThemePreviewInteractive] = useState(false);
+  const [themePreviewLoadedAt, setThemePreviewLoadedAt] = useState('');
   
   // View mode and history state
   // The agent opens on the Stock Inventory Summary; the optimization workspace
@@ -3727,6 +3733,37 @@ Brands Point AE
     }
   };
 
+  // Shopify blocks direct iframing, so the server returns a sanitised copy of the
+  // storefront. Preview HTML is rendered with srcDoc in a sandboxed iframe: it can
+  // show the real theme without ever reaching this app's admin session.
+  const loadThemePreview = async (rawPath) => {
+    const target = typeof rawPath === 'string' ? rawPath : themePreviewPath;
+    const safePath = target && target.startsWith('/') ? target : '/';
+    setThemePreviewPath(safePath);
+    setThemePreviewLoading(true);
+    setThemePreviewError('');
+    try {
+      const res = await fetch(`/api/shopify/theme/brandlovers/preview?path=${encodeURIComponent(safePath)}&t=${Date.now()}`);
+      const text = await res.text();
+      if (!res.ok) {
+        let message = `Preview unavailable (HTTP ${res.status}).`;
+        try { message = JSON.parse(text).error || message; } catch (e) { /* HTML error body */ }
+        throw new Error(message);
+      }
+      setThemePreviewHtml(text);
+      setThemePreviewLoadedAt(new Date().toLocaleTimeString());
+    } catch (error) {
+      setThemePreviewHtml('');
+      setThemePreviewError(error.message || 'Preview unavailable.');
+    } finally {
+      setThemePreviewLoading(false);
+    }
+  };
+
+  const saveThemeSettings = async () => {
+    await saveHomepageBanner();
+  };
+
   const deployBrandLoversTheme = async () => {
     setThemeControllerBusy(true);
     try {
@@ -5414,7 +5451,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                 setViewMode('theme-controller');
                 fetchHomepageBanner();
                 fetchThemeControllerStatus();
-                setMenuOpen(false);
+                loadThemePreview('/');
               }}
             >
               <span>🎨</span> Theme Controller
@@ -10656,21 +10693,24 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => setThemePreviewMode('desktop')}
-                  style={{ background: themePreviewMode === 'desktop' ? 'rgba(99,102,241,0.12)' : undefined }}
-                >
-                  Desktop
+                {[
+                  ['desktop', 'Desktop'],
+                  ['tablet', 'Tablet'],
+                  ['mobile', 'Mobile'],
+                ].map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    className="btn btn-secondary"
+                    onClick={() => setThemePreviewMode(mode)}
+                    style={{ background: themePreviewMode === mode ? 'rgba(99,102,241,0.12)' : undefined }}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button className="btn btn-secondary" onClick={() => loadThemePreview(themePreviewPath)} disabled={themePreviewLoading}>
+                  {themePreviewLoading ? 'Loading…' : '↻ Refresh Preview'}
                 </button>
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => setThemePreviewMode('mobile')}
-                  style={{ background: themePreviewMode === 'mobile' ? 'rgba(99,102,241,0.12)' : undefined }}
-                >
-                  Mobile
-                </button>
-                <button className="btn btn-secondary" onClick={fetchThemeControllerStatus}>Refresh Status</button>
+                <button className="btn btn-secondary" onClick={() => { fetchThemeControllerStatus(); loadThemePreview(themePreviewPath); }}>Refresh Status</button>
               </div>
             </div>
 
@@ -10680,10 +10720,14 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   <h3 style={{ margin: '0 0 0.75rem', fontSize: '0.95rem' }}>Deployment Status</h3>
                   {themeControllerStatus ? (
                     <div style={{ display: 'grid', gap: '0.5rem', fontSize: '0.82rem' }}>
-                      <div><strong>Theme:</strong> {themeControllerStatus.theme?.name || 'Unknown'}</div>
+                      <div><strong>Theme:</strong> {themeControllerStatus.theme?.name || 'Unknown'} <span style={{ color: 'var(--text-muted)' }}>({themeControllerStatus.theme?.role || 'unknown'})</span></div>
+                      {themeControllerStatus.theme?.id && <div><strong>Theme ID:</strong> {themeControllerStatus.theme.id}</div>}
                       <div><strong>Fast homepage:</strong> {themeControllerStatus.deployed ? 'Deployed' : 'Not deployed'}</div>
                       <div><strong>Section asset:</strong> {themeControllerStatus.sectionInstalled ? 'Installed' : 'Missing'}</div>
                       <div><strong>Backup:</strong> {themeControllerStatus.backupAvailable ? 'Available' : 'Not created yet'}</div>
+                      {Array.isArray(themeControllerStatus.collections) && (
+                        <div><strong>Store collections:</strong> {themeControllerStatus.collections.length}</div>
+                      )}
                     </div>
                   ) : (
                     <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', margin: 0 }}>Checking live theme…</p>
@@ -10808,9 +10852,21 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   </ol>
                 </div>
 
+                <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Quick Actions</h3>
+                  <a className="btn btn-secondary" href="https://admin.shopify.com/store/brandloversofficial/themes" target="_blank" rel="noreferrer">🎨 Shopify Themes</a>
+                  <a className="btn btn-secondary" href="https://admin.shopify.com/store/brandloversofficial/themes/current/editor" target="_blank" rel="noreferrer">🧩 Theme Editor</a>
+                  <a className="btn btn-secondary" href="https://admin.shopify.com/store/brandloversofficial/apps/search-and-discovery" target="_blank" rel="noreferrer">🔎 Search &amp; Discovery</a>
+                  <a className="btn btn-secondary" href="https://search.google.com/search-console" target="_blank" rel="noreferrer">📈 Search Console</a>
+                  <a className="btn btn-secondary" href="https://brandloversofficialpk.com/" target="_blank" rel="noreferrer">🌐 Open Live Store</a>
+                </div>
+
                 <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
                   <button className="btn btn-primary" onClick={deployBrandLoversTheme} disabled={themeControllerBusy}>
                     {themeControllerBusy ? 'Deploying…' : '⚡ Publish Fast Theme'}
+                  </button>
+                  <button className="btn btn-secondary" onClick={saveThemeSettings} disabled={themeControllerBusy}>
+                    💾 Save Settings
                   </button>
                   <button className="btn btn-secondary" onClick={restoreBrandLoversTheme} disabled={themeControllerBusy}>
                     Restore Previous Homepage
@@ -10819,12 +10875,57 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               </div>
 
               <div className="panel" style={{ padding: '0.75rem', overflow: 'hidden' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Live Store Preview</h3>
-                  <a className="btn btn-secondary" href="https://brandloversofficialpk.com/" target="_blank" rel="noreferrer">Open live store</a>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Live Store Preview</h3>
+                    <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                      {themePreviewLoading ? 'Loading the live theme…'
+                        : themePreviewError ? 'Preview could not load'
+                          : themePreviewLoadedAt ? `Rendered ${themePreviewPath} at ${themePreviewLoadedAt}`
+                            : 'Loads the real storefront through a server-side proxy.'}
+                    </p>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-secondary)' }} title="Scripts may not work without store cookies; links open in a new tab.">
+                      <input type="checkbox" checked={themePreviewInteractive} onChange={(e) => setThemePreviewInteractive(e.target.checked)} />
+                      Interactive
+                    </label>
+                    <a className="btn btn-secondary" href={`https://brandloversofficialpk.com${themePreviewPath.startsWith('/') ? themePreviewPath : '/'}`} target="_blank" rel="noreferrer">Open live page</a>
+                  </div>
                 </div>
+
+                <form onSubmit={(e) => { e.preventDefault(); loadThemePreview(themePreviewPath); }} style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.55rem' }}>
+                  <input className="form-input" style={{ flex: '1 1 240px', minWidth: 0 }} value={themePreviewPath} onChange={(e) => setThemePreviewPath(e.target.value)} placeholder="/collections/all" aria-label="Preview path" />
+                  <button type="submit" className="btn btn-primary" disabled={themePreviewLoading}>Preview path</button>
+                  {Array.isArray(themeControllerStatus?.collections) && themeControllerStatus.collections.length > 0 && (
+                    <select
+                      className="form-input"
+                      style={{ flex: '0 1 220px', minWidth: 0 }}
+                      value=""
+                      onChange={(e) => { if (e.target.value) loadThemePreview(`/collections/${e.target.value}`); }}
+                      aria-label="Preview a collection"
+                      disabled={themePreviewLoading}
+                    >
+                      <option value="">Preview a collection…</option>
+                      {themeControllerStatus.collections.map((collection) => (
+                        <option key={collection.id} value={collection.handle}>{collection.title}</option>
+                      ))}
+                    </select>
+                  )}
+                  {[
+                    ['/', 'Home'],
+                    ['/collections/all', 'All products'],
+                    ['/search?q=serum', 'Search: serum'],
+                    ['/cart', 'Cart'],
+                  ].map(([path, label]) => (
+                    <button type="button" key={path} className="btn btn-secondary" onClick={() => loadThemePreview(path)} disabled={themePreviewLoading} style={{ fontSize: '0.72rem' }}>
+                      {label}
+                    </button>
+                  ))}
+                </form>
+
                 <div style={{
-                  width: themePreviewMode === 'mobile' ? '390px' : '100%',
+                  width: themePreviewMode === 'mobile' ? '390px' : themePreviewMode === 'tablet' ? '768px' : '100%',
                   maxWidth: '100%',
                   height: '720px',
                   margin: '0 auto',
@@ -10832,13 +10933,48 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   borderRadius: '12px',
                   overflow: 'hidden',
                   background: '#fff',
+                  position: 'relative',
                 }}>
-                  <iframe
-                    title="Brand Lovers live theme preview"
-                    src="https://brandloversofficialpk.com/"
-                    style={{ width: '100%', height: '100%', border: 0 }}
-                  />
+                  {themePreviewHtml && !themePreviewError ? (
+                    <iframe
+                      key={`${themePreviewInteractive ? 'live' : 'static'}-${themePreviewPath}`}
+                      title="Brand Lovers live theme preview"
+                      srcDoc={themePreviewHtml}
+                      sandbox={themePreviewInteractive ? 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox' : ''}
+                      style={{ width: '100%', height: '100%', border: 0 }}
+                    />
+                  ) : null}
+
+                  {themePreviewLoading && (
+                    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', background: '#fff', textAlign: 'center', padding: '1rem' }}>
+                      <div style={{ fontSize: '1.4rem' }}>🛍️</div>
+                      <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>Loading the live storefront…</div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Fetching {themePreviewPath} from brandloversofficialpk.com</div>
+                    </div>
+                  )}
+
+                  {themePreviewError && !themePreviewLoading && (
+                    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', background: '#fff', textAlign: 'center', padding: '1rem' }}>
+                      <div style={{ fontSize: '1.4rem' }}>🏬</div>
+                      <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>Preview could not load</div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', maxWidth: '420px' }}>{themePreviewError}</div>
+                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                        <button className="btn btn-primary" onClick={() => loadThemePreview(themePreviewPath)}>Try again</button>
+                        <a className="btn btn-secondary" href={`https://brandloversofficialpk.com${themePreviewPath.startsWith('/') ? themePreviewPath : '/'}`} target="_blank" rel="noreferrer">Open live store</a>
+                      </div>
+                    </div>
+                  )}
+
+                  {!themePreviewLoading && !themePreviewError && !themePreviewHtml && (
+                    <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: '0.8rem', textAlign: 'center', padding: '1rem' }}>
+                      Choose a path above and press “Preview path”.
+                    </div>
+                  )}
                 </div>
+
+                <p style={{ margin: '0.5rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                  The preview is a read-only copy rendered without store cookies. Buttons and apps that need a Shopify session may not work; use “Open live page” for the real interactive store.
+                </p>
               </div>
             </div>
           </div>
