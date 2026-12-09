@@ -3540,17 +3540,23 @@ app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) =>
     const previewTheme = created.theme;
     if (!previewTheme?.id) throw new Error('Shopify did not return the duplicate theme ID.');
 
-    const requiredMainAssets = [
-      'layout/theme.liquid',
-      'config/settings_schema.json',
-      'config/settings_data.json',
-    ];
-    for (const key of requiredMainAssets) {
+    const mainAssetList = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json`);
+    const copyAssets = (mainAssetList.assets || []).filter((asset) => {
+      const key = String(asset.key || '');
+      return /^(layout|config|templates|sections|snippets|locales)\//i.test(key)
+        || /\.(liquid|json|css|js|svg)$/i.test(key);
+    });
+    for (const assetInfo of copyAssets) {
+      const key = String(assetInfo.key || '');
+      if (!key) continue;
       const asset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=${encodeURIComponent(key)}`);
-      const value = asset.asset?.value;
-      if (typeof value === 'string' && value.length) {
+      if (typeof asset.asset?.value === 'string') {
         await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
-          asset: { key, value },
+          asset: { key, value: asset.asset.value },
+        });
+      } else if (typeof asset.asset?.attachment === 'string') {
+        await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
+          asset: { key, attachment: asset.asset.attachment, filename: assetInfo.filename || key.split('/').pop() },
         });
       }
     }
