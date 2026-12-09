@@ -820,6 +820,9 @@ let isGoogleMockConnected = false;
 let googleAccessToken = "";
 
 // Mock Data State for Pages & Banners Management
+const SHIPPING_POLICY_HTML = '<ul><li>Cash on delivery only for Karachi.</li><li>Rs. 300 shipping charges all over Pakistan.</li></ul>';
+const SHIPPING_ANNOUNCEMENT = 'CASH ON DELIVERY IN KARACHI · RS 300 SHIPPING ALL OVER PAKISTAN';
+
 let homepageLayout = {
   announcementBar: {
     enabled: true,
@@ -886,7 +889,7 @@ let homepageLayout = {
     accentPrimary: "#EC4899",
     accentHover: "#DB2777",
     announcementBadge: "FLASH DEAL",
-    announcementText: "NATION WIDE SHIPPING 299 RS ONLYYY",
+    announcementText: "CASH ON DELIVERY IN KARACHI · RS 300 SHIPPING ALL OVER PAKISTAN",
     announcementLink: "/collections/all",
     bestSellersCollection: "frontpage",
     glowCollection: "glow-recipe",
@@ -924,6 +927,13 @@ try {
   }
 } catch (e) {
   console.warn('[Theme Controller] Could not load saved layout:', e.message);
+}
+
+// Migrate any previous shipping announcement to the current rates once on boot.
+const loadedAnnouncement = String(homepageLayout.theme?.announcementText || '').trim();
+if (!loadedAnnouncement || /nation\s*wide\s*shipping|free\s*nationwide\s*shipping|free\s*shipping/i.test(loadedAnnouncement)) {
+  homepageLayout.theme = { ...(homepageLayout.theme || {}), announcementText: SHIPPING_ANNOUNCEMENT };
+  saveHomepageLayout();
 }
 
 function saveHomepageLayout() {
@@ -3658,11 +3668,15 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     if (oldIndex) fs.writeFileSync(path.join(backupDir, 'index.json'), oldIndex, 'utf8');
 
     const theme = req.body.theme || homepageLayout.theme || {};
+    const rawAnnouncement = String(theme.announcementText || '').trim();
+    const announcementText = !rawAnnouncement || /nation\s*wide\s*shipping|free\s*nationwide\s*shipping|free\s*shipping/i.test(rawAnnouncement)
+      ? SHIPPING_ANNOUNCEMENT
+      : rawAnnouncement;
     const liquidStr = (val) => String(val ?? '').replace(/'/g, '&#39;');
     const headerSource = rawHeaderSource
       .replace(/\{%\s*assign\s+bl_announcement_enabled\s*=\s*[^%]+%\}/, `{% assign bl_announcement_enabled = ${theme.enabled !== false} %}`)
       .replace(/\{%\s*assign\s+bl_announcement_badge\s*=\s*[^%]+%\}/, `{% assign bl_announcement_badge = '${liquidStr(theme.announcementBadge ?? 'FLASH DEAL')}' %}`)
-      .replace(/\{%\s*assign\s+bl_announcement_text\s*=\s*[^%]+%\}/, `{% assign bl_announcement_text = '${liquidStr(theme.announcementText ?? 'NATION WIDE SHIPPING 299 RS ONLYYY')}' %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_text\s*=\s*[^%]+%\}/, `{% assign bl_announcement_text = '${liquidStr(announcementText)}' %}`)
       .replace(/\{%\s*assign\s+bl_announcement_link\s*=\s*[^%]+%\}/, `{% assign bl_announcement_link = '${liquidStr(theme.announcementLink ?? '/collections/all')}' %}`)
       .replace(/\{%\s*assign\s+bl_accent_primary\s*=\s*[^%]+%\}/, `{% assign bl_accent_primary = '${liquidStr(theme.accentPrimary || '#EC4899')}' %}`)
       .replace(/\{%\s*assign\s+bl_accent_hover\s*=\s*[^%]+%\}/, `{% assign bl_accent_hover = '${liquidStr(theme.accentHover || '#DB2777')}' %}`);
@@ -3733,7 +3747,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
           settings: {
             announcement_enabled: theme.enabled !== false,
             announcement_badge: theme.announcementBadge || 'FLASH DEAL',
-            announcement_text: theme.announcementText || 'NATION WIDE SHIPPING 299 RS ONLYYY',
+            announcement_text: announcementText,
             announcement_link: theme.announcementLink || '/collections/all',
             accent_primary: theme.accentPrimary || '#EC4899',
             accent_hover: theme.accentHover || '#DB2777',
@@ -3783,7 +3797,22 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       asset: { key: 'templates/collection.json', value: collectionTemplateSource },
     });
 
-    homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, enabled: theme.enabled !== false };
+    // Keep the Shipping Policy page in sync with the store's current rates.
+    let shippingPolicyUpdated = false;
+    try {
+      const pages = await shopifyAdmin(store, 'GET', 'pages.json?limit=250&fields=id,handle,title');
+      const shippingPage = (pages.pages || []).find((page) => page.handle === 'shipping-policy');
+      if (shippingPage) {
+        await shopifyAdmin(store, 'PUT', `pages/${shippingPage.id}.json`, {
+          page: { id: shippingPage.id, body_html: SHIPPING_POLICY_HTML },
+        });
+        shippingPolicyUpdated = true;
+      }
+    } catch (error) {
+      console.warn('[Theme Controller] Shipping policy page update failed:', error.message);
+    }
+
+    homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, announcementText, enabled: theme.enabled !== false };
     homepageLayout.categories = allCategories.map((category, index) => ({
       id: category.id || `cat-${index + 1}`,
       title: String(category.title || '').trim(),
@@ -3800,7 +3829,8 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       deployed: true,
       theme: { id: main.id, name: main.name, role: main.role },
       liveUrl: `https://${store.key.replace(/^www\./, '')}/`,
-      message: 'Brand Lovers Fast & Light homepage deployed to the live main theme.',
+      shippingPolicyUpdated,
+      message: `Brand Lovers Fast & Light homepage deployed to the live main theme.${shippingPolicyUpdated ? ' Shipping policy page updated.' : ''}`,
     });
   } catch (error) {
     console.error('[Theme Controller] Brand Lovers deploy failed:', error);
@@ -3935,6 +3965,26 @@ app.put('/api/shopify/pages/:id', async (req, res) => {
   } catch (err) {
     console.error("Error updating Shopify page:", err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/shopify/pages/shipping-policy
+// Apply the two-line shipping policy without touching the theme.
+app.post('/api/shopify/pages/shipping-policy', async (req, res) => {
+  const store = resolveStore(req);
+  if (!store) return res.status(400).json({ ok: false, error: 'No Shopify store is resolved for this request.' });
+  try {
+    const pages = await shopifyAdmin(store, 'GET', 'pages.json?limit=250&fields=id,handle,title');
+    const shippingPage = (pages.pages || []).find((page) => page.handle === 'shipping-policy');
+    if (!shippingPage) {
+      return res.status(404).json({ ok: false, error: 'No page with handle "shipping-policy" was found.' });
+    }
+    await shopifyAdmin(store, 'PUT', `pages/${shippingPage.id}.json`, {
+      page: { id: shippingPage.id, body_html: SHIPPING_POLICY_HTML },
+    });
+    res.json({ ok: true, updated: true, id: shippingPage.id, message: 'Shipping policy page updated.' });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
   }
 });
 

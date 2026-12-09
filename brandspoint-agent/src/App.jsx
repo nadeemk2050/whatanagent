@@ -1207,6 +1207,7 @@ function App() {
   const [loadingSectionSuggestion, setLoadingSectionSuggestion] = useState(null);
   const [themeControllerStatus, setThemeControllerStatus] = useState(null);
   const [themeControllerBusy, setThemeControllerBusy] = useState(false);
+  const [shippingPolicyBusy, setShippingPolicyBusy] = useState(false);
   const [themePreviewMode, setThemePreviewMode] = useState('desktop');
   const [themePreviewPath, setThemePreviewPath] = useState('/');
   const [themePreviewHtml, setThemePreviewHtml] = useState('');
@@ -3819,6 +3820,20 @@ Brands Point AE
     await saveHomepageBanner();
   };
 
+  const applyShippingPolicy = async () => {
+    setShippingPolicyBusy(true);
+    try {
+      const res = await fetch('/api/shopify/pages/shipping-policy', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not update the shipping policy.');
+      showToast(data.message || 'Shipping policy updated.', 'success');
+    } catch (error) {
+      showToast(error.message || 'Could not update the shipping policy.', 'error');
+    } finally {
+      setShippingPolicyBusy(false);
+    }
+  };
+
   // Category boxes are stored in homepageLayout.categories, persisted by the server
   // and deployed to the homepage section as category blocks.
   const persistThemeLayout = async (layout) => {
@@ -3928,6 +3943,7 @@ Brands Point AE
       if (!res.ok || !data.ok) throw new Error(data.error || 'Theme deployment failed.');
       showToast(data.message || 'Brand Lovers homepage deployed.', 'success');
       await fetchThemeControllerStatus();
+      await fetchHomepageBanner();
       await loadThemePreview(themePreviewPath);
     } catch (error) {
       showToast(error.message || 'Theme deployment failed.', 'error');
@@ -11004,6 +11020,12 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   <a className="btn btn-secondary" href="https://admin.shopify.com/store/brandloversofficial/apps/search-and-discovery" target="_blank" rel="noreferrer">🔎 Search &amp; Discovery</a>
                   <a className="btn btn-secondary" href="https://search.google.com/search-console" target="_blank" rel="noreferrer">📈 Search Console</a>
                   <a className="btn btn-secondary" href="https://brandloversofficialpk.com/" target="_blank" rel="noreferrer">🌐 Open Live Store</a>
+                  <button className="btn btn-secondary" type="button" onClick={applyShippingPolicy} disabled={shippingPolicyBusy}>
+                    {shippingPolicyBusy ? 'Updating…' : '🚚 Apply Shipping Policy'}
+                  </button>
+                  <p style={{ margin: '0.15rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                    Cash on delivery only for Karachi · Rs. 300 shipping all over Pakistan.
+                  </p>
                 </div>
 
                 <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
