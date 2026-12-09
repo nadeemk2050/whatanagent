@@ -411,6 +411,18 @@ export const QUALITY = [
 
 export const FAQS = [
   {
+    q: 'Are you plastic scrap buyers in Oman?',
+    a: 'Yes. Arabian Polyplast Trading LLC buys plastic scrap across Oman from factories, contractors, collectors and municipalities. We handle PET, HDPE, PVC, UPVC, PP, LDPE and PC at our yard in Barka.'
+  },
+  {
+    q: 'Where in Oman do you buy plastic scrap?',
+    a: 'We arrange collection and supply across Muscat, Barka, Sohar, Al Batinah, Salalah and other Omani locations. Larger loads can be inspected at the factory or collected for weighing and processing at our As-Saqsuq yard.'
+  },
+  {
+    q: 'What does plastic scrap in Oman include?',
+    a: 'It includes bottles, flakes, preforms, sheet offcuts, drums, crates, HDPE pipes, PVC and UPVC profiles, PP raffia and bags, LDPE film and PC bottles. The exact grade, contamination and quantity determine the offer.'
+  },
+  {
     q: 'Do you buy PET bottle scrap in Oman?',
     a: 'Yes. We buy baled PET bottles across Oman — clear, blue and green — from collectors, municipalities and factories, and we also supply hot-washed PET flakes for export.'
   },
@@ -451,16 +463,24 @@ export const FAQS = [
 // Extra SEO page targeting location + broad "all kinds of scrap" searches.
 export const OMAN_PAGE = {
   title: 'Scrap Buyers in Oman, the GCC & Worldwide — All Kinds of Scrap',
-  seoTitle: 'Scrap Buyers in Oman & Worldwide | Arabian Polyplast',
+  seoTitle: 'Plastic Scrap Buyers in Oman | Arabian Polyplast',
   seoDesc:
     'Scrap buyers and exporters in Oman: PET, HDPE, PVC, UPVC, aluminium and iron scrap. Yard in Barka, container loading at Sohar and Muscat on FOB, CFR or CIF.',
-  h1: 'Scrap buyers, suppliers and exporters — Oman, the GCC and worldwide',
+  h1: 'Plastic scrap buyers in Oman — suppliers and exporters',
   intro:
     'Arabian Polyplast Trading LLC is a local and international scrap company. From our yard in As-Saqsuq, Barka we buy from Omani factories, contractors and collectors, supply processors in Oman, import selected polymers and metals, and export containers from Sohar and Muscat to the GCC and worldwide.',
   sections: [
     {
       h: 'Plastic scrap we buy and sell',
       p: 'PET bottle scrap, PET bottle flakes, PET preform and sheet scrap, HDPE bottles, drums and crates, HDPE 100 pipe scrap, HDPE pipes, rigid PVC and PVC pipes, UPVC window and door profiles, PP raffia and woven bags, LDPE stretch and agricultural film, and PC bottle scrap.'
+    },
+    {
+      h: 'Collection, sorting and grading',
+      p: 'We work with factories, collection companies, contractors and municipalities across Muscat, Barka, Al Batinah, Sohar and Salalah. Loads are checked for polymer, colour, contamination and moisture, then sorted, baled, washed or ground to an agreed specification.'
+    },
+    {
+      h: 'Long-term supply and monthly volumes',
+      p: 'Regular plastic scrap collections can be arranged as one-off factory clearances or monthly volumes. Single-grade streams, bale weights and delivery schedules are agreed so processors can plan supply and buyers can plan container loading.'
     },
     {
       h: 'Metal scrap',

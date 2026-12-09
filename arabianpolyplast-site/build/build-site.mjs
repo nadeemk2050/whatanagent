@@ -142,7 +142,7 @@ function renderBlocks(sections) {
     if (s.ps) inner += s.ps.map(t => `<p>${t}</p>`).join('\n');
     if (s.table) inner += `<table class="spec"><tbody>${s.table.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>`;
     if (s.list) inner += `<ul class="tick">${s.list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
-    if (s.steps) inner += `<ol class="steps">${s.steps.map(([t, x], i) => `<li><span class="step-n">${i + 1}</span><div><h4>${esc(t)}</h4><p>${esc(x)}</p></div></li>`).join('')}</ol>`;
+    if (s.steps) inner += `<ol class="steps">${s.steps.map(([t, x], i) => `<li><span class="step-n">${i + 1}</span><div><h3>${esc(t)}</h3><p>${esc(x)}</p></div></li>`).join('')}</ol>`;
     return `<h2>${esc(s.h)}</h2>\n${inner}`;
   }).join('\n');
 }
@@ -194,7 +194,7 @@ function header(dir = 'ltr') {
   const links = ar ? AR_NAV : NAV;
   return `<header class="site-header">
   <div class="wrap header-inner">
-    <a class="brand" href="${ar ? '/ar/' : '/'}" aria-label="${esc(SITE.shortName)} ${ar ? 'الرئيسية' : 'home'}">
+    <a class="brand" href="${ar ? '/ar/' : '/'}">
       <span class="mark" aria-hidden="true">AP</span>
       <span class="brand-text"><strong>${esc(SITE.shortName)}</strong><small>${ar ? 'بركاء، عُمان' : esc(SITE.address.city) + ', Oman'}</small></span>
     </a>
@@ -223,11 +223,11 @@ function footer() {
       <p class="muted">${esc(SITE.address.line1)}, ${esc(SITE.address.city)}, ${esc(SITE.address.region)}, ${esc(SITE.address.country)}${HAS_CR ? ' · ' + esc(SITE.cr) : ''}</p>
     </div>
     <div>
-      <h4>Materials</h4>
+      <h3>Materials</h3>
       <ul class="plain">${PRODUCTS.slice(0, 6).map(p => `<li><a href="/products/${p.slug}">${esc(p.name)}</a></li>`).join('')}<li><a href="/products/">All materials →</a></li></ul>
     </div>
     <div>
-      <h4>Company</h4>
+      <h3>Company</h3>
       <ul class="plain">
         <li><a href="/about">About us</a></li>
         <li><a href="/services">Services</a></li>
@@ -241,7 +241,7 @@ function footer() {
       </ul>
     </div>
     <div>
-      <h4>Contact</h4>
+      <h3>Contact</h3>
       <ul class="plain">
         <li><a href="tel:${esc(SITE.phoneRaw)}">${esc(SITE.phone)}</a> · call</li>
         <li><a href="https://wa.me/${esc(SITE.whatsappRaw)}" target="_blank" rel="noopener">${esc(SITE.whatsapp)}</a> · WhatsApp</li>
@@ -319,8 +319,8 @@ function homePage() {
   <div class="wrap hero-inner">
     <div class="hero-copy">
       <p class="eyebrow">Barka · Sultanate of Oman · since ${esc(SITE.founded)}</p>
-      <h1>Plastic &amp; metal scrap buyers in Oman</h1>
-      <p class="lead">PET bottle scrap, PC bottle scrap, PET flakes, HDPE, HDPE 100 pipes, PVC, UPVC profiles, PP, LDPE film, aluminium and iron scrap — bought, processed and exported from Barka to the GCC and worldwide.</p>
+      <h1>Plastic scrap buyers in Oman — PET, HDPE, PVC &amp; metal</h1>
+      <p class="lead">Arabian Polyplast is a plastic scrap buyer in Oman. We buy PET bottle scrap, PC bottles, PET flakes, HDPE, HDPE 100 pipes, PVC, UPVC profiles, PP, LDPE film, aluminium and iron scrap — and arrange collection across Oman or loading at Sohar and Muscat.</p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="/contact">Request a quote</a>
         <a class="btn btn-outline" href="/sell-scrap">Sell your scrap</a>
@@ -370,7 +370,7 @@ function homePage() {
 <section class="section">
   <div class="wrap">
     <div class="section-head"><p class="eyebrow">How it works</p><h2>From enquiry to container</h2></div>
-    <ol class="steps">${PROCESS.map(p => `<li><span class="step-n">${p.n}</span><div><h4>${esc(p.title)}</h4><p>${esc(p.text)}</p></div></li>`).join('')}</ol>
+    <ol class="steps">${PROCESS.map(p => `<li><span class="step-n">${p.n}</span><div><h3>${esc(p.title)}</h3><p>${esc(p.text)}</p></div></li>`).join('')}</ol>
   </div>
 </section>
 
@@ -418,7 +418,7 @@ function servicesPage() {
   const body = `
 <section class="page-head"><div class="wrap"><p class="eyebrow">Services</p><h1>Buying, processing, exporting</h1><p class="lead">One partner from the scrap yard to the container terminal.</p></div></section>
 <section class="section"><div class="wrap grid cards-2">${SERVICES.map(s => `<article class="card"><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p></article>`).join('')}</div></section>
-<section class="section section-alt"><div class="wrap"><div class="section-head"><h2>How a shipment runs</h2></div><ol class="steps">${PROCESS.map(p => `<li><span class="step-n">${p.n}</span><div><h4>${esc(p.title)}</h4><p>${esc(p.text)}</p></div></li>`).join('')}</ol></div></section>
+<section class="section section-alt"><div class="wrap"><div class="section-head"><h2>How a shipment runs</h2></div><ol class="steps">${PROCESS.map(p => `<li><span class="step-n">${p.n}</span><div><h3>${esc(p.title)}</h3><p>${esc(p.text)}</p></div></li>`).join('')}</ol></div></section>
 ${ctaBand()}`;
   return layout({
     title: 'Scrap Buying, Processing & Export | Arabian Polyplast',
@@ -620,7 +620,7 @@ function sellScrapPage() {
     <h2>What we buy</h2>
     <ul class="tick">${PRODUCTS.map(p => `<li>${esc(p.name)}</li>`).join('')}<li>Baled film, crates, drums, pipes, profiles</li><li>Mixed industrial loads (inspected first)</li></ul>
     <h3>How it works</h3>
-    <ol class="steps compact">${PROCESS.slice(0, 4).map(p => `<li><span class="step-n">${p.n}</span><div><h4>${esc(p.title)}</h4><p>${esc(p.text)}</p></div></li>`).join('')}</ol>
+    <ol class="steps compact">${PROCESS.slice(0, 4).map(p => `<li><span class="step-n">${p.n}</span><div><h3>${esc(p.title)}</h3><p>${esc(p.text)}</p></div></li>`).join('')}</ol>
   </div>
   <div class="card">
     <h2>Sell to us</h2>
@@ -673,7 +673,7 @@ function deepSections(p, d) {
     if (s.ps) inner += s.ps.map(t => `<p>${t}</p>`).join('\n');
     if (s.table) inner += `<table class="spec"><tbody>${s.table.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>`;
     if (s.list) inner += `<ul class="tick">${s.list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
-    if (s.steps) inner += `<ol class="steps">${s.steps.map(([t, x], i) => `<li><span class="step-n">${i + 1}</span><div><h4>${esc(t)}</h4><p>${esc(x)}</p></div></li>`).join('')}</ol>`;
+    if (s.steps) inner += `<ol class="steps">${s.steps.map(([t, x], i) => `<li><span class="step-n">${i + 1}</span><div><h3>${esc(t)}</h3><p>${esc(x)}</p></div></li>`).join('')}</ol>`;
     return `<h2>${esc(s.h)}</h2>\n${inner}`;
   }).join('\n');
 
@@ -740,7 +740,7 @@ function arProductPage(p) {
     if (s.ps) inner += s.ps.map(t => `<p>${t}</p>`).join('\n');
     if (s.specs) inner += `<table class="spec"><tbody>${s.specs.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>`;
     if (s.list) inner += `<ul class="tick">${s.list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
-    if (s.steps) inner += `<ol class="steps">${s.steps.map(([t, x], i) => `<li><span class="step-n">${i + 1}</span><div><h4>${esc(t)}</h4><p>${esc(x)}</p></div></li>`).join('')}</ol>`;
+    if (s.steps) inner += `<ol class="steps">${s.steps.map(([t, x], i) => `<li><span class="step-n">${i + 1}</span><div><h3>${esc(t)}</h3><p>${esc(x)}</p></div></li>`).join('')}</ol>`;
     return `<h2>${esc(s.h)}</h2>\n${inner}`;
   }).join('\n');
 

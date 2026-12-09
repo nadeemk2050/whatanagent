@@ -167,5 +167,64 @@ export const GUIDES = [
       ['Should I hold stock and wait for a better price?', 'Only dry, covered, single-grade stock, and only if you can afford to wait. PET and film degrade in heat and sun, and a stored load that loses grade is worth less than the price move you were waiting for.'],
       ['Do you publish your prices?', 'No. Every lot is quoted individually against the current market, the grade you actually have and the delivery point. Send the material, quantity and destination port and you will get a firm number the same working day.']
     ]
+  },
+  {
+    slug: 'hdpe-scrap-in-oman',
+    kicker: 'HDPE buyers and sellers',
+    h1: 'HDPE Scrap in Oman — Bottles, Drums, Pipes & PE100',
+    title: 'HDPE Scrap in Oman | Bottles, Drums & PE100',
+    desc: 'Buy or sell HDPE scrap in Oman: bottles, drums, crates, pipe, HDPE 100 and PE100 regrind. Collection in Muscat, Barka, Sohar and Al Batinah.',
+    updated: '8 December 2026',
+    lead: 'HDPE scrap is separated by source, colour and grade. Clear or natural bottle HDPE, blow-moulded drums, crates, irrigation pipe and pressure-rated PE100 pipe are not the same product and should not be sold as one mixed lot.',
+    related: ['hdpe-scrap', 'hdpe100-scrap', 'hdpe-pipes-scrap', 'ldpe-film'],
+    sections: [
+      {
+        h: 'Types of HDPE scrap handled in Oman',
+        ps: [
+          'Arabian Polyplast buys post-consumer and post-industrial HDPE across Oman. Typical inputs include milk and detergent bottles, jerry cans, drums, crates, tote bins, irrigation pipe, pressure pipe and HDPE 100/PE100 pipe offcuts.',
+          'Bottles, drums and crates are usually graded as bottle, drum or crate regrind. Pipe scrap is kept separate because wall thickness, colour, additives and the PE grade affect how the regrind can be used.'
+        ]
+      },
+      {
+        h: 'How to identify bottle HDPE, drum HDPE and PE100 pipe',
+        table: [
+          ['Bottle and container HDPE', 'Natural or coloured blow-moulded containers, jerry cans and bottles. Separated for washing, grinding or baling.'],
+          ['Drum and crate HDPE', 'Rigid blow-moulded or injection-moulded material. Removal of steel rings, labels and foreign polymers is required.'],
+          ['HDPE pipe scrap', 'Irrigation and pressure pipe offcuts, coils and rejected lengths. Ground separately from bottles and drums.'],
+          ['PE100 / HDPE 100', 'Pressure-pipe grade black or natural material with known or traceable pipe specification; blue stripes may need separate handling.']
+        ]
+      },
+      {
+        h: 'Collection and supply across Oman',
+        ps: [
+          'We arrange collection and weighing for suitable loads in Muscat, Barka, Sohar, Al Batinah, Salalah and other Omani locations. The material can be inspected at the supplier, collected from the factory or brought to our As-Saqsuq yard for grading.',
+          'Prepared, dry HDPE can be supplied as bales, washed regrind or loose offcuts. Packing and the grade are agreed before shipment to converters and exporters in the GCC and worldwide.'
+        ]
+      },
+      {
+        h: 'Preparation that increases the offer',
+        list: [
+          'Separate natural, black and mixed-coloured HDPE',
+          'Remove steel, brass, PVC, PP and unidentified plastic',
+          'Drain liquids and keep drums dry; never include hazardous residues',
+          'Separate HDPE pipe by PE grade and colour when known',
+          'Label bales or bags with the source, grade and approximate weight',
+          'Store rigid scrap and pipe offcuts under cover to prevent contamination'
+        ]
+      },
+      {
+        h: 'Typical outlets',
+        ps: [
+          'Clean bottle and drum regrind can move into pipe, conduit, injection moulding and non-food blow moulding. PE100 pipe scrap is better suited to pipe, fittings and controlled compounding when the source and grade are traceable.',
+          'The best use is determined by melt flow, contamination, colour and wall-thickness history. It is more accurate to quote these details than to call every load “mixed HDPE”.'
+        ]
+      }
+    ],
+    faq: [
+      ['Do you buy HDPE scrap in Oman?', 'Yes. We buy HDPE bottles, drums, crates, pipe and HDPE 100/PE100 scrap from factories, collectors and contractors across Oman.'],
+      ['Can you collect HDPE pipe scrap from Muscat or Sohar?', 'Collection can be arranged for suitable quantities. Send photos, location, estimated tonnage and the pipe grade or source for a first assessment.'],
+      ['Is PE100 scrap different from ordinary HDPE?', 'Yes. PE100 is a pressure-pipe grade with a minimum strength specification. It should be kept separate from general HDPE bottles and drums.'],
+      ['Do you publish HDPE prices?', 'No fixed prices are published because grade, colour, contamination, quantity and delivery point change the offer. Send a lot description for a current quote.']
+    ]
   }
 ];

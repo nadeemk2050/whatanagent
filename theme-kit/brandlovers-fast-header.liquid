@@ -2,6 +2,12 @@
   Brand Lovers — Fast, global header and announcement.
   Rendered after <body> on every template. It deliberately hides the old theme header.
 {% endcomment %}
+{% assign bl_announcement_enabled = true %}
+{% assign bl_announcement_badge = 'FLASH DEAL' %}
+{% assign bl_announcement_text = 'NATION WIDE SHIPPING 299 RS ONLYYY' %}
+{% assign bl_announcement_link = '/collections/all' %}
+{% assign bl_accent_primary = '#EC4899' %}
+{% assign bl_accent_hover = '#DB2777' %}
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -9,8 +15,8 @@
 
 <style>
   :root {
-    --bl-accent-primary: #EC4899;
-    --bl-accent-hover: #DB2777;
+    --bl-accent-primary: {{ bl_accent_primary | default: '#EC4899' }};
+    --bl-accent-hover: {{ bl_accent_hover | default: '#DB2777' }};
     --bl-accent-soft: #FFF7FA;
     --bl-pink-100: #FCE7F3;
     --bl-pink-200: #FBCFE8;
@@ -54,7 +60,7 @@
     font-size: 13px;
   }
   .bl-fast-announcement-global .bl-fast-badge {
-    background: #DB2777;
+    background: var(--bl-accent-hover);
     color: #fff;
     text-transform: uppercase;
     font-size: 11px;
@@ -170,8 +176,9 @@
   }
   .bl-fast-predictive {
     position: absolute;
-    left: -6px;
-    width: calc(100% + 12px);
+    left: 0;
+    width: calc(100% + 6px);
+    max-width: calc(100vw - 16px);
     top: calc(100% + 8px);
     background: #fff;
     border: 1px solid #FBCFE8;
@@ -192,7 +199,8 @@
     grid-template-columns: 48px 1fr auto;
     gap: 10px;
     align-items: center;
-    padding: 9px 16px 9px 12px;
+    padding: 9px 14px 9px 12px;
+    min-width: 0;
     color: #111827;
     text-decoration: none;
     border-bottom: 1px solid #FCE7F3;
@@ -258,13 +266,17 @@
     font-size: 12px;
     line-height: 1.35;
     min-width: 0;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .bl-fast-predictive-price {
     color: #DB2777;
     font-size: 12px;
     font-weight: 800;
     white-space: nowrap;
+    flex-shrink: 0;
+    min-width: max-content;
   }
   .bl-fast-predictive-all {
     display: block !important;
@@ -273,6 +285,107 @@
     color: #DB2777 !important;
     font-size: 12px;
     font-weight: 800;
+  }
+  .bl-fast-product-media {
+    position: relative;
+    overflow: hidden;
+  }
+  .bl-fast-product-media > .bl-fast-product {
+    display: block;
+  }
+  .bl-fast-product-info {
+    display: block;
+    padding: 12px;
+    color: #111827;
+    text-decoration: none;
+  }
+  .bl-fast-product-info strong {
+    display: block;
+    min-height: 38px;
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  .bl-fast-product-info span {
+    display: block;
+    color: #DB2777;
+    font-weight: 800;
+    margin-top: 7px;
+  }
+  .bl-fast-card-add {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    min-width: 76px;
+    height: 38px;
+    border: 1px solid #FBCFE8;
+    border-radius: 999px;
+    background: #fff;
+    color: #DB2777;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 12px;
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 12px;
+    line-height: 1;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(236,72,153,.25);
+    z-index: 3;
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity .18s ease, transform .18s ease, background .18s ease, color .18s ease;
+  }
+  .bl-fast-card-add svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+  }
+  .bl-fast-card-add:hover,
+  .bl-fast-card-add:focus-visible,
+  .bl-fast-card-add:active {
+    background: #DB2777;
+    color: #fff;
+    transform: scale(1.05);
+  }
+  .bl-fast-card-add:focus-visible {
+    outline: 3px solid rgba(236,72,153,.28);
+    outline-offset: 2px;
+  }
+  .bl-fast-product-card:hover .bl-fast-card-add,
+  .bl-fast-card-add:focus-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .bl-fast-card-add.loading {
+    pointer-events: none;
+  }
+  .bl-fast-card-add.loading svg {
+    animation: bl-fast-spin .8s linear infinite;
+  }
+  .bl-fast-card-add.added {
+    background: #16A34A;
+    border-color: #16A34A;
+    color: #fff;
+  }
+  .bl-fast-card-sold-out,
+  .bl-fast-card-sold-out:hover {
+    min-width: 82px;
+    background: #E5E7EB;
+    border-color: #E5E7EB;
+    color: #6B7280;
+    transform: none;
+    cursor: not-allowed;
+  }
+  @keyframes bl-fast-spin { to { transform: rotate(360deg); } }
+  @media (hover: none) {
+    .bl-fast-card-add {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
   .bl-fast-actions {
     display: flex;
@@ -402,6 +515,16 @@
       position: relative;
     }
     .bl-fast-mobile-search .bl-fast-predictive { left: 12px; right: 12px; width: auto; }
+    .bl-fast-card-add {
+      width: 40px;
+      min-width: 40px;
+      height: 40px;
+      padding: 0;
+      border-radius: 50%;
+    }
+    .bl-fast-card-add span { display: none; }
+    .bl-fast-card-sold-out { width: auto; min-width: 82px; border-radius: 999px; }
+    .bl-fast-card-sold-out span { display: inline; }
     .bl-fast-category-nav-inner {
       height: 44px;
       padding: 0 12px;
@@ -414,10 +537,20 @@
 </style>
 
 <div class="bl-fast-global-header" role="banner">
-  <div class="bl-fast-announcement-global">
-    <span class="bl-fast-badge">FLASH DEAL</span>
-    <a href="/collections/all">Free Nationwide Shipping Over Rs. 5,000</a>
-  </div>
+  {% if bl_announcement_enabled %}
+    {% if bl_announcement_badge != blank or bl_announcement_text != blank %}
+      <div class="bl-fast-announcement-global">
+        {% if bl_announcement_badge != blank %}<span class="bl-fast-badge">{{ bl_announcement_badge | escape }}</span>{% endif %}
+        {% if bl_announcement_text != blank %}
+          {% if bl_announcement_link != blank %}
+            <a href="{{ bl_announcement_link | escape }}">{{ bl_announcement_text | escape }}</a>
+          {% else %}
+            <span>{{ bl_announcement_text | escape }}</span>
+          {% endif %}
+        {% endif %}
+      </div>
+    {% endif %}
+  {% endif %}
   <div class="bl-fast-header-main">
     <div class="bl-fast-header-row">
       <button class="bl-fast-menu-button" type="button" aria-label="Open menu" data-bl-menu-open>
@@ -631,7 +764,7 @@
             <a href="${escapeHtml(product.url)}">
               <span class="bl-fast-predictive-thumb">
                 ${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(product.title)}" loading="lazy">` : `<span class="bl-fast-predictive-noimg">${initials}</span>`}
-                ${product.available !== false && handle ? `<span class="bl-fast-predictive-add" role="button" tabindex="0" title="Add to bag" aria-label="Add ${escapeHtml(product.title)} to bag" data-bl-quick-add="${escapeHtml(handle)}">+</span>` : ''}
+                ${product.available !== false && handle ? `<button type="button" class="bl-fast-predictive-add" title="Add to bag" aria-label="Add ${escapeHtml(product.title)} to bag" data-bl-quick-add="${escapeHtml(handle)}" data-bl-quick-url="${escapeHtml(product.url)}">+</button>` : ''}
               </span>
               <span class="bl-fast-predictive-title">${escapeHtml(product.title)}</span>
               <span class="bl-fast-predictive-price">${formatPredictivePrice(product.price, product.currency)}</span>
@@ -655,8 +788,49 @@
       }
     });
 
+    document.addEventListener('click', async (event) => {
+      const addButton = event.target.closest?.('[data-bl-card-add]');
+      if (!addButton) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (addButton.disabled || addButton.classList.contains('loading') || addButton.classList.contains('added')) return;
+
+      const productUrl = addButton.getAttribute('data-bl-product-url');
+      if (productUrl) {
+        window.location.assign(productUrl);
+        return;
+      }
+
+      const variantId = addButton.getAttribute('data-bl-variant-id');
+      if (!variantId) return;
+      addButton.classList.add('loading');
+      const label = addButton.querySelector('span');
+      if (label) label.textContent = 'Adding';
+      try {
+        const response = await fetch('/cart/add.js', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ items: [{ id: Number(variantId), quantity: 1 }] }),
+        });
+        if (!response.ok) throw new Error('Could not add item');
+        addButton.classList.remove('loading');
+        addButton.classList.add('added');
+        if (label) label.textContent = 'Added ✓';
+        await updateCart();
+        openBag();
+        setTimeout(() => {
+          addButton.classList.remove('added');
+          if (label) label.textContent = 'Add';
+        }, 1400);
+      } catch (_) {
+        addButton.classList.remove('loading');
+        if (label) label.textContent = 'Try again';
+        setTimeout(() => { if (label) label.textContent = 'Add'; }, 1400);
+      }
+    });
+
     // Quick add from a predictive-search thumbnail. The search API does not expose
-    // variant ids, so fetch the product once and use its first available variant.
+    // variant ids, so fetch the product once and only add when it has one available variant.
     document.addEventListener('click', async (event) => {
       const addButton = event.target.closest?.('[data-bl-quick-add]');
       if (!addButton) return;
@@ -672,12 +846,17 @@
         if (!productResponse.ok) throw new Error('Product unavailable');
         const product = await productResponse.json();
         const variants = Array.isArray(product.variants) ? product.variants : [];
-        const variant = variants.find((v) => v.available) || variants[0];
-        if (!variant || !variant.id) throw new Error('No variant');
+        const availableVariants = variants.filter((v) => v.available);
+        if (variants.length > 1 || availableVariants.length > 1) {
+          window.location.assign(product.url || addButton.getAttribute('data-bl-quick-url') || `/products/${handle}`);
+          return;
+        }
+        const variant = availableVariants[0] || variants[0];
+        if (!variant || !variant.id || variant.available === false) throw new Error('No variant');
         const addResponse = await fetch('/cart/add.js', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-          body: JSON.stringify({ id: variant.id, quantity: 1 }),
+          body: JSON.stringify({ items: [{ id: variant.id, quantity: 1 }] }),
         });
         if (!addResponse.ok) throw new Error('Could not add');
         addButton.classList.remove('loading');

@@ -1,19 +1,30 @@
 <article class="bl-fast-product-card">
-  <a class="bl-fast-product" href="{{ product.url }}">
-    {% if product.featured_image != blank %}
-      <img src="{{ product.featured_image | image_url: width: 700 }}" alt="{{ product.featured_image.alt | default: product.title | escape }}" loading="lazy" width="700" height="700">
+  <div class="bl-fast-product-media">
+    <a class="bl-fast-product" href="{{ product.url }}">
+      {% if product.featured_image != blank %}
+        <img src="{{ product.featured_image | image_url: width: 700 }}" alt="{{ product.featured_image.alt | default: product.title | escape }}" loading="lazy" width="700" height="700">
+      {% endif %}
+    </a>
+    {% if product.available %}
+      {% if product.variants.size == 1 %}
+        <button type="button" class="bl-fast-card-add" aria-label="Add {{ product.title | escape }} to bag" data-bl-card-add data-bl-variant-id="{{ product.selected_or_first_available_variant.id }}">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
+          <span>Add</span>
+        </button>
+      {% else %}
+        <button type="button" class="bl-fast-card-add" aria-label="Choose options for {{ product.title | escape }}" data-bl-card-add data-bl-product-url="{{ product.url }}">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
+          <span>Add</span>
+        </button>
+      {% endif %}
+    {% else %}
+      <button type="button" class="bl-fast-card-add bl-fast-card-sold-out" aria-label="{{ product.title | escape }} is sold out" disabled>
+        <span>Sold out</span>
+      </button>
     {% endif %}
-    <div>
-      <strong>{{ product.title }}</strong>
-      <span>{{ product.price | money }}</span>
-    </div>
+  </div>
+  <a class="bl-fast-product-info" href="{{ product.url }}">
+    <strong>{{ product.title }}</strong>
+    <span>{{ product.price | money }}</span>
   </a>
-  {% if product.available %}
-    <form method="post" action="/cart/add" class="bl-fast-add-form">
-      <input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}">
-      <button type="submit">Add to bag</button>
-    </form>
-  {% else %}
-    <div class="bl-fast-add-form"><button type="button" disabled>Sold out</button></div>
-  {% endif %}
 </article>

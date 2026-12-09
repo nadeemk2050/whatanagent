@@ -1,0 +1,7 @@
+name = "brandlovers-deleted-products"
+main = "src/index.js"
+compatibility_date = "2026-12-08"
+
+routes = [
+  { pattern = "brandloversofficialpk.com/products/*", zone_name = "brandloversofficialpk.com" }
+]

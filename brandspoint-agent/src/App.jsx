@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, Fragment } from 'react';
+import { useState, useEffect, useRef, useMemo, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import html2pdf from 'html2pdf.js';
 import * as XLSX from 'xlsx';
@@ -1214,6 +1214,7 @@ function App() {
   const [themePreviewError, setThemePreviewError] = useState('');
   const [themePreviewInteractive, setThemePreviewInteractive] = useState(false);
   const [themePreviewLoadedAt, setThemePreviewLoadedAt] = useState('');
+  const themePreviewIframeRef = useRef(null);
   const [categoryDraft, setCategoryDraft] = useState(null);
   const [categoryEditIndex, setCategoryEditIndex] = useState(-1);
   
@@ -3735,6 +3736,58 @@ Brands Point AE
     }
   };
 
+  // Patch fetched storefront HTML with unsaved Theme Settings so the preview
+  // reflects announcement & accent edits immediately before publishing.
+  const applyThemePreviewOverrides = (html, theme) => {
+    if (!html || !theme) return html;
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const enabled = theme.enabled !== false;
+    const badge = theme.announcementBadge != null ? String(theme.announcementBadge) : '';
+    const text = theme.announcementText != null ? String(theme.announcementText) : '';
+    const link = theme.announcementLink != null ? String(theme.announcementLink) : '';
+    const ap = theme.accentPrimary || '#EC4899';
+    const ah = theme.accentHover || '#DB2777';
+
+    const globalInner = enabled && (badge.trim() || text.trim())
+      ? `${badge.trim() ? `<span class="bl-fast-badge">${esc(badge)}</span>` : ''}${text.trim() ? (link.trim() ? `<a href="${esc(link)}">${esc(text)}</a>` : `<span>${esc(text)}</span>`) : ''}`
+      : '';
+    const sectionInner = enabled && (badge.trim() || text.trim())
+      ? `${badge.trim() ? `<span>${esc(badge)}</span>` : ''}${text.trim() ? (link.trim() ? `<a href="${esc(link)}">${esc(text)}</a>` : `<span>${esc(text)}</span>`) : ''}`
+      : '';
+
+    let out = html
+      .replace(/--bl-accent-primary:\s*[^;}\n]+/g, `--bl-accent-primary: ${ap}`)
+      .replace(/--bl-accent-hover:\s*[^;}\n]+/g, `--bl-accent-hover: ${ah}`)
+      .replace(/--bl-accent:\s*[^;}"\n]+/g, `--bl-accent: ${ap}`);
+
+    out = out.replace(
+      /<div class="bl-fast-announcement-global"([^>]*)>[\s\S]*?<\/div>/i,
+      (_, attrs) => (globalInner ? `<div class="bl-fast-announcement-global"${attrs}>${globalInner}</div>` : `<div class="bl-fast-announcement-global"${attrs} style="display:none"></div>`)
+    );
+    out = out.replace(
+      /<div class="bl-fast-announcement"([^>]*)>[\s\S]*?<\/div>/i,
+      (_, attrs) => (sectionInner ? `<div class="bl-fast-announcement"${attrs}>${sectionInner}</div>` : `<div class="bl-fast-announcement"${attrs} style="display:none"></div>`)
+    );
+    return out;
+  };
+
+  const effectiveThemePreviewHtml = useMemo(() => {
+    if (!themePreviewHtml) return '';
+    if (themePreviewInteractive) return themePreviewHtml;
+    // Strip <script> tags in static preview mode so sandbox="" does not log
+    // "Blocked script execution in 'about:srcdoc'" for every script in the page.
+    const staticHtml = themePreviewHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    return applyThemePreviewOverrides(staticHtml, homepageLayout?.theme);
+  }, [themePreviewHtml, themePreviewInteractive, homepageLayout?.theme]);
+
+  useEffect(() => {
+    if (!themePreviewInteractive || !themePreviewIframeRef.current?.contentWindow || !homepageLayout?.theme) return;
+    themePreviewIframeRef.current.contentWindow.postMessage(
+      { type: 'bl-theme-preview-update', theme: homepageLayout.theme },
+      '*'
+    );
+  }, [themePreviewInteractive, homepageLayout?.theme]);
+
   // Shopify blocks direct iframing, so the server returns a sanitised copy of the
   // storefront. Preview HTML is rendered with srcDoc in a sandboxed iframe: it can
   // show the real theme without ever reaching this app's admin session.
@@ -3875,6 +3928,7 @@ Brands Point AE
       if (!res.ok || !data.ok) throw new Error(data.error || 'Theme deployment failed.');
       showToast(data.message || 'Brand Lovers homepage deployed.', 'success');
       await fetchThemeControllerStatus();
+      await loadThemePreview(themePreviewPath);
     } catch (error) {
       showToast(error.message || 'Theme deployment failed.', 'error');
     } finally {
@@ -11026,12 +11080,21 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   background: '#fff',
                   position: 'relative',
                 }}>
-                  {themePreviewHtml && !themePreviewError ? (
+                  {effectiveThemePreviewHtml && !themePreviewError ? (
                     <iframe
+                      ref={themePreviewIframeRef}
                       key={`${themePreviewInteractive ? 'live' : 'static'}-${themePreviewPath}`}
                       title="Brand Lovers live theme preview"
-                      srcDoc={themePreviewHtml}
+                      srcDoc={effectiveThemePreviewHtml}
                       sandbox={themePreviewInteractive ? 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox' : ''}
+                      onLoad={() => {
+                        if (themePreviewInteractive && homepageLayout?.theme) {
+                          themePreviewIframeRef.current?.contentWindow?.postMessage(
+                            { type: 'bl-theme-preview-update', theme: homepageLayout.theme },
+                            '*'
+                          );
+                        }
+                      }}
                       style={{ width: '100%', height: '100%', border: 0 }}
                     />
                   ) : null}

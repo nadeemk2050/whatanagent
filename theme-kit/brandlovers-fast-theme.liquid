@@ -18,6 +18,13 @@
       <div class="bl-fast-promos">
         {% for block in section.blocks %}
           {% if block.type == 'promo' %}
+            {% assign remove_promo = false %}
+            {% assign promo_badge = block.settings.badge | downcase %}
+            {% assign promo_heading = block.settings.heading | downcase %}
+            {% if promo_badge contains '100% authentic' or promo_badge contains 'glow recipe' or promo_heading contains '5-giveaway' %}
+              {% assign remove_promo = true %}
+            {% endif %}
+            {% unless remove_promo %}
             <article class="bl-fast-promo bl-fast-promo-{{ forloop.index }}" {{ block.shopify_attributes }}>
               {% if block.settings.badge != blank %}<span class="bl-fast-promo-badge">{{ block.settings.badge }}</span>{% endif %}
               {% if block.settings.heading != blank %}<h2>{{ block.settings.heading }}</h2>{% endif %}
@@ -35,6 +42,7 @@
                 <a href="{{ block.settings.button_link | default: '/collections/all' }}">{{ block.settings.button_label }}</a>
               {% endif %}
             </article>
+            {% endunless %}
           {% endif %}
         {% endfor %}
       </div>
@@ -217,7 +225,7 @@
   "settings": [
     {"type":"checkbox","id":"announcement_enabled","label":"Show announcement","default":true},
     {"type":"text","id":"announcement_badge","label":"Announcement badge","default":"FLASH DEAL"},
-    {"type":"text","id":"announcement_text","label":"Announcement text","default":"Free Nationwide Shipping Over Rs. 5,000"},
+    {"type":"text","id":"announcement_text","label":"Announcement text","default":"NATION WIDE SHIPPING 299 RS ONLYYY"},
     {"type":"url","id":"announcement_link","label":"Announcement link"},
     {"type":"color","id":"accent_primary","label":"Primary accent","default":"#EC4899"},
     {"type":"color","id":"accent_hover","label":"Hover accent","default":"#DB2777"},

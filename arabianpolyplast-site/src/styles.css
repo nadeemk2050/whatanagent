@@ -3,7 +3,7 @@
   --ink:#15262b; --ink-2:#33474d; --muted:#5c7077;
   --paper:#ffffff; --sand:#f5f1e8; --sand-2:#efe9dc;
   --teal:#0f4c5c; --teal-2:#0b3a46; --green:#1b7f5a; --green-2:#146a4a;
-  --amber:#c98a2e; --line:#e3ddd0; --radius:16px;
+  --amber:#8a5a12; --line:#e3ddd0; --radius:16px;
   --shadow:0 14px 40px rgba(21,38,43,.10);
   --max:1160px;
 }
@@ -27,6 +27,7 @@ ul,ol{margin:0 0 1em;padding-left:1.2em}
 .lead{font-size:1.1rem;color:var(--ink-2)}
 .muted{color:var(--muted)}
 .note{margin-top:1.2rem;font-size:.92rem;color:var(--muted);background:var(--sand);border-left:3px solid var(--amber);padding:.7em 1em;border-radius:10px}
+main p a, main li a, main dd a, .note a{text-decoration:underline;text-decoration-thickness:.08em;text-underline-offset:.16em}
 
 /* header */
 .site-header{position:sticky;top:0;z-index:40;background:rgba(255,255,255,.94);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
@@ -89,7 +90,7 @@ ul,ol{margin:0 0 1em;padding-left:1.2em}
 .steps{list-style:none;padding:0;display:grid;gap:14px}
 .steps li{display:flex;gap:14px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 18px}
 .step-n{font-weight:800;color:var(--amber);font-size:.9rem;min-width:28px}
-.steps h4{margin:0 0 .2em}
+.steps h3{margin:0 0 .2em}
 .steps p{margin:0;color:var(--muted);font-size:.94rem}
 .steps.compact li{padding:12px 14px}
 
@@ -153,7 +154,7 @@ ul,ol{margin:0 0 1em;padding-left:1.2em}
 /* footer */
 .site-footer{background:var(--teal-2);color:#e9ece6;margin-top:0}
 .footer-grid{display:grid;grid-template-columns:1.4fr 1fr 1fr 1.2fr;gap:28px;padding:48px 20px 28px}
-.site-footer h4{color:#fff;font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;margin-bottom:.9em}
+.site-footer h3{color:#fff;font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;margin-bottom:.9em}
 .site-footer a{color:#e9ece6}
 .footer-grid .brand-text strong{color:#fff}
 .footer-grid .brand-text small{color:rgba(255,255,255,.6)}
@@ -222,7 +223,7 @@ ul,ol{margin:0 0 1em;padding-left:1.2em}
 .article .steps{margin:1.1em 0 1.7em}
 .article .lead{color:var(--ink);font-size:1.1rem}
 .article .faq-list{margin:1em 0 1.6em}
-.article h4{font-size:1rem;margin:0 0 .25em}
+.article h3{font-size:1rem;margin:0 0 .25em}
 @media (max-width:680px){.article h2{font-size:1.3rem}}
 
 /* photography */

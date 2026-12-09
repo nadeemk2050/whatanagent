@@ -886,7 +886,7 @@ let homepageLayout = {
     accentPrimary: "#EC4899",
     accentHover: "#DB2777",
     announcementBadge: "FLASH DEAL",
-    announcementText: "Free Nationwide Shipping Over Rs. 5,000",
+    announcementText: "NATION WIDE SHIPPING 299 RS ONLYYY",
     announcementLink: "/collections/all",
     bestSellersCollection: "frontpage",
     glowCollection: "glow-recipe",
@@ -3438,12 +3438,21 @@ app.get('/api/shopify/theme/brandlovers/preview', async (req, res) => {
 
   // A meta CSP would treat the sandboxed copy as the agent's origin.
   html = html.replace(/<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*>/gi, '');
+  // Rewrite protocol-relative URLs so about:srcdoc never resolves them as about://...
+  html = html.replace(/(\b(?:src|href)=["'])\/\//gi, '$1https://');
+  // Strip third-party tracking/widget scripts that fail or spam CORS/403 errors in a sandboxed preview.
+  html = html
+    .replace(/<script\b[^>]*\bsrc=["'][^"']*(?:trekkie|web-pixels|boomerang|perf-kit|salespop-widget|getbutton\.io|shopifysvc\.com|kit\.fontawesome\.com|fd1fcd60ac)[^"']*["'][^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<link\b[^>]*\bhref=["'][^"']*(?:kit\.fontawesome\.com|fd1fcd60ac)[^"']*["'][^>]*>/gi, '')
+    .replace(/<script\b[^>]*>[\s\S]*?(?:trekkie\.load|otlp-http-production\.shopifysvc\.com|static\.getbutton\.io|web-pixels-manager)[\s\S]*?<\/script>/gi, '');
+
   const base = `<base href="https://${usedDomain}/">`;
+  const previewShim = `<script>(function(){try{var c='';Object.defineProperty(document,'cookie',{configurable:true,get:function(){return c;},set:function(v){c=String(v||'');}});}catch(e){}try{var mk=function(){var s={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(s,k)?s[k]:null;},setItem:function(k,v){s[k]=String(v);},removeItem:function(k){delete s[k];},clear:function(){s={};},key:function(i){return Object.keys(s)[i]||null;},get length(){return Object.keys(s).length;}};};Object.defineProperty(window,'sessionStorage',{configurable:true,value:mk()});Object.defineProperty(window,'localStorage',{configurable:true,value:mk()});}catch(e){}try{var oa=window.addEventListener;window.addEventListener=function(t,l,o){if(t==='unload')return;return oa.call(window,t,l,o);};}catch(e){}try{var of=window.fetch;if(of){window.fetch=function(input,init){var u=typeof input==='string'?input:(input&&input.url)||'';if(/shopifysvc\.com|\/api\/collect|\/cart\.js|api\/unstable\/graphql\.json|monorail|getbutton\.io/i.test(u)){return Promise.resolve(new Response('{}',{status:200,headers:{'Content-Type':'application/json'}}));}return of.apply(this,arguments);};}}catch(e){}})();</script>`;
   html = /<head[^>]*>/i.test(html)
-    ? html.replace(/<head([^>]*)>/i, `<head$1>${base}`)
-    : base + html;
-  // Preview-only navigation rule: links open in a new tab, form posts are blocked.
-  const helper = `<script>(function(){document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a)return;var href=a.getAttribute('href')||'';if(!href||href.charAt(0)==='#'||/^(javascript|mailto|tel):/i.test(href))return;try{var u=new URL(href,document.baseURI);e.preventDefault();window.open(u.href,'_blank','noopener');}catch(err){}},true);document.addEventListener('submit',function(e){e.preventDefault();},true);})();</script>`;
+    ? html.replace(/<head([^>]*)>/i, `<head$1>${base}${previewShim}`)
+    : base + previewShim + html;
+  // Preview-only navigation rule and live theme preview listener.
+  const helper = `<script>(function(){document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a)return;var href=a.getAttribute('href')||'';if(!href||href.charAt(0)==='#'||/^(javascript|mailto|tel):/i.test(href))return;try{var u=new URL(href,document.baseURI);e.preventDefault();window.open(u.href,'_blank','noopener');}catch(err){}},true);document.addEventListener('submit',function(e){e.preventDefault();},true);window.addEventListener('message',function(e){var d=e&&e.data;if(!d||d.type!=='bl-theme-preview-update'||!d.theme)return;var t=d.theme;var enabled=t.enabled!==false;var badge=t.announcementBadge!=null?String(t.announcementBadge):'';var text=t.announcementText!=null?String(t.announcementText):'';var link=t.announcementLink!=null?String(t.announcementLink):'';var ap=t.accentPrimary||'#EC4899';var ah=t.accentHover||'#DB2777';document.documentElement.style.setProperty('--bl-accent-primary',ap);document.documentElement.style.setProperty('--bl-accent-hover',ah);var sec=document.querySelector('.bl-fast-theme');if(sec){sec.style.setProperty('--bl-accent',ap);sec.style.setProperty('--bl-accent-hover',ah);}var applyBar=function(el,badgeSel){if(!el)return;if(!enabled||(!badge.trim()&&!text.trim())){el.style.display='none';return;}el.style.display='';var bEl=el.querySelector(badgeSel);if(badge.trim()){if(!bEl){bEl=document.createElement('span');if(badgeSel==='.bl-fast-badge')bEl.className='bl-fast-badge';el.prepend(bEl);}bEl.textContent=badge;bEl.style.display='';}else if(bEl){bEl.style.display='none';}var tEl=el.querySelector('a,span:not('+badgeSel+')');if(text.trim()){var wantTag=link.trim()?'A':'SPAN';if(!tEl||tEl.tagName!==wantTag){var nextEl=document.createElement(wantTag.toLowerCase());if(tEl)tEl.replaceWith(nextEl);else el.appendChild(nextEl);tEl=nextEl;}if(wantTag==='A')tEl.setAttribute('href',link);tEl.textContent=text;tEl.style.display='';}else if(tEl){tEl.style.display='none';}};applyBar(document.querySelector('.bl-fast-announcement-global'),'.bl-fast-badge');applyBar(document.querySelector('.bl-fast-announcement'),'span:first-child');});})();</script>`;
   html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${helper}</body>`) : html + helper;
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Preview-Domain', usedDomain);
@@ -3517,7 +3526,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
 
     const sectionSource = fs.readFileSync(sectionPath, 'utf8');
     const productCardSource = fs.readFileSync(productCardPath, 'utf8');
-    const headerSource = fs.readFileSync(headerPath, 'utf8');
+    const rawHeaderSource = fs.readFileSync(headerPath, 'utf8');
     const indexAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=templates/index.json`);
     const oldIndex = indexAsset.asset?.value || '';
 
@@ -3526,6 +3535,14 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     if (oldIndex) fs.writeFileSync(path.join(backupDir, 'index.json'), oldIndex, 'utf8');
 
     const theme = req.body.theme || homepageLayout.theme || {};
+    const liquidStr = (val) => String(val ?? '').replace(/'/g, '&#39;');
+    const headerSource = rawHeaderSource
+      .replace(/\{%\s*assign\s+bl_announcement_enabled\s*=\s*[^%]+%\}/, `{% assign bl_announcement_enabled = ${theme.enabled !== false} %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_badge\s*=\s*[^%]+%\}/, `{% assign bl_announcement_badge = '${liquidStr(theme.announcementBadge ?? 'FLASH DEAL')}' %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_text\s*=\s*[^%]+%\}/, `{% assign bl_announcement_text = '${liquidStr(theme.announcementText ?? 'NATION WIDE SHIPPING 299 RS ONLYYY')}' %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_link\s*=\s*[^%]+%\}/, `{% assign bl_announcement_link = '${liquidStr(theme.announcementLink ?? '/collections/all')}' %}`)
+      .replace(/\{%\s*assign\s+bl_accent_primary\s*=\s*[^%]+%\}/, `{% assign bl_accent_primary = '${liquidStr(theme.accentPrimary || '#EC4899')}' %}`)
+      .replace(/\{%\s*assign\s+bl_accent_hover\s*=\s*[^%]+%\}/, `{% assign bl_accent_hover = '${liquidStr(theme.accentHover || '#DB2777')}' %}`);
     const sectionId = 'brandlovers-fast-theme';
     const blockIds = ['promo-1', 'promo-2', 'promo-3', 'promo-4'];
     const heroBanners = Array.isArray(req.body.heroBanners) ? req.body.heroBanners : [];
@@ -3593,7 +3610,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
           settings: {
             announcement_enabled: theme.enabled !== false,
             announcement_badge: theme.announcementBadge || 'FLASH DEAL',
-            announcement_text: theme.announcementText || 'Free Nationwide Shipping',
+            announcement_text: theme.announcementText || 'NATION WIDE SHIPPING 299 RS ONLYYY',
             announcement_link: theme.announcementLink || '/collections/all',
             accent_primary: theme.accentPrimary || '#EC4899',
             accent_hover: theme.accentHover || '#DB2777',
@@ -3637,7 +3654,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       asset: { key: 'templates/index.json', value: JSON.stringify(indexTemplate, null, 2) },
     });
 
-    homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, enabled: true };
+    homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, enabled: theme.enabled !== false };
     homepageLayout.categories = allCategories.map((category, index) => ({
       id: category.id || `cat-${index + 1}`,
       title: String(category.title || '').trim(),
