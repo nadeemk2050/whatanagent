@@ -820,8 +820,12 @@ let isGoogleMockConnected = false;
 let googleAccessToken = "";
 
 // Mock Data State for Pages & Banners Management
-const SHIPPING_POLICY_HTML = '<ul><li>Cash on delivery only for Karachi.</li><li>Rs. 300 shipping charges all over Pakistan.</li></ul>';
-const SHIPPING_ANNOUNCEMENT = 'CASH ON DELIVERY IN KARACHI · RS 300 SHIPPING ALL OVER PAKISTAN';
+function shippingPolicyHtml(city = 'Karachi', flatRate = 299) {
+  const safeCity = String(city || 'Karachi').replace(/[<>&]/g, '').trim() || 'Karachi';
+  const safeRate = Math.max(0, Number(flatRate) || 299);
+  return `<ul><li>Cash on delivery only for ${safeCity}.</li><li>Rs. ${safeRate} shipping charges all over Pakistan.</li></ul>`;
+}
+const SHIPPING_ANNOUNCEMENT = 'CASH ON DELIVERY IN KARACHI · RS 299 SHIPPING ALL OVER PAKISTAN';
 
 let homepageLayout = {
   announcementBar: {
@@ -889,7 +893,9 @@ let homepageLayout = {
     accentPrimary: "#EC4899",
     accentHover: "#DB2777",
     announcementBadge: "FLASH DEAL",
-    announcementText: "CASH ON DELIVERY IN KARACHI · RS 300 SHIPPING ALL OVER PAKISTAN",
+    announcementText: "CASH ON DELIVERY IN KARACHI · RS 299 SHIPPING ALL OVER PAKISTAN",
+    shippingFlat: 299,
+    codCity: "Karachi",
     announcementLink: "/collections/all",
     bestSellersCollection: "frontpage",
     glowCollection: "glow-recipe",
@@ -3491,6 +3497,12 @@ app.get('/api/shopify/theme/brandlovers/asset-diagnostic', async (req, res) => {
       store: store.key,
       domain: store.domain,
       theme: { id: main.id, name: main.name, role: main.role },
+      themes: (themes.themes || []).map((theme) => ({
+        id: theme.id,
+        name: theme.name,
+        role: theme.role,
+        previewable: theme.previewable,
+      })),
       assetStatus: response.status,
       assetCount: Array.isArray(json.assets) ? json.assets.length : 0,
       assetSamples: (json.assets || []).slice(0, 12).map((asset) => asset.key),
@@ -3683,11 +3695,14 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     const announcementText = !rawAnnouncement || /nation\s*wide\s*shipping|free\s*nationwide\s*shipping|free\s*shipping/i.test(rawAnnouncement)
       ? SHIPPING_ANNOUNCEMENT
       : rawAnnouncement;
+    const shippingFlat = Math.max(0, Number(theme.shippingFlat) || 299);
+    const codCity = String(theme.codCity || 'Karachi').trim() || 'Karachi';
     const liquidStr = (val) => String(val ?? '').replace(/'/g, '&#39;');
     const headerSource = rawHeaderSource
       .replace(/\{%\s*assign\s+bl_announcement_enabled\s*=\s*[^%]+%\}/, `{% assign bl_announcement_enabled = ${theme.enabled !== false} %}`)
       .replace(/\{%\s*assign\s+bl_announcement_badge\s*=\s*[^%]+%\}/, `{% assign bl_announcement_badge = '${liquidStr(theme.announcementBadge ?? 'FLASH DEAL')}' %}`)
       .replace(/\{%\s*assign\s+bl_announcement_text\s*=\s*[^%]+%\}/, `{% assign bl_announcement_text = '${liquidStr(announcementText)}' %}`)
+      .replace(/\{%\s*assign\s+bl_shipping_flat\s*=\s*[^%]+%\}/, `{% assign bl_shipping_flat = ${shippingFlat} %}`)
       .replace(/\{%\s*assign\s+bl_announcement_link\s*=\s*[^%]+%\}/, `{% assign bl_announcement_link = '${liquidStr(theme.announcementLink ?? '/collections/all')}' %}`)
       .replace(/\{%\s*assign\s+bl_accent_primary\s*=\s*[^%]+%\}/, `{% assign bl_accent_primary = '${liquidStr(theme.accentPrimary || '#EC4899')}' %}`)
       .replace(/\{%\s*assign\s+bl_accent_hover\s*=\s*[^%]+%\}/, `{% assign bl_accent_hover = '${liquidStr(theme.accentHover || '#DB2777')}' %}`);
@@ -3815,7 +3830,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       const shippingPage = (pages.pages || []).find((page) => page.handle === 'shipping-policy');
       if (shippingPage) {
         await shopifyAdmin(store, 'PUT', `pages/${shippingPage.id}.json`, {
-          page: { id: shippingPage.id, body_html: SHIPPING_POLICY_HTML },
+          page: { id: shippingPage.id, body_html: shippingPolicyHtml(codCity, shippingFlat) },
         });
         shippingPolicyUpdated = true;
       }
@@ -3823,7 +3838,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       console.warn('[Theme Controller] Shipping policy page update failed:', error.message);
     }
 
-    homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, announcementText, enabled: theme.enabled !== false };
+    homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, announcementText, shippingFlat, codCity, enabled: theme.enabled !== false };
     homepageLayout.categories = allCategories.map((category, index) => ({
       id: category.id || `cat-${index + 1}`,
       title: String(category.title || '').trim(),
@@ -3990,8 +4005,10 @@ app.post('/api/shopify/pages/shipping-policy', async (req, res) => {
     if (!shippingPage) {
       return res.status(404).json({ ok: false, error: 'No page with handle "shipping-policy" was found.' });
     }
+    const codCity = String(req.body?.codCity || 'Karachi').trim() || 'Karachi';
+    const flatRate = Math.max(0, Number(req.body?.flatRate) || 299);
     await shopifyAdmin(store, 'PUT', `pages/${shippingPage.id}.json`, {
-      page: { id: shippingPage.id, body_html: SHIPPING_POLICY_HTML },
+      page: { id: shippingPage.id, body_html: shippingPolicyHtml(codCity, flatRate) },
     });
     res.json({ ok: true, updated: true, id: shippingPage.id, message: 'Shipping policy page updated.' });
   } catch (error) {
@@ -11009,6 +11026,111 @@ app.post('/api/shipping/shopify/update', async (req, res) => {
   } catch (err) {
     console.error('[Shipping] Error updating Shopify rates:', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/shipping/shopify/uniform-rate
+// Replace the price/weight rates in the Pakistan zone(s) with one flat
+// per-order rate. Quantity never changes it: 299 per order covers any basket.
+app.post('/api/shipping/shopify/uniform-rate', async (req, res) => {
+  const config = getRequestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ ok: false, error: 'Shopify not connected' });
+  }
+  const price = Math.max(0, Number(req.body?.price) || 299);
+  const rateName = String(req.body?.name || `Flat Shipping (Rs. ${price})`).slice(0, 60);
+  const headers = {
+    'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+    'Content-Type': 'application/json',
+  };
+
+  try {
+    let hasShippingScope = false;
+    try {
+      const scopeRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/oauth/access_scopes.json`, { headers });
+      if (scopeRes.ok) {
+        const scopeData = await scopeRes.json();
+        hasShippingScope = (scopeData.access_scopes || []).some((scope) => scope.handle === 'write_shipping');
+      }
+    } catch (e) { /* advisory only */ }
+
+    if (!hasShippingScope) {
+      return res.json({
+        ok: false,
+        requiresManualAction: true,
+        error: 'The Shopify token does not have write_shipping permission.',
+        manualSteps: [
+          'Shopify Admin → Settings → Apps and sales channels → Develop apps',
+          'Open the app → Configuration → Admin API integration → Configure',
+          'Add the "write_shipping" scope, save and reinstall the app',
+          'Or set the rate manually in Shopify Admin → Settings → Shipping and delivery',
+        ],
+      });
+    }
+
+    const zonesRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/shipping_zones.json`, { headers });
+    if (!zonesRes.ok) throw new Error(`Could not read shipping zones (HTTP ${zonesRes.status}).`);
+    const zonesData = await zonesRes.json();
+    const allZones = zonesData.shipping_zones || [];
+    const pakistanZones = allZones.filter((zone) =>
+      (zone.countries || []).some((country) => String(country.code || '').toUpperCase() === 'PK' || /pakistan/i.test(country.name || ''))
+      || /pakistan/i.test(zone.name || '')
+    );
+    const zones = pakistanZones.length ? pakistanZones : allZones;
+    if (!zones.length) throw new Error('No Shopify shipping zones were found.');
+
+    const results = [];
+    const errors = [];
+    for (const zone of zones) {
+      const zoneId = zone.id;
+      const priceRates = Array.isArray(zone.price_based_shipping_rates) ? zone.price_based_shipping_rates : [];
+      const weightRates = Array.isArray(zone.weight_based_shipping_rates) ? zone.weight_based_shipping_rates : [];
+
+      // Create the flat rate first so the zone never ends up with zero rates.
+      const addRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/shipping_zones/${zoneId}/price_based_shipping_rates.json`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          price_based_shipping_rate: {
+            name: rateName,
+            price,
+            min_order_subtotal: 0,
+            max_order_subtotal: 999999,
+          },
+        }),
+      });
+      if (!addRes.ok) {
+        errors.push(`Zone "${zone.name}": ${(await addRes.text()).slice(0, 160)}`);
+        continue;
+      }
+      const created = await addRes.json();
+      const newRateId = created.price_based_shipping_rate?.id;
+
+      let removed = 0;
+      for (const rate of priceRates) {
+        if (newRateId && String(rate.id) === String(newRateId)) continue;
+        const del = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/shipping_zones/${zoneId}/price_based_shipping_rates/${rate.id}.json`, { method: 'DELETE', headers });
+        if (del.ok || del.status === 404) removed += 1;
+        else errors.push(`Zone "${zone.name}": could not delete "${rate.name}".`);
+      }
+      for (const rate of weightRates) {
+        const del = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/shipping_zones/${zoneId}/weight_based_shipping_rates/${rate.id}.json`, { method: 'DELETE', headers });
+        if (del.ok || del.status === 404) removed += 1;
+        else errors.push(`Zone "${zone.name}": could not delete weight rate "${rate.name}".`);
+      }
+      results.push({ zone: zone.name, zoneId, price, removed, rateName });
+    }
+
+    res.json({
+      ok: errors.length === 0,
+      price,
+      zones: results,
+      errors,
+      message: errors.length ? `Applied Rs. ${price} with ${errors.length} warning(s).` : `Rs. ${price} flat shipping applied to ${results.length} zone(s).`,
+    });
+  } catch (err) {
+    console.error('[Shipping] Uniform rate failed:', err);
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 
