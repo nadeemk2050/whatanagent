@@ -5511,7 +5511,7 @@ app.post('/api/reconcile-product-name', async (req, res) => {
     return res.status(400).json({ error: 'Product title is required.' });
   }
 
-  const selectedModel = clientModel || 'deepseek';
+  const selectedModel = 'qwen';
   const cleanTitle = String(title || '').trim();
   const evidence = [];
   const queries = [
@@ -5628,9 +5628,9 @@ app.post('/api/generate-seo', async (req, res) => {
     enrichCatalogue, refreshSourcePrices, sku, barcode, brand, priceSources, faqCount, tasks,
     price, currency, productUrl, availability
   } = req.body;
-  const selectedModel = clientModel || 'deepseek';
+  const selectedModel = 'qwen';
 
-  const minWords = minEnglishWords ? parseInt(minEnglishWords, 10) : 100;
+  const minWords = Math.min(700, Math.max(300, Number.parseInt(minEnglishWords, 10) || 300));
   const imageOptInstruction = optimizeImages === false 
     ? "Do not optimize or generate detailed alt texts for images; you can return empty strings for the image alt properties."
     : "Generate descriptive, keyword-rich alt texts for the images.";
@@ -6443,8 +6443,8 @@ app.post('/api/products/bulk-optimize-seo', async (req, res) => {
 
   const offset = Math.max(0, parseInt(req.body?.offset, 10) || 0);
   const limit = Math.min(25, Math.max(1, parseInt(req.body?.limit, 10) || 5));
-  const minEnglishWords = Math.max(100, parseInt(req.body?.minEnglishWords, 10) || 1000);
-  const faqCount = Math.min(15, Math.max(0, parseInt(req.body?.faqCount, 10) || 10));
+  const minEnglishWords = Math.min(700, Math.max(300, parseInt(req.body?.minEnglishWords, 10) || 300));
+  const faqCount = Math.min(8, Math.max(0, parseInt(req.body?.faqCount, 10) || 5));
   const optimizeImages = req.body?.optimizeImages === true;
   const requestedIds = Array.isArray(req.body?.ids) ? req.body.ids.map((id) => String(id)).filter(Boolean) : [];
   const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
@@ -6479,19 +6479,21 @@ app.post('/api/products/bulk-optimize-seo', async (req, res) => {
       try {
         const firstVariant = product.variants?.[0] || {};
         const prompt = `You are a Shopify SEO strategist and product copywriter.
-Write 1000 words or more of factual, useful English HTML copy for this cosmetics or beauty product.
+Write 300-700 words of factual, useful English HTML copy for this cosmetics or beauty product.
 
 Preserve the product name exactly. Do not rename or translate the storefront title.
 Do not invent ingredients, certifications, medical claims, shade data, or package size. Use only the title and existing description as evidence.
 Do not change price or inventory.
-Generate 8-12 true search aliases (common short names and category synonyms) and mention 2-3 of them naturally in the description.
+Generate 8-12 true search aliases (common short names and category synonyms). Mention only 2-3 naturally; do not force city names or unrelated variants into the copy.
+Use a direct introductory answer, a short Quick Facts list, and semantic H2/H3 sections. Keep paragraphs short and useful.
+Do not generate generic filler, repeated headings, unsupported benefit claims, or invented usage instructions.
 The response must be strict JSON only, with no markdown.
 
 Generate exactly ${faqCount} FAQs and these fields:
 {
   "seoTitle": "under 60 characters",
   "seoDescription": "120-160 characters",
-  "optimizedDescription": "at least 1000 English words in SEO HTML with an answer summary, quick facts, benefits, suitable-for, how-to-use, ingredients or formulation only when known, care, authenticity, and conclusion",
+  "optimizedDescription": "300-700 English words in SEO HTML with an answer summary, quick facts, benefits, suitable-for, how-to-use, ingredients or formulation only when known, care, authenticity, and conclusion",
   "optimizedTags": ["8 to 12 clean search tags"],
   "searchAliases": ["8-12 lowercase shopper phrases (nicknames, category synonyms, spelling variants)"],
   "productType": "specific product category",
@@ -6512,7 +6514,7 @@ FAQ count: ${faqCount}`;
         const out = await generateWithModel({
           prompt,
           system: 'Return strict JSON only. Use English text only. Never change the product title or inventory. Never invent product facts.',
-          selectedModel: 'deepseek',
+          selectedModel: 'qwen',
           config,
           json: true,
         });
@@ -6531,9 +6533,13 @@ FAQ count: ${faqCount}`;
           throw new Error(`AI description has ${plainDescriptionWords.length} words; ${minEnglishWords} required.`);
         }
         const faqList = faqCount > 0 && Array.isArray(seo.faqs)
-          ? seo.faqs.slice(0, faqCount).filter((faq) => faq?.question && faq?.answer)
+          ? seo.faqs.slice(0, faqCount).filter((faq) => {
+            const question = String(faq?.question || '').trim();
+            const answer = String(faq?.answer || '').trim();
+            return question.length >= 8 && answer.length >= 20;
+          })
           : [];
-        if (faqCount > 0 && faqList.length !== faqCount) throw new Error(`AI returned ${faqList.length} FAQs; exactly ${faqCount} required.`);
+        if (faqCount > 0 && faqList.length !== faqCount) throw new Error(`AI returned ${faqList.length} useful FAQs; exactly ${faqCount} useful FAQs are required.`);
         const descriptionWithFaq = faqList.length
           ? baseDescription.replace(/\s*<div[^>]*data-ai-faq="true"[\s\S]*?<\/div>\s*$/i, '') + buildFaqHtml(faqList)
           : baseDescription;
@@ -6559,6 +6565,14 @@ FAQ count: ${faqCount}`;
         const aiVendor = cleanVendorCandidate(seo.vendor);
         const titleBrand = String(product.title || '').trim().split(/\s+/).slice(0, 2).join(' ');
         const productVendor = existingVendor || aiVendor || titleBrand;
+        const rawSeoTitle = String(seo.seoTitle || '').trim();
+        const rawSeoDescription = String(seo.seoDescription || '').trim();
+        if (!rawSeoTitle || rawSeoTitle.length > 60) {
+          throw new Error(`AI SEO title is invalid (${rawSeoTitle.length} characters); it must contain 1-60 characters.`);
+        }
+        if (rawSeoDescription.length < 120 || rawSeoDescription.length > 160) {
+          throw new Error(`AI meta description is invalid (${rawSeoDescription.length} characters); target 120-160 characters.`);
+        }
         const productPayload = {
           id: product.id,
           // Bulk optimization also fixes a name that was entered in lowercase.
@@ -6568,8 +6582,8 @@ FAQ count: ${faqCount}`;
           tags: Array.isArray(seo.optimizedTags) ? seo.optimizedTags.join(', ') : product.tags || '',
           product_type: String(seo.productType || product.product_type || '').trim(),
           vendor: productVendor,
-          metafields_global_title_tag: String(seo.seoTitle || '').trim().slice(0, 60),
-          metafields_global_description_tag: String(seo.seoDescription || '').trim().slice(0, 160),
+          metafields_global_title_tag: rawSeoTitle,
+          metafields_global_description_tag: rawSeoDescription,
         };
 
         const updateRes = await fetch(`${baseUrl}/products/${product.id}.json`, {
@@ -6581,9 +6595,11 @@ FAQ count: ${faqCount}`;
 
         // Search aliases: storefront search boosts + a theme metafield. Best-effort:
         // a metafield failure must never lose the optimized description.
-        const aliasList = (Array.isArray(seo.searchAliases) ? seo.searchAliases : [])
+        const aliasList = [...new Set((Array.isArray(seo.searchAliases) ? seo.searchAliases : [])
           .map((alias) => String(alias || '').toLowerCase().replace(/\s+/g, ' ').trim())
           .filter((alias) => alias.length >= 3 && alias.length <= 80)
+          .filter((alias) => !storeVendorNames.some((name) => alias.includes(name)))
+          .filter((alias) => alias !== cleanTitle.toLowerCase()))]
           .slice(0, 12);
         if (aliasList.length) {
           try {

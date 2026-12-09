@@ -2765,6 +2765,7 @@ function noteProviderError(p, err) {
   const m = String((err && (err.message || err)) || '');
   if (/401|403|invalid|authentication|unauthorized/i.test(m)) providerBlock(p, 60 * 60 * 1000, 'invalid or revoked API key');       // dead key → 1 hour
   else if (/429|quota|RESOURCE_EXHAUSTED|rate ?limit/i.test(m)) providerBlock(p, 30 * 60 * 1000, 'quota reached (free-tier / daily limit)'); // quota → 30 min
+  else if (/timeout|timed out|ETIMEDOUT|ECONNRESET|AbortError|fetch failed|500|502|503|504/i.test(m)) providerBlock(p, 5 * 60 * 1000, 'timeout / upstream error'); // hung/5xx → 5 min
   // 404 = ONE model name has been retired. The other models on the same key still work, so the
   // provider must stay in the rotation (blocking it here used to silence Gemini for a whole hour).
   else if (/404|model ?not ?(exist|found)|not found/i.test(m)) console.warn('[AI HEALTH] ' + p + ': model name unavailable, trying the next one (provider stays enabled)');
@@ -5604,7 +5605,7 @@ export async function initWaWeb(db = null) {
                 } catch (e) {
                   console.warn('[WA-WEB AUTO-REPLY] Failed to auto-reply:', e.message);
                 }
-              }, 1500);
+              }, 400);
             } catch (e) {
               console.warn('[WA-WEB AUTO-REPLY] Error processing message:', e.message);
             }
@@ -6122,7 +6123,7 @@ export async function sendHumanizedReply(to, text, opts = {}) {
     try { if (sock && waWebState.status === 'connected') await sock.sendPresenceUpdate('composing', jid); } catch (e) { /* presence optional */ }
     const wait = (i === 0 && opts.initialDelay)
       ? (4000 + Math.floor(Math.random() * 8000))
-      : typingDelayMs(parts[i]);
+      : Math.min(1800, Math.max(400, Math.round(String(parts[i] || '').length * 8)));
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     last = await sendWaWebMessage(jid, parts[i]);
     try { if (sock && waWebState.status === 'connected') await sock.sendPresenceUpdate('paused', jid); } catch (e) { /* presence optional */ }
@@ -6795,6 +6796,15 @@ const WA_REPLY_TEMPERATURE = (() => {
   return Number.isFinite(n) ? Math.min(1, Math.max(0.2, n)) : 0.6;
 })();
 
+let waSettingsCache = { at: 0, data: null };
+async function getCachedWaSettings() {
+  if (waSettingsCache.data && (Date.now() - waSettingsCache.at) < 60 * 1000) return waSettingsCache.data;
+  const settingsSnap = await getDoc(doc(globalDb, "appData", "settings"));
+  const data = settingsSnap.exists() ? settingsSnap.data() : {};
+  waSettingsCache = { at: Date.now(), data };
+  return data;
+}
+
 async function generateWaWebAutoBotReplyInner(jid, customerMessage, overridePrompt = null, mediaData = null, targetModel = null, opts = {}) {
   if (!globalDb) return null;
   lastWaWebReplyAgent = null;
@@ -6821,8 +6831,11 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
   // already answered and re-ran the whole provider chain - the cause of multi-minute replies.)
   let senderName = String((opts && opts.senderName) || '').trim().slice(0, 60);
   try {
-    const settingsSnap = await getDoc(doc(globalDb, "appData", "settings"));
-    settings = settingsSnap.exists() ? settingsSnap.data() : {};
+    const [cachedSettings, cachedBrainProfile] = await Promise.all([
+      getCachedWaSettings(),
+      !overridePrompt ? getBrainForReply(jid, (getWaWebChatContext(jid)?.name || '')).catch(() => null) : Promise.resolve(null)
+    ]);
+    settings = cachedSettings;
     
     const chatContext = getWaWebChatContext(jid);
     if (!senderName && chatContext && chatContext.name) senderName = String(chatContext.name).slice(0, 60);
@@ -6834,7 +6847,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     let brainAgent = null;
     if (!overridePrompt) {
       try {
-        const brainProfile = await getBrainForReply(jid, chatContext?.name || '');
+        const brainProfile = cachedBrainProfile || await getBrainForReply(jid, chatContext?.name || '');
 
         // Can this staff member actually handle a live chat right now?
         const pickUsable = async (id) => {
@@ -6970,27 +6983,23 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       // 📖 APP RULE BOOK — fetched here rather than appended at the end, because
       // withRuleBook() appends and the appended text would land AFTER the transcript and
       // lose its cache. Same content, correct position: stable block, before the context.
-      try {
-        const rb = await ruleBookText('wa');
-        if (rb) stableParts.push(rb);
-      } catch (e) { /* rules are best effort */ }
+      const [rb, globalPersona, duty] = await Promise.all([
+        ruleBookText('wa').catch(() => ''),
+        getGlobalPersonaText(),
+        !brainIsFamily ? import('./contactIntel.mjs').then(ci => ci.contactDutyPrompt(jid)).catch(() => '') : Promise.resolve('')
+      ]);
+      if (rb) stableParts.push(rb);
 
       // 😊 Shared human-warm sales voice. Static text, so it belongs in the stable prefix;
       // placed before the contact Brain on purpose, so the Brain can still fine-tune the
       // tone for this person while the manners (warmth, no promises, no blunt refusal) stay.
-      stableParts.push(await getGlobalPersonaText());
+      stableParts.push(globalPersona);
 
       // Contact Book duty: ask Mr. Zaheer's missing data naturally (max one item per reply)
       // — never for family (the duty prompt itself also checks, this is the second belt).
       // It is per-contact rather than per-message, so it stays in the stable block: the same
       // text is produced on every reply for the same contact, which is what makes it cacheable.
-      if (!brainIsFamily) {
-        try {
-          const ci = await import('./contactIntel.mjs');
-          const duty = await ci.contactDutyPrompt(jid);
-          if (duty) stableParts.push(duty);
-        } catch (e) { /* optional */ }
-      }
+      if (duty) stableParts.push(duty);
 
       // 🏭 BUSINESS ENQUIRY → the Business Data Tank answers, and the contact becomes a customer.
       // Only on the customer side of the book: family never gets the tank dumped into his reply.
@@ -7106,7 +7115,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       targetModel
       || (brainAgent && !brainAgent.isDefault ? brainAgent.model : '')
       || waWebKnowledgeBase.aiModel
-      || (openaiKey ? LUNA_TEXT_MODEL : DEFAULT_TEXT_MODEL)
+      || DEFAULT_TEXT_MODEL
     );
     // Circuit breaker: when Gemini is out of quota, immediately move TEXT replies to the 2nd engine
     // in the chain (Qwen), and only then DeepSeek.
@@ -7148,7 +7157,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
           for (const dm of [deepseekModel]) {
             try {
               const { default: OpenAI } = await import('openai');
-              const openai = new OpenAI({ baseURL: deepseekBase, apiKey: deepseekKey, timeout: 45000 });
+              const openai = new OpenAI({ baseURL: deepseekBase, apiKey: deepseekKey, timeout: 18000 });
               const comp = await openai.chat.completions.create({
                 messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userText }],
                 model: dm,
@@ -7164,7 +7173,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
           // GPT-6 Luna: `max_tokens` and non-default temperature are rejected by this family, so
           // only max_completion_tokens is sent.
           const { default: OpenAI } = await import('openai');
-          const openai = new OpenAI({ apiKey: openaiKey, timeout: 45000 });
+          const openai = new OpenAI({ apiKey: openaiKey, timeout: 18000 });
           try {
             const comp = await openai.chat.completions.create({
               messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userText }],
@@ -7176,7 +7185,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
           } catch (e) { noteProviderError('openai', e); console.warn('[WA-WEB AI] Luna fallback failed: ' + (e.message || '').substring(0, 110)); }
         } else if (p === 'qwen' && qwenKey) {
           const { default: OpenAI } = await import('openai');
-          const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 45000 });
+          const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 18000 });
           for (const qm of qwenCandidates) {
             try {
               const comp = await openai.chat.completions.create({
@@ -7372,7 +7381,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       if (openaiKey) {
         try {
           const { default: OpenAI } = await import('openai');
-          const openai = new OpenAI({ apiKey: openaiKey, timeout: 45000 });
+          const openai = new OpenAI({ apiKey: openaiKey, timeout: 18000 });
 
           if (mediaData.mediaType === 'image') {
             const base64Data = mediaData.buffer.toString('base64');
@@ -7401,7 +7410,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     // 2. TEXT-BASED AI AUTO-REPLY (Dynamic Model Selection)
     if (chosenModel.startsWith('deepseek') && deepseekKey && providerHealthy('deepseek')) {
       const { default: OpenAI } = await import('openai');
-      const openai = new OpenAI({ baseURL: deepseekBase, apiKey: deepseekKey, timeout: 45000 });
+      const openai = new OpenAI({ baseURL: deepseekBase, apiKey: deepseekKey, timeout: 18000 });
       const comp = await openai.chat.completions.create({
         messages: [
           { role: 'system', content: systemPrompt },
@@ -7448,7 +7457,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     } else if ((chosenModel.startsWith('qwen') || chosenModel === 'qwen') && qwenKey && providerHealthy('qwen')) {
       // Qwen3.8-Flash (Alibaba Model Studio, OpenAI-compatible) - smart multilingual text engine
       const { default: OpenAI } = await import('openai');
-      const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 45000 });
+      const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 18000 });
       const qm = chosenModel === 'qwen' ? qwenModelId : chosenModel;
       const comp = await openai.chat.completions.create({
         messages: [
@@ -7478,7 +7487,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       // 💸 GPT-6 Luna, direct from OpenAI. Measured quirks: `max_tokens` is rejected (must be
       // `max_completion_tokens`) and `temperature` only accepts its default — so neither is sent.
       const { default: OpenAI } = await import('openai');
-      const openai = new OpenAI({ apiKey: openaiKey, timeout: 45000 });
+      const openai = new OpenAI({ apiKey: openaiKey, timeout: 18000 });
       const comp = await openai.chat.completions.create({
         messages: [
           { role: 'system', content: systemPrompt },
@@ -7504,7 +7513,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       // Automatic Fallback 1: Qwen (cheapest competent engine — $0.47/M out against DeepSeek's
       // $1.20 and Gemini's $3.75, so it backs up Luna before either of them is tried).
       const { default: OpenAI } = await import('openai');
-      const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 45000 });
+      const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 18000 });
       for (const qm of qwenCandidates) {
         try {
           const comp = await openai.chat.completions.create({
@@ -7533,7 +7542,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     } else if (deepseekKey && providerHealthy('deepseek')) {
       // Automatic Fallback 2: DeepSeek
       const { default: OpenAI } = await import('openai');
-      const openai = new OpenAI({ baseURL: deepseekBase, apiKey: deepseekKey, timeout: 45000 });
+      const openai = new OpenAI({ baseURL: deepseekBase, apiKey: deepseekKey, timeout: 18000 });
       const comp = await openai.chat.completions.create({
         messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: customerMessage }],
         model: deepseekModel,
@@ -7599,7 +7608,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     if (openaiKey) {
       try {
         const { default: OpenAI } = await import('openai');
-        const openai = new OpenAI({ apiKey: openaiKey, timeout: 45000 });
+        const openai = new OpenAI({ apiKey: openaiKey, timeout: 18000 });
         const comp = await openai.chat.completions.create({
           messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: txtIn }],
           model: LUNA_TEXT_MODEL,

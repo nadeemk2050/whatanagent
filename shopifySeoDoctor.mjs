@@ -303,6 +303,14 @@ const JSONLD_SNIPPET = `{%- comment -%} Structured data for search engines — g
         "price": {{ product.selected_or_first_available_variant.price | divided_by: 100.0 | json }},
         "availability": {% if product.available %}"https://schema.org/InStock"{% else %}"https://schema.org/OutOfStock"{% endif %}
       }
+    }{% endif %}{% if product %},
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": {{ shop.url | json }} }{% if product.collections.first %},
+        { "@type": "ListItem", "position": 2, "name": {{ product.collections.first.title | json }}, "item": {{ shop.url | append: product.collections.first.url | json }} }{% endif %},
+        { "@type": "ListItem", "position": {% if product.collections.first %}3{% else %}2{% endif %}, "name": {{ product.title | json }}, "item": {{ shop.url | append: product.url | json }} }
+      ]
     }{% endif %}{% if collection %},
     {
       "@type": "BreadcrumbList",

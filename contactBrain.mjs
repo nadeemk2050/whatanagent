@@ -484,31 +484,33 @@ export async function deleteBrain(jid) {
 // ---------------------------------------------------------------------------
 // Auto-classify brand-new contacts (default card so the AI starts smart)
 // ---------------------------------------------------------------------------
-export async function maybeAutoCreateBrain(jid, name) {
+export async function maybeAutoCreateBrain(jid, name, { knownMissing = false } = {}) {
   if (!brainDb || !jid || jid.endsWith('@g.us')) return null;
   const conf = await getBrainConfig();
   if (!conf.autoClassifyNew) return null;
   const key = brainKeyFor(jid);
-  const existing = await getBrain(jid, { fresh: true });
-  if (existing) return existing;
+  if (!knownMissing) {
+    const existing = await getBrain(jid);
+    if (existing) return existing;
+  }
   const profile = sanitizeProfile({
     jid, name: name || '', relationship: 'stranger',
     personas: PRESETS['The Gentleman'],
     mode: 'auto'
   }, { autoCreated: true, createdAt: Date.now() });
-  try {
-    await setDoc(doc(brainDb, BRAINS, key), profile, { merge: true });
-    brainCache.set(key, { profile, at: Date.now() });
-    console.log('[BRAIN] 🧠 Auto-created default brain card for new contact ' + key);
-    return profile;
-  } catch (e) { console.warn('[BRAIN] auto-create failed:', e.message); return null; }
+  // Cache immediately and persist in background so brand-new customers never wait on a Firestore write.
+  brainCache.set(key, { profile, at: Date.now() });
+  setDoc(doc(brainDb, BRAINS, key), profile, { merge: true })
+    .then(() => console.log('[BRAIN] 🧠 Auto-created default brain card for new contact ' + key))
+    .catch((e) => console.warn('[BRAIN] auto-create failed:', e.message));
+  return profile;
 }
 
 // Used by waWebClient auto-reply: cached card, auto-create for new contacts
 export async function getBrainForReply(jid, name) {
   let profile = await getBrain(jid);
   if (profile) return profile;
-  if (jid && !jid.endsWith('@g.us')) return await maybeAutoCreateBrain(jid, name);
+  if (jid && !jid.endsWith('@g.us')) return await maybeAutoCreateBrain(jid, name, { knownMissing: true });
   return null;
 }
 
