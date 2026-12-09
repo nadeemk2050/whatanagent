@@ -10934,21 +10934,110 @@ Generate a detailed AI Brief JSON:
 // SHIPPING SETTINGS API — Shopify & Google Merchant
 // ============================================================
 
+// Shopify keeps the checkout methods in delivery profiles. The REST
+// shipping_zones view can return empty price_based_shipping_rates even when
+// the profile has active methods, so every read/write below goes through
+// GraphQL and only uses REST for the zone/location-group ids that the
+// GraphQL output types do not expose.
+async function fetchShopifyDeliveryProfiles(config, headers) {
+  const query = `query DeliveryProfiles {
+    shop { currencyCode }
+    deliveryProfiles(first: 25) {
+      nodes {
+        id
+        name
+        profileLocationGroups {
+          locationGroupZones(first: 20) {
+            nodes {
+              zone { name countries { code { countryCode } } }
+              methodDefinitions(first: 25) {
+                nodes {
+                  id
+                  name
+                  active
+                  rateProvider {
+                    __typename
+                    ... on DeliveryRateDefinition { price { amount currencyCode } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }`;
+  const res = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/graphql.json`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ query }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (json.errors?.length) throw new Error(json.errors.map((e) => e.message).join('; '));
+  const methodsByProfile = new Map();
+  for (const profile of json.data?.deliveryProfiles?.nodes || []) {
+    const methods = [];
+    for (const group of profile.profileLocationGroups || []) {
+      for (const zone of group.locationGroupZones?.nodes || []) {
+        const countryCodes = new Set((zone.countries || [])
+          .map((country) => String(country.code?.countryCode || '').toUpperCase())
+          .filter(Boolean));
+        for (const method of zone.methodDefinitions?.nodes || []) {
+          methods.push({
+            id: method.id,
+            name: method.name,
+            active: method.active !== false,
+            price: Number(method.rateProvider?.price?.amount || 0),
+            countryCodes,
+          });
+        }
+      }
+    }
+    methodsByProfile.set(profile.id, methods);
+  }
+  return {
+    profiles: json.data?.deliveryProfiles?.nodes || [],
+    methodsByProfile,
+    currency: json.data?.shop?.currencyCode || 'PKR',
+  };
+}
+
 // GET /api/shipping/shopify - Fetch current Shopify shipping zones & rates
 app.get('/api/shipping/shopify', async (req, res) => {
   const config = getRequestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
     return res.json({ zones: [], error: 'Shopify not connected' });
   }
+  const headers = {
+    'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+    'Content-Type': 'application/json',
+  };
   try {
-    const zonesRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/shipping_zones.json`, {
-      headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN }
-    });
+    const zonesRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/shipping_zones.json`, { headers });
     if (!zonesRes.ok) {
       return res.json({ zones: [], error: `Shopify API error: ${zonesRes.status}` });
     }
     const zonesData = await zonesRes.json();
-    res.json({ zones: zonesData.shipping_zones || [] });
+    const zones = zonesData.shipping_zones || [];
+    try {
+      const { methodsByProfile } = await fetchShopifyDeliveryProfiles(config, headers);
+      for (const zone of zones) {
+        if ((zone.price_based_shipping_rates || []).length) continue;
+        const zoneCodes = new Set((zone.countries || []).map((country) => String(country.code || '').toUpperCase()));
+        zone.price_based_shipping_rates = (methodsByProfile.get(zone.profile_id) || [])
+          .filter((method) => !zoneCodes.size || !method.countryCodes.size || [...zoneCodes].some((code) => method.countryCodes.has(code)))
+          .map((method) => ({
+            id: method.id,
+            name: method.name,
+            price: method.price,
+            min_order_subtotal: 0,
+            max_order_subtotal: 999999,
+          }));
+      }
+    } catch (error) {
+      console.warn('[Shipping] Delivery profile lookup failed:', error.message);
+    }
+    res.json({ zones });
   } catch (err) {
     console.error('[Shipping] Error fetching Shopify zones:', err);
     res.status(500).json({ error: err.message });
@@ -11030,8 +11119,10 @@ app.post('/api/shipping/shopify/update', async (req, res) => {
 });
 
 // POST /api/shipping/shopify/uniform-rate
-// Replace the price/weight rates in the Pakistan zone(s) with one flat
+// Replace every delivery method in the Pakistan zone(s) with one flat
 // per-order rate. Quantity never changes it: 299 per order covers any basket.
+// Uses delivery profiles (GraphQL) because the REST zone view cannot see or
+// delete profile methods - that is where the free delivery rate lived.
 app.post('/api/shipping/shopify/uniform-rate', async (req, res) => {
   const config = getRequestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
@@ -11045,24 +11136,24 @@ app.post('/api/shipping/shopify/uniform-rate', async (req, res) => {
   };
 
   try {
-    let hasShippingScope = false;
+    let scopes = [];
     try {
       const scopeRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/oauth/access_scopes.json`, { headers });
       if (scopeRes.ok) {
         const scopeData = await scopeRes.json();
-        hasShippingScope = (scopeData.access_scopes || []).some((scope) => scope.handle === 'write_shipping');
+        scopes = (scopeData.access_scopes || []).map((scope) => scope.handle);
       }
     } catch (e) { /* advisory only */ }
 
-    if (!hasShippingScope) {
+    if (!scopes.includes('write_shipping') && !scopes.includes('write_delivery_customizations')) {
       return res.json({
         ok: false,
         requiresManualAction: true,
-        error: 'The Shopify token does not have write_shipping permission.',
+        error: 'The Shopify token does not have shipping permission (write_shipping / write_delivery_customizations).',
         manualSteps: [
           'Shopify Admin → Settings → Apps and sales channels → Develop apps',
           'Open the app → Configuration → Admin API integration → Configure',
-          'Add the "write_shipping" scope, save and reinstall the app',
+          'Add the "write_shipping" and "write_delivery_customizations" scopes, save and reinstall the app',
           'Or set the rate manually in Shopify Admin → Settings → Shipping and delivery',
         ],
       });
@@ -11079,46 +11170,62 @@ app.post('/api/shipping/shopify/uniform-rate', async (req, res) => {
     const zones = pakistanZones.length ? pakistanZones : allZones;
     if (!zones.length) throw new Error('No Shopify shipping zones were found.');
 
+    const { profiles, methodsByProfile, currency } = await fetchShopifyDeliveryProfiles(config, headers);
+    const zonesByProfile = new Map();
+    for (const zone of zones) {
+      if (!zonesByProfile.has(zone.profile_id)) zonesByProfile.set(zone.profile_id, []);
+      zonesByProfile.get(zone.profile_id).push(zone);
+    }
+    const scopeCodes = pakistanZones.length ? new Set(['PK']) : null;
+
+    const mutation = `mutation UpdateProfile($id: ID!, $profile: DeliveryProfileInput!) {
+      deliveryProfileUpdate(id: $id, profile: $profile) {
+        profile { id name }
+        userErrors { field message }
+      }
+    }`;
+
     const results = [];
     const errors = [];
-    for (const zone of zones) {
-      const zoneId = zone.id;
-      const priceRates = Array.isArray(zone.price_based_shipping_rates) ? zone.price_based_shipping_rates : [];
-      const weightRates = Array.isArray(zone.weight_based_shipping_rates) ? zone.weight_based_shipping_rates : [];
+    for (const profile of profiles) {
+      const profileZones = zonesByProfile.get(profile.id) || [];
+      if (!profileZones.length) continue;
 
-      // Create the flat rate first so the zone never ends up with zero rates.
-      const addRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/shipping_zones/${zoneId}/price_based_shipping_rates.json`, {
+      const methods = (methodsByProfile.get(profile.id) || []).filter((method) =>
+        !scopeCodes || !method.countryCodes.size || [...scopeCodes].some((code) => method.countryCodes.has(code))
+      );
+      const input = {
+        name: profile.name,
+        locationGroupsToUpdate: profileZones.map((zone) => ({
+          id: zone.location_group_id,
+          zonesToUpdate: [{
+            id: zone.admin_graphql_api_id,
+            methodDefinitionsToCreate: [{
+              name: rateName,
+              active: true,
+              rateDefinition: { price: { amount: `${price}.0`, currencyCode: currency } },
+            }],
+          }],
+        })),
+      };
+      if (methods.length) input.methodDefinitionsToDelete = methods.map((method) => method.id);
+
+      const updateRes = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/graphql.json`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          price_based_shipping_rate: {
-            name: rateName,
-            price,
-            min_order_subtotal: 0,
-            max_order_subtotal: 999999,
-          },
-        }),
+        body: JSON.stringify({ query: mutation, variables: { id: profile.id, profile: input } }),
       });
-      if (!addRes.ok) {
-        errors.push(`Zone "${zone.name}": ${(await addRes.text()).slice(0, 160)}`);
-        continue;
-      }
-      const created = await addRes.json();
-      const newRateId = created.price_based_shipping_rate?.id;
-
-      let removed = 0;
-      for (const rate of priceRates) {
-        if (newRateId && String(rate.id) === String(newRateId)) continue;
-        const del = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/shipping_zones/${zoneId}/price_based_shipping_rates/${rate.id}.json`, { method: 'DELETE', headers });
-        if (del.ok || del.status === 404) removed += 1;
-        else errors.push(`Zone "${zone.name}": could not delete "${rate.name}".`);
-      }
-      for (const rate of weightRates) {
-        const del = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04/shipping_zones/${zoneId}/weight_based_shipping_rates/${rate.id}.json`, { method: 'DELETE', headers });
-        if (del.ok || del.status === 404) removed += 1;
-        else errors.push(`Zone "${zone.name}": could not delete weight rate "${rate.name}".`);
-      }
-      results.push({ zone: zone.name, zoneId, price, removed, rateName });
+      const updateJson = await updateRes.json().catch(() => ({}));
+      const userErrors = updateJson.data?.deliveryProfileUpdate?.userErrors || [];
+      if (updateJson.errors?.length) errors.push(...updateJson.errors.map((e) => `${profile.name}: ${e.message}`));
+      if (userErrors.length) errors.push(...userErrors.map((e) => `${profile.name}: ${e.message}`));
+      results.push({
+        zone: profile.name,
+        zoneId: profile.id,
+        price,
+        removed: methods.length,
+        rateName,
+      });
     }
 
     res.json({
@@ -11126,7 +11233,9 @@ app.post('/api/shipping/shopify/uniform-rate', async (req, res) => {
       price,
       zones: results,
       errors,
-      message: errors.length ? `Applied Rs. ${price} with ${errors.length} warning(s).` : `Rs. ${price} flat shipping applied to ${results.length} zone(s).`,
+      message: errors.length
+        ? `Applied Rs. ${price} with ${errors.length} warning(s).`
+        : `Rs. ${price} flat shipping applied to ${results.length} delivery profile(s).`,
     });
   } catch (err) {
     console.error('[Shipping] Uniform rate failed:', err);
