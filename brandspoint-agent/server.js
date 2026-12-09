@@ -3596,12 +3596,15 @@ app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) =>
     await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
       asset: { key: 'snippets/bl-product-card.liquid', value: fs.readFileSync(productCardPath, 'utf8') },
     });
+    await new Promise((resolve) => setTimeout(resolve, 550));
     await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
       asset: { key: 'snippets/brandlovers-fast-header.liquid', value: fs.readFileSync(headerPath, 'utf8') },
     });
+    await new Promise((resolve) => setTimeout(resolve, 550));
     await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
       asset: { key: 'templates/collection.json', value: fs.readFileSync(collectionTemplatePath, 'utf8') },
     });
+    await new Promise((resolve) => setTimeout(resolve, 550));
 
     const copyPreviewAsset = async (key) => {
       const token = await ensureStoreToken(store);
@@ -3614,6 +3617,7 @@ app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) =>
       await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
         asset: { key, value: sourceJson.asset.value },
       });
+      await new Promise((resolve) => setTimeout(resolve, 550));
       return true;
     };
     const requiredCoreFiles = ['layout/theme.liquid', 'config/settings_schema.json'];
