@@ -3460,6 +3460,38 @@ app.get('/api/shopify/theme/brandlovers/preview', async (req, res) => {
 });
 
 // Theme Controller: inspect and deploy the Brand Lovers Fast & Light homepage.
+app.get('/api/shopify/theme/brandlovers/asset-diagnostic', async (req, res) => {
+  const store = resolveStore(req);
+  if (!store) return res.status(400).json({ ok: false, error: 'No Shopify store is resolved for this request.' });
+  try {
+    const themes = await shopifyAdmin(store, 'GET', 'themes.json');
+    const main = (themes.themes || []).find((theme) => theme.role === 'main') || null;
+    if (!main) return res.json({ ok: false, store: store.key, themes: themes.themes || [], error: 'No main theme found.' });
+
+    const token = await ensureStoreToken(store);
+    const response = await fetch(`https://${store.domain}/admin/api/${process.env.SHOPIFY_API_VERSION || '2024-04'}/themes/${main.id}/assets.json`, {
+      method: 'GET',
+      headers: { 'X-Shopify-Access-Token': token, 'Content-Type': 'application/json' },
+    });
+    const text = await response.text();
+    let json = {};
+    try { json = text ? JSON.parse(text) : {}; } catch {}
+    res.json({
+      ok: response.ok,
+      store: store.key,
+      domain: store.domain,
+      theme: { id: main.id, name: main.name, role: main.role },
+      assetStatus: response.status,
+      assetCount: Array.isArray(json.assets) ? json.assets.length : 0,
+      assetSamples: (json.assets || []).slice(0, 12).map((asset) => asset.key),
+      error: response.ok ? '' : text.slice(0, 300),
+      credentialMode: store.token ? 'static-token' : 'client-credentials',
+    });
+  } catch (error) {
+    res.status(500).json({ ok: false, store: store.key, error: error.message });
+  }
+});
+
 app.get('/api/shopify/theme/brandlovers/status', async (req, res) => {
   const store = resolveStore(req);
   if (!store) return res.status(400).json({ ok: false, error: 'No Shopify store is resolved for this request.' });
