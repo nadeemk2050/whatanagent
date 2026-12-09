@@ -3593,6 +3593,26 @@ app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) =>
       asset: { key: 'templates/collection.json', value: fs.readFileSync(collectionTemplatePath, 'utf8') },
     });
 
+    const copyPreviewAsset = async (key) => {
+      const token = await ensureStoreToken(store);
+      const source = await fetch(`https://${store.domain}/admin/api/${process.env.SHOPIFY_API_VERSION || '2024-04'}/themes/${main.id}/assets.json?asset[key]=${encodeURIComponent(key)}`, {
+        headers: { 'X-Shopify-Access-Token': token, 'Content-Type': 'application/json' },
+      });
+      if (!source.ok) return false;
+      const sourceJson = await source.json().catch(() => ({}));
+      if (typeof sourceJson.asset?.value !== 'string') return false;
+      await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
+        asset: { key, value: sourceJson.asset.value },
+      });
+      return true;
+    };
+    const requiredCoreFiles = ['layout/theme.liquid', 'config/settings_schema.json'];
+    for (const key of requiredCoreFiles) {
+      const copied = await copyPreviewAsset(key);
+      if (!copied) throw new Error(`Could not copy required preview asset: ${key}`);
+    }
+    await copyPreviewAsset('config/settings_data.json');
+
     const previewUrl = `https://${store.key.replace(/^www\./, '')}/?preview_theme_id=${encodeURIComponent(previewTheme.id)}`;
     res.json({
       ok: true,
