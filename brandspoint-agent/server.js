@@ -3622,6 +3622,13 @@ app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) =>
       if (!copied) throw new Error(`Could not copy required preview asset: ${key}`);
     }
     await copyPreviewAsset('config/settings_data.json');
+    const liveAssetList = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json`);
+    const dependentKeys = (liveAssetList.assets || [])
+      .map((asset) => String(asset.key || ''))
+      .filter((key) => /^(snippets|sections)\//i.test(key));
+    for (const key of dependentKeys) {
+      await copyPreviewAsset(key);
+    }
 
     const previewUrl = `https://${store.key.replace(/^www\./, '')}/?preview_theme_id=${encodeURIComponent(previewTheme.id)}`;
     res.json({
