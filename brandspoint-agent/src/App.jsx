@@ -1208,6 +1208,8 @@ function App() {
   const [themeControllerStatus, setThemeControllerStatus] = useState(null);
   const [themeControllerBusy, setThemeControllerBusy] = useState(false);
   const [shippingPolicyBusy, setShippingPolicyBusy] = useState(false);
+  const [shippingRuleBusy, setShippingRuleBusy] = useState(false);
+  const [shippingRuleResult, setShippingRuleResult] = useState(null);
   const [themePreviewMode, setThemePreviewMode] = useState('desktop');
   const [themePreviewPath, setThemePreviewPath] = useState('/');
   const [themePreviewHtml, setThemePreviewHtml] = useState('');
@@ -3823,7 +3825,13 @@ Brands Point AE
   const applyShippingPolicy = async () => {
     setShippingPolicyBusy(true);
     try {
-      const res = await fetch('/api/shopify/pages/shipping-policy', { method: 'POST' });
+      const codCity = String(homepageLayout?.theme?.codCity || 'Karachi').trim() || 'Karachi';
+      const flatRate = Math.max(0, Number(homepageLayout?.theme?.shippingFlat ?? 299) || 299);
+      const res = await fetch('/api/shopify/pages/shipping-policy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ codCity, flatRate }),
+      });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Could not update the shipping policy.');
       showToast(data.message || 'Shipping policy updated.', 'success');
@@ -3831,6 +3839,44 @@ Brands Point AE
       showToast(error.message || 'Could not update the shipping policy.', 'error');
     } finally {
       setShippingPolicyBusy(false);
+    }
+  };
+
+  const applyShippingRule = async () => {
+    const flatRate = Math.max(0, Number(homepageLayout?.theme?.shippingFlat ?? 299) || 299);
+    const codCity = String(homepageLayout?.theme?.codCity || 'Karachi').trim() || 'Karachi';
+    setShippingRuleBusy(true);
+    setShippingRuleResult(null);
+    try {
+      const nextLayout = {
+        ...(homepageLayout || {}),
+        theme: { ...(homepageLayout?.theme || {}), shippingFlat: flatRate, codCity },
+      };
+      setHomepageLayout(nextLayout);
+      await persistThemeLayout(nextLayout);
+
+      const rateRes = await fetch('/api/shipping/shopify/uniform-rate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ price: flatRate, name: `Flat Shipping (Rs. ${flatRate})` }),
+      });
+      const rateData = await rateRes.json();
+      const pageRes = await fetch('/api/shopify/pages/shipping-policy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ codCity, flatRate }),
+      });
+      const pageData = await pageRes.json();
+      setShippingRuleResult({ rate: rateData, page: pageData });
+      if (!rateRes.ok || !rateData.ok) {
+        throw new Error(rateData.error || 'Could not apply the Shopify shipping rate.');
+      }
+      showToast(`Rs. ${flatRate} flat shipping applied. Policy page updated.`, 'success');
+      fetchShopifyShipping();
+    } catch (error) {
+      showToast(error.message || 'Could not apply the shipping rule.', 'error');
+    } finally {
+      setShippingRuleBusy(false);
     }
   };
 
@@ -5612,6 +5658,7 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                 setViewMode('theme-controller');
                 fetchHomepageBanner();
                 fetchThemeControllerStatus();
+                fetchShopifyShipping();
                 loadThemePreview('/');
               }}
             >
@@ -11024,7 +11071,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     {shippingPolicyBusy ? 'Updating…' : '🚚 Apply Shipping Policy'}
                   </button>
                   <p style={{ margin: '0.15rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                    Cash on delivery only for Karachi · Rs. 300 shipping all over Pakistan.
+                    Cash on delivery only for Karachi · Rs. 299 shipping all over Pakistan.
                   </p>
                 </div>
 
@@ -11276,6 +11323,122 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               <p style={{ margin: '0.65rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
                 Saving a category stores it here; press “Publish Fast Theme” to push the boxes to the live homepage. If an image is left empty, the collection’s featured image is used.
               </p>
+            </div>
+
+            {/* Shipping Policy Edit */}
+            <div className="panel">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>SHIPPING POLICY EDIT</h3>
+                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    One flat charge per order, regardless of quantity. Applying it replaces the store’s existing price/weight rates.
+                  </p>
+                </div>
+                <button className="btn btn-secondary" type="button" onClick={() => fetchShopifyShipping()} disabled={loadingShopifyShipping}>
+                  {loadingShopifyShipping ? 'Loading…' : '🔄 Refresh Shopify Rates'}
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: '0.65rem' }}>
+                <div className="form-group">
+                  <label style={{ fontSize: '0.78rem' }}>Flat shipping charge (Rs.)</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="0"
+                    value={homepageLayout?.theme?.shippingFlat ?? 299}
+                    onChange={(e) => setHomepageLayout({ ...(homepageLayout || {}), theme: { ...(homepageLayout?.theme || {}), shippingFlat: e.target.value } })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label style={{ fontSize: '0.78rem' }}>Cash-on-delivery city</label>
+                  <input
+                    className="form-input"
+                    value={homepageLayout?.theme?.codCity || 'Karachi'}
+                    onChange={(e) => setHomepageLayout({ ...(homepageLayout || {}), theme: { ...(homepageLayout?.theme || {}), codCity: e.target.value } })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label style={{ fontSize: '0.78rem' }}>Free shipping threshold</label>
+                  <input className="form-input" value="Never — flat rate on every order" disabled readOnly />
+                </div>
+              </div>
+
+              <div style={{ marginTop: '0.55rem', padding: '0.6rem 0.7rem', border: '1px dashed #FBCFE8', borderRadius: '8px', background: '#FFF7FA', fontSize: '0.74rem', color: '#831843' }}>
+                Cash on delivery only for {homepageLayout?.theme?.codCity || 'Karachi'} · Rs. {homepageLayout?.theme?.shippingFlat ?? 299} shipping on every order, quantity does not matter.
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+                <button className="btn btn-primary" type="button" onClick={applyShippingRule} disabled={shippingRuleBusy || themeControllerBusy}>
+                  {shippingRuleBusy ? 'Applying…' : `🚚 Apply Rs. ${homepageLayout?.theme?.shippingFlat ?? 299} to Shopify`}
+                </button>
+                <button className="btn btn-secondary" type="button" onClick={applyShippingPolicy} disabled={shippingPolicyBusy}>
+                  {shippingPolicyBusy ? 'Updating…' : '📄 Update Policy Page'}
+                </button>
+                <button className="btn btn-secondary" type="button" onClick={saveThemeSettings} disabled={themeControllerBusy}>
+                  💾 Save Rule
+                </button>
+              </div>
+              <p style={{ margin: '0.45rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                Apply updates Shopify checkout and the policy page. Press “Publish Fast Theme” afterwards to show the same rate in the cart drawer and header.
+              </p>
+
+              {shippingRuleResult?.rate?.requiresManualAction && (
+                <div className="panel" style={{ marginTop: '0.75rem', padding: '0.75rem', border: '1px solid rgba(251,191,36,.35)', background: 'rgba(251,191,36,.06)' }}>
+                  <strong style={{ fontSize: '0.82rem', color: 'var(--accent-warning)' }}>⚠️ Shopify needs the write_shipping scope</strong>
+                  <ol style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', fontSize: '0.74rem', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+                    {(shippingRuleResult.rate.manualSteps || []).map((step) => <li key={step}>{step}</li>)}
+                  </ol>
+                  <a className="btn btn-secondary" style={{ marginTop: '0.5rem' }} href="https://admin.shopify.com/store/brandloversofficial/settings/shipping" target="_blank" rel="noreferrer">Open Shopify Shipping Settings</a>
+                </div>
+              )}
+
+              {shippingRuleResult?.rate && !shippingRuleResult.rate.requiresManualAction && (
+                <div className="panel" style={{ marginTop: '0.75rem', padding: '0.75rem', border: '1px solid var(--border-color)' }}>
+                  <strong style={{ fontSize: '0.82rem' }}>{shippingRuleResult.rate.ok ? 'Shopify rates applied' : 'Shopify rate update failed'}</strong>
+                  <p style={{ margin: '0.3rem 0 0', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                    {shippingRuleResult.rate.error || shippingRuleResult.rate.message || 'Flat rate applied.'}
+                  </p>
+                  {Array.isArray(shippingRuleResult.rate.zones) && shippingRuleResult.rate.zones.map((zone) => (
+                    <div key={zone.zoneId} style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                      {zone.zone}: {zone.rateName} · Rs. {zone.price} · removed {zone.removed} old rate(s)
+                    </div>
+                  ))}
+                  {Array.isArray(shippingRuleResult.rate.errors) && shippingRuleResult.rate.errors.length > 0 && (
+                    <p style={{ margin: '0.35rem 0 0', fontSize: '0.72rem', color: 'var(--accent-red)' }}>{shippingRuleResult.rate.errors.join(' ')}</p>
+                  )}
+                  {shippingRuleResult.page && !shippingRuleResult.page.ok && (
+                    <p style={{ margin: '0.35rem 0 0', fontSize: '0.72rem', color: 'var(--accent-red)' }}>Policy page: {shippingRuleResult.page.error}</p>
+                  )}
+                </div>
+              )}
+
+              <div style={{ marginTop: '0.85rem', borderTop: '1px solid var(--border-color)', paddingTop: '0.65rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.4rem' }}>
+                  <strong style={{ fontSize: '0.8rem' }}>Current Shopify zones &amp; rates</strong>
+                  {shopifyShippingZones.length === 0 && <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Click Refresh Shopify Rates</span>}
+                </div>
+                {shopifyShippingZones.slice(0, 4).map((zone) => (
+                  <div key={zone.id} style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.5rem 0.6rem', marginBottom: '0.4rem', fontSize: '0.72rem' }}>
+                    <strong>{zone.name}</strong>
+                    <div style={{ color: 'var(--text-secondary)', marginTop: '0.15rem' }}>
+                      {(zone.price_based_shipping_rates || []).length === 0 ? (
+                        <span style={{ color: 'var(--accent-warning)' }}>No price-based rates</span>
+                      ) : zone.price_based_shipping_rates.map((rate) => (
+                        <span key={rate.id} style={{ marginRight: '0.75rem', color: Number(rate.price) === 0 ? 'var(--accent-red)' : 'var(--accent-success)' }}>
+                          {rate.name}: Rs. {rate.price}{Number(rate.min_order_subtotal) ? ` (min Rs. ${rate.min_order_subtotal})` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {shopifyShippingZones.length === 0 && !loadingShopifyShipping && (
+                  <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-muted)' }}>No zones returned. The token may need shipping access.</p>
+                )}
+                <p style={{ margin: '0.35rem 0 0', fontSize: '0.66rem', color: 'var(--text-muted)' }}>
+                  Carrier-calculated rates are controlled by the carrier app and cannot be removed here.
+                </p>
+              </div>
             </div>
           </div>
         ) : viewMode === 'pages-management' ? (
