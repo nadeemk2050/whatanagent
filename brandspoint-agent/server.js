@@ -3469,13 +3469,22 @@ app.get('/api/shopify/theme/brandlovers/status', async (req, res) => {
     if (!main) return res.status(404).json({ ok: false, error: 'No live main theme was found.' });
 
     const indexAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=templates/index.json`);
+    const collectionAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=templates/collection.json`);
     const sectionAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=sections/brandlovers-fast-theme.liquid`);
+    const collectionSectionAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=sections/brandlovers-collection.liquid`);
     const indexValue = indexAsset.asset?.value || '';
     let indexTemplate = null;
     try { indexTemplate = JSON.parse(indexValue); } catch (e) { indexTemplate = null; }
 
     const deployed = Boolean(indexTemplate && Object.values(indexTemplate.sections || {})
       .some((section) => section.type === 'brandlovers-fast-theme'));
+    const collectionTemplate = (() => {
+      try { return JSON.parse(collectionAsset.asset?.value || '{}'); } catch { return {}; }
+    })();
+    const collectionDeployed = Boolean(
+      collectionTemplate.sections &&
+      Object.values(collectionTemplate.sections).some((section) => section.type === 'brandlovers-collection')
+    );
 
     let collections = [];
     try {
@@ -3498,12 +3507,70 @@ app.get('/api/shopify/theme/brandlovers/status', async (req, res) => {
       ok: true,
       theme: { id: main.id, name: main.name, role: main.role },
       deployed,
+      collectionDeployed,
       sectionInstalled: Boolean(sectionAsset.asset?.value),
+      collectionSectionInstalled: Boolean(collectionSectionAsset.asset?.value),
       indexTemplate: indexTemplate,
       collections,
       backupAvailable: fs.existsSync(path.join(process.cwd(), 'backups', 'theme', 'brandlovers', 'index.json')),
     });
   } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
+app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) => {
+  const store = resolveStore(req);
+  if (!store) return res.status(400).json({ ok: false, error: 'No Shopify store is resolved for this request.' });
+
+  try {
+    const themes = await shopifyAdmin(store, 'GET', 'themes.json');
+    const main = (themes.themes || []).find((theme) => theme.role === 'main') || null;
+    if (!main) return res.status(404).json({ ok: false, error: 'No live main theme was found.' });
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const duplicateName = `Brand Lovers Collection Preview ${stamp}`;
+    const created = await shopifyAdmin(store, 'POST', 'themes.json', {
+      theme: {
+        name: duplicateName,
+        role: 'unpublished',
+        source_theme_id: main.id,
+      },
+    });
+    const previewTheme = created.theme;
+    if (!previewTheme?.id) throw new Error('Shopify did not return the duplicate theme ID.');
+
+    const collectionSectionPath = path.join(process.cwd(), 'theme-kit', 'brandlovers-collection.liquid');
+    const collectionTemplatePath = path.join(process.cwd(), 'templates', 'collection.json');
+    const productCardPath = path.join(process.cwd(), 'theme-kit', 'bl-product-card.liquid');
+    const headerPath = path.join(process.cwd(), 'theme-kit', 'brandlovers-fast-header.liquid');
+    if (!fs.existsSync(collectionSectionPath) || !fs.existsSync(collectionTemplatePath) || !fs.existsSync(productCardPath) || !fs.existsSync(headerPath)) {
+      throw new Error('Brand Lovers collection theme kit files are missing.');
+    }
+
+    await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
+      asset: { key: 'sections/brandlovers-collection.liquid', value: fs.readFileSync(collectionSectionPath, 'utf8') },
+    });
+    await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
+      asset: { key: 'snippets/bl-product-card.liquid', value: fs.readFileSync(productCardPath, 'utf8') },
+    });
+    await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
+      asset: { key: 'snippets/brandlovers-fast-header.liquid', value: fs.readFileSync(headerPath, 'utf8') },
+    });
+    await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
+      asset: { key: 'templates/collection.json', value: fs.readFileSync(collectionTemplatePath, 'utf8') },
+    });
+
+    const previewUrl = `https://${store.key.replace(/^www\./, '')}/?preview_theme_id=${encodeURIComponent(previewTheme.id)}`;
+    res.json({
+      ok: true,
+      theme: previewTheme,
+      previewUrl,
+      collectionPreviewUrl: `https://${store.key.replace(/^www\./, '')}/collections/best-selling-products?preview_theme_id=${encodeURIComponent(previewTheme.id)}`,
+      message: 'Duplicate theme preview created with the shared Brand Lovers collection layout.',
+    });
+  } catch (error) {
+    console.error('[Theme Controller] duplicate preview failed:', error);
     res.status(500).json({ ok: false, error: error.message });
   }
 });
@@ -3518,13 +3585,17 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     if (!main) return res.status(404).json({ ok: false, error: 'No live main theme was found.' });
 
     const sectionPath = path.join(process.cwd(), 'theme-kit', 'brandlovers-fast-theme.liquid');
+    const collectionSectionPath = path.join(process.cwd(), 'theme-kit', 'brandlovers-collection.liquid');
     const productCardPath = path.join(process.cwd(), 'theme-kit', 'bl-product-card.liquid');
     const headerPath = path.join(process.cwd(), 'theme-kit', 'brandlovers-fast-header.liquid');
-    if (!fs.existsSync(sectionPath) || !fs.existsSync(productCardPath) || !fs.existsSync(headerPath)) {
+    const collectionTemplatePath = path.join(process.cwd(), 'templates', 'collection.json');
+    if (!fs.existsSync(sectionPath) || !fs.existsSync(collectionSectionPath) || !fs.existsSync(productCardPath) || !fs.existsSync(headerPath) || !fs.existsSync(collectionTemplatePath)) {
       return res.status(500).json({ ok: false, error: 'Brand Lovers theme kit files are missing on the server.' });
     }
 
     const sectionSource = fs.readFileSync(sectionPath, 'utf8');
+    const collectionSectionSource = fs.readFileSync(collectionSectionPath, 'utf8');
+    const collectionTemplateSource = fs.readFileSync(collectionTemplatePath, 'utf8');
     const productCardSource = fs.readFileSync(productCardPath, 'utf8');
     const rawHeaderSource = fs.readFileSync(headerPath, 'utf8');
     const indexAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=templates/index.json`);
@@ -3645,6 +3716,9 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       asset: { key: 'sections/brandlovers-fast-theme.liquid', value: sectionSource },
     });
     await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
+      asset: { key: 'sections/brandlovers-collection.liquid', value: collectionSectionSource },
+    });
+    await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
       asset: { key: 'snippets/bl-product-card.liquid', value: productCardSource },
     });
     await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
@@ -3652,6 +3726,9 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     });
     await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
       asset: { key: 'templates/index.json', value: JSON.stringify(indexTemplate, null, 2) },
+    });
+    await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
+      asset: { key: 'templates/collection.json', value: collectionTemplateSource },
     });
 
     homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, enabled: theme.enabled !== false };

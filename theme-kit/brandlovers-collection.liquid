@@ -1,0 +1,218 @@
+{% comment %}
+  Brand Lovers - shared collection page.
+  Uses Shopify's native collection products, filters, sorting and pagination.
+{% endcomment %}
+
+<section class="bl-collection" style="--bl-accent: {{ section.settings.accent_primary | default: '#EC4899' }}; --bl-accent-hover: {{ section.settings.accent_hover | default: '#DB2777' }};">
+  <header class="bl-collection-hero">
+    {% if collection.image %}
+      {{ collection.image | image_url: width: 1800 | image_tag: loading: 'eager', width: 1800, alt: collection.title, class: 'bl-collection-hero-image' }}
+    {% else %}
+      <div class="bl-collection-hero-placeholder" aria-hidden="true"></div>
+    {% endif %}
+    <div class="bl-collection-hero-overlay"></div>
+    <div class="bl-collection-hero-content">
+      <nav class="bl-collection-breadcrumb" aria-label="Breadcrumb">
+        <a href="/">Home</a>
+        <span aria-hidden="true">/</span>
+        <span>{{ collection.title }}</span>
+      </nav>
+      <h1>{{ collection.title }}</h1>
+      {% if collection.description != blank %}
+        <div class="bl-collection-intro">{{ collection.description | strip_html | truncate: 220 }}</div>
+      {% endif %}
+      <span class="bl-collection-count">{{ collection.products_count }} products</span>
+    </div>
+  </header>
+
+  <div class="bl-collection-wrap">
+    <div class="bl-collection-toolbar">
+      <button type="button" class="bl-collection-filter-button" id="bl-collection-filter-open" aria-controls="bl-collection-filter-panel" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"/></svg>
+        Filter
+      </button>
+      <form class="bl-collection-sort" method="get">
+        {% for filter in collection.filters %}
+          {% if filter.values.size > 0 %}
+            {% for value in filter.active_values %}
+              <input type="hidden" name="{{ value.param_name }}" value="{{ value.value }}">
+            {% endfor %}
+          {% endif %}
+        {% endfor %}
+        <label for="bl-sort">Sort</label>
+        <select id="bl-sort" name="sort_by" onchange="this.form.submit()">
+          {% assign sort_by = collection.sort_by | default: collection.default_sort_by %}
+          {% for option in collection.sort_options %}
+            <option value="{{ option.value }}" {% if option.value == sort_by %}selected{% endif %}>{{ option.name }}</option>
+          {% endfor %}
+        </select>
+      </form>
+    </div>
+
+    <div class="bl-collection-layout">
+      <aside class="bl-collection-filters" id="bl-collection-filter-panel" aria-label="Collection filters">
+        <div class="bl-collection-filter-head">
+          <strong>Filter products</strong>
+          <button type="button" id="bl-collection-filter-close" aria-label="Close filters">&times;</button>
+        </div>
+        <form id="bl-collection-filter-form">
+          {% for filter in collection.filters %}
+            <details open>
+              <summary>{{ filter.label }}</summary>
+              {% case filter.type %}
+                {% when 'boolean' or 'list' %}
+                  {% for value in filter.values %}
+                    <label class="bl-filter-value">
+                      <input
+                        type="checkbox"
+                        name="{{ value.param_name }}"
+                        value="{{ value.value }}"
+                        {% if value.active %}checked{% endif %}
+                        {% if value.count == 0 and value.active == false %}disabled{% endif %}
+                        onchange="this.form.submit()"
+                      >
+                      <span>{{ value.label }}</span>
+                      <small>{{ value.count }}</small>
+                    </label>
+                  {% endfor %}
+                {% when 'price_range' %}
+                  <div class="bl-filter-price">
+                    <label>Min <input type="number" name="{{ filter.min_value.param_name }}" value="{{ filter.min_value.value | money_without_currency }}" min="0"></label>
+                    <label>Max <input type="number" name="{{ filter.max_value.param_name }}" value="{{ filter.max_value.value | money_without_currency }}" min="0"></label>
+                  </div>
+                  <button type="submit" class="bl-filter-apply">Apply price</button>
+              {% endcase %}
+            </details>
+          {% endfor %}
+        </form>
+      </aside>
+      <div class="bl-collection-main">
+        {% paginate collection.products by section.settings.products_per_page %}
+          {% if collection.products.size > 0 %}
+            <div class="bl-collection-grid">
+              {% for product in collection.products %}
+                {% render 'bl-product-card', product: product %}
+              {% endfor %}
+            </div>
+            {% if paginate.pages > 1 %}
+              <nav class="bl-collection-pagination" aria-label="Pagination">
+                {% if paginate.previous %}
+                  <a href="{{ paginate.previous.url }}" rel="prev" aria-label="Previous page">&larr;</a>
+                {% endif %}
+                {% for part in paginate.parts %}
+                  {% if part.is_link %}
+                    <a href="{{ part.url }}">{{ part.title }}</a>
+                  {% else %}
+                    <span class="active" aria-current="page">{{ part.title }}</span>
+                  {% endif %}
+                {% endfor %}
+                {% if paginate.next %}
+                  <a href="{{ paginate.next.url }}" rel="next" aria-label="Next page">&rarr;</a>
+                {% endif %}
+              </nav>
+            {% endif %}
+          {% else %}
+            <div class="bl-collection-empty">
+              <h2>No products found</h2>
+              <p>Try clearing your filters or visit the full catalogue.</p>
+              <a href="/collections/all">Shop all products</a>
+            </div>
+          {% endif %}
+        {% endpaginate %}
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .bl-collection { background:#fff; color:#111827; }
+  .bl-collection-hero { position:relative; min-height:260px; display:flex; align-items:flex-end; overflow:hidden; background:linear-gradient(135deg,#FCE7F3,#FFF7FA); }
+  .bl-collection-hero-image,.bl-collection-hero-placeholder { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .bl-collection-hero-placeholder { background:linear-gradient(135deg,#FCE7F3 0%,#FFF7FA 55%,#FBCFE8 100%); }
+  .bl-collection-hero-overlay { position:absolute; inset:0; background:linear-gradient(90deg,rgba(17,24,39,.62),rgba(17,24,39,.08)); }
+  .bl-collection-hero-content { position:relative; z-index:1; width:min(1280px,100%); margin:0 auto; padding:36px 24px; color:#fff; }
+  .bl-collection-breadcrumb { display:flex; align-items:center; gap:8px; margin-bottom:10px; font-size:12px; }
+  .bl-collection-breadcrumb a { color:#fff; text-decoration:none; }
+  .bl-collection-hero h1 { margin:0; max-width:720px; font-size:42px; line-height:1.05; }
+  .bl-collection-intro { max-width:620px; margin-top:10px; font-size:14px; line-height:1.6; }
+  .bl-collection-count { display:inline-block; margin-top:12px; padding:5px 10px; border-radius:999px; background:rgba(255,255,255,.16); backdrop-filter:blur(8px); font-size:11px; font-weight:800; }
+  .bl-collection-wrap { max-width:1280px; margin:0 auto; padding:22px 24px 48px; }
+  .bl-collection-toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:18px; }
+  .bl-collection-filter-button { height:44px; border:1px solid #FBCFE8; border-radius:999px; background:#fff; color:#111827; display:none; align-items:center; gap:8px; padding:0 14px; font-weight:800; cursor:pointer; }
+  .bl-collection-filter-button svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; }
+  .bl-collection-sort { margin-left:auto; display:flex; align-items:center; gap:8px; }
+  .bl-collection-sort label { color:#6B7280; font-size:12px; }
+  .bl-collection-sort select { height:44px; min-width:170px; border:1px solid #FBCFE8; border-radius:999px; background:#FFF7FA; color:#111827; padding:0 38px 0 14px; font-weight:700; }
+  .bl-collection-layout { display:grid; grid-template-columns:220px minmax(0,1fr); gap:24px; align-items:start; }
+  .bl-collection-filters { border:1px solid #FCE7F3; border-radius:14px; background:#fff; padding:10px 12px; }
+  .bl-collection-filter-head { display:none; }
+  .bl-collection-filters details { border-bottom:1px solid #FCE7F3; padding:10px 0; }
+  .bl-collection-filters details:last-child { border-bottom:0; }
+  .bl-collection-filters summary { cursor:pointer; font-size:13px; font-weight:800; list-style:none; }
+  .bl-filter-value { display:grid; grid-template-columns:18px 1fr auto; align-items:center; gap:8px; min-height:34px; font-size:12px; }
+  .bl-filter-value input { accent-color:var(--bl-accent-hover); }
+  .bl-filter-value small { color:#9CA3AF; }
+  .bl-filter-price { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; }
+  .bl-filter-price label { font-size:11px; color:#6B7280; }
+  .bl-filter-price input { width:100%; height:38px; margin-top:4px; border:1px solid #FBCFE8; border-radius:8px; padding:0 8px; }
+  .bl-filter-apply { width:100%; height:38px; border:0; border-radius:8px; background:#FFF7FA; color:var(--bl-accent-hover); font-weight:800; cursor:pointer; }
+  .bl-collection-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+  .bl-collection-grid .bl-fast-product-card { border:1px solid #F3DCE5; border-radius:14px; overflow:hidden; background:#fff; }
+  .bl-collection-grid .bl-fast-product-media { position:relative; aspect-ratio:1/1; overflow:hidden; background:#FFF7FA; }
+  .bl-collection-grid .bl-fast-product-media img { width:100%; height:100%; object-fit:cover; display:block; }
+  .bl-collection-grid .bl-fast-card-add { opacity:1; transform:translateY(0); }
+  .bl-collection-grid .bl-fast-product-info strong { min-height:38px; }
+  .bl-collection-pagination { display:flex; justify-content:center; align-items:center; gap:6px; margin-top:28px; }
+  .bl-collection-pagination a,.bl-collection-pagination span { min-width:38px; height:38px; display:grid; place-items:center; border:1px solid #FBCFE8; border-radius:999px; color:#374151; text-decoration:none; font-size:12px; }
+  .bl-collection-pagination .active { background:var(--bl-accent-hover); border-color:var(--bl-accent-hover); color:#fff; }
+  .bl-collection-empty { min-height:280px; border:1px solid #FCE7F3; border-radius:14px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; background:#FFF7FA; }
+  .bl-collection-empty h2 { margin:0; }
+  .bl-collection-empty p { color:#6B7280; }
+  .bl-collection-empty a { background:var(--bl-accent-hover); color:#fff; text-decoration:none; border-radius:999px; padding:10px 16px; font-size:12px; font-weight:800; }
+  @media (max-width:989px) { .bl-collection-grid{grid-template-columns:repeat(3,minmax(0,1fr));} }
+  @media (max-width:767px) {
+    .bl-collection-hero { min-height:220px; }
+    .bl-collection-hero-overlay { background:linear-gradient(0deg,rgba(17,24,39,.72),rgba(17,24,39,.02)); }
+    .bl-collection-hero-content { padding:24px 16px; }
+    .bl-collection-hero h1 { font-size:30px; }
+    .bl-collection-intro { font-size:12px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+    .bl-collection-wrap { padding:14px 12px 36px; }
+    .bl-collection-filter-button { display:inline-flex; }
+    .bl-collection-sort label { display:none; }
+    .bl-collection-sort select { min-width:145px; }
+    .bl-collection-layout { display:block; }
+    .bl-collection-filters { position:fixed; left:0; bottom:0; top:auto; width:100%; max-height:78vh; overflow-y:auto; z-index:10100; border:0; border-radius:18px 18px 0 0; padding:10px 16px 20px; transform:translateY(105%); transition:transform .22s ease; box-shadow:0 -16px 40px rgba(17,24,39,.18); }
+    .bl-collection-filters.open { transform:translateY(0); }
+    .bl-collection-filter-head { display:flex; justify-content:space-between; align-items:center; height:48px; }
+    .bl-collection-filter-head button { border:0; background:transparent; font-size:28px; cursor:pointer; }
+    .bl-collection-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  }
+</style>
+
+<script>
+  (function(){
+    var open = document.getElementById('bl-collection-filter-open');
+    var close = document.getElementById('bl-collection-filter-close');
+    var panel = document.getElementById('bl-collection-filter-panel');
+    if (!open || !close || !panel) return;
+    function setOpen(value) {
+      panel.classList.toggle('open', value);
+      open.setAttribute('aria-expanded', value ? 'true' : 'false');
+      document.body.style.overflow = value ? 'hidden' : '';
+    }
+    open.addEventListener('click', function(){ setOpen(true); });
+    close.addEventListener('click', function(){ setOpen(false); });
+  })();
+</script>
+
+{% schema %}
+{
+  "name": "Brand Lovers Collection",
+  "settings": [
+    {"type":"range","id":"products_per_page","label":"Products per page","min":8,"max":48,"step":4,"default":24},
+    {"type":"color","id":"accent_primary","label":"Accent","default":"#EC4899"},
+    {"type":"color","id":"accent_hover","label":"Accent hover","default":"#DB2777"}
+  ],
+  "presets": [{"name":"Brand Lovers Collection"}]
+}
+{% endschema %}

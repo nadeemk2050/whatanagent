@@ -1,0 +1,15 @@
+{
+  "sections": {
+    "brandlovers_collection": {
+      "type": "brandlovers-collection",
+      "settings": {
+        "products_per_page": 24,
+        "accent_primary": "#EC4899",
+        "accent_hover": "#DB2777"
+      }
+    }
+  },
+  "order": [
+    "brandlovers_collection"
+  ]
+}
