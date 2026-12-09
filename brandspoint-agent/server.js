@@ -3572,27 +3572,6 @@ app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) =>
     const previewTheme = created.theme;
     if (!previewTheme?.id) throw new Error('Shopify did not return the duplicate theme ID.');
 
-    const coreAssetKeys = [
-      'layout/theme.liquid',
-      'config/settings_schema.json',
-      'config/settings_data.json',
-      'snippets/search.liquid',
-      'snippets/minicart.liquid',
-      'snippets/menu_mobile.liquid',
-      'snippets/popup_cookie.liquid',
-      'snippets/menu.liquid',
-      'snippets/header.liquid',
-      'templates/index.json',
-    ];
-    for (const key of coreAssetKeys) {
-      const asset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=${encodeURIComponent(key)}`);
-      if (typeof asset.asset?.value === 'string') {
-        await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
-          asset: { key, value: asset.asset.value },
-        });
-      }
-    }
-
     const collectionSectionPath = path.join(process.cwd(), 'theme-kit', 'brandlovers-collection.liquid');
     const collectionTemplatePath = path.join(process.cwd(), 'templates', 'collection.json');
     const productCardPath = path.join(process.cwd(), 'theme-kit', 'bl-product-card.liquid');
