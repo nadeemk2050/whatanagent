@@ -3528,8 +3528,8 @@ app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) =>
     const main = (themes.themes || []).find((theme) => theme.role === 'main') || null;
     if (!main) return res.status(404).json({ ok: false, error: 'No live main theme was found.' });
 
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const duplicateName = `Brand Lovers Collection Preview ${stamp}`;
+    const stamp = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 10);
+    const duplicateName = `BL Collection Preview ${stamp}`.slice(0, 50);
     const created = await shopifyAdmin(store, 'POST', 'themes.json', {
       theme: {
         name: duplicateName,
