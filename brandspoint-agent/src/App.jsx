@@ -1818,6 +1818,7 @@ function App() {
       let successes = 0;
       let failures = 0;
       const errors = [];
+      const results = [];
       while (!complete) {
         const res = await fetch('/api/products/bulk-optimize-seo', {
           method: 'POST',
@@ -1829,11 +1830,12 @@ function App() {
         successes += data.successes || 0;
         failures += data.failures || 0;
         if (Array.isArray(data.errors)) errors.push(...data.errors);
+        if (Array.isArray(data.optimized)) results.push(...data.optimized.map((entry) => ({ ...entry, status: entry.status || 'success' })));
         complete = Boolean(data.complete);
         offset = data.nextOffset || offset + limit;
         if (!complete) await new Promise((resolve) => setTimeout(resolve, 1500));
       }
-      setInventorySeoResult({ successes, failures, errors });
+      setInventorySeoResult({ successes, failures, errors, results });
       const refreshed = await fetch('/api/products?refresh=true');
       const refreshedData = await refreshed.json();
       if (refreshedData.products) setProducts(refreshedData.products);
@@ -13418,6 +13420,22 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                               {inventorySeoResult && (
                                 <div style={{ marginTop: '0.75rem', padding: '0.75rem', borderRadius: '8px', border: '1px solid rgba(16,185,129,0.25)', background: 'rgba(16,185,129,0.06)', fontSize: '0.78rem' }}>
                                   <strong>SEO optimization:</strong> {inventorySeoResult.successes} successful · {inventorySeoResult.failures} failed
+                                  {Array.isArray(inventorySeoResult.results) && inventorySeoResult.results.length > 0 && (
+                                    <div style={{ marginTop: '0.45rem', maxHeight: '170px', overflowY: 'auto', fontSize: '0.74rem' }}>
+                                      <div style={{ fontWeight: 700, color: 'var(--accent-success)', marginBottom: '0.25rem' }}>✅ Optimized products</div>
+                                      {inventorySeoResult.results.filter((r) => r.status === 'success').map((r, i) => (
+                                        <div key={`${r.id}-ok-${i}`}>• {r.title}</div>
+                                      ))}
+                                      {inventorySeoResult.results.some((r) => r.status !== 'success') && (
+                                        <>
+                                          <div style={{ fontWeight: 700, color: 'var(--accent-error)', margin: '0.4rem 0 0.25rem' }}>⚠️ Not optimized</div>
+                                          {inventorySeoResult.results.filter((r) => r.status !== 'success').map((r, i) => (
+                                            <div key={`${r.id}-bad-${i}`} style={{ color: 'var(--accent-error)' }}>• {r.title}</div>
+                                          ))}
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               )}
 
