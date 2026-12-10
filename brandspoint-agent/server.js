@@ -699,6 +699,7 @@ async function callDeepSeek(prompt, { system = '', config, json = true } = {}) {
   const models = [...new Set([
     'deepseek-v4.1-flash',
     process.env.DEEPSEEK_MODEL,
+    'deepseek-flash',
     'deepseek-v4-flash',
     'deepseek-chat',
   ].filter(Boolean))];
@@ -748,6 +749,27 @@ async function generateWithModel({ prompt, system = '', selectedModel, config, j
   if (family === 'qwen') return { text: await callQwen(prompt, { system, json }), provider: 'qwen' };
   if (family === 'deepseek') return { text: await callDeepSeek(prompt, { system, config, json }), provider: 'deepseek' };
   return { text: await callGemini(prompt, { config, system }), provider: 'gemini' };
+}
+
+// Product/SEO generation: DeepSeek V4.1 Flash first, then Qwen, then Gemini.
+// A provider whose key is missing is skipped instead of failing the request.
+async function generateSeoWithFallback({ prompt, system = '', config, json = true }) {
+  const attempts = [
+    ['deepseek', () => callDeepSeek(prompt, { system, config, json })],
+    ['qwen', () => callQwen(prompt, { system, json })],
+    ['gemini', () => callGemini(prompt, { config, system })],
+  ];
+  const failures = [];
+  for (const [provider, run] of attempts) {
+    try {
+      const text = String(await run() || '').trim();
+      if (text) return { text, provider, failures };
+      failures.push(`${provider}: empty response`);
+    } catch (err) {
+      failures.push(`${provider}: ${err.message}`);
+    }
+  }
+  throw new Error(`All AI providers failed. ${failures.join(' | ')}`);
 }
 
 // 🛒 Store API — the single write path from OTACCOUNT to a live shop. Every route is
@@ -5835,7 +5857,6 @@ app.post('/api/generate-seo', async (req, res) => {
     enrichCatalogue, refreshSourcePrices, sku, barcode, brand, priceSources, faqCount, tasks,
     price, currency, productUrl, availability
   } = req.body;
-  const selectedModel = 'qwen';
 
   const minWords = Math.min(700, Math.max(300, Number.parseInt(minEnglishWords, 10) || 300));
   const imageOptInstruction = optimizeImages === false 
@@ -5992,10 +6013,9 @@ IDENTIFIER RULES: propose a SKU pattern based on brand, category, size and shade
 
 Ensure every image alt is unique and describes that specific image (product bottle, texture swatch, arm swatches, before/after, shade range).${faqInstruction}`;
 
-    const out = await generateWithModel({
+    const out = await generateSeoWithFallback({
       prompt,
       system: 'You are a professional Shopify SEO specialist and copywriter. Return only the requested JSON, no markdown.',
-      selectedModel,
       config,
     });
     const text = out.text;
@@ -6046,7 +6066,7 @@ Ensure every image alt is unique and describes that specific image (product bott
           images: (m.images || []).slice(0, 3),
         })),
       };
-      res.json({ ...seoFinal, catalogue, faqs, seoAudit: audit, jsonLd });
+      res.json({ ...seoFinal, catalogue, faqs, seoAudit: audit, jsonLd, aiProvider: out.provider });
     } catch (parseError) {
       res.status(500).json({ error: 'AI returned invalid JSON format', raw: text });
     }
@@ -6718,10 +6738,9 @@ Currency: ${config.storeCurrency || 'Rs'}
 Minimum English description words: ${minEnglishWords}
 FAQ count: ${faqCount}`;
 
-        const out = await generateWithModel({
+        const out = await generateSeoWithFallback({
           prompt,
           system: 'Return strict JSON only. Use English text only. Never change the product title or inventory. Never invent product facts.',
-          selectedModel: 'qwen',
           config,
           json: true,
         });
