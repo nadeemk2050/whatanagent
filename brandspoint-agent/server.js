@@ -3818,18 +3818,18 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     const mobileMenuHtml = menuItems.map((item) => `  <a href="${htmlEscape(item.url)}">${htmlEscape(item.label)}</a>`).join('\n');
 
     let headerSource = rawHeaderSource
-      .replace(/\{%\s*assign\s+bl_announcement_enabled\s*=\s*[^%]+%\}/, `{% assign bl_announcement_enabled = ${hsAnnounce.enabled} %}`)
-      .replace(/\{%\s*assign\s+bl_announcement_badge\s*=\s*[^%]+%\}/, `{% assign bl_announcement_badge = '${liquidStr(hsAnnounce.badge)}' %}`)
-      .replace(/\{%\s*assign\s+bl_announcement_text\s*=\s*[^%]+%\}/, `{% assign bl_announcement_text = '${liquidStr(headerAnnouncementText)}' %}`)
-      .replace(/\{%\s*assign\s+bl_shipping_flat\s*=\s*[^%]+%\}/, `{% assign bl_shipping_flat = ${shippingFlat} %}`)
-      .replace(/\{%\s*assign\s+bl_announcement_link\s*=\s*[^%]+%\}/, `{% assign bl_announcement_link = '${liquidStr(hsAnnounce.link)}' %}`)
-      .replace(/\{%\s*assign\s+bl_accent_primary\s*=\s*[^%]+%\}/, `{% assign bl_accent_primary = '${liquidStr(theme.accentPrimary || '#EC4899')}' %}`)
-      .replace(/\{%\s*assign\s+bl_accent_hover\s*=\s*[^%]+%\}/, `{% assign bl_accent_hover = '${liquidStr(theme.accentHover || '#DB2777')}' %}`)
-      .replace(/\{%\s*assign\s+bl_show_search\s*=\s*[^%]+%\}/, `{% assign bl_show_search = ${hsHeader.showSearch} %}`)
-      .replace(/\{%\s*assign\s+bl_show_account\s*=\s*[^%]+%\}/, `{% assign bl_show_account = ${hsHeader.showAccount} %}`)
-      .replace(/\{%\s*assign\s+bl_show_cart\s*=\s*[^%]+%\}/, `{% assign bl_show_cart = ${hsHeader.showCart} %}`)
-      .replace(/\{%\s*assign\s+bl_menu_show\s*=\s*[^%]+%\}/, `{% assign bl_menu_show = ${hsMenu.show} %}`)
-      .replace(/\{%\s*assign\s+bl_search_placeholder\s*=\s*[^%]+%\}/, `{% assign bl_search_placeholder = '${htmlEscape(hsHeader.searchPlaceholder)}' %}`);
+      .replace(/\{%\s*assign\s+bl_announcement_enabled\s*=\s*[\s\S]*?%\}/, `{% assign bl_announcement_enabled = ${hsAnnounce.enabled} %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_badge\s*=\s*[\s\S]*?%\}/, `{% assign bl_announcement_badge = '${liquidStr(hsAnnounce.badge)}' %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_text\s*=\s*[\s\S]*?%\}/, `{% assign bl_announcement_text = '${liquidStr(headerAnnouncementText)}' %}`)
+      .replace(/\{%\s*assign\s+bl_shipping_flat\s*=\s*[\s\S]*?%\}/, `{% assign bl_shipping_flat = ${shippingFlat} %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_link\s*=\s*[\s\S]*?%\}/, `{% assign bl_announcement_link = '${liquidStr(hsAnnounce.link)}' %}`)
+      .replace(/\{%\s*assign\s+bl_accent_primary\s*=\s*[\s\S]*?%\}/, `{% assign bl_accent_primary = '${liquidStr(theme.accentPrimary || '#EC4899')}' %}`)
+      .replace(/\{%\s*assign\s+bl_accent_hover\s*=\s*[\s\S]*?%\}/, `{% assign bl_accent_hover = '${liquidStr(theme.accentHover || '#DB2777')}' %}`)
+      .replace(/\{%\s*assign\s+bl_show_search\s*=\s*[\s\S]*?%\}/, `{% assign bl_show_search = ${hsHeader.showSearch} %}`)
+      .replace(/\{%\s*assign\s+bl_show_account\s*=\s*[\s\S]*?%\}/, `{% assign bl_show_account = ${hsHeader.showAccount} %}`)
+      .replace(/\{%\s*assign\s+bl_show_cart\s*=\s*[\s\S]*?%\}/, `{% assign bl_show_cart = ${hsHeader.showCart} %}`)
+      .replace(/\{%\s*assign\s+bl_menu_show\s*=\s*[\s\S]*?%\}/, `{% assign bl_menu_show = ${hsMenu.show} %}`)
+      .replace(/\{%\s*assign\s+bl_search_placeholder\s*=\s*[\s\S]*?%\}/, `{% assign bl_search_placeholder = '${htmlEscape(hsHeader.searchPlaceholder)}' %}`);
     headerSource = replaceBetween(headerSource, '/* BL_HEADER_STYLE_START */', '/* BL_HEADER_STYLE_END */', headerCss);
     headerSource = replaceBetween(headerSource, '<!-- BL_ANNOUNCEMENT_START -->', '<!-- BL_ANNOUNCEMENT_END -->', announcementHtml);
     headerSource = replaceBetween(headerSource, '<!-- BL_DESKTOP_MENU_START -->', '<!-- BL_DESKTOP_MENU_END -->', desktopMenuHtml);
