@@ -3,15 +3,12 @@
   Live Shopify collections, no duplicated product data, no external framework.
 {% endcomment %}
 
-{% assign promo_json = section.settings.promo_settings %}
-{% if promo_json == blank %}{% assign promo_json = '{}' %}{% endif %}
-{% assign promo = promo_json | parse_json %}
-{% assign promo_enabled = promo.enabled %}
+{% assign promo_enabled = section.settings.promo_enabled %}
 {% if promo_enabled == nil %}{% assign promo_enabled = section.settings.announcement_enabled %}{% endif %}
-{% assign promo_badge = promo.badge | default: section.settings.announcement_badge %}
-{% assign promo_text = promo.messages | default: section.settings.announcement_text %}
-{% assign promo_link = promo.link | default: section.settings.announcement_link %}
-{% assign promo_marquee = promo.marquee | default: 'none' %}
+{% assign promo_badge = section.settings.promo_badge | default: section.settings.announcement_badge %}
+{% assign promo_text = section.settings.promo_text | default: section.settings.announcement_text %}
+{% assign promo_link = section.settings.promo_link | default: section.settings.announcement_link %}
+{% assign promo_marquee = section.settings.promo_marquee | default: 'none' %}
 {% assign promo_text_flat = promo_text | newline_to_br | replace: '<br />', ' · ' | strip_html %}
 
 <section class="bl-fast-theme" style="--bl-accent: {{ section.settings.accent_primary | default: '#EC4899' }}; --bl-accent-hover: {{ section.settings.accent_hover | default: '#DB2777' }};">
@@ -19,7 +16,7 @@
     {% if promo_badge != blank or promo_text != blank %}
       {% if promo_marquee == 'left' or promo_marquee == 'right' %}
         <div class="bl-fast-announcement bl-fast-announcement-marquee" data-bl-marquee="{{ promo_marquee }}">
-          <div class="bl-fast-announcement-track" style="animation-duration: {{ promo.speed | default: 20 }}s; animation-direction: {% if promo_marquee == 'right' %}reverse{% else %}normal{% endif %};">
+          <div class="bl-fast-announcement-track" style="animation-duration: {{ section.settings.promo_speed | default: 20 }}s; animation-direction: {% if promo_marquee == 'right' %}reverse{% else %}normal{% endif %};">
             {% for i in (1..2) %}
               {% if promo_badge != blank %}<span class="bl-fast-announcement-badge">{{ promo_badge | escape }}</span>{% endif %}
               {% if promo_link != blank %}<a href="{{ promo_link | escape }}">{{ promo_text_flat | escape }}</a>{% else %}<span class="bl-fast-announcement-text">{{ promo_text_flat | escape }}</span>{% endif %}
@@ -243,18 +240,18 @@
 
 <style>
   .bl-fast-announcement {
-    background: {{ promo.bg | default: '#EC4899' }};
-    color: {{ promo.color | default: '#FFFFFF' }};
-    min-height: {{ promo.height | default: 48 }}px;
-    padding: 0 {{ promo.paddingX | default: 16 }}px;
-    border-bottom: {{ promo.borderWidth | default: 0 }}px solid {{ promo.borderColor | default: '#DB2777' }};
-    border-radius: {{ promo.radius | default: 0 }}px;
-    font-family: {{ promo.fontFamily | default: 'system-ui, -apple-system, Segoe UI, sans-serif' }};
-    font-size: {{ promo.fontSize | default: 12 }}px;
-    font-weight: {{ promo.fontWeight | default: 700 }};
-    letter-spacing: {{ promo.letterSpacing | default: 0 }}px;
-    text-transform: {{ promo.transform | default: 'uppercase' }};
-    text-align: {{ promo.align | default: 'center' }};
+    background: {{ section.settings.promo_bg | default: '#EC4899' }};
+    color: {{ section.settings.promo_color | default: '#FFFFFF' }};
+    min-height: {{ section.settings.promo_height | default: 48 }}px;
+    padding: 0 {{ section.settings.promo_padding | default: 16 }}px;
+    border-bottom: {{ section.settings.promo_border_width | default: 0 }}px solid {{ section.settings.promo_border_color | default: '#DB2777' }};
+    border-radius: {{ section.settings.promo_radius | default: 0 }}px;
+    font-family: {{ section.settings.promo_font_family | default: 'system-ui, -apple-system, Segoe UI, sans-serif' }};
+    font-size: {{ section.settings.promo_font_size | default: 12 }}px;
+    font-weight: {{ section.settings.promo_font_weight | default: 700 }};
+    letter-spacing: {{ section.settings.promo_letter_spacing | default: 0 }}px;
+    text-transform: {{ section.settings.promo_transform | default: 'uppercase' }};
+    text-align: {{ section.settings.promo_align | default: 'center' }};
     display: flex;
     align-items: center;
     justify-content: center;
@@ -262,13 +259,13 @@
   }
   .bl-fast-announcement-badge {
     display: inline-block;
-    background: {{ promo.badgeBg | default: '#FFFFFF' }};
-    color: {{ promo.badgeColor | default: '#DB2777' }};
+    background: {{ section.settings.promo_badge_bg | default: '#FFFFFF' }};
+    color: {{ section.settings.promo_badge_color | default: '#DB2777' }};
     border-radius: 999px;
     padding: 4px 10px;
     font-weight: 800;
   }
-  .bl-fast-announcement a { color: {{ promo.color | default: '#FFFFFF' }}; text-decoration: underline; }
+  .bl-fast-announcement a { color: {{ section.settings.promo_color | default: '#FFFFFF' }}; text-decoration: underline; }
   .bl-fast-announcement-text { background: transparent; color: inherit; padding: 0; }
   .bl-fast-announcement-marquee { display: block; overflow: hidden; padding: 0; }
   .bl-fast-announcement-track {
@@ -297,7 +294,27 @@
     {"type":"text","id":"announcement_badge","label":"Announcement badge","default":"FLASH DEAL"},
     {"type":"text","id":"announcement_text","label":"Announcement text","default":"CASH ON DELIVERY IN KARACHI · RS 299 SHIPPING ALL OVER PAKISTAN"},
     {"type":"url","id":"announcement_link","label":"Announcement link"},
-    {"type":"textarea","id":"promo_settings","label":"Promo bar settings (JSON - managed by Theme Controller)"},
+    {"type":"checkbox","id":"promo_enabled","label":"Show promo bar","default":true},
+    {"type":"text","id":"promo_badge","label":"Promo badge","default":"FLASH DEAL"},
+    {"type":"textarea","id":"promo_text","label":"Promo text","default":"CASH ON DELIVERY IN KARACHI · RS 299 SHIPPING ALL OVER PAKISTAN"},
+    {"type":"url","id":"promo_link","label":"Promo link"},
+    {"type":"select","id":"promo_marquee","label":"Promo movement","default":"none","options":[{"value":"none","label":"Not moving"},{"value":"left","label":"Right to left"},{"value":"right","label":"Left to right"}]},
+    {"type":"range","id":"promo_speed","label":"Loop time (seconds)","min":5,"max":120,"step":1,"default":20},
+    {"type":"range","id":"promo_height","label":"Height (px)","min":20,"max":120,"step":1,"default":48},
+    {"type":"range","id":"promo_padding","label":"Side padding (px)","min":0,"max":80,"step":1,"default":16},
+    {"type":"range","id":"promo_font_size","label":"Font size (px)","min":8,"max":32,"step":1,"default":12},
+    {"type":"range","id":"promo_font_weight","label":"Font weight","min":300,"max":900,"step":100,"default":700},
+    {"type":"range","id":"promo_letter_spacing","label":"Letter spacing (px)","min":-2,"max":10,"step":0.5,"default":0},
+    {"type":"range","id":"promo_border_width","label":"Border width (px)","min":0,"max":10,"step":1,"default":0},
+    {"type":"range","id":"promo_radius","label":"Corner radius (px)","min":0,"max":60,"step":1,"default":0},
+    {"type":"color","id":"promo_bg","label":"Background","default":"#EC4899"},
+    {"type":"color","id":"promo_color","label":"Text color","default":"#FFFFFF"},
+    {"type":"color","id":"promo_badge_bg","label":"Badge background","default":"#FFFFFF"},
+    {"type":"color","id":"promo_badge_color","label":"Badge text","default":"#DB2777"},
+    {"type":"color","id":"promo_border_color","label":"Border color","default":"#DB2777"},
+    {"type":"select","id":"promo_transform","label":"Text case","default":"uppercase","options":[{"value":"none","label":"As typed"},{"value":"uppercase","label":"UPPERCASE"},{"value":"lowercase","label":"lowercase"},{"value":"capitalize","label":"Capitalize"}]},
+    {"type":"select","id":"promo_align","label":"Alignment","default":"center","options":[{"value":"left","label":"Left"},{"value":"center","label":"Center"},{"value":"right","label":"Right"}]},
+    {"type":"text","id":"promo_font_family","label":"Font family","default":"system-ui, -apple-system, Segoe UI, sans-serif"},
     {"type":"color","id":"accent_primary","label":"Primary accent","default":"#EC4899"},
     {"type":"color","id":"accent_hover","label":"Hover accent","default":"#DB2777"},
     {"type":"checkbox","id":"category_boxes_enabled","label":"Use editable category boxes","default":false},

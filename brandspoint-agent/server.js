@@ -3738,22 +3738,102 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       ? SHIPPING_ANNOUNCEMENT
       : rawAnnouncement;
     const headerSettings = normalizeHeaderSettings(theme.headerSettings);
-    const headerSettingsJson = JSON.stringify(headerSettings).replace(/'/g, '\\u0027');
     const headerAnnouncementText = messageText(headerSettings.announcement.messages) || announcementText;
     const promo = headerSettings.promo;
     const promoText = messageText(promo.messages) || announcementText;
     const shippingFlat = Math.max(0, Number(theme.shippingFlat) || 299);
     const codCity = String(theme.codCity || 'Karachi').trim() || 'Karachi';
     const liquidStr = (val) => String(val ?? '').replace(/'/g, '&#39;');
-    const headerSource = rawHeaderSource
-      .replace(/\{%\s*assign\s+bl_header_settings_json\s*=\s*'[\s\S]*?'\s*%\}/, `{% assign bl_header_settings_json = '${headerSettingsJson}' %}`)
-      .replace(/\{%\s*assign\s+bl_announcement_enabled\s*=\s*[^%]+%\}/, `{% assign bl_announcement_enabled = ${headerSettings.announcement.enabled} %}`)
-      .replace(/\{%\s*assign\s+bl_announcement_badge\s*=\s*[^%]+%\}/, `{% assign bl_announcement_badge = '${liquidStr(headerSettings.announcement.badge)}' %}`)
+    const htmlEscape = (value) => String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+    const replaceBetween = (source, start, end, value) => {
+      const startIndex = source.indexOf(start);
+      const endIndex = startIndex >= 0 ? source.indexOf(end, startIndex + start.length) : -1;
+      if (startIndex < 0 || endIndex < 0) return source;
+      return source.slice(0, startIndex + start.length) + `\n${value}\n` + source.slice(endIndex);
+    };
+    const hsAnnounce = headerSettings.announcement;
+    const hsHeader = headerSettings.header;
+    const hsMenu = headerSettings.menu;
+    const headerCss = `
+  .bl-fast-announcement-global {
+    background: ${hsAnnounce.bg};
+    color: ${hsAnnounce.color};
+    min-height: ${hsAnnounce.height}px;
+    padding: 0 ${hsAnnounce.paddingX}px;
+    border-bottom: ${hsAnnounce.borderWidth}px solid ${hsAnnounce.borderColor};
+    border-radius: ${hsAnnounce.radius}px;
+    font-family: ${hsAnnounce.fontFamily};
+    font-size: ${hsAnnounce.fontSize}px;
+    font-weight: ${hsAnnounce.fontWeight};
+    letter-spacing: ${hsAnnounce.letterSpacing}px;
+    text-transform: ${hsAnnounce.transform};
+    text-align: ${hsAnnounce.align};
+  }
+  .bl-fast-announcement-global .bl-fast-badge { background: ${hsAnnounce.badgeBg}; color: ${hsAnnounce.badgeColor}; }
+  .bl-fast-announcement-global a { color: ${hsAnnounce.color}; }
+  .bl-fast-announcement-marquee { display: block; overflow: hidden; padding: 0; }
+  .bl-fast-announcement-track { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; padding: 10px 0; animation-name: bl-marquee; animation-timing-function: linear; animation-iteration-count: infinite; }
+  @keyframes bl-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  .bl-fast-header-main { background: ${hsHeader.bg}; border-bottom-color: ${hsHeader.borderColor}; position: ${hsHeader.sticky ? 'sticky' : 'relative'}; }
+  @media (min-width: 768px) { .bl-fast-header-row { height: ${hsHeader.height}px; padding: 0 ${hsHeader.paddingX}px; } }
+  .bl-fast-brand img { max-height: ${hsHeader.logoHeight}px; }
+  .bl-fast-search-wrap.is-hidden { visibility: hidden; pointer-events: none; }
+  .bl-fast-search-input { background: ${hsHeader.searchBg}; color: ${hsHeader.searchText}; border-color: ${hsHeader.searchBorder}; border-radius: ${hsHeader.searchRadius}px; }
+  .bl-fast-search-input::placeholder { color: ${hsHeader.searchText}; opacity: .6; }
+  .bl-fast-bag { background: ${hsHeader.bagBg}; color: ${hsHeader.bagColor}; border-radius: ${hsHeader.bagRadius}px; }
+  .bl-fast-category-nav { background: ${hsMenu.bg}; height: ${hsMenu.height}px; }
+  .bl-fast-category-nav-inner { gap: ${hsMenu.gap}px; justify-content: ${hsMenu.align}; }
+  .bl-fast-category-nav a { color: ${hsMenu.color}; font-size: ${hsMenu.fontSize}px; font-weight: ${hsMenu.fontWeight}; letter-spacing: ${hsMenu.letterSpacing}px; text-transform: ${hsMenu.transform}; }
+  .bl-fast-category-nav a:hover, .bl-fast-category-nav a.active { color: ${hsMenu.hoverColor}; }
+  .bl-fast-category-nav a.hot { color: ${hsMenu.activeColor}; }
+  @media (max-width: 767px) { .bl-fast-announcement-global { min-height: ${hsAnnounce.height}px; font-size: ${hsAnnounce.fontSize}px; } .bl-fast-category-nav { height: auto; } }`;
+
+    const announceBadge = String(hsAnnounce.badge || '').trim();
+    const announceMessage = String(headerAnnouncementText || '').trim();
+    let announcementHtml = '';
+    if (hsAnnounce.enabled && (announceBadge || announceMessage)) {
+      const badgeHtml = announceBadge ? `<span class="bl-fast-badge">${htmlEscape(announceBadge)}</span>` : '';
+      const textHtml = announceMessage
+        ? (hsAnnounce.link ? `<a href="${htmlEscape(hsAnnounce.link)}">${htmlEscape(announceMessage)}</a>` : `<span>${htmlEscape(announceMessage)}</span>`)
+        : '';
+      if (hsAnnounce.marquee === 'left' || hsAnnounce.marquee === 'right') {
+        const copy = `${badgeHtml}${textHtml}`;
+        const direction = hsAnnounce.marquee === 'right' ? 'reverse' : 'normal';
+        announcementHtml = `<div class="bl-fast-announcement-global bl-fast-announcement-marquee" data-bl-marquee="${hsAnnounce.marquee}"><div class="bl-fast-announcement-track" style="animation-duration: ${hsAnnounce.speed}s; animation-direction: ${direction};">${copy}${copy}</div></div>`;
+      } else {
+        announcementHtml = `<div class="bl-fast-announcement-global">${badgeHtml}${textHtml}</div>`;
+      }
+    }
+
+    const menuItems = (Array.isArray(hsMenu.items) && hsMenu.items.length ? hsMenu.items : normalizeHeaderSettings({}).menu.items).slice(0, 12);
+    const desktopMenuHtml = menuItems.map((item) => {
+      const hot = /hot/i.test(item.label) ? ' class="hot"' : '';
+      return `      <a href="${htmlEscape(item.url)}"${hot}>${htmlEscape(item.label)}</a>`;
+    }).join('\n');
+    const mobileMenuHtml = menuItems.map((item) => `  <a href="${htmlEscape(item.url)}">${htmlEscape(item.label)}</a>`).join('\n');
+
+    let headerSource = rawHeaderSource
+      .replace(/\{%\s*assign\s+bl_announcement_enabled\s*=\s*[^%]+%\}/, `{% assign bl_announcement_enabled = ${hsAnnounce.enabled} %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_badge\s*=\s*[^%]+%\}/, `{% assign bl_announcement_badge = '${liquidStr(hsAnnounce.badge)}' %}`)
       .replace(/\{%\s*assign\s+bl_announcement_text\s*=\s*[^%]+%\}/, `{% assign bl_announcement_text = '${liquidStr(headerAnnouncementText)}' %}`)
       .replace(/\{%\s*assign\s+bl_shipping_flat\s*=\s*[^%]+%\}/, `{% assign bl_shipping_flat = ${shippingFlat} %}`)
-      .replace(/\{%\s*assign\s+bl_announcement_link\s*=\s*[^%]+%\}/, `{% assign bl_announcement_link = '${liquidStr(headerSettings.announcement.link)}' %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_link\s*=\s*[^%]+%\}/, `{% assign bl_announcement_link = '${liquidStr(hsAnnounce.link)}' %}`)
       .replace(/\{%\s*assign\s+bl_accent_primary\s*=\s*[^%]+%\}/, `{% assign bl_accent_primary = '${liquidStr(theme.accentPrimary || '#EC4899')}' %}`)
-      .replace(/\{%\s*assign\s+bl_accent_hover\s*=\s*[^%]+%\}/, `{% assign bl_accent_hover = '${liquidStr(theme.accentHover || '#DB2777')}' %}`);
+      .replace(/\{%\s*assign\s+bl_accent_hover\s*=\s*[^%]+%\}/, `{% assign bl_accent_hover = '${liquidStr(theme.accentHover || '#DB2777')}' %}`)
+      .replace(/\{%\s*assign\s+bl_show_search\s*=\s*[^%]+%\}/, `{% assign bl_show_search = ${hsHeader.showSearch} %}`)
+      .replace(/\{%\s*assign\s+bl_show_account\s*=\s*[^%]+%\}/, `{% assign bl_show_account = ${hsHeader.showAccount} %}`)
+      .replace(/\{%\s*assign\s+bl_show_cart\s*=\s*[^%]+%\}/, `{% assign bl_show_cart = ${hsHeader.showCart} %}`)
+      .replace(/\{%\s*assign\s+bl_menu_show\s*=\s*[^%]+%\}/, `{% assign bl_menu_show = ${hsMenu.show} %}`)
+      .replace(/\{%\s*assign\s+bl_search_placeholder\s*=\s*[^%]+%\}/, `{% assign bl_search_placeholder = '${htmlEscape(hsHeader.searchPlaceholder)}' %}`);
+    headerSource = replaceBetween(headerSource, '/* BL_HEADER_STYLE_START */', '/* BL_HEADER_STYLE_END */', headerCss);
+    headerSource = replaceBetween(headerSource, '<!-- BL_ANNOUNCEMENT_START -->', '<!-- BL_ANNOUNCEMENT_END -->', announcementHtml);
+    headerSource = replaceBetween(headerSource, '<!-- BL_DESKTOP_MENU_START -->', '<!-- BL_DESKTOP_MENU_END -->', desktopMenuHtml);
+    headerSource = replaceBetween(headerSource, '<!-- BL_MOBILE_MENU_START -->', '<!-- BL_MOBILE_MENU_END -->', mobileMenuHtml);
     const sectionId = 'brandlovers-fast-theme';
     const blockIds = ['promo-1', 'promo-2', 'promo-3', 'promo-4'];
     const heroBanners = Array.isArray(req.body.heroBanners) ? req.body.heroBanners : [];
@@ -3823,7 +3903,27 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             announcement_badge: promo.badge,
             announcement_text: promoText,
             announcement_link: promo.link,
-            promo_settings: JSON.stringify(promo),
+            promo_enabled: promo.enabled,
+            promo_badge: promo.badge,
+            promo_text: promoText,
+            promo_link: promo.link,
+            promo_marquee: promo.marquee,
+            promo_speed: promo.speed,
+            promo_height: promo.height,
+            promo_padding: promo.paddingX,
+            promo_font_size: promo.fontSize,
+            promo_font_weight: promo.fontWeight,
+            promo_letter_spacing: promo.letterSpacing,
+            promo_border_width: promo.borderWidth,
+            promo_radius: promo.radius,
+            promo_bg: promo.bg,
+            promo_color: promo.color,
+            promo_badge_bg: promo.badgeBg,
+            promo_badge_color: promo.badgeColor,
+            promo_border_color: promo.borderColor,
+            promo_transform: promo.transform,
+            promo_align: promo.align,
+            promo_font_family: promo.fontFamily,
             accent_primary: theme.accentPrimary || '#EC4899',
             accent_hover: theme.accentHover || '#DB2777',
             category_boxes_enabled: true,
