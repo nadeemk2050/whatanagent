@@ -6662,6 +6662,43 @@ app.post('/api/products/fix-vendors', async (req, res) => {
   }
 });
 
+// ── Product optimization history ─────────────────────────────────────────────
+// The stock summary shows which products were optimized and when. A small JSON
+// file keeps the list across restarts and deploys.
+const OPTIMIZATION_HISTORY_FILE = path.join(process.cwd(), 'data', 'product-optimization-history.json');
+const OPTIMIZATION_HISTORY_LIMIT = 500;
+
+function readOptimizationHistory() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(OPTIMIZATION_HISTORY_FILE, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function recordOptimizationHistory(entries) {
+  if (!entries.length) return;
+  try {
+    const all = readOptimizationHistory().concat(entries).slice(-OPTIMIZATION_HISTORY_LIMIT);
+    fs.mkdirSync(path.dirname(OPTIMIZATION_HISTORY_FILE), { recursive: true });
+    fs.writeFileSync(OPTIMIZATION_HISTORY_FILE, JSON.stringify(all, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[Optimization History] could not save:', err.message);
+  }
+}
+
+// GET /api/products/optimization-history - newest first, filtered to this store
+app.get('/api/products/optimization-history', (req, res) => {
+  const config = getRequestConfig(req);
+  const store = String(config.SHOPIFY_STORE_URL || '').toLowerCase();
+  const entries = readOptimizationHistory()
+    .filter((entry) => !store || !entry.store || String(entry.store).toLowerCase() === store)
+    .slice(-200)
+    .reverse();
+  res.json({ entries });
+});
+
 app.post('/api/products/bulk-optimize-seo', async (req, res) => {
   const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
@@ -6701,6 +6738,7 @@ app.post('/api/products/bulk-optimize-seo', async (req, res) => {
     let successes = 0;
     let failures = 0;
     const errors = [];
+    const optimized = [];
 
     for (const product of batch) {
       try {
@@ -6885,12 +6923,30 @@ FAQ count: ${faqCount}`;
         }
 
         successes += 1;
+        optimized.push({
+          id: product.id,
+          title: cleanTitle || product.title,
+          status: 'success',
+          provider: out.provider || '',
+          at: new Date().toISOString(),
+          store: config.SHOPIFY_STORE_URL || '',
+        });
       } catch (err) {
         failures += 1;
         errors.push({ id: product.id, title: product.title, error: err.message });
+        optimized.push({
+          id: product.id,
+          title: product.title,
+          status: 'failed',
+          provider: '',
+          error: err.message,
+          at: new Date().toISOString(),
+          store: config.SHOPIFY_STORE_URL || '',
+        });
       }
     }
 
+    recordOptimizationHistory(optimized);
     PRODUCT_CACHE.delete(cacheKeyFor(req));
     const totalCount = requestedIds.length ? requestedIds.length : products.length;
     const nextOffset = requestedIds.length ? totalCount : offset + batch.length;
@@ -6902,6 +6958,7 @@ FAQ count: ${faqCount}`;
       successes,
       failures,
       errors,
+      optimized,
     });
   } catch (err) {
     console.error('[Bulk SEO Optimization] error:', err);

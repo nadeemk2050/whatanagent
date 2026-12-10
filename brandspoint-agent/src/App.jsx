@@ -1042,6 +1042,10 @@ function App() {
   const [showBulkOptimizeModal, setShowBulkOptimizeModal] = useState(false);
   const [bulkOptimizing, setBulkOptimizing] = useState(false);
   const [bulkOptimizeProgress, setBulkOptimizeProgress] = useState(null);
+  const [showOptimizationHistory, setShowOptimizationHistory] = useState(false);
+  const [optimizationHistory, setOptimizationHistory] = useState([]);
+  const [loadingOptimizationHistory, setLoadingOptimizationHistory] = useState(false);
+  const [optimizationHistoryError, setOptimizationHistoryError] = useState('');
   const [bulkMinWords, setBulkMinWords] = useState(1000);
   const [bulkFaqCount, setBulkFaqCount] = useState(10);
   const [bulkOptimizeImages, setBulkOptimizeImages] = useState(false);
@@ -1873,6 +1877,22 @@ function App() {
     }
   };
 
+  const openOptimizationHistory = async () => {
+    setShowOptimizationHistory(true);
+    setLoadingOptimizationHistory(true);
+    setOptimizationHistoryError('');
+    try {
+      const res = await fetch('/api/products/optimization-history');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not load optimization history.');
+      setOptimizationHistory(Array.isArray(data.entries) ? data.entries : []);
+    } catch (err) {
+      setOptimizationHistoryError(err.message || 'Could not load optimization history.');
+    } finally {
+      setLoadingOptimizationHistory(false);
+    }
+  };
+
   const runBulkOptimize = async () => {
     const ids = [...bulkOptimizeSelectedIds];
     if (!ids.length) return;
@@ -1881,6 +1901,7 @@ function App() {
     let successes = 0;
     let failures = 0;
     const errors = [];
+    const results = [];
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i];
       const product = products.find((p) => String(p.id) === String(id));
@@ -1896,14 +1917,21 @@ function App() {
         successes += data.successes || 0;
         failures += data.failures || 0;
         if (Array.isArray(data.errors)) errors.push(...data.errors);
+        if ((data.successes || 0) > 0) {
+          const saved = Array.isArray(data.optimized) ? data.optimized.find((entry) => entry.status === 'success') : null;
+          results.push({ id, title: saved?.title || product?.title || String(id), status: 'success', at: saved?.at || new Date().toISOString() });
+        } else {
+          results.push({ id, title: product?.title || String(id), status: 'failed', at: new Date().toISOString() });
+        }
       } catch (e) {
         failures += 1;
         errors.push({ id, error: e.message });
+        results.push({ id, title: product?.title || String(id), status: 'failed', at: new Date().toISOString() });
       }
       setBulkOptimizeProgress({ total: ids.length, done: i + 1, successes, failures, current: product?.title || String(id) });
     }
     setBulkOptimizing(false);
-    setBulkOptimizeProgress({ total: ids.length, done: ids.length, successes, failures, current: '', finished: true, errors });
+    setBulkOptimizeProgress({ total: ids.length, done: ids.length, successes, failures, current: '', finished: true, errors, results });
     try {
       const refreshed = await fetch('/api/products?refresh=true');
       const refreshedData = await refreshed.json();
@@ -5910,6 +5938,10 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                       onClick={() => { setStockActionsOpen(false); toggleBulkOptimizeMode(); }}>
                       <span aria-hidden="true">✨</span> Bulk Optimization
                       {bulkOptimizeMode && <span className="stock-actions-check" aria-hidden="true">✓</span>}
+                    </button>
+                    <button type="button" role="menuitem" className="stock-actions-item"
+                      onClick={() => { setStockActionsOpen(false); openOptimizationHistory(); }}>
+                      <span aria-hidden="true">🕘</span> Optimization History
                     </button>
                   </div>
                 )}
@@ -16324,6 +16356,26 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                       ))}
                     </div>
                   )}
+                  {bulkOptimizeProgress.finished && Array.isArray(bulkOptimizeProgress.results) && bulkOptimizeProgress.results.length > 0 && (
+                    <div style={{ marginTop: '0.7rem', paddingTop: '0.55rem', borderTop: '1px solid var(--border-color)', fontSize: '0.76rem', maxHeight: '220px', overflowY: 'auto' }}>
+                      <div style={{ fontWeight: 700, color: 'var(--accent-success)', marginBottom: '0.3rem' }}>
+                        ✅ Optimized products ({bulkOptimizeProgress.results.filter((r) => r.status === 'success').length})
+                      </div>
+                      {bulkOptimizeProgress.results.filter((r) => r.status === 'success').map((r, i) => (
+                        <div key={`${r.id}-ok-${i}`} style={{ padding: '0.12rem 0' }}>• {r.title}</div>
+                      ))}
+                      {bulkOptimizeProgress.results.some((r) => r.status !== 'success') && (
+                        <>
+                          <div style={{ fontWeight: 700, color: 'var(--accent-error)', margin: '0.5rem 0 0.3rem' }}>
+                            ⚠️ Not optimized ({bulkOptimizeProgress.results.filter((r) => r.status !== 'success').length})
+                          </div>
+                          {bulkOptimizeProgress.results.filter((r) => r.status !== 'success').map((r, i) => (
+                            <div key={`${r.id}-bad-${i}`} style={{ padding: '0.12rem 0', color: 'var(--accent-error)' }}>• {r.title}</div>
+                          ))}
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -16337,6 +16389,55 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showOptimizationHistory && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 4700, background: 'rgba(4,6,16,0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
+          onClick={() => setShowOptimizationHistory(false)}
+        >
+          <div
+            className="panel"
+            onClick={(event) => event.stopPropagation()}
+            style={{ width: 'min(760px, 100%)', maxHeight: '86vh', overflow: 'auto', padding: '1.25rem' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '0.9rem' }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.2rem' }}>🕘 Optimization History</h2>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                  Products optimized by this agent, newest first.
+                </div>
+              </div>
+              <button type="button" className="btn btn-secondary" onClick={() => setShowOptimizationHistory(false)}>Close</button>
+            </div>
+            {loadingOptimizationHistory ? (
+              <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: 0 }}>Loading history…</p>
+            ) : optimizationHistoryError ? (
+              <p style={{ color: 'var(--accent-error)', fontSize: '0.85rem', margin: 0 }}>{optimizationHistoryError}</p>
+            ) : optimizationHistory.length === 0 ? (
+              <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: 0 }}>No products optimized yet.</p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                {optimizationHistory.map((entry, index) => (
+                  <div
+                    key={`${entry.id}-${entry.at}-${index}`}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', padding: '0.55rem 0.65rem', border: '1px solid var(--border-color)', borderRadius: '8px', fontSize: '0.8rem' }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.title || entry.id}</div>
+                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.72rem', marginTop: '0.15rem' }}>
+                        {entry.at ? new Date(entry.at).toLocaleString() : '—'}{entry.provider ? ` · ${entry.provider}` : ''}
+                      </div>
+                    </div>
+                    <span style={{ flexShrink: 0, fontSize: '0.72rem', fontWeight: 700, color: entry.status === 'failed' ? 'var(--accent-error)' : 'var(--accent-success)' }}>
+                      {entry.status === 'failed' ? 'Failed' : 'Optimized'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
