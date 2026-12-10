@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta http-equiv="refresh" content="3; url=https://whatanagent.duckdns.org/proforma/" />
+  <link rel="canonical" href="https://whatanagent.duckdns.org/proforma/" />
+  <title>ProformaTracker has moved</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: radial-gradient(900px 500px at 20% 0%, #143b36 0%, #0b1220 55%, #070b14 100%);
+      color: #e2e8f0;
+      font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    main {
+      width: min(560px, 100%);
+      padding: 32px;
+      border: 1px solid rgba(20, 184, 166, 0.35);
+      border-radius: 16px;
+      background: rgba(9, 16, 30, 0.88);
+      box-shadow: 0 24px 70px -20px rgba(0, 0, 0, 0.9);
+      text-align: center;
+    }
+    .mark {
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 18px;
+      display: grid;
+      place-items: center;
+      border-radius: 14px;
+      border: 1px solid rgba(20, 184, 166, 0.5);
+      background: linear-gradient(135deg, rgba(13, 148, 136, 0.35), rgba(59, 130, 246, 0.25));
+      color: #5eead4;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+    }
+    h1 { margin: 0 0 10px; font-size: 1.55rem; line-height: 1.25; }
+    p { margin: 0 0 14px; color: #cbd5e1; }
+    a { color: #5eead4; font-weight: 700; word-break: break-all; }
+    .note {
+      margin-top: 20px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      background: rgba(148, 163, 184, 0.06);
+      color: #94a3b8;
+      font-size: 0.86rem;
+      text-align: left;
+    }
+    .status { margin: 18px 0 0; color: #5eead4; font-size: 0.85rem; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="mark">PT</div>
+    <h1>ProformaTracker has moved</h1>
+    <p>This old Firebase address is retired. Continue at the official address:</p>
+    <p><a href="https://whatanagent.duckdns.org/proforma/">whatanagent.duckdns.org/proforma/</a></p>
+    <p class="note">
+      Your account's cloud database and Google Drive files are untouched. This page only
+      removes the old app's offline file cache before forwarding you.
+    </p>
+    <p class="status" id="status">Redirecting…</p>
+  </main>
+
+  <script>
+    (function () {
+      var target = 'https://whatanagent.duckdns.org/proforma/';
+      var done = false;
+
+      function go() {
+        if (done) return;
+        done = true;
+        window.location.replace(target);
+      }
+
+      // Remove ONLY the retired app shell: service-worker registrations and CacheStorage.
+      // Deliberately NOT touching localStorage, IndexedDB or OPFS — the business database
+      // lives there and must never be deleted by this redirect page.
+      function cleanOldAppShell() {
+        var jobs = [];
+        if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+          jobs.push(
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              return Promise.all(regs.map(function (reg) { return reg.unregister(); }));
+            })
+          );
+        }
+        if (window.caches && caches.keys) {
+          jobs.push(
+            caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (key) { return caches.delete(key); }));
+            })
+          );
+        }
+        return Promise.all(jobs).catch(function () {});
+      }
+
+      // Give cleanup a moment, but never keep the user waiting on it.
+      var timeout = new Promise(function (resolve) { setTimeout(resolve, 1200); });
+      Promise.race([cleanOldAppShell(), timeout]).then(go, go);
+    }());
+  </script>
+</body>
+</html>

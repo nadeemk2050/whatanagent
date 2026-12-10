@@ -372,7 +372,12 @@ everything typed into the app.
 
 ## 🚢 Containers & Lots — file service (`/candl/api`)
 
-The **Containers & Lots** app (`proformatrackerpro.web.app`) keeps every business record in the
+The **Containers & Lots** app now runs at
+**<https://whatanagent.duckdns.org/proforma/>**. The old Firebase Hosting address
+(`proformatrackerpro.web.app`) is retired and forwards there; only that Hosting site changed, so
+Firestore and Drive data are untouched (see
+[deploy/proforma-redirect](./deploy/proforma-redirect/README.md)).
+The app keeps every business record in the
 **browser's own SQLite** plus a **Firestore mirror** — customers, proformas, commercial invoices,
 B/Ls, containers, payments and charges never live on a server. What it does need a server for is
 **moving file bytes to Google Drive** and **reading a B/L PDF**. That work used to run on a Render

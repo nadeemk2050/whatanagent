@@ -2,10 +2,10 @@
 // 🚢 Containers & Lots — file service, hosted inside WHATANAGENT
 // ============================================================================
 // WHY THIS EXISTS
-// The Containers & Lots app (proformatrackerpro.web.app) keeps every business
-// RECORD in the browser's own SQLite + a Firestore mirror. Nothing important
-// lives on a server. The only server-side work is moving FILE BYTES to Google
-// Drive, plus reading a BL PDF with AI.
+// The Containers & Lots app (https://whatanagent.duckdns.org/proforma/) keeps every
+// business RECORD in the browser's own SQLite + a Firestore mirror. Nothing important
+// lives on a server. The only server-side work is moving FILE BYTES to Google Drive,
+// plus reading a BL PDF with AI.
 //
 // That used to run on a Render free instance, which sleeps: the first call
 // after a sleep took ~33 seconds. This module puts the same service on the
