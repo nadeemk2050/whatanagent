@@ -11186,7 +11186,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           {field('announcement', 'link', 'Link')}
                           {select('announcement', 'marquee', 'Movement', [['none', 'Not moving'], ['left', 'Right to left'], ['right', 'Left to right']])}
                           {grid(
-                            field('announcement', 'speed', 'Loop time (s)', { type: 'number', min: 5, max: 120 }),
+                            field('announcement', 'speed', 'Loop time (s)', { type: 'number', min: 5, max: 100 }),
                             field('announcement', 'height', 'Height (px)', { type: 'number', min: 20, max: 120 }),
                             field('announcement', 'paddingX', 'Side padding (px)', { type: 'number', min: 0, max: 80 }),
                             field('announcement', 'fontSize', 'Font size (px)', { type: 'number', min: 8, max: 32 }),
@@ -11291,7 +11291,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           {field('promo', 'link', 'Link')}
                           {select('promo', 'marquee', 'Movement', [['none', 'Not moving'], ['left', 'Right to left'], ['right', 'Left to right']])}
                           {grid(
-                            field('promo', 'speed', 'Loop time (s)', { type: 'number', min: 5, max: 120 }),
+                            field('promo', 'speed', 'Loop time (s)', { type: 'number', min: 5, max: 100 }),
                             field('promo', 'height', 'Height (px)', { type: 'number', min: 20, max: 120 }),
                             field('promo', 'paddingX', 'Side padding (px)', { type: 'number', min: 0, max: 80 }),
                             field('promo', 'fontSize', 'Font size (px)', { type: 'number', min: 8, max: 32 }),
