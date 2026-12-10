@@ -561,6 +561,97 @@
     }
     .bl-fast-category-nav-inner::-webkit-scrollbar { display: none; }
   }
+
+  /* Product page image sizing: match a compact 450px catalog image like the
+     reference instead of letting the theme's legacy gallery fill the viewport. */
+  body.template-product .bl-product-main-media {
+    position: relative;
+    width: 450px;
+    max-width: 100%;
+    height: 450px;
+    margin: 0 auto;
+    overflow: hidden;
+    border-radius: 4px;
+    background: #fff;
+  }
+  body.template-product .bl-product-main-media img,
+  body.template-product .bl-product-main-media picture,
+  body.template-product .bl-product-main-media picture img {
+    width: 450px !important;
+    max-width: 450px !important;
+    height: 450px !important;
+    max-height: 450px !important;
+    margin: 0 auto;
+    object-fit: contain;
+    object-position: center;
+  }
+  body.template-product .bl-product-main-media img {
+    display: block;
+    transform: scale(1);
+    transform-origin: center;
+    transition: transform .22s ease;
+  }
+  body.template-product .bl-product-main-media:hover img {
+    transform: scale(1.12);
+  }
+  body.template-product .bl-product-main-media::after {
+    content: "Hover to zoom";
+    position: absolute;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    border-radius: 999px;
+    background: rgba(17,24,39,.78);
+    color: #fff;
+    padding: 7px 12px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+  }
+  body.template-product .bl-product-main-media:hover::after {
+    content: "Zoom";
+  }
+  body.template-product .zoomContainer,
+  body.template-product .zoomWindowContainer,
+  body.template-product .zoomLens,
+  body.template-product .zoomMask,
+  body.template-product [class*="zoomContainer"],
+  body.template-product [class*="zoom-window"] {
+    display: none !important;
+  }
+  body.template-product .product-media-thumbnails img,
+  body.template-product [class*="thumb"] img,
+  body.template-product .slick-slide:not(.slick-current) img {
+    object-fit: contain;
+  }
+  @media (min-width: 990px) {
+    body.template-product .br-product-detail .row,
+    body.template-product .product-single .row {
+      max-width: 1120px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+  }
+  @media (max-width: 989px) {
+    body.template-product .bl-product-main-media,
+    body.template-product .bl-product-main-media img,
+    body.template-product .bl-product-main-media picture,
+    body.template-product .bl-product-main-media picture img {
+      width: min(420px, calc(100vw - 32px)) !important;
+      max-width: calc(100vw - 32px) !important;
+      height: min(420px, calc(100vw - 32px)) !important;
+      max-height: calc(100vw - 32px) !important;
+    }
+  }
+  @media (hover: none) {
+    body.template-product .bl-product-main-media:hover img {
+      transform: scale(1);
+    }
+    body.template-product .bl-product-main-media::after {
+      content: "Pinch or tap to view";
+    }
+  }
 </style>
 
 <div class="bl-fast-global-header" role="banner">
@@ -1008,5 +1099,51 @@
         event.target.click();
       }
     });
+
+    // Product image sizing + hover zoom. Shopify theme markups vary, so find
+    // the largest square main image instead of guessing one theme-specific class.
+    if (document.body.classList.contains('template-product') || location.pathname.startsWith('/products/')) {
+      const prepareProductImage = () => {
+        const candidates = [...document.querySelectorAll('main img, .main-content img, .product img, .br-product-detail img')]
+          .filter((img) => {
+            const rect = img.getBoundingClientRect();
+            const src = String(img.currentSrc || img.src || '');
+            if (!src || rect.width < 220 || rect.height < 220) return false;
+            if (/(logo|icon|badge|thumb|swatch|payment|favicon)/i.test(src + ' ' + String(img.alt || '') + ' ' + String(img.className || ''))) return false;
+            return true;
+          })
+          .sort((a, b) => {
+            const ar = a.getBoundingClientRect();
+            const br = b.getBoundingClientRect();
+            return (br.width * br.height) - (ar.width * ar.height);
+          });
+        if (!candidates.length) return;
+        const image = candidates[0];
+        const media = image.closest('.product-media, .product-gallery, .product__media, .product-image, .main-image, .featured-image') || image.parentElement;
+        if (!media || media.classList.contains('bl-product-main-media')) return;
+        const prepared = document.createElement('div');
+        prepared.className = 'bl-product-main-media';
+        media.parentNode?.insertBefore(prepared, media);
+        prepared.appendChild(media);
+        media.classList.add('bl-product-main-media-source');
+        image.style.width = '';
+        image.style.height = '';
+        image.style.objectFit = 'contain';
+        prepared.addEventListener('mousemove', (event) => {
+          if (matchMedia('(hover: none)').matches) return;
+          const rect = prepared.getBoundingClientRect();
+          const x = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
+          const y = Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100));
+          image.style.transformOrigin = `${x}% ${y}%`;
+        });
+      };
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', prepareProductImage, { once: true });
+      } else {
+        setTimeout(prepareProductImage, 350);
+      }
+      setTimeout(prepareProductImage, 1200);
+      setTimeout(prepareProductImage, 2500);
+    }
   })();
 </script>
