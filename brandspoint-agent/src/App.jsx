@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import html2pdf from 'html2pdf.js';
 import * as XLSX from 'xlsx';
 import { normaliseProductName } from '../../otaccount-ui/src/utils/productName.js';
+import { THEME_GLOSSARY } from './themeGlossary.js';
 
 // ── Variant-aware stock helpers ───────────────────────────────────────────────
 // Shopify tracks inventory per variant. A product is only out of stock when every
@@ -1214,6 +1215,8 @@ function App() {
   const [shippingPolicyBusy, setShippingPolicyBusy] = useState(false);
   const [shippingRuleBusy, setShippingRuleBusy] = useState(false);
   const [shippingRuleResult, setShippingRuleResult] = useState(null);
+  const [showThemeGlossary, setShowThemeGlossary] = useState(false);
+  const [glossaryQuery, setGlossaryQuery] = useState('');
   const [themePreviewMode, setThemePreviewMode] = useState('desktop');
   const [themePreviewPath, setThemePreviewPath] = useState('/');
   const [themePreviewHtml, setThemePreviewHtml] = useState('');
@@ -11486,6 +11489,21 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 </p>
               </div>
             </div>
+
+            {/* Parts Help & Glossary */}
+            <div className="panel">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>📚 PARTS HELP &amp; GLOSSARY</h3>
+                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    The name of every storefront part (#1–#71) and where it is edited. Use these names in future requests.
+                  </p>
+                </div>
+                <button className="btn btn-secondary" type="button" onClick={() => { setGlossaryQuery(''); setShowThemeGlossary(true); }}>
+                  📖 Open Glossary
+                </button>
+              </div>
+            </div>
           </div>
         ) : viewMode === 'pages-management' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', width: '100%', minHeight: '600px', textAlign: 'left' }}>
@@ -16471,6 +16489,64 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
           </div>
         </div>
       )}
+
+      {showThemeGlossary && (() => {
+        const query = glossaryQuery.trim().toLowerCase();
+        const groups = THEME_GLOSSARY
+          .map((group) => ({
+            ...group,
+            entries: group.entries.filter((entry) => !query || `${entry.no} ${entry.name} ${entry.desc} ${entry.where}`.toLowerCase().includes(query)),
+          }))
+          .filter((group) => group.entries.length);
+        return (
+          <div
+            style={{ position: 'fixed', inset: 0, zIndex: 4800, background: 'rgba(4,6,16,0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
+            onClick={() => setShowThemeGlossary(false)}
+          >
+            <div
+              className="panel"
+              onClick={(event) => event.stopPropagation()}
+              style={{ width: 'min(980px, 100%)', maxHeight: '88vh', overflow: 'auto', padding: '1.25rem' }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '0.9rem' }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: '1.2rem' }}>📚 Parts Help &amp; Glossary</h2>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                    Every storefront part, its number, and where it is edited.
+                  </div>
+                </div>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowThemeGlossary(false)}>Close</button>
+              </div>
+              <input
+                className="form-input"
+                placeholder="Search by name, number or description (e.g. marquee, cart, footer)"
+                value={glossaryQuery}
+                onChange={(event) => setGlossaryQuery(event.target.value)}
+                style={{ marginBottom: '1rem' }}
+              />
+              {groups.length === 0 ? (
+                <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>No parts match “{glossaryQuery}”.</p>
+              ) : groups.map((group) => (
+                <div key={group.group} style={{ marginBottom: '1.1rem' }}>
+                  <h3 style={{ margin: '0 0 0.45rem', fontSize: '0.86rem', color: 'var(--accent-primary, #6366f1)' }}>{group.group}</h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                    {group.entries.map((entry) => (
+                      <div key={entry.no + entry.name} style={{ display: 'flex', gap: '0.7rem', alignItems: 'flex-start', padding: '0.55rem 0.65rem', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
+                        <span style={{ flexShrink: 0, minWidth: '44px', height: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '999px', background: 'rgba(99,102,241,0.15)', color: '#a78bfa', fontSize: '0.7rem', fontWeight: 800 }}>#{entry.no}</span>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '0.82rem', fontWeight: 700 }}>{entry.name}</div>
+                          <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '0.12rem' }}>{entry.desc}</div>
+                          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '0.18rem' }}>Where: {entry.where}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {imagePreview && (
         <div onClick={() => setImagePreview(null)}
