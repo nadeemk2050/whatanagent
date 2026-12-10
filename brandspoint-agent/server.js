@@ -8,7 +8,7 @@ import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { createStoreApi } from './storeApi.mjs';
 import { normaliseProductName } from '../otaccount-ui/src/utils/productName.js';
-import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL } from '../aiProviders.mjs';
+import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, DEEPSEEK_DASHSCOPE_MODEL, DEEPSEEK_DIRECT_MODEL, deepSeekViaDashScope } from '../aiProviders.mjs';
 import { sourceList, findCatalogueMatches, queryCatalog, lookupBarcodeImage } from '../cosmeticsCatalog.mjs';
 import { MAX_IMAGE_BYTES, optimiseImageBuffer, guessImageExt } from './imageOptimise.mjs';
 
@@ -683,42 +683,61 @@ async function callQwen(prompt, { system = '', json = true } = {}) {
       model: QWEN_TEXT_MODEL,
       messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }],
       temperature: 0.4,
-      max_tokens: 4096,
+      max_tokens: 8192,
+      enable_thinking: false,
       ...(json ? { response_format: { type: 'json_object' } } : {}),
     }),
     signal: AbortSignal.timeout(120000),
   });
   if (!res.ok) throw new Error(`Qwen API error (${res.status}): ${(await res.text()).slice(0, 200)}`);
   const data = await res.json();
-  return String(data.choices?.[0]?.message?.content || '').trim();
+  const choice = data.choices?.[0] || {};
+  if (choice.finish_reason === 'length') throw new Error('Qwen response was truncated (raise max_tokens or shorten the description).');
+  return String(choice.message?.content || '').trim();
 }
 
 async function callDeepSeek(prompt, { system = '', config, json = true } = {}) {
-  const key = (config && config.DEEPSEEK_API_KEY) || process.env.DEEPSEEK_API_KEY || '';
+  // DeepSeek V4.1 Flash is served through DashScope by default (one key, no
+  // reasoning tokens). The direct API only knows deepseek-flash / deepseek-v4-pro.
+  const dashKey = process.env.QWEN_API_KEY || process.env.DASHSCOPE_API_KEY || '';
+  const useDashScope = deepSeekViaDashScope() && Boolean(dashKey);
+  const directKey = (config && config.DEEPSEEK_API_KEY) || process.env.DEEPSEEK_API_KEY || '';
+  const key = useDashScope ? dashKey : directKey;
   if (!key) throw new Error('DeepSeek API key is not configured.');
-  const models = [...new Set([
-    'deepseek-v4.1-flash',
-    process.env.DEEPSEEK_MODEL,
-    'deepseek-flash',
-    'deepseek-v4-flash',
-    'deepseek-chat',
-  ].filter(Boolean))];
+  const base = useDashScope
+    ? String(process.env.QWEN_BASE_URL || DASHSCOPE_COMPAT_BASE).replace(/\/+$/, '')
+    : 'https://api.deepseek.com';
+  const models = useDashScope
+    ? [...new Set([DEEPSEEK_DASHSCOPE_MODEL, process.env.DEEPSEEK_MODEL].filter(Boolean))]
+    : [...new Set([DEEPSEEK_DIRECT_MODEL, 'deepseek-v4-pro', process.env.DEEPSEEK_MODEL].filter(Boolean))];
   let lastErr = null;
   for (const model of models) {
-    const res = await fetch('https://api.deepseek.com/chat/completions', {
+    const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
       body: JSON.stringify({
         model,
         messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }],
         temperature: 0.4,
+        max_tokens: 8192,
+        ...(useDashScope ? { enable_thinking: false } : {}),
         ...(json ? { response_format: { type: 'json_object' } } : {}),
       }),
       signal: AbortSignal.timeout(120000),
     });
     if (res.ok) {
       const data = await res.json();
-      return String(data.choices?.[0]?.message?.content || '').trim();
+      const choice = data.choices?.[0] || {};
+      const text = String(choice.message?.content || '').trim();
+      if (choice.finish_reason === 'length') {
+        lastErr = new Error(`DeepSeek response was truncated (${model}); raise max_tokens or shorten the description.`);
+        continue;
+      }
+      if (!text) {
+        lastErr = new Error(`DeepSeek returned an empty response (${model}).`);
+        continue;
+      }
+      return text;
     }
     const body = await res.text().catch(() => '');
     lastErr = new Error(`DeepSeek API error (${res.status}): ${body.slice(0, 200)}`);
@@ -6933,6 +6952,7 @@ FAQ count: ${faqCount}`;
         });
       } catch (err) {
         failures += 1;
+        console.warn(`[Bulk SEO] ${product.id} failed: ${err.message}`);
         errors.push({ id: product.id, title: product.title, error: err.message });
         optimized.push({
           id: product.id,

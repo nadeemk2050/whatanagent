@@ -1825,8 +1825,14 @@ function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ offset, limit, minEnglishWords: 1000, faqCount: 10 }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || data.error || 'Bulk SEO optimization failed.');
+        const raw = await res.text();
+        let data = null;
+        try {
+          data = raw ? JSON.parse(raw) : null;
+        } catch {
+          throw new Error(`Server returned an unreadable response (HTTP ${res.status}). The AI call may have timed out - retry the optimization.`);
+        }
+        if (!res.ok) throw new Error(data?.detail || data?.error || `Bulk SEO optimization failed (HTTP ${res.status}).`);
         successes += data.successes || 0;
         failures += data.failures || 0;
         if (Array.isArray(data.errors)) errors.push(...data.errors);
@@ -1914,8 +1920,14 @@ function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ids: [id], limit: 1, minEnglishWords: bulkMinWords, faqCount: bulkFaqCount, optimizeImages: bulkOptimizeImages }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || data.error || 'Bulk optimization failed.');
+        const raw = await res.text();
+        let data = null;
+        try {
+          data = raw ? JSON.parse(raw) : null;
+        } catch {
+          throw new Error(`Server returned an unreadable response (HTTP ${res.status}). The AI call may have timed out - retry this product.`);
+        }
+        if (!res.ok) throw new Error(data?.detail || data?.error || `Bulk optimization failed (HTTP ${res.status}).`);
         successes += data.successes || 0;
         failures += data.failures || 0;
         if (Array.isArray(data.errors)) errors.push(...data.errors);
