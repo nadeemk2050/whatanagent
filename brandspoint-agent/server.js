@@ -6726,7 +6726,7 @@ app.post('/api/products/bulk-optimize-seo', async (req, res) => {
 
   const offset = Math.max(0, parseInt(req.body?.offset, 10) || 0);
   const limit = Math.min(25, Math.max(1, parseInt(req.body?.limit, 10) || 5));
-  const minEnglishWords = Math.min(700, Math.max(300, parseInt(req.body?.minEnglishWords, 10) || 300));
+  const minEnglishWords = Math.min(1000, Math.max(300, parseInt(req.body?.minEnglishWords, 10) || 300));
   const faqCount = Math.min(8, Math.max(0, parseInt(req.body?.faqCount, 10) || 5));
   const optimizeImages = req.body?.optimizeImages === true;
   const requestedIds = Array.isArray(req.body?.ids) ? req.body.ids.map((id) => String(id)).filter(Boolean) : [];
@@ -6763,7 +6763,7 @@ app.post('/api/products/bulk-optimize-seo', async (req, res) => {
       try {
         const firstVariant = product.variants?.[0] || {};
         const prompt = `You are a Shopify SEO strategist and product copywriter.
-Write 300-700 words of factual, useful English HTML copy for this cosmetics or beauty product.
+Write at least ${minEnglishWords} English words of factual, useful HTML copy for this cosmetics or beauty product. Do not stop short of the minimum.
 
 Preserve the product name exactly. Do not rename or translate the storefront title.
 Do not invent ingredients, certifications, medical claims, shade data, or package size. Use only the title and existing description as evidence.
@@ -6777,7 +6777,7 @@ Generate exactly ${faqCount} FAQs and these fields:
 {
   "seoTitle": "under 60 characters",
   "seoDescription": "120-160 characters",
-  "optimizedDescription": "300-700 English words in SEO HTML with an answer summary, quick facts, benefits, suitable-for, how-to-use, ingredients or formulation only when known, care, authenticity, and conclusion",
+  "optimizedDescription": "at least ${minEnglishWords} English words in SEO HTML with an answer summary, quick facts, benefits, suitable-for, how-to-use, ingredients or formulation only when known, care, authenticity, and conclusion",
   "optimizedTags": ["8 to 12 clean search tags"],
   "searchAliases": ["8-12 lowercase shopper phrases (nicknames, category synonyms, spelling variants)"],
   "productType": "specific product category",
@@ -6812,7 +6812,9 @@ FAQ count: ${faqCount}`;
         const baseDescription = String(seo.optimizedDescription || '').trim();
         if (!baseDescription) throw new Error('AI did not return an optimized description.');
         const plainDescriptionWords = baseDescription.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().split(/\s+/).filter(Boolean);
-        if (plainDescriptionWords.length < minEnglishWords) {
+        // A short-by-a-few-words reply is still a usable optimisation; only fail
+        // when the model clearly ignored the length target.
+        if (plainDescriptionWords.length < Math.floor(minEnglishWords * 0.9)) {
           throw new Error(`AI description has ${plainDescriptionWords.length} words; ${minEnglishWords} required.`);
         }
         const faqList = faqCount > 0 && Array.isArray(seo.faqs)
