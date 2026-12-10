@@ -35,16 +35,16 @@ ambiguous.
 
 | # | Part | What it is | Where it lives |
 |---|------|------------|----------------|
-| 8 | Hero banners / promo tiles | Large promo cards near the top (“Free Gift Wrapping”, “Healthy Skin Everyday”). Blank space = extra banners configured without images. | `brandlovers-fast-theme.liquid` promo blocks / `heroBanners` |
-| 9 | Section heading (Shop By Category) | Title + subtitle at the top of the category area. Same component family as #11. | Hardcoded in the theme section |
-| 10 | Category cards / collection tiles | The row of category cards linking to collections. | Category blocks (`category-*`) / Theme Controller → Category Details |
-| 11 | Section header block | Reusable title + subtitle + right-side action link used by every section. | `.bl-fast-section-heading` |
-| 12 | Category card (detail) | The whole clickable category tile (same element as #10). | `category-*` block |
-| 12a | Category image | Square image/placeholder; falls back to the collection featured image. | Block `image_url` / collection image |
-| 12b | Category name | Bold label: Skincare, Makeup, Haircare… | Block `title` |
-| 12c | Category sublabel | Small “Collection” text. | Block `subtitle` |
+| 8 | Hero banners / promo tiles | Large promo cards near the top (“Free Gift Wrapping”, “Healthy Skin Everyday”). Up to four cards; inactive cards are published hidden. | Theme Controller → Section Headings → Hero promo cards (#8); `brandlovers-fast-theme.liquid` promo blocks (`heroBanners`) |
+| 9 | Section heading (Shop By Category) | Title, subtitle and optional right-side link at the top of the category area. Same component family as #11. | Theme Controller → Section Headings → Shop by Category (#9); `category_title` / `category_subtitle` settings |
+| 10 | Category cards / collection tiles | The row of category cards linking to collections. | Theme Controller → Category Details (`category-*` blocks) |
+| 11 | Section header block | Reusable title + subtitle + right-side action link used by every section. | Theme Controller → Section Headings & Action Links (#9, #11); `.bl-fast-section-heading` |
+| 12 | Category card (detail) | The whole clickable category tile (same element as #10). | Theme Controller → Category Details → `category-*` block |
+| 12a | Category image | Square image/placeholder; falls back to the collection featured image. | Theme Controller → Category Details → Category image URL (`image_url` / collection image) |
+| 12b | Category name | Bold label: Skincare, Makeup, Haircare… | Theme Controller → Category Details → Category name (`title`) |
+| 12c | Category sublabel | Small “Collection” text. | Theme Controller → Category Details → Category sublabel (`subtitle`) |
 | 13 | Placeholder / coming soon card | Category tile with no image/collection yet. | Block titled “coming soon” |
-| 14 | Section action link | “View all”, “Shop collection”, “See offers”. | Anchor in `.bl-fast-section-heading` |
+| 14 | Section action link | “View all”, “Shop collection”, “See offers”. | Theme Controller → Section Headings → Action label / Action URL; anchor in `.bl-fast-section-heading` |
 | 15 | Product grid | Row/wrap of product cards, four columns on desktop. | `.bl-fast-products` |
 | 16 | Product card / product tile | Image + name + price + Add to Cart. | `theme-kit/bl-product-card.liquid` |
 | 17 | Hot Deals section | “Hot Deals” heading, “Limited-time offers”, “See offers” and its product grid. | `hot_*` section settings |
@@ -162,7 +162,7 @@ methods and shipping rates apply here.
 
 ## Where to change things
 
-- **Homepage sections** (#8–#18): `theme-kit/brandlovers-fast-theme.liquid`, plus the Theme Controller panels (Hero Banners, Category Details, Shipping Policy Edit).
+- **Homepage sections** (#8–#18): `theme-kit/brandlovers-fast-theme.liquid`, plus the Theme Controller panels (Section Headings & Action Links, Hero promo cards, Category Details, Shipping Policy Edit).
 - **Header, announcement, menu, cart drawer** (#4–#7, #26–#32): `theme-kit/brandlovers-fast-header.liquid`.
 - **Footer** (#19–#25): Shopify theme footer section and navigation menus.
 - **Checkout** (#33–#49): Shopify checkout settings, payment settings and delivery profiles — not theme code.

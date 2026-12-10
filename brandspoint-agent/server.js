@@ -869,41 +869,83 @@ function shippingPolicyHtml(city = 'Karachi', flatRate = 299) {
 }
 const SHIPPING_ANNOUNCEMENT = 'CASH ON DELIVERY IN KARACHI · RS 299 SHIPPING ALL OVER PAKISTAN';
 
+const DEFAULT_SECTION_HEADINGS = {
+  categoryTitle: 'Shop by Category',
+  categorySubtitle: 'Explore BrandLovers curated collections',
+  categoryLinkLabel: '',
+  categoryLink: '',
+  bestSellersTitle: 'Best Sellers',
+  bestSellersSubtitle: 'Top-rated favorites',
+  bestSellersLinkLabel: 'View all',
+  bestSellersLink: '',
+  glowTitle: 'Glow Recipe',
+  glowSubtitle: 'Fruit-forward hydration',
+  glowLinkLabel: 'Shop collection',
+  glowLink: '',
+  hotTitle: 'Hot Deals',
+  hotSubtitle: 'Limited-time offers',
+  hotLinkLabel: 'See offers',
+  hotLink: ''
+};
+
+// The live row is four columns wide. Keep four editable cards so no slot is
+// controlled by invisible fallback code. b1/b3 start hidden because the old
+// theme filter always removed those two defaults; the controller can turn
+// them back on explicitly.
+const DEFAULT_HERO_BANNERS = [
+  {
+    id: "b1",
+    name: "Main Slider - Skincare Special",
+    badge: "100% Authentic",
+    title: "FREE SHIPPING OVER AED 299",
+    subtitle: "Plus, two-day delivery on thousands of items.",
+    image: "https://images.unsplash.com/photo-1608248597279-f99d160bfcbc?w=800&auto=format&fit=crop&q=80",
+    link: "/collections/all-products",
+    buttonLabel: "Shop now",
+    active: false
+  },
+  {
+    id: "b2",
+    name: "Promo Slider - Free Gift Wrapping",
+    badge: "Skincare Edit",
+    title: "FREE GIFT WRAPPING AVAILABLE",
+    subtitle: "We deliver what we promise - Our customer's satisfaction means everything.",
+    image: "https://images.unsplash.com/photo-1601049541289-9b1b7bbbfe19?w=800&auto=format&fit=crop&q=80",
+    link: "/pages/contact",
+    buttonLabel: "Shop now",
+    active: true
+  },
+  {
+    id: "b3",
+    name: "Flash Sale Slider - Natasha Denona Retros",
+    badge: "Glow Recipe",
+    title: "5-GIVEAWAY: SHOP & WIN",
+    subtitle: "Natasha Denona Retro 15 Eyeshadow Palette specials.",
+    image: "https://images.unsplash.com/photo-1596462502278-27bfdc403348?w=800&auto=format&fit=crop&q=80",
+    link: "/products/natasha-denona-retro-palette-15-eyeshadow-palette",
+    buttonLabel: "Shop now",
+    active: false
+  },
+  {
+    id: "b4",
+    name: "Promo Card - Daily Essentials",
+    badge: "Daily Essentials",
+    title: "Healthy Skin Everyday",
+    subtitle: "Cleansers, SPF and body treats",
+    image: "",
+    link: "/collections/all-products",
+    buttonLabel: "Shop now",
+    active: true
+  }
+];
+
 let homepageLayout = {
   announcementBar: {
     enabled: true,
     text: "FREE SHIPPING OVER AED 299 | Plus, two-day delivery on thousands of items.",
     link: "/pages/giveaway"
   },
-  heroBanners: [
-    {
-      id: "b1",
-      name: "Main Slider - Skincare Special",
-      title: "FREE SHIPPING OVER AED 299",
-      subtitle: "Plus, two-day delivery on thousands of items.",
-      image: "https://images.unsplash.com/photo-1608248597279-f99d160bfcbc?w=800&auto=format&fit=crop&q=80",
-      link: "/collections/all-products",
-      active: true
-    },
-    {
-      id: "b2",
-      name: "Promo Slider - Free Gift Wrapping",
-      title: "FREE GIFT WRAPPING AVAILABLE",
-      subtitle: "We deliver what we promise - Our customer's satisfaction means everything.",
-      image: "https://images.unsplash.com/photo-1601049541289-9b1b7bbbfe19?w=800&auto=format&fit=crop&q=80",
-      link: "/pages/contact",
-      active: true
-    },
-    {
-      id: "b3",
-      name: "Flash Sale Slider - Natasha Denona Retros",
-      title: "5-GIVEAWAY: SHOP & WIN",
-      subtitle: "Natasha Denona Retro 15 Eyeshadow Palette specials.",
-      image: "https://images.unsplash.com/photo-1596462502278-27bfdc403348?w=800&auto=format&fit=crop&q=80",
-      link: "/products/natasha-denona-retro-palette-15-eyeshadow-palette",
-      active: true
-    }
-  ],
+  heroBanners: DEFAULT_HERO_BANNERS.map((banner) => ({ ...banner })),
   featuredCollection: {
     id: "all-cosmetics",
     title: "Trending in UAE Cosmetics",
@@ -932,6 +974,7 @@ let homepageLayout = {
   },
   theme: {
     enabled: false,
+    ...DEFAULT_SECTION_HEADINGS,
     accentPrimary: "#EC4899",
     accentHover: "#DB2777",
     announcementBadge: "FLASH DEAL",
@@ -992,6 +1035,67 @@ function saveHomepageLayout() {
     console.warn('[Theme Controller] Could not save layout:', e.message);
   }
 }
+
+// Older saved layouts predate editable promo cards and section headings. Fill the
+// missing pieces once (marker persisted) without touching the live theme: nothing is
+// published until the user presses Publish Fast Theme.
+function ensureHomepageLayoutShape() {
+  homepageLayout.theme = { ...DEFAULT_SECTION_HEADINGS, ...(homepageLayout.theme || {}) };
+
+  let changed = false;
+  let banners = Array.isArray(homepageLayout.heroBanners)
+    ? homepageLayout.heroBanners.filter(Boolean).slice(0, 4)
+    : [];
+  if (banners.length === 0) {
+    banners = DEFAULT_HERO_BANNERS.map((banner) => ({ ...banner }));
+    changed = true;
+  }
+
+  if (!homepageLayout.heroCardsMigrated) {
+    const presentIds = new Set(banners.map((banner) => String(banner.id)));
+    DEFAULT_HERO_BANNERS.forEach((fallback) => {
+      if (banners.length >= 4 || presentIds.has(fallback.id)) return;
+      banners.push({ ...fallback });
+      presentIds.add(fallback.id);
+      changed = true;
+    });
+    const legacyHiddenIds = new Set(['b1', 'b3']);
+    banners = banners.map((banner, index) => {
+      const fallback = DEFAULT_HERO_BANNERS.find((item) => item.id === banner.id)
+        || DEFAULT_HERO_BANNERS[index]
+        || {};
+      const title = String(banner.title || '').toLowerCase();
+      const hiddenByOldTheme = legacyHiddenIds.has(String(banner.id)) || title.includes('5-giveaway');
+      return {
+        ...fallback,
+        ...banner,
+        badge: String(banner.badge || fallback.badge || '').trim(),
+        buttonLabel: String(banner.buttonLabel || fallback.buttonLabel || 'Shop now').trim(),
+        active: banner.active === false ? false : !hiddenByOldTheme,
+      };
+    });
+    homepageLayout.heroCardsMigrated = true;
+    changed = true;
+  } else {
+    banners = banners.map((banner, index) => {
+      const fallback = DEFAULT_HERO_BANNERS.find((item) => item.id === banner.id)
+        || DEFAULT_HERO_BANNERS[index]
+        || {};
+      return {
+        ...fallback,
+        ...banner,
+        badge: String(banner.badge ?? fallback.badge ?? '').trim(),
+        buttonLabel: String(banner.buttonLabel ?? fallback.buttonLabel ?? '').trim(),
+        active: banner.active !== false,
+      };
+    });
+  }
+
+  homepageLayout.heroBanners = banners.slice(0, 4);
+  if (changed) saveHomepageLayout();
+}
+
+ensureHomepageLayoutShape();
 
 let mockStandardPages = [
   {
@@ -3835,8 +3939,19 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     headerSource = replaceBetween(headerSource, '<!-- BL_DESKTOP_MENU_START -->', '<!-- BL_DESKTOP_MENU_END -->', desktopMenuHtml);
     headerSource = replaceBetween(headerSource, '<!-- BL_MOBILE_MENU_START -->', '<!-- BL_MOBILE_MENU_END -->', mobileMenuHtml);
     const sectionId = 'brandlovers-fast-theme';
-    const blockIds = ['promo-1', 'promo-2', 'promo-3', 'promo-4'];
-    const heroBanners = Array.isArray(req.body.heroBanners) ? req.body.heroBanners : [];
+    const safeHttp = (value) => {
+      const text = String(value || '').trim();
+      return /^(\/|https?:\/\/)/i.test(text) ? text : '';
+    };
+    // A promo block's `image` is an image_picker setting: Shopify only accepts
+    // Shopify-hosted images there. External URLs go through the block's plain
+    // `image_url` text setting instead, so the whole index.json PUT never 422s.
+    const shopifyImage = (value) => {
+      const text = String(value || '').trim();
+      if (/^shopify:\/\//i.test(text)) return text;
+      if (/^https?:\/\/(?:cdn\.shopify\.com|[^/]+\/cdn\/shop)\//i.test(text)) return text;
+      return '';
+    };
     const allCategories = (Array.isArray(req.body.categories)
       ? req.body.categories
       : Array.isArray(theme.categories)
@@ -3847,31 +3962,31 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     const categories = allCategories
       .filter((category) => category && String(category.title || '').trim() && category.active !== false)
       .slice(0, 12);
-    const safeHttp = (value) => {
-      const text = String(value || '').trim();
-      return /^(\/|https?:\/\/)/i.test(text) ? text : '';
-    };
-    // A promo block's `image` is an image_picker setting: Shopify only accepts
-    // Shopify-hosted images there. External URLs (for example the Unsplash
-    // defaults) make the whole index.json PUT fail with 422.
-    const shopifyImage = (value) => {
-      const text = String(value || '').trim();
-      if (/^shopify:\/\//i.test(text)) return text;
-      if (/^https?:\/\/(?:cdn\.shopify\.com|[^/]+\/cdn\/shop)\//i.test(text)) return text;
-      return '';
-    };
+    // Inactive cards are still written as hidden blocks so the first/last card
+    // styling keeps its slot; the position also stays stable when cards are toggled.
+    const heroBannersToDeploy = (Array.isArray(req.body.heroBanners)
+      ? req.body.heroBanners
+      : Array.isArray(homepageLayout.heroBanners)
+        ? homepageLayout.heroBanners
+        : [])
+      .filter((hero) => hero)
+      .slice(0, 4);
     const blocks = {};
-    blockIds.forEach((id, index) => {
-      const hero = heroBanners[index] || {};
+    const blockIds = [];
+    heroBannersToDeploy.forEach((hero, index) => {
+      const id = `promo-${index + 1}`;
+      blockIds.push(id);
       blocks[id] = {
         type: 'promo',
         settings: {
-          badge: index === 0 ? '100% Authentic' : index === 1 ? 'Skincare Edit' : index === 2 ? 'Glow Recipe' : 'Daily Essentials',
-          heading: hero.title || ['Korean Beauty Store', 'For Every Skin Concern', 'Dewy Watermelon Glow', 'Healthy Skin Everyday'][index],
-          text: hero.subtitle || ['', 'Hydration, barrier and glow serums', 'Niacinamide drops and plump creams', 'Cleansers, SPF and body treats'][index],
+          visible: hero.active !== false,
+          badge: String(hero.badge || '').trim().slice(0, 60),
+          heading: String(hero.title || '').trim().slice(0, 120),
+          text: String(hero.subtitle || '').trim().slice(0, 240),
           image: shopifyImage(hero.image),
-          button_label: 'Shop now',
-          button_link: hero.link || '/collections/all',
+          image_url: shopifyImage(hero.image) ? '' : safeHttp(hero.image),
+          button_label: String(hero.buttonLabel || '').trim().slice(0, 40),
+          button_link: safeHttp(hero.link),
         },
       };
     });
@@ -3927,6 +4042,10 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             accent_primary: theme.accentPrimary || '#EC4899',
             accent_hover: theme.accentHover || '#DB2777',
             category_boxes_enabled: true,
+            category_title: String(theme.categoryTitle || 'Shop by Category').slice(0, 80),
+            category_subtitle: String(theme.categorySubtitle || 'Explore BrandLovers curated collections').slice(0, 160),
+            category_link_label: String(theme.categoryLinkLabel || '').slice(0, 40),
+            category_link: safeHttp(theme.categoryLink),
             makeup_collection: theme.makeupCollection || 'makeup',
             skincare_collection: theme.skincareCollection || 'skincare',
             kbeauty_collection: theme.kbeautyCollection || 'k-beauty',
@@ -3934,16 +4053,22 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             bodycare_collection: theme.bodycareCollection || 'body-care',
             fragrance_collection: theme.fragranceCollection || 'fragrances',
             best_sellers_collection: theme.bestSellersCollection || 'frontpage',
-            best_sellers_title: 'Best Sellers',
-            best_sellers_subtitle: 'Top-rated favorites',
+            best_sellers_title: String(theme.bestSellersTitle ?? 'Best Sellers').slice(0, 80),
+            best_sellers_subtitle: String(theme.bestSellersSubtitle ?? 'Top-rated favorites').slice(0, 160),
+            best_sellers_link_label: String(theme.bestSellersLinkLabel ?? 'View all').slice(0, 40),
+            best_sellers_link: safeHttp(theme.bestSellersLink),
             best_sellers_limit: 8,
             glow_collection: theme.glowCollection || 'glow-recipe',
-            glow_title: 'Glow Recipe',
-            glow_subtitle: 'Fruit-forward hydration',
+            glow_title: String(theme.glowTitle ?? 'Glow Recipe').slice(0, 80),
+            glow_subtitle: String(theme.glowSubtitle ?? 'Fruit-forward hydration').slice(0, 160),
+            glow_link_label: String(theme.glowLinkLabel ?? 'Shop collection').slice(0, 40),
+            glow_link: safeHttp(theme.glowLink),
             glow_limit: 8,
             hot_collection: theme.hotDealsCollection || 'hot-deals',
-            hot_title: 'Hot Deals',
-            hot_subtitle: 'Limited-time offers',
+            hot_title: String(theme.hotTitle ?? 'Hot Deals').slice(0, 80),
+            hot_subtitle: String(theme.hotSubtitle ?? 'Limited-time offers').slice(0, 160),
+            hot_link_label: String(theme.hotLinkLabel ?? 'See offers').slice(0, 40),
+            hot_link: safeHttp(theme.hotLink),
             hot_limit: 8,
           },
           blocks,
@@ -3988,6 +4113,11 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     }
 
     homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, headerSettings, announcementText: headerAnnouncementText, shippingFlat, codCity, enabled: theme.enabled !== false };
+    // Keep every card (including inactive ones) in the controller state; only the
+    // active subset above is written to Shopify.
+    if (Array.isArray(req.body.heroBanners)) {
+      homepageLayout.heroBanners = req.body.heroBanners.filter(Boolean).slice(0, 4);
+    }
     homepageLayout.categories = allCategories.map((category, index) => ({
       id: category.id || `cat-${index + 1}`,
       title: String(category.title || '').trim(),

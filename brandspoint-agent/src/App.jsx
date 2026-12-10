@@ -4040,6 +4040,68 @@ Brands Point AE
     await persistThemeLayout(nextLayout);
   };
 
+  const patchThemeHeading = (key, value) => {
+    setHomepageLayout((prev) => ({
+      ...(prev || {}),
+      theme: { ...(prev?.theme || {}), [key]: value },
+    }));
+  };
+
+  // The promo editor lives with the homepage visual editor; this jump keeps it one
+  // click away from the Theme Controller without duplicating the whole form.
+  const openHomepageVisualEditor = () => {
+    setSelectedPage({
+      id: 'homepage',
+      title: 'Homepage',
+      visibility: 'Visible',
+      updated_at: new Date().toISOString(),
+    });
+    setPageTab('editor');
+    setViewMode('pages-management');
+    setMenuOpen(false);
+    if (!homepageLayout) fetchHomepageBanner();
+  };
+
+  const addHeroBanner = () => {
+    const banners = homepageLayout?.heroBanners || [];
+    if (banners.length >= 4) {
+      showToast('The homepage row supports up to four promo cards.', 'error');
+      return;
+    }
+    const next = [...banners, {
+      id: `b${Date.now()}`,
+      name: 'New promo card',
+      badge: '',
+      title: '',
+      subtitle: '',
+      image: '',
+      link: '/collections/all-products',
+      buttonLabel: 'Shop now',
+      active: true,
+    }];
+    setHomepageLayout({ ...(homepageLayout || {}), heroBanners: next });
+    setExpandedBannerId(next[next.length - 1].id);
+  };
+
+  const removeHeroBanner = (index) => {
+    const banners = homepageLayout?.heroBanners || [];
+    const banner = banners[index];
+    if (!banner) return;
+    if (!window.confirm(`Remove "${banner.name || banner.title || 'this promo card'}"?`)) return;
+    const next = banners.filter((_, i) => i !== index);
+    setHomepageLayout({ ...(homepageLayout || {}), heroBanners: next });
+    if (expandedBannerId === banner.id) setExpandedBannerId(next[Math.max(0, index - 1)]?.id || null);
+    setActiveBannerIdx((prev) => Math.max(0, Math.min(prev, next.length - 1)));
+  };
+
+  const moveHeroBanner = (index, direction) => {
+    const banners = [...(homepageLayout?.heroBanners || [])];
+    const target = index + direction;
+    if (target < 0 || target >= banners.length) return;
+    [banners[index], banners[target]] = [banners[target], banners[index]];
+    setHomepageLayout({ ...(homepageLayout || {}), heroBanners: banners });
+  };
+
   const deployBrandLoversTheme = async () => {
     setThemeControllerBusy(true);
     try {
@@ -11386,6 +11448,59 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   </div>
                 )}
 
+                {homepageLayout?.theme && (
+                  <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem', flexWrap: 'wrap' }}>
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Section Headings &amp; Action Links (#9, #11)</h3>
+                        <p style={{ margin: '0.2rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                          The reusable title + subtitle + right-side link used by Shop by Category, Best Sellers, Glow Recipe and Hot Deals.
+                        </p>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.55rem', fontSize: '0.68rem' }} onClick={openHomepageVisualEditor}>
+                          🎠 Hero promo cards (#8)
+                        </button>
+                        <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.55rem', fontSize: '0.68rem' }} onClick={() => document.getElementById('bl-category-details')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+                          🛍️ Category cards (#10–#12c)
+                        </button>
+                      </div>
+                    </div>
+                    {[
+                      { key: 'category', label: 'Shop by Category (#9)', title: 'categoryTitle', subtitle: 'categorySubtitle', linkLabel: 'categoryLinkLabel', link: 'categoryLink', titleHint: 'Shop by Category', subtitleHint: 'Explore BrandLovers curated collections', linkLabelHint: 'View all (optional)', linkHint: '/collections/all' },
+                      { key: 'best', label: 'Best Sellers (#11)', title: 'bestSellersTitle', subtitle: 'bestSellersSubtitle', linkLabel: 'bestSellersLinkLabel', link: 'bestSellersLink', titleHint: 'Best Sellers', subtitleHint: 'Top-rated favorites', linkLabelHint: 'View all', linkHint: 'Collection URL (optional)' },
+                      { key: 'glow', label: 'Glow Recipe (#11)', title: 'glowTitle', subtitle: 'glowSubtitle', linkLabel: 'glowLinkLabel', link: 'glowLink', titleHint: 'Glow Recipe', subtitleHint: 'Fruit-forward hydration', linkLabelHint: 'Shop collection', linkHint: 'Collection URL (optional)' },
+                      { key: 'hot', label: 'Hot Deals (#11)', title: 'hotTitle', subtitle: 'hotSubtitle', linkLabel: 'hotLinkLabel', link: 'hotLink', titleHint: 'Hot Deals', subtitleHint: 'Limited-time offers', linkLabelHint: 'See offers', linkHint: 'Collection URL (optional)' },
+                    ].map((section) => (
+                      <div key={section.key} style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.6rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                        <strong style={{ fontSize: '0.75rem' }}>{section.label}</strong>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                          {[
+                            ['Title', section.title, section.titleHint],
+                            ['Subtitle', section.subtitle, section.subtitleHint],
+                            ['Action label', section.linkLabel, section.linkLabelHint],
+                            ['Action URL', section.link, section.linkHint],
+                          ].map(([label, key, hint]) => (
+                            <div className="form-group" key={key} style={{ margin: 0 }}>
+                              <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>{label}</label>
+                              <input
+                                className="form-input"
+                                value={homepageLayout.theme[key] ?? ''}
+                                placeholder={hint}
+                                onChange={(e) => patchThemeHeading(key, e.target.value)}
+                                style={{ fontSize: '0.72rem' }}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                    <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                      Leave an action label empty to hide that right-side link. A blank action URL falls back to the mapped collection.
+                    </p>
+                  </div>
+                )}
+
                 <div className="panel" style={{ background: 'rgba(16,185,129,0.05)', borderColor: 'rgba(16,185,129,0.25)' }}>
                   <h3 style={{ margin: '0 0 0.6rem', fontSize: '0.95rem' }}>How to manage the homepage</h3>
                   <ol style={{ margin: 0, paddingLeft: '1.1rem', color: 'var(--text-secondary)', fontSize: '0.78rem', lineHeight: 1.65 }}>
@@ -11393,7 +11508,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <li>Enter the exact collection handle, for example <code>glow-recipe</code>.</li>
                     <li>Add or remove products inside Shopify Collections; the homepage reads them automatically.</li>
                     <li>Add the collection featured image for category tiles. Product images come from Shopify product media.</li>
-                    <li>Update the promo images and copy in Shopify Theme Editor after the section is deployed.</li>
+                    <li>Edit promo cards, section headings and category tiles here, then press “Save Settings” and “Publish Fast Theme”.</li>
                   </ol>
                 </div>
 
@@ -11539,7 +11654,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
             </div>
 
             {/* Category boxes — editable tiles for the homepage "Shop by Category" row */}
-            <div className="panel">
+            <div className="panel" id="bl-category-details">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
                 <div>
                   <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Category Details</h3>
@@ -11558,11 +11673,11 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: '0.65rem' }}>
                     <div className="form-group">
-                      <label style={{ fontSize: '0.78rem' }}>Title *</label>
+                      <label style={{ fontSize: '0.78rem' }}>Category name *</label>
                       <input className="form-input" value={categoryDraft.title || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, title: e.target.value })} placeholder="Makeup" />
                     </div>
                     <div className="form-group">
-                      <label style={{ fontSize: '0.78rem' }}>Subtitle</label>
+                      <label style={{ fontSize: '0.78rem' }}>Category sublabel</label>
                       <input className="form-input" value={categoryDraft.subtitle || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, subtitle: e.target.value })} placeholder="Lips, eyes & face" />
                     </div>
                     <div className="form-group">
@@ -11583,7 +11698,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                       <input className="form-input" value={categoryDraft.link || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, link: e.target.value })} placeholder="/collections/makeup" />
                     </div>
                     <div className="form-group" style={{ gridColumn: '1 / -1' }}>
-                      <label style={{ fontSize: '0.78rem' }}>Image URL</label>
+                      <label style={{ fontSize: '0.78rem' }}>Category image URL</label>
                       <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
                         <input className="form-input" style={{ flex: '1 1 240px' }} value={categoryDraft.image || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, image: e.target.value })} placeholder="https://cdn.shopify.com/... or leave empty" />
                         <button
@@ -12038,7 +12153,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
 
                                 <div style={{ zIndex: 1, textAlign: 'center', padding: '1.25rem' }}>
                                   <span style={{ fontSize: '0.6rem', textTransform: 'uppercase', color: 'var(--accent-cyan)', fontWeight: 700, letterSpacing: '2px', background: 'rgba(0,0,0,0.4)', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>
-                                    {homepageLayout.heroBanners[activeBannerIdx].name}
+                                    {homepageLayout.heroBanners[activeBannerIdx].badge || homepageLayout.heroBanners[activeBannerIdx].name}
                                   </span>
                                   <h4 style={{ fontSize: '1.4rem', fontWeight: 800, margin: '0.35rem 0', letterSpacing: '0.5px' }}>
                                     {homepageLayout.heroBanners[activeBannerIdx].title}
@@ -12047,17 +12162,22 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                     {homepageLayout.heroBanners[activeBannerIdx].subtitle}
                                   </p>
                                   <span style={{ fontSize: '0.65rem', background: 'var(--accent-cyan)', color: '#000', padding: '0.3rem 0.75rem', borderRadius: '4px', fontWeight: 700, textTransform: 'uppercase' }}>
-                                    Shop Now ➔
+                                    {homepageLayout.heroBanners[activeBannerIdx].buttonLabel || 'Shop Now'} ➔
                                   </span>
                                 </div>
+                                {homepageLayout.heroBanners[activeBannerIdx].active === false && (
+                                  <span style={{ position: 'absolute', top: '10px', right: '10px', zIndex: 3, background: 'rgba(127,29,29,0.9)', color: '#fecaca', border: '1px solid rgba(239,68,68,0.5)', borderRadius: '4px', padding: '0.2rem 0.5rem', fontSize: '0.62rem', fontWeight: 800 }}>
+                                    OFF — not published
+                                  </span>
+                                )}
 
                                 {/* Slider Dots */}
                                 <div style={{ position: 'absolute', bottom: '10px', display: 'flex', gap: '0.35rem', zIndex: 2 }}>
-                                  {homepageLayout.heroBanners.map((_, dotIdx) => (
+                                  {homepageLayout.heroBanners.map((dot, dotIdx) => (
                                     <span 
                                       key={dotIdx}
                                       onClick={() => setActiveBannerIdx(dotIdx)}
-                                      style={{ width: '6px', height: '6px', borderRadius: '50%', background: activeBannerIdx === dotIdx ? 'var(--accent-cyan)' : 'rgba(255,255,255,0.4)', cursor: 'pointer' }}
+                                      style={{ width: '6px', height: '6px', borderRadius: '50%', background: dot.active === false ? '#ef4444' : activeBannerIdx === dotIdx ? 'var(--accent-cyan)' : 'rgba(255,255,255,0.4)', cursor: 'pointer' }}
                                     ></span>
                                   ))}
                                 </div>
@@ -12065,10 +12185,31 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             )}
                           </div>
 
-                          {/* 3. Hero Banners Carousel Manager List */}
+                          {/* 3. Hero Promo Cards — editable tiles for #8 */}
                           <div style={{ background: 'rgba(255,255,255,0.01)', border: '1px solid var(--border-color)', padding: '1.25rem', borderRadius: '8px' }}>
-                            <h4 style={{ margin: '0 0 1rem 0', fontSize: '0.95rem', color: 'var(--text-primary)' }}>🎠 Hero Slide Banners List</h4>
-                            
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+                              <div>
+                                <h4 style={{ margin: 0, fontSize: '0.95rem', color: 'var(--text-primary)' }}>🎠 Hero Promo Cards (#8)</h4>
+                                <p style={{ margin: '0.2rem 0 0', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                  Up to four cards fill the top row. Only Active cards are published; keep four active for a full row. Any HTTPS image URL works; Shopify Files/CDN is fastest.
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                onClick={addHeroBanner}
+                                disabled={(homepageLayout.heroBanners || []).length >= 4}
+                                style={{ padding: '0.35rem 0.75rem', fontSize: '0.75rem' }}
+                              >
+                                + Add promo card
+                              </button>
+                            </div>
+
+                            {(homepageLayout.heroBanners || []).length === 0 && (
+                              <p style={{ margin: '0 0 0.75rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                                No promo cards configured. Add the first one.
+                              </p>
+                            )}
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                               {homepageLayout.heroBanners.map((banner, bidx) => {
                                 const isExpanded = expandedBannerId === banner.id;
@@ -12092,7 +12233,30 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                         </span>
                                         <span style={{ fontWeight: 600, fontSize: '0.85rem' }}>{banner.name}</span>
                                       </div>
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                                        <button
+                                          type="button"
+                                          className="btn btn-secondary"
+                                          onClick={(e) => { e.stopPropagation(); moveHeroBanner(bidx, -1); }}
+                                          disabled={bidx === 0}
+                                          style={{ padding: '0.18rem 0.4rem', fontSize: '0.68rem' }}
+                                          title="Move this card earlier"
+                                        >↑</button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-secondary"
+                                          onClick={(e) => { e.stopPropagation(); moveHeroBanner(bidx, 1); }}
+                                          disabled={bidx === homepageLayout.heroBanners.length - 1}
+                                          style={{ padding: '0.18rem 0.4rem', fontSize: '0.68rem' }}
+                                          title="Move this card later"
+                                        >↓</button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-secondary"
+                                          onClick={(e) => { e.stopPropagation(); removeHeroBanner(bidx); }}
+                                          style={{ padding: '0.18rem 0.4rem', fontSize: '0.68rem', color: 'var(--accent-red)' }}
+                                          title="Remove this promo card"
+                                        >🗑</button>
                                         <span style={{ fontSize: '0.75rem', color: banner.active ? '#10b981' : 'var(--text-secondary)' }}>
                                           {banner.active ? '● Active' : '○ Off'}
                                         </span>
@@ -12133,9 +12297,42 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                           </div>
                                         </div>
 
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                                          <div className="form-group">
+                                            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Badge (small label)</label>
+                                            <input
+                                              type="text"
+                                              className="form-input"
+                                              value={banner.badge || ''}
+                                              onChange={(e) => {
+                                                const bannersCopy = [...homepageLayout.heroBanners];
+                                                bannersCopy[bidx].badge = e.target.value;
+                                                setHomepageLayout({ ...homepageLayout, heroBanners: bannersCopy });
+                                              }}
+                                              placeholder="e.g. Skincare Edit"
+                                              style={{ fontSize: '0.8rem', padding: '0.35rem 0.6rem' }}
+                                            />
+                                          </div>
+                                          <div className="form-group">
+                                            <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Button label</label>
+                                            <input
+                                              type="text"
+                                              className="form-input"
+                                              value={banner.buttonLabel || ''}
+                                              onChange={(e) => {
+                                                const bannersCopy = [...homepageLayout.heroBanners];
+                                                bannersCopy[bidx].buttonLabel = e.target.value;
+                                                setHomepageLayout({ ...homepageLayout, heroBanners: bannersCopy });
+                                              }}
+                                              placeholder="Shop now"
+                                              style={{ fontSize: '0.8rem', padding: '0.35rem 0.6rem' }}
+                                            />
+                                          </div>
+                                        </div>
+
                                         <div className="form-group">
                                           <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Subtitle / Subtext</label>
-                                          <input 
+                                          <input
                                             type="text"
                                             className="form-input"
                                             value={banner.subtitle}
@@ -12150,7 +12347,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
 
                                         <div className="form-group">
                                           <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Image URL</label>
-                                          <input 
+                                          <input
                                             type="text"
                                             className="form-input"
                                             value={banner.image}
@@ -12159,8 +12356,23 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                               bannersCopy[bidx].image = e.target.value;
                                               setHomepageLayout({ ...homepageLayout, heroBanners: bannersCopy });
                                             }}
+                                            placeholder="https://cdn.shopify.com/... from Shopify Files"
                                             style={{ fontSize: '0.8rem', padding: '0.35rem 0.6rem' }}
                                           />
+                                          <p style={{ margin: '0.3rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                                            Paste any public https:// image URL. Shopify Files/CDN images publish fastest.
+                                          </p>
+                                          {banner.image ? (
+                                            <img
+                                              src={banner.image}
+                                              alt="Promo card preview"
+                                              style={{ marginTop: '0.35rem', width: '100%', maxWidth: '220px', height: '90px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--border-color)' }}
+                                            />
+                                          ) : (
+                                            <p style={{ margin: '0.3rem 0 0', fontSize: '0.7rem', color: 'var(--accent-warning)' }}>
+                                              No image yet — this card will publish with text only.
+                                            </p>
+                                          )}
                                         </div>
 
                                         <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem', alignItems: 'center' }}>
@@ -12189,7 +12401,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                               }}
                                               style={{ accentColor: 'var(--accent-cyan)' }}
                                             />
-                                            <span style={{ fontSize: '0.8rem' }}>Active Slide</span>
+                                            <span style={{ fontSize: '0.8rem' }}>Active (publish this card)</span>
                                           </div>
                                         </div>
 
@@ -12227,6 +12439,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 );
                               })}
                             </div>
+                            <p style={{ margin: '0.75rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                              Saved with “Save Homepage Layout”; published with “Publish Fast Theme” in the Theme Controller. Inactive cards are published hidden, so they never display.
+                            </p>
                           </div>
 
                           {/* 4. Featured Collection Settings */}
