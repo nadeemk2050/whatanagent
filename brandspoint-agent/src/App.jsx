@@ -4,6 +4,7 @@ import html2pdf from 'html2pdf.js';
 import * as XLSX from 'xlsx';
 import { normaliseProductName } from '../../otaccount-ui/src/utils/productName.js';
 import { THEME_GLOSSARY } from './themeGlossary.js';
+import { DEFAULT_HEADER_SETTINGS, FONT_OPTIONS, normalizeHeaderSettings, messageText } from '../themeHeaderSettings.js';
 
 // ── Variant-aware stock helpers ───────────────────────────────────────────────
 // Shopify tracks inventory per variant. A product is only out of stock when every
@@ -1217,6 +1218,7 @@ function App() {
   const [shippingRuleResult, setShippingRuleResult] = useState(null);
   const [showThemeGlossary, setShowThemeGlossary] = useState(false);
   const [glossaryQuery, setGlossaryQuery] = useState('');
+  const [themeSettingsTab, setThemeSettingsTab] = useState('announcement');
   const [themePreviewMode, setThemePreviewMode] = useState('desktop');
   const [themePreviewPath, setThemePreviewPath] = useState('/');
   const [themePreviewHtml, setThemePreviewHtml] = useState('');
@@ -3789,19 +3791,22 @@ Brands Point AE
   const applyThemePreviewOverrides = (html, theme) => {
     if (!html || !theme) return html;
     const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const enabled = theme.enabled !== false;
-    const badge = theme.announcementBadge != null ? String(theme.announcementBadge) : '';
-    const text = theme.announcementText != null ? String(theme.announcementText) : '';
-    const link = theme.announcementLink != null ? String(theme.announcementLink) : '';
+    const header = normalizeHeaderSettings(theme.headerSettings);
+    const announce = header.announcement;
+    const promoBar = header.promo;
     const ap = theme.accentPrimary || '#EC4899';
     const ah = theme.accentHover || '#DB2777';
 
-    const globalInner = enabled && (badge.trim() || text.trim())
-      ? `${badge.trim() ? `<span class="bl-fast-badge">${esc(badge)}</span>` : ''}${text.trim() ? (link.trim() ? `<a href="${esc(link)}">${esc(text)}</a>` : `<span>${esc(text)}</span>`) : ''}`
-      : '';
-    const sectionInner = enabled && (badge.trim() || text.trim())
-      ? `${badge.trim() ? `<span>${esc(badge)}</span>` : ''}${text.trim() ? (link.trim() ? `<a href="${esc(link)}">${esc(text)}</a>` : `<span>${esc(text)}</span>`) : ''}`
-      : '';
+    const barInner = (bar, badgeClass) => {
+      const badge = String(bar.badge || '').trim();
+      const text = messageText(bar.messages);
+      if (!bar.enabled || (!badge && !text)) return '';
+      return `${badge ? `<span class="${badgeClass}">${esc(badge)}</span>` : ''}${text ? (bar.link ? `<a href="${esc(bar.link)}">${esc(text)}</a>` : `<span>${esc(text)}</span>`) : ''}`;
+    };
+    const barStyle = (bar) => `background:${bar.bg};color:${bar.color};min-height:${bar.height}px;padding:0 ${bar.paddingX}px;border-bottom:${bar.borderWidth}px solid ${bar.borderColor};border-radius:${bar.radius}px;font-family:${bar.fontFamily};font-size:${bar.fontSize}px;font-weight:${bar.fontWeight};letter-spacing:${bar.letterSpacing}px;text-transform:${bar.transform};text-align:${bar.align};display:flex;align-items:center;justify-content:center;gap:8px;`;
+
+    const globalInner = barInner(announce, 'bl-fast-badge');
+    const sectionInner = barInner(promoBar, 'bl-fast-announcement-badge');
 
     let out = html
       .replace(/--bl-accent-primary:\s*[^;}\n]+/g, `--bl-accent-primary: ${ap}`)
@@ -3810,12 +3815,34 @@ Brands Point AE
 
     out = out.replace(
       /<div class="bl-fast-announcement-global"([^>]*)>[\s\S]*?<\/div>/i,
-      (_, attrs) => (globalInner ? `<div class="bl-fast-announcement-global"${attrs}>${globalInner}</div>` : `<div class="bl-fast-announcement-global"${attrs} style="display:none"></div>`)
+      () => (globalInner ? `<div class="bl-fast-announcement-global" style="${barStyle(announce)}">${globalInner}</div>` : `<div class="bl-fast-announcement-global" style="display:none"></div>`)
     );
     out = out.replace(
       /<div class="bl-fast-announcement"([^>]*)>[\s\S]*?<\/div>/i,
-      (_, attrs) => (sectionInner ? `<div class="bl-fast-announcement"${attrs}>${sectionInner}</div>` : `<div class="bl-fast-announcement"${attrs} style="display:none"></div>`)
+      () => (sectionInner ? `<div class="bl-fast-announcement" style="${barStyle(promoBar)}">${sectionInner}</div>` : `<div class="bl-fast-announcement" style="display:none"></div>`)
     );
+
+    const menu = header.menu;
+    const hdr = header.header;
+    const previewStyles = `<style id="bl-theme-preview-settings">
+      .bl-fast-header-main{background:${hdr.bg};border-bottom-color:${hdr.borderColor};position:${hdr.sticky ? 'sticky' : 'relative'};}
+      .bl-fast-header-row{height:${hdr.height}px;padding:0 ${hdr.paddingX}px;}
+      .bl-fast-brand img{max-height:${hdr.logoHeight}px;}
+      .bl-fast-search-input{background:${hdr.searchBg};color:${hdr.searchText};border-color:${hdr.searchBorder};border-radius:${hdr.searchRadius}px;}
+      .bl-fast-search-input::placeholder{color:${hdr.searchText};opacity:.6;}
+      .bl-fast-bag{background:${hdr.bagBg};color:${hdr.bagColor};border-radius:${hdr.bagRadius}px;}
+      ${hdr.showSearch ? '' : '.bl-fast-search-wrap{visibility:hidden;pointer-events:none;}.bl-fast-mobile-search{display:none;}'}
+      ${hdr.showAccount ? '' : '.bl-fast-account{display:none;}'}
+      ${hdr.showCart ? '' : '.bl-fast-bag{display:none;}'}
+      ${menu.show ? '' : '.bl-fast-category-nav{display:none;}'}
+      .bl-fast-category-nav{background:${menu.bg};height:${menu.height}px;}
+      .bl-fast-category-nav-inner{gap:${menu.gap}px;justify-content:${menu.align};}
+      .bl-fast-category-nav a{color:${menu.color};font-size:${menu.fontSize}px;font-weight:${menu.fontWeight};letter-spacing:${menu.letterSpacing}px;text-transform:${menu.transform};}
+      .bl-fast-category-nav a:hover,.bl-fast-category-nav a.active{color:${menu.hoverColor};}
+      .bl-fast-category-nav a.hot{color:${menu.activeColor};}
+      @media(max-width:767px){.bl-fast-header-row{height:auto;}}
+    </style>`;
+    out = /<\/head>/i.test(out) ? out.replace(/<\/head>/i, `${previewStyles}</head>`) : previewStyles + out;
     return out;
   };
 
@@ -10994,46 +11021,307 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   )}
                 </div>
 
-                {homepageLayout?.theme && (
-                  <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                    <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Theme Settings</h3>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
+                {homepageLayout?.theme && (() => {
+                  const theme = homepageLayout.theme;
+                  const rawHeader = theme.headerSettings || {};
+                  const hs = {
+                    announcement: { ...DEFAULT_HEADER_SETTINGS.announcement, ...(rawHeader.announcement || {}) },
+                    header: { ...DEFAULT_HEADER_SETTINGS.header, ...(rawHeader.header || {}) },
+                    menu: {
+                      ...DEFAULT_HEADER_SETTINGS.menu,
+                      ...(rawHeader.menu || {}),
+                      items: Array.isArray(rawHeader.menu?.items) ? rawHeader.menu.items : DEFAULT_HEADER_SETTINGS.menu.items,
+                    },
+                    promo: { ...DEFAULT_HEADER_SETTINGS.promo, ...(rawHeader.promo || {}) },
+                  };
+                  const patch = (area, key, value) => setHomepageLayout((prev) => {
+                    const prevRaw = prev?.theme?.headerSettings || {};
+                    return {
+                      ...(prev || {}),
+                      theme: {
+                        ...(prev?.theme || {}),
+                        headerSettings: { ...prevRaw, [area]: { ...(prevRaw[area] || {}), [key]: value } },
+                      },
+                    };
+                  });
+                  const patchMenuItem = (index, key, value) => setHomepageLayout((prev) => {
+                    const prevRaw = prev?.theme?.headerSettings || {};
+                    const items = Array.isArray(prevRaw.menu?.items) ? prevRaw.menu.items : DEFAULT_HEADER_SETTINGS.menu.items;
+                    const nextItems = items.map((item, i) => (i === index ? { ...item, [key]: value } : item));
+                    return { ...(prev || {}), theme: { ...(prev?.theme || {}), headerSettings: { ...prevRaw, menu: { ...(prevRaw.menu || {}), items: nextItems } } } };
+                  });
+                  const addMenuItem = () => setHomepageLayout((prev) => {
+                    const prevRaw = prev?.theme?.headerSettings || {};
+                    const items = Array.isArray(prevRaw.menu?.items) ? prevRaw.menu.items : DEFAULT_HEADER_SETTINGS.menu.items;
+                    return { ...(prev || {}), theme: { ...(prev?.theme || {}), headerSettings: { ...prevRaw, menu: { ...(prevRaw.menu || {}), items: [...items, { label: 'New link', url: '/collections/all' }].slice(0, 12) } } } };
+                  });
+                  const removeMenuItem = (index) => setHomepageLayout((prev) => {
+                    const prevRaw = prev?.theme?.headerSettings || {};
+                    const items = Array.isArray(prevRaw.menu?.items) ? prevRaw.menu.items : DEFAULT_HEADER_SETTINGS.menu.items;
+                    return { ...(prev || {}), theme: { ...(prev?.theme || {}), headerSettings: { ...prevRaw, menu: { ...(prevRaw.menu || {}), items: items.filter((_, i) => i !== index) } } } };
+                  });
+                  const field = (area, key, label, opts = {}) => (
+                    <div className="form-group" key={`${area}-${key}`}>
+                      <label style={{ fontSize: '0.7rem' }}>{label}</label>
                       <input
-                        type="checkbox"
-                        checked={homepageLayout.theme.enabled !== false}
-                        onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, enabled: e.target.checked } })}
+                        className="form-input"
+                        type={opts.type || 'text'}
+                        value={hs[area][key] ?? ''}
+                        placeholder={opts.placeholder}
+                        min={opts.min}
+                        max={opts.max}
+                        step={opts.step}
+                        onChange={(e) => patch(area, key, opts.type === 'number' ? Number(e.target.value) : e.target.value)}
+                        style={{ fontSize: '0.72rem' }}
                       />
-                      Enable fast homepage
+                    </div>
+                  );
+                  const areaText = (area, key, label) => (
+                    <div className="form-group" key={`${area}-${key}-text`}>
+                      <label style={{ fontSize: '0.7rem' }}>{label}</label>
+                      <textarea
+                        className="form-input"
+                        rows={3}
+                        value={hs[area][key] ?? ''}
+                        onChange={(e) => patch(area, key, e.target.value)}
+                        style={{ fontSize: '0.72rem', resize: 'vertical', minHeight: '60px' }}
+                      />
+                    </div>
+                  );
+                  const color = (area, key, label) => (
+                    <div className="form-group" key={`${area}-${key}-color`}>
+                      <label style={{ fontSize: '0.66rem' }}>{label}</label>
+                      <input
+                        className="form-input"
+                        type="color"
+                        value={hs[area][key]}
+                        onChange={(e) => patch(area, key, e.target.value)}
+                        style={{ height: '30px', padding: '1px 2px' }}
+                      />
+                    </div>
+                  );
+                  const select = (area, key, label, options) => (
+                    <div className="form-group" key={`${area}-${key}-select`}>
+                      <label style={{ fontSize: '0.7rem' }}>{label}</label>
+                      <select
+                        className="form-input"
+                        value={hs[area][key]}
+                        onChange={(e) => patch(area, key, e.target.value)}
+                        style={{ fontSize: '0.72rem' }}
+                      >
+                        {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+                      </select>
+                    </div>
+                  );
+                  const check = (area, key, label) => (
+                    <label key={`${area}-${key}-check`} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.72rem' }}>
+                      <input type="checkbox" checked={hs[area][key] !== false} onChange={(e) => patch(area, key, e.target.checked)} />
+                      {label}
                     </label>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                      <div className="form-group">
-                        <label style={{ fontSize: '0.78rem' }}>Primary accent</label>
-                        <input className="form-input" type="color" value={homepageLayout.theme.accentPrimary || '#EC4899'}
-                          onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, accentPrimary: e.target.value } })} />
+                  );
+                  const grid = (...items) => (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>{items}</div>
+                  );
+
+                  return (
+                    <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Theme Settings</h3>
+                        <p style={{ margin: '0.2rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                          Edit #4 announcement, #5 header, #6 menu and #7 promo bar. Press “Save Settings”, then “Publish Fast Theme”.
+                        </p>
                       </div>
-                      <div className="form-group">
-                        <label style={{ fontSize: '0.78rem' }}>Hover accent</label>
-                        <input className="form-input" type="color" value={homepageLayout.theme.accentHover || '#DB2777'}
-                          onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, accentHover: e.target.value } })} />
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
+                        <input
+                          type="checkbox"
+                          checked={theme.enabled !== false}
+                          onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...theme, enabled: e.target.checked } })}
+                        />
+                        Enable fast homepage
+                      </label>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                        <div className="form-group">
+                          <label style={{ fontSize: '0.7rem' }}>Primary accent</label>
+                          <input className="form-input" type="color" value={theme.accentPrimary || '#EC4899'}
+                            onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...theme, accentPrimary: e.target.value } })}
+                            style={{ height: '30px', padding: '1px 2px' }} />
+                        </div>
+                        <div className="form-group">
+                          <label style={{ fontSize: '0.7rem' }}>Hover accent</label>
+                          <input className="form-input" type="color" value={theme.accentHover || '#DB2777'}
+                            onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...theme, accentHover: e.target.value } })}
+                            style={{ height: '30px', padding: '1px 2px' }} />
+                        </div>
                       </div>
+
+                      <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                        {[
+                          ['announcement', '#4 Announcement'],
+                          ['header', '#5 Header'],
+                          ['menu', '#6 Menu'],
+                          ['promo', '#7 Promo bar'],
+                        ].map(([key, label]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => setThemeSettingsTab(key)}
+                            style={{
+                              padding: '0.28rem 0.5rem',
+                              fontSize: '0.68rem',
+                              background: themeSettingsTab === key ? 'rgba(99,102,241,0.18)' : undefined,
+                              borderColor: themeSettingsTab === key ? 'rgba(99,102,241,0.45)' : undefined,
+                            }}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {themeSettingsTab === 'announcement' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                          {check('announcement', 'enabled', 'Show announcement bar (#4)')}
+                          {field('announcement', 'badge', 'Badge text')}
+                          {areaText('announcement', 'messages', 'Announcement messages (one per line)')}
+                          {field('announcement', 'link', 'Link')}
+                          {select('announcement', 'marquee', 'Movement', [['none', 'Not moving'], ['left', 'Right to left'], ['right', 'Left to right']])}
+                          {grid(
+                            field('announcement', 'speed', 'Loop time (s)', { type: 'number', min: 5, max: 120 }),
+                            field('announcement', 'height', 'Height (px)', { type: 'number', min: 20, max: 120 }),
+                            field('announcement', 'paddingX', 'Side padding (px)', { type: 'number', min: 0, max: 80 }),
+                            field('announcement', 'fontSize', 'Font size (px)', { type: 'number', min: 8, max: 32 }),
+                            field('announcement', 'fontWeight', 'Font weight', { type: 'number', min: 300, max: 900, step: 100 }),
+                            field('announcement', 'letterSpacing', 'Letter spacing (px)', { type: 'number', min: -2, max: 10, step: 0.5 }),
+                          )}
+                          {grid(
+                            field('announcement', 'borderWidth', 'Border width (px)', { type: 'number', min: 0, max: 10 }),
+                            field('announcement', 'radius', 'Corner radius (px)', { type: 'number', min: 0, max: 60 }),
+                          )}
+                          {grid(
+                            color('announcement', 'bg', 'Background'),
+                            color('announcement', 'color', 'Text'),
+                            color('announcement', 'badgeBg', 'Badge background'),
+                            color('announcement', 'badgeColor', 'Badge text'),
+                            color('announcement', 'borderColor', 'Border'),
+                          )}
+                          {grid(
+                            select('announcement', 'transform', 'Text case', [['none', 'As typed'], ['uppercase', 'UPPERCASE'], ['lowercase', 'lowercase'], ['capitalize', 'Capitalize']]),
+                            select('announcement', 'align', 'Alignment', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']]),
+                          )}
+                          {select('announcement', 'fontFamily', 'Font', FONT_OPTIONS)}
+                          <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                            Each line is one announcement. In marquee mode they are joined and repeated; loop time controls speed.
+                          </p>
+                        </div>
+                      )}
+
+                      {themeSettingsTab === 'header' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                            {check('header', 'sticky', 'Sticky')}
+                            {check('header', 'showSearch', 'Search')}
+                            {check('header', 'showAccount', 'Account')}
+                            {check('header', 'showCart', 'Bag')}
+                          </div>
+                          {grid(
+                            field('header', 'height', 'Header height (px)', { type: 'number', min: 44, max: 160 }),
+                            field('header', 'paddingX', 'Side padding (px)', { type: 'number', min: 0, max: 80 }),
+                            field('header', 'logoHeight', 'Logo height (px)', { type: 'number', min: 20, max: 160 }),
+                          )}
+                          {field('header', 'searchPlaceholder', 'Search placeholder')}
+                          {grid(
+                            color('header', 'bg', 'Header background'),
+                            color('header', 'color', 'Header text'),
+                            color('header', 'borderColor', 'Border'),
+                            color('header', 'searchBg', 'Search background'),
+                            color('header', 'searchText', 'Search text'),
+                            color('header', 'searchBorder', 'Search border'),
+                            color('header', 'bagBg', 'Bag background'),
+                            color('header', 'bagColor', 'Bag text'),
+                          )}
+                          {grid(
+                            field('header', 'searchRadius', 'Search radius (px)', { type: 'number', min: 0, max: 999 }),
+                            field('header', 'bagRadius', 'Bag radius (px)', { type: 'number', min: 0, max: 999 }),
+                          )}
+                        </div>
+                      )}
+
+                      {themeSettingsTab === 'menu' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                          {check('menu', 'show', 'Show main menu (#6)')}
+                          {grid(
+                            select('menu', 'align', 'Alignment', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']]),
+                            select('menu', 'transform', 'Text case', [['none', 'As typed'], ['uppercase', 'UPPERCASE'], ['capitalize', 'Capitalize']]),
+                          )}
+                          {grid(
+                            color('menu', 'bg', 'Menu background'),
+                            color('menu', 'color', 'Link text'),
+                            color('menu', 'hoverColor', 'Hover'),
+                            color('menu', 'activeColor', 'Hot / active'),
+                          )}
+                          {grid(
+                            field('menu', 'fontSize', 'Font size (px)', { type: 'number', min: 8, max: 28 }),
+                            field('menu', 'fontWeight', 'Font weight', { type: 'number', min: 300, max: 900, step: 100 }),
+                            field('menu', 'letterSpacing', 'Letter spacing (px)', { type: 'number', min: -2, max: 10, step: 0.5 }),
+                            field('menu', 'gap', 'Gap (px)', { type: 'number', min: 0, max: 80 }),
+                            field('menu', 'height', 'Height (px)', { type: 'number', min: 28, max: 100 }),
+                          )}
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.2rem' }}>
+                            <strong style={{ fontSize: '0.72rem' }}>Menu items</strong>
+                            <button type="button" className="btn btn-secondary" onClick={addMenuItem} style={{ padding: '0.18rem 0.45rem', fontSize: '0.66rem' }}>+ Add item</button>
+                          </div>
+                          {hs.menu.items.map((item, index) => (
+                            <div key={`menu-item-${index}`} style={{ display: 'flex', gap: '0.3rem', alignItems: 'center' }}>
+                              <input className="form-input" value={item.label ?? ''} onChange={(e) => patchMenuItem(index, 'label', e.target.value)} placeholder="Label" style={{ flex: '1 1 42%', fontSize: '0.68rem', minWidth: 0 }} />
+                              <input className="form-input" value={item.url ?? ''} onChange={(e) => patchMenuItem(index, 'url', e.target.value)} placeholder="/collections/..." style={{ flex: '1 1 48%', fontSize: '0.68rem', minWidth: 0 }} />
+                              <button type="button" className="btn btn-secondary" onClick={() => removeMenuItem(index)} title="Remove item" style={{ padding: '0.18rem 0.38rem', fontSize: '0.66rem' }}>×</button>
+                            </div>
+                          ))}
+                          <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                            The storefront menu renders in this exact order. Empty rows are removed when published.
+                          </p>
+                        </div>
+                      )}
+
+                      {themeSettingsTab === 'promo' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                          {check('promo', 'enabled', 'Show promo bar (#7)')}
+                          {field('promo', 'badge', 'Badge text')}
+                          {areaText('promo', 'messages', 'Promo messages (one per line)')}
+                          {field('promo', 'link', 'Link')}
+                          {select('promo', 'marquee', 'Movement', [['none', 'Not moving'], ['left', 'Right to left'], ['right', 'Left to right']])}
+                          {grid(
+                            field('promo', 'speed', 'Loop time (s)', { type: 'number', min: 5, max: 120 }),
+                            field('promo', 'height', 'Height (px)', { type: 'number', min: 20, max: 120 }),
+                            field('promo', 'paddingX', 'Side padding (px)', { type: 'number', min: 0, max: 80 }),
+                            field('promo', 'fontSize', 'Font size (px)', { type: 'number', min: 8, max: 32 }),
+                            field('promo', 'fontWeight', 'Font weight', { type: 'number', min: 300, max: 900, step: 100 }),
+                            field('promo', 'letterSpacing', 'Letter spacing (px)', { type: 'number', min: -2, max: 10, step: 0.5 }),
+                          )}
+                          {grid(
+                            field('promo', 'borderWidth', 'Border width (px)', { type: 'number', min: 0, max: 10 }),
+                            field('promo', 'radius', 'Corner radius (px)', { type: 'number', min: 0, max: 60 }),
+                          )}
+                          {grid(
+                            color('promo', 'bg', 'Background'),
+                            color('promo', 'color', 'Text'),
+                            color('promo', 'badgeBg', 'Badge background'),
+                            color('promo', 'badgeColor', 'Badge text'),
+                            color('promo', 'borderColor', 'Border'),
+                          )}
+                          {grid(
+                            select('promo', 'transform', 'Text case', [['none', 'As typed'], ['uppercase', 'UPPERCASE'], ['lowercase', 'lowercase'], ['capitalize', 'Capitalize']]),
+                            select('promo', 'align', 'Alignment', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']]),
+                          )}
+                          {select('promo', 'fontFamily', 'Font', FONT_OPTIONS)}
+                          <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                            The promo bar is the pink strip below the menu. Each line is one message; marquee repeats them.
+                          </p>
+                        </div>
+                      )}
                     </div>
-                    <div className="form-group">
-                      <label style={{ fontSize: '0.78rem' }}>Announcement badge</label>
-                      <input className="form-input" value={homepageLayout.theme.announcementBadge || ''}
-                        onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, announcementBadge: e.target.value } })} />
-                    </div>
-                    <div className="form-group">
-                      <label style={{ fontSize: '0.78rem' }}>Announcement copy</label>
-                      <input className="form-input" value={homepageLayout.theme.announcementText || ''}
-                        onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, announcementText: e.target.value } })} />
-                    </div>
-                    <div className="form-group">
-                      <label style={{ fontSize: '0.78rem' }}>Announcement link</label>
-                      <input className="form-input" value={homepageLayout.theme.announcementLink || ''}
-                        onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, announcementLink: e.target.value } })} />
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {homepageLayout?.theme && (
                   <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>

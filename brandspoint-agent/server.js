@@ -11,6 +11,7 @@ import { normaliseProductName } from '../otaccount-ui/src/utils/productName.js';
 import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, DEEPSEEK_DASHSCOPE_MODEL, DEEPSEEK_DIRECT_MODEL, deepSeekViaDashScope } from '../aiProviders.mjs';
 import { sourceList, findCatalogueMatches, queryCatalog, lookupBarcodeImage } from '../cosmeticsCatalog.mjs';
 import { MAX_IMAGE_BYTES, optimiseImageBuffer, guessImageExt } from './imageOptimise.mjs';
+import { normalizeHeaderSettings, messageText } from './themeHeaderSettings.js';
 
 dotenv.config();
 
@@ -3736,15 +3737,21 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     const announcementText = !rawAnnouncement || /nation\s*wide\s*shipping|free\s*nationwide\s*shipping|free\s*shipping/i.test(rawAnnouncement)
       ? SHIPPING_ANNOUNCEMENT
       : rawAnnouncement;
+    const headerSettings = normalizeHeaderSettings(theme.headerSettings);
+    const headerSettingsJson = JSON.stringify(headerSettings).replace(/'/g, '\\u0027');
+    const headerAnnouncementText = messageText(headerSettings.announcement.messages) || announcementText;
+    const promo = headerSettings.promo;
+    const promoText = messageText(promo.messages) || announcementText;
     const shippingFlat = Math.max(0, Number(theme.shippingFlat) || 299);
     const codCity = String(theme.codCity || 'Karachi').trim() || 'Karachi';
     const liquidStr = (val) => String(val ?? '').replace(/'/g, '&#39;');
     const headerSource = rawHeaderSource
-      .replace(/\{%\s*assign\s+bl_announcement_enabled\s*=\s*[^%]+%\}/, `{% assign bl_announcement_enabled = ${theme.enabled !== false} %}`)
-      .replace(/\{%\s*assign\s+bl_announcement_badge\s*=\s*[^%]+%\}/, `{% assign bl_announcement_badge = '${liquidStr(theme.announcementBadge ?? 'FLASH DEAL')}' %}`)
-      .replace(/\{%\s*assign\s+bl_announcement_text\s*=\s*[^%]+%\}/, `{% assign bl_announcement_text = '${liquidStr(announcementText)}' %}`)
+      .replace(/\{%\s*assign\s+bl_header_settings_json\s*=\s*'[\s\S]*?'\s*%\}/, `{% assign bl_header_settings_json = '${headerSettingsJson}' %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_enabled\s*=\s*[^%]+%\}/, `{% assign bl_announcement_enabled = ${headerSettings.announcement.enabled} %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_badge\s*=\s*[^%]+%\}/, `{% assign bl_announcement_badge = '${liquidStr(headerSettings.announcement.badge)}' %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_text\s*=\s*[^%]+%\}/, `{% assign bl_announcement_text = '${liquidStr(headerAnnouncementText)}' %}`)
       .replace(/\{%\s*assign\s+bl_shipping_flat\s*=\s*[^%]+%\}/, `{% assign bl_shipping_flat = ${shippingFlat} %}`)
-      .replace(/\{%\s*assign\s+bl_announcement_link\s*=\s*[^%]+%\}/, `{% assign bl_announcement_link = '${liquidStr(theme.announcementLink ?? '/collections/all')}' %}`)
+      .replace(/\{%\s*assign\s+bl_announcement_link\s*=\s*[^%]+%\}/, `{% assign bl_announcement_link = '${liquidStr(headerSettings.announcement.link)}' %}`)
       .replace(/\{%\s*assign\s+bl_accent_primary\s*=\s*[^%]+%\}/, `{% assign bl_accent_primary = '${liquidStr(theme.accentPrimary || '#EC4899')}' %}`)
       .replace(/\{%\s*assign\s+bl_accent_hover\s*=\s*[^%]+%\}/, `{% assign bl_accent_hover = '${liquidStr(theme.accentHover || '#DB2777')}' %}`);
     const sectionId = 'brandlovers-fast-theme';
@@ -3812,10 +3819,11 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
         [sectionId]: {
           type: 'brandlovers-fast-theme',
           settings: {
-            announcement_enabled: theme.enabled !== false,
-            announcement_badge: theme.announcementBadge || 'FLASH DEAL',
-            announcement_text: announcementText,
-            announcement_link: theme.announcementLink || '/collections/all',
+            announcement_enabled: promo.enabled,
+            announcement_badge: promo.badge,
+            announcement_text: promoText,
+            announcement_link: promo.link,
+            promo_settings: JSON.stringify(promo),
             accent_primary: theme.accentPrimary || '#EC4899',
             accent_hover: theme.accentHover || '#DB2777',
             category_boxes_enabled: true,
@@ -3879,7 +3887,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       console.warn('[Theme Controller] Shipping policy page update failed:', error.message);
     }
 
-    homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, announcementText, shippingFlat, codCity, enabled: theme.enabled !== false };
+    homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme, headerSettings, announcementText: headerAnnouncementText, shippingFlat, codCity, enabled: theme.enabled !== false };
     homepageLayout.categories = allCategories.map((category, index) => ({
       id: category.id || `cat-${index + 1}`,
       title: String(category.title || '').trim(),

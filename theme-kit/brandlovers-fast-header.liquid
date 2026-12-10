@@ -9,6 +9,9 @@
 {% assign bl_shipping_flat = 299 %}
 {% assign bl_accent_primary = '#EC4899' %}
 {% assign bl_accent_hover = '#DB2777' %}
+{% assign bl_header_settings_json = '{"announcement":{"enabled":true,"badge":"FLASH DEAL","messages":"CASH ON DELIVERY IN KARACHI · RS 299 SHIPPING ALL OVER PAKISTAN","link":"/collections/all","marquee":"none","speed":20,"height":44,"paddingX":16,"bg":"#FCE7F3","color":"#831843","badgeBg":"#DB2777","badgeColor":"#FFFFFF","borderColor":"#FBCFE8","borderWidth":0,"radius":0,"fontFamily":"system-ui, -apple-system, Segoe UI, sans-serif","fontSize":13,"fontWeight":700,"letterSpacing":0,"transform":"none","align":"center"},"header":{"bg":"#FFFFFF","color":"#111827","borderColor":"#FCE7F3","sticky":true,"height":78,"paddingX":24,"logoHeight":58,"showSearch":true,"showAccount":true,"showCart":true,"searchBg":"#FFF7FA","searchText":"#1F2937","searchPlaceholder":"Search AXIS-Y, Anua, Glow Recipe, Medicube, lip tints...","searchBorder":"#FBCFE8","searchRadius":999,"bagBg":"#FCE7F3","bagColor":"#DB2777","bagRadius":999},"menu":{"show":true,"items":[{"label":"Best Sellers","url":"/collections/best-selling-products"},{"label":"Glow Recipe","url":"/collections/glow-recipe"},{"label":"Hot Deals","url":"/collections/hot-deals"},{"label":"Makeup","url":"/collections/makeup"},{"label":"Skincare","url":"/collections/skincare"},{"label":"K-Beauty","url":"/collections/k-beauty"},{"label":"Haircare","url":"/collections/haircare"},{"label":"Body Care","url":"/collections/body-care"},{"label":"Fragrances","url":"/collections/fragrances"}],"align":"center","bg":"#FFFFFF","color":"#4B5563","hoverColor":"#DB2777","activeColor":"#DB2777","fontSize":14,"fontWeight":600,"letterSpacing":0,"transform":"none","gap":30,"height":52},"promo":{"enabled":true,"badge":"FLASH DEAL","messages":"CASH ON DELIVERY IN KARACHI · RS 299 SHIPPING ALL OVER PAKISTAN","link":"/collections/all","marquee":"none","speed":20,"height":48,"paddingX":16,"bg":"#EC4899","color":"#FFFFFF","badgeBg":"#FFFFFF","badgeColor":"#DB2777","borderColor":"#DB2777","borderWidth":0,"radius":0,"fontFamily":"system-ui, -apple-system, Segoe UI, sans-serif","fontSize":12,"fontWeight":700,"letterSpacing":0,"transform":"uppercase","align":"center"}}' %}
+{% assign bl_hs = bl_header_settings_json | parse_json %}
+{% assign bl_announce_text = bl_hs.announcement.messages | newline_to_br | replace: '<br />', ' · ' | strip_html %}
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -654,19 +657,106 @@
   }
 </style>
 
+<style>
+  .bl-fast-announcement-global {
+    background: {{ bl_hs.announcement.bg }};
+    color: {{ bl_hs.announcement.color }};
+    min-height: {{ bl_hs.announcement.height }}px;
+    padding: 0 {{ bl_hs.announcement.paddingX }}px;
+    border-bottom: {{ bl_hs.announcement.borderWidth }}px solid {{ bl_hs.announcement.borderColor }};
+    border-radius: {{ bl_hs.announcement.radius }}px;
+    font-family: {{ bl_hs.announcement.fontFamily }};
+    font-size: {{ bl_hs.announcement.fontSize }}px;
+    font-weight: {{ bl_hs.announcement.fontWeight }};
+    letter-spacing: {{ bl_hs.announcement.letterSpacing }}px;
+    text-transform: {{ bl_hs.announcement.transform }};
+    text-align: {{ bl_hs.announcement.align }};
+  }
+  .bl-fast-announcement-global .bl-fast-badge { background: {{ bl_hs.announcement.badgeBg }}; color: {{ bl_hs.announcement.badgeColor }}; }
+  .bl-fast-announcement-global a { color: {{ bl_hs.announcement.color }}; }
+  .bl-fast-announcement-marquee { display: block; overflow: hidden; padding: 0; }
+  .bl-fast-announcement-track {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    white-space: nowrap;
+    padding: 10px 0;
+    animation-name: bl-marquee;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+  }
+  @keyframes bl-marquee {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+  }
+  .bl-fast-header-main {
+    background: {{ bl_hs.header.bg }};
+    border-bottom-color: {{ bl_hs.header.borderColor }};
+    position: {% if bl_hs.header.sticky %}sticky{% else %}relative{% endif %};
+  }
+  @media (min-width: 768px) {
+    .bl-fast-header-row { height: {{ bl_hs.header.height }}px; padding: 0 {{ bl_hs.header.paddingX }}px; }
+  }
+  .bl-fast-brand img { max-height: {{ bl_hs.header.logoHeight }}px; }
+  .bl-fast-search-wrap.is-hidden { visibility: hidden; pointer-events: none; }
+  .bl-fast-search-input {
+    background: {{ bl_hs.header.searchBg }};
+    color: {{ bl_hs.header.searchText }};
+    border-color: {{ bl_hs.header.searchBorder }};
+    border-radius: {{ bl_hs.header.searchRadius }}px;
+  }
+  .bl-fast-search-input::placeholder { color: {{ bl_hs.header.searchText }}; opacity: .6; }
+  .bl-fast-bag {
+    background: {{ bl_hs.header.bagBg }};
+    color: {{ bl_hs.header.bagColor }};
+    border-radius: {{ bl_hs.header.bagRadius }}px;
+  }
+  .bl-fast-category-nav { background: {{ bl_hs.menu.bg }}; height: {{ bl_hs.menu.height }}px; }
+  .bl-fast-category-nav-inner { gap: {{ bl_hs.menu.gap }}px; justify-content: {{ bl_hs.menu.align }}; }
+  .bl-fast-category-nav a {
+    color: {{ bl_hs.menu.color }};
+    font-size: {{ bl_hs.menu.fontSize }}px;
+    font-weight: {{ bl_hs.menu.fontWeight }};
+    letter-spacing: {{ bl_hs.menu.letterSpacing }}px;
+    text-transform: {{ bl_hs.menu.transform }};
+  }
+  .bl-fast-category-nav a:hover,
+  .bl-fast-category-nav a.active { color: {{ bl_hs.menu.hoverColor }}; }
+  .bl-fast-category-nav a.hot { color: {{ bl_hs.menu.activeColor }}; }
+  @media (max-width: 767px) {
+    .bl-fast-announcement-global { min-height: {{ bl_hs.announcement.height }}px; font-size: {{ bl_hs.announcement.fontSize }}px; }
+    .bl-fast-category-nav { height: auto; }
+  }
+</style>
+
 <div class="bl-fast-global-header" role="banner">
-  {% if bl_announcement_enabled %}
-    {% if bl_announcement_badge != blank or bl_announcement_text != blank %}
-      <div class="bl-fast-announcement-global">
-        {% if bl_announcement_badge != blank %}<span class="bl-fast-badge">{{ bl_announcement_badge | escape }}</span>{% endif %}
-        {% if bl_announcement_text != blank %}
-          {% if bl_announcement_link != blank %}
-            <a href="{{ bl_announcement_link | escape }}">{{ bl_announcement_text | escape }}</a>
-          {% else %}
-            <span>{{ bl_announcement_text | escape }}</span>
+  {% if bl_hs.announcement.enabled %}
+    {% if bl_hs.announcement.badge != blank or bl_hs.announcement.messages != blank %}
+      {% if bl_hs.announcement.marquee == 'left' or bl_hs.announcement.marquee == 'right' %}
+        <div class="bl-fast-announcement-global bl-fast-announcement-marquee" data-bl-marquee="{{ bl_hs.announcement.marquee }}">
+          <div class="bl-fast-announcement-track" style="animation-duration: {{ bl_hs.announcement.speed }}s; animation-direction: {% if bl_hs.announcement.marquee == 'right' %}reverse{% else %}normal{% endif %};">
+            {% for i in (1..2) %}
+              {% if bl_hs.announcement.badge != blank %}<span class="bl-fast-badge">{{ bl_hs.announcement.badge | escape }}</span>{% endif %}
+              {% if bl_hs.announcement.link != blank %}
+                <a href="{{ bl_hs.announcement.link | escape }}">{{ bl_announce_text | escape }}</a>
+              {% else %}
+                <span>{{ bl_announce_text | escape }}</span>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </div>
+      {% else %}
+        <div class="bl-fast-announcement-global">
+          {% if bl_hs.announcement.badge != blank %}<span class="bl-fast-badge">{{ bl_hs.announcement.badge | escape }}</span>{% endif %}
+          {% if bl_hs.announcement.messages != blank %}
+            {% if bl_hs.announcement.link != blank %}
+              <a href="{{ bl_hs.announcement.link | escape }}">{{ bl_announce_text | escape }}</a>
+            {% else %}
+              <span>{{ bl_announce_text | escape }}</span>
+            {% endif %}
           {% endif %}
-        {% endif %}
-      </div>
+        </div>
+      {% endif %}
     {% endif %}
   {% endif %}
   <div class="bl-fast-header-main">
@@ -683,10 +773,10 @@
           <img src="//brandloversofficialpk.com/cdn/shop/files/Brand_Lovers_logo.png?v=1664202147" alt="{{ shop.name | escape }}" width="260" height="58" loading="eager">
         {% endif %}
       </a>
-      <div class="bl-fast-search-wrap">
+      <div class="bl-fast-search-wrap{% unless bl_hs.header.showSearch %} is-hidden{% endunless %}">
         <form class="bl-fast-search-form" action="{{ routes.search_url }}" method="get" role="search">
           <input type="hidden" name="type" value="product">
-          <input class="bl-fast-search-input" name="q" type="search" placeholder="Search AXIS-Y, Anua, Glow Recipe, Medicube, lip tints..." autocomplete="off" data-bl-search="desktop">
+          <input class="bl-fast-search-input" name="q" type="search" placeholder="{{ bl_hs.header.searchPlaceholder | escape }}" autocomplete="off" data-bl-search="desktop">
           <button class="bl-fast-search-submit" type="submit" aria-label="Search">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
           </button>
@@ -694,41 +784,43 @@
         <div class="bl-fast-predictive" data-bl-results="desktop"></div>
       </div>
       <div class="bl-fast-actions">
+        {% if bl_hs.header.showAccount %}
         <a class="bl-fast-action bl-fast-account" href="{{ routes.account_url }}" aria-label="Account">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="7" r="4"/><path d="M5 21a7 7 0 0114 0"/></svg>
           <span>Account</span>
         </a>
+        {% endif %}
+        {% if bl_hs.header.showCart %}
         <button type="button" class="bl-fast-action bl-fast-bag" data-bl-bag-open aria-label="Shopping bag">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
           <span>Bag</span>
           <span class="bl-fast-cart-count" data-bl-cart-count>{{ cart.item_count }}</span>
         </button>
+        {% endif %}
       </div>
     </div>
+    {% if bl_hs.header.showSearch %}
     <div class="bl-fast-mobile-search">
       <form class="bl-fast-search-form" action="{{ routes.search_url }}" method="get" role="search">
         <input type="hidden" name="type" value="product">
-        <input class="bl-fast-search-input" name="q" type="search" placeholder="Search skincare, K-Beauty, makeup..." autocomplete="off" data-bl-search="mobile">
+        <input class="bl-fast-search-input" name="q" type="search" placeholder="{{ bl_hs.header.searchPlaceholder | escape }}" autocomplete="off" data-bl-search="mobile">
         <button class="bl-fast-search-submit" type="submit" aria-label="Search">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
         </button>
       </form>
       <div class="bl-fast-predictive" data-bl-results="mobile"></div>
     </div>
+    {% endif %}
   </div>
+  {% if bl_hs.menu.show %}
   <nav class="bl-fast-category-nav" aria-label="Main categories">
     <div class="bl-fast-category-nav-inner">
-      <a href="/collections/best-selling-products">Best Sellers</a>
-      <a href="/collections/glow-recipe">Glow Recipe</a>
-      <a class="hot" href="/collections/hot-deals">Hot Deals</a>
-      <a href="/collections/makeup">Makeup</a>
-      <a href="/collections/skincare">Skincare</a>
-      <a href="/collections/k-beauty">K-Beauty</a>
-      <a href="/collections/haircare">Haircare</a>
-      <a href="/collections/body-care">Body Care</a>
-      <a href="/collections/fragrances">Fragrances</a>
+      {% for item in bl_hs.menu.items %}
+        <a href="{{ item.url | escape }}"{% if item.label == 'Hot Deals' %} class="hot"{% endif %}>{{ item.label | escape }}</a>
+      {% endfor %}
     </div>
   </nav>
+  {% endif %}
 </div>
 
 <div class="bl-fast-mobile-backdrop" data-bl-menu-backdrop></div>
@@ -737,15 +829,9 @@
   <div style="height:38px;"></div>
   <a href="/">Home page</a>
   <a href="/collections/all">Categories</a>
-  <a href="/collections/best-selling-products">Best Sellers</a>
-  <a href="/collections/glow-recipe">Glow Recipe</a>
-  <a href="/collections/hot-deals">Hot Deals</a>
-  <a href="/collections/makeup">Makeup</a>
-  <a href="/collections/skincare">Skincare</a>
-  <a href="/collections/k-beauty">K-Beauty</a>
-  <a href="/collections/haircare">Haircare</a>
-  <a href="/collections/body-care">Body Care</a>
-  <a href="/collections/fragrances">Fragrances</a>
+  {% for item in bl_hs.menu.items %}
+    <a href="{{ item.url | escape }}">{{ item.label | escape }}</a>
+  {% endfor %}
   <a href="/pages/contact-us">Contact Us</a>
 </aside>
 
