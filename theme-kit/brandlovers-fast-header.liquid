@@ -562,13 +562,13 @@
     .bl-fast-category-nav-inner::-webkit-scrollbar { display: none; }
   }
 
-  /* Product page image sizing: match a compact 450px catalog image like the
-     reference instead of letting the theme's legacy gallery fill the viewport. */
+  /* Product page image sizing: keep the main media compact instead of letting
+     the legacy theme gallery fill the viewport. */
   body.template-product .bl-product-main-media {
     position: relative;
-    width: 450px;
+    width: 400px;
     max-width: 100%;
-    height: 450px;
+    height: 400px;
     margin: 0 auto;
     overflow: hidden;
     border-radius: 4px;
@@ -577,10 +577,10 @@
   body.template-product .bl-product-main-media img,
   body.template-product .bl-product-main-media picture,
   body.template-product .bl-product-main-media picture img {
-    width: 450px !important;
-    max-width: 450px !important;
-    height: 450px !important;
-    max-height: 450px !important;
+    width: 400px !important;
+    max-width: 400px !important;
+    height: 400px !important;
+    max-height: 400px !important;
     margin: 0 auto;
     object-fit: contain;
     object-position: center;
@@ -592,7 +592,7 @@
     transition: transform .22s ease;
   }
   body.template-product .bl-product-main-media:hover img {
-    transform: scale(1.12);
+    transform: scale(1.08);
   }
   body.template-product .bl-product-main-media::after {
     content: "Hover to zoom";
@@ -638,9 +638,9 @@
     body.template-product .bl-product-main-media img,
     body.template-product .bl-product-main-media picture,
     body.template-product .bl-product-main-media picture img {
-      width: min(420px, calc(100vw - 32px)) !important;
+      width: min(380px, calc(100vw - 32px)) !important;
       max-width: calc(100vw - 32px) !important;
-      height: min(420px, calc(100vw - 32px)) !important;
+      height: min(380px, calc(100vw - 32px)) !important;
       max-height: calc(100vw - 32px) !important;
     }
   }
