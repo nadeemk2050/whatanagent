@@ -162,7 +162,11 @@ least 44px tall, and the header/footer respect phone safe areas.
 
 - `/post/` has no account requirement: name, WhatsApp, title, description, category, market,
   city, price, optional area/condition, up to 4 photos, and the rules checkbox.
-- The server validates everything, normalises `050…` to `971…` / `92…`, checks a honeypot and
+- Photos can be **taken with the camera or chosen from the gallery**. The browser compresses
+  each one to **60 KB or less** (WebP where supported) before upload; the server re-checks and
+  compresses again, so a 12 MP phone photo still arrives small without visible quality loss.
+- The first photo is the cover; the upload box also supports drag-and-drop and clipboard paste.
+- The server validates everything, normalises `050…` to `971…` (UAE) / `968…` (Oman), checks a honeypot and
   limits an IP to 3 posts per 10 minutes.
 - Listings publish immediately, as requested. Moderation is done in **Listings** in WP admin:
   edit, unpublish or change the expiry date. There is no separate approval queue.
@@ -173,6 +177,22 @@ least 44px tall, and the header/footer respect phone safe areas.
 
 **Cache warning:** `/post/` emits `no-store` headers because it contains nonces. Exclude it from
 LiteSpeed and Cloudflare page caching anyway.
+
+## Manager-side posting (Websites Workshop)
+
+The theme exposes two authenticated routes so the **Websites Workshop → Managerial Add
+Posts** tab can publish on behalf of a friend or client:
+
+| Route | Auth | Job |
+|---|---|---|
+| `GET /wp-json/owg/v1/post-form` | public | Markets, cities, categories, ad types, conditions and price units — the same schema as `/post/`, so the manager form never drifts. |
+| `POST /wp-json/owg/v1/admin-listing` | `edit_posts` | Creates a listing from JSON. Accepts any country's WhatsApp number, a draft/publish status, featured/verified flags, an expiry in days, and up to four photo URLs (sideloaded into the media library). |
+| `GET /wp-json/owg/v1/admin-listings` | `edit_posts` | The 30 most recent listings with status, market, price, WhatsApp number and edit/view links. |
+
+The Workshop calls these with the site's stored WordPress username and **application
+password** (Users → Profile → Application Passwords). It never uses the owner's normal
+login. A number such as `+92 300 1234567` is stored as `923001234567`, so the ad's Chat
+button opens that person's WhatsApp even though the site serves Oman and the UAE.
 
 ## AI optimiser
 

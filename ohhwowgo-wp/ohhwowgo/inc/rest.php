@@ -90,6 +90,57 @@ function owg_register_rest_routes(): void {
 			'permission_callback' => '__return_true',
 		)
 	);
+
+	// Public form schema: markets, cities, categories, types and options.
+	// The Websites Workshop reads this so its manager form never drifts from
+	// the front-end posting form.
+	register_rest_route(
+		'owg/v1',
+		'/post-form',
+		array(
+			'methods'             => 'GET',
+			'callback'            => 'owg_rest_post_form',
+			'permission_callback' => '__return_true',
+		)
+	);
+
+	// Manager-side posting. Authenticated with a WordPress application password
+	// (the workshop account), so a manager can publish for a friend or client.
+	register_rest_route(
+		'owg/v1',
+		'/admin-listing',
+		array(
+			'methods'             => 'POST',
+			'callback'            => 'owg_rest_admin_listing',
+			'permission_callback' => static function () {
+				return current_user_can( 'edit_posts' );
+			},
+		)
+	);
+
+	register_rest_route(
+		'owg/v1',
+		'/admin-listings',
+		array(
+			'methods'             => 'GET',
+			'callback'            => 'owg_rest_admin_listings',
+			'permission_callback' => static function () {
+				return current_user_can( 'edit_posts' );
+			},
+		)
+	);
+
+	register_rest_route(
+		'owg/v1',
+		'/admin-media',
+		array(
+			'methods'             => 'POST',
+			'callback'            => 'owg_rest_admin_media',
+			'permission_callback' => static function () {
+				return current_user_can( 'upload_files' );
+			},
+		)
+	);
 }
 
 /**
@@ -284,10 +335,358 @@ function owg_rest_indexnow_submit( WP_REST_Request $request ) {
 }
 
 /**
- * Small public status payload for launch checks.
+ * Public form schema for the manager-side posting form.
  *
  * @return WP_REST_Response
  */
+function owg_rest_post_form(): WP_REST_Response {
+	$markets = array();
+	foreach ( owg_markets() as $slug => $market ) {
+		$cities = array();
+		foreach ( $market['cities'] as $city_slug => $city_name ) {
+			$cities[] = array(
+				'slug' => (string) $city_slug,
+				'name' => (string) $city_name,
+			);
+		}
+		$markets[] = array(
+			'slug'     => (string) $slug,
+			'name'     => (string) $market['name'],
+			'short'    => (string) $market['short'],
+			'currency' => (string) $market['currency'],
+			'dial'     => (string) $market['dial'],
+			'cities'   => $cities,
+		);
+	}
+
+	$categories = array();
+	foreach ( owg_categories() as $slug => $category ) {
+		$categories[] = array(
+			'slug'  => (string) $slug,
+			'name'  => (string) $category['name'],
+			'icon'  => (string) ( $category['icon'] ?? '' ),
+			'blurb' => (string) ( $category['blurb'] ?? '' ),
+		);
+	}
+
+	$types = array();
+	foreach ( owg_types() as $slug => $type ) {
+		$types[] = array(
+			'slug'  => (string) $slug,
+			'label' => (string) $type['label'],
+			'hint'  => (string) ( $type['hint'] ?? '' ),
+		);
+	}
+
+	return new WP_REST_Response(
+		array(
+			'ok'          => true,
+			'markets'     => $markets,
+			'categories'  => $categories,
+			'types'       => $types,
+			'conditions'  => array(
+				array( 'slug' => 'new', 'name' => 'New' ),
+				array( 'slug' => 'used', 'name' => 'Used' ),
+				array( 'slug' => 'refurbished', 'name' => 'Refurbished' ),
+			),
+			'price_units' => array(
+				array( 'slug' => 'total', 'name' => 'Total price' ),
+				array( 'slug' => 'month', 'name' => 'Per month' ),
+				array( 'slug' => 'year', 'name' => 'Per year' ),
+			),
+			'max_photos'  => 4,
+		),
+		200
+	);
+}
+
+/**
+ * Human-readable validation error for the manager form.
+ *
+ * @param string $code Validation code.
+ * @return string
+ */
+function owg_admin_listing_error( string $code ): string {
+	$map = array(
+		'title'       => 'Title must be between 6 and 100 characters.',
+		'description' => 'Description must be between 20 and 5,000 characters.',
+		'market'      => 'Choose UAE or Oman.',
+		'category'    => 'Choose a category.',
+		'type'        => 'Choose an ad type.',
+		'city'        => 'Choose a city that belongs to the selected market.',
+		'area'        => 'Area must be 60 characters or fewer.',
+		'unit'        => 'Choose a valid price period.',
+		'price'       => 'Enter a valid price.',
+		'rent'        => 'A rental needs a price above zero.',
+		'sell'        => 'A for-sale ad needs a price (use 0 for free).',
+		'name'        => 'Seller name must be between 2 and 60 characters.',
+		'whatsapp'    => 'WhatsApp number must have 10–15 digits including the country code.',
+		'agree'       => 'The posting rules must be accepted.',
+		'spam'        => 'Please submit again.',
+	);
+	return $map[ $code ] ?? ( 'Invalid listing: ' . $code );
+}
+
+/**
+ * Create a listing on behalf of a manager. Accepts any WhatsApp number.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
+function owg_rest_admin_listing( WP_REST_Request $request ) {
+	$data = array(
+		'market'      => sanitize_key( (string) $request->get_param( 'market' ) ),
+		'category'    => sanitize_key( (string) $request->get_param( 'category' ) ),
+		'type'        => sanitize_key( (string) $request->get_param( 'type' ) ),
+		'city'        => sanitize_key( (string) $request->get_param( 'city' ) ),
+		'title'       => sanitize_text_field( (string) $request->get_param( 'title' ) ),
+		'description' => sanitize_textarea_field( (string) $request->get_param( 'description' ) ),
+		'price'       => sanitize_text_field( (string) $request->get_param( 'price' ) ),
+		'price_unit'  => sanitize_key( (string) $request->get_param( 'price_unit' ) ) ?: 'total',
+		'price_from'  => $request->get_param( 'price_from' ) ? '1' : '',
+		'negotiable'  => $request->get_param( 'negotiable' ) ? '1' : '',
+		'area'        => sanitize_text_field( (string) $request->get_param( 'area' ) ),
+		'condition'   => sanitize_key( (string) $request->get_param( 'condition' ) ),
+		'name'        => sanitize_text_field( (string) $request->get_param( 'name' ) ),
+		'whatsapp'    => sanitize_text_field( (string) $request->get_param( 'whatsapp' ) ),
+		'agree'       => '1',
+		'ts'          => '',
+	);
+
+	$data['whatsapp'] = owg_normalise_whatsapp( $data['whatsapp'], $data['market'] );
+
+	$error = owg_validate_listing( $data );
+	if ( '' !== $error ) {
+		return new WP_Error( 'owg_' . $error, owg_admin_listing_error( $error ), array( 'status' => 400 ) );
+	}
+
+	$post_id = owg_create_listing( $data );
+	if ( is_wp_error( $post_id ) ) {
+		return $post_id;
+	}
+
+	$status = 'draft' === (string) $request->get_param( 'status' ) ? 'draft' : 'publish';
+	if ( 'publish' !== $status ) {
+		wp_update_post(
+			array(
+				'ID'          => $post_id,
+				'post_status' => 'draft',
+			)
+		);
+	}
+
+	update_post_meta( $post_id, '_owg_featured', $request->get_param( 'featured' ) ? '1' : '' );
+	update_post_meta( $post_id, '_owg_verified', $request->get_param( 'verified' ) ? '1' : '' );
+	update_post_meta( $post_id, '_owg_source', sanitize_key( (string) $request->get_param( 'source' ) ) ?: 'workshop' );
+
+	$days = (int) $request->get_param( 'expires_days' );
+	if ( $days >= 1 && $days <= 365 ) {
+		update_post_meta( $post_id, '_owg_expires_at', wp_date( 'Y-m-d', time() + $days * DAY_IN_SECONDS ) );
+	}
+
+	$photos = owg_rest_attach_photos( (int) $post_id, $request->get_param( 'photos' ), $data['title'] );
+
+	return new WP_REST_Response(
+		array(
+			'ok'       => true,
+			'id'       => (int) $post_id,
+			'status'   => get_post_status( $post_id ),
+			'view_url' => get_permalink( $post_id ),
+			'edit_url' => get_edit_post_link( $post_id, 'raw' ),
+			'whatsapp' => $data['whatsapp'],
+			'photos'   => $photos,
+		),
+		200
+	);
+}
+
+/**
+ * Download up to four photos from URLs and attach them to the listing.
+ *
+ * @param int          $post_id Listing ID.
+ * @param mixed        $photos  Array of image URLs or attachment IDs.
+ * @param string       $title   Listing title, used as alt text.
+ * @return array<int>
+ */
+function owg_rest_attach_photos( int $post_id, $photos, string $title ): array {
+	$stored = array();
+	if ( ! is_array( $photos ) || ! $photos ) {
+		return $stored;
+	}
+
+	require_once ABSPATH . 'wp-admin/includes/media.php';
+	require_once ABSPATH . 'wp-admin/includes/file.php';
+	require_once ABSPATH . 'wp-admin/includes/image.php';
+
+	$gallery = array();
+	foreach ( array_slice( $photos, 0, 4 ) as $photo ) {
+		$attachment_id = 0;
+		$downloaded    = false;
+		if ( is_numeric( $photo ) ) {
+			$candidate = (int) $photo;
+			if ( 'attachment' === get_post_type( $candidate ) ) {
+				$attachment_id = $candidate;
+			}
+		} else {
+			$url = esc_url_raw( (string) $photo );
+			if ( $url && preg_match( '#^https?://#i', $url ) ) {
+				$maybe = media_sideload_image( $url, $post_id, $title, 'id' );
+				if ( ! is_wp_error( $maybe ) ) {
+					$attachment_id = (int) $maybe;
+					$downloaded    = true;
+				}
+			}
+		}
+		if ( ! $attachment_id ) {
+			continue;
+		}
+		if ( $downloaded ) {
+			$path = get_attached_file( $attachment_id );
+			$mime = (string) get_post_mime_type( $attachment_id );
+			if ( $path && owg_compress_image_file( $path, $mime ) ) {
+				$metadata = wp_generate_attachment_metadata( $attachment_id, $path );
+				wp_update_attachment_metadata( $attachment_id, $metadata );
+			}
+		}
+		update_post_meta( $attachment_id, '_wp_attachment_image_alt', $title );
+		if ( ! $stored ) {
+			set_post_thumbnail( $post_id, $attachment_id );
+		} else {
+			$gallery[] = $attachment_id;
+		}
+		$stored[] = $attachment_id;
+	}
+
+	if ( $gallery ) {
+		update_post_meta( $post_id, '_owg_gallery', $gallery );
+	}
+
+	return $stored;
+}
+
+/**
+ * Upload one manager photo, compress it to the 60 KB target and return its
+ * attachment id. The workshop sends the already-compressed file here.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
+function owg_rest_admin_media( WP_REST_Request $request ) {
+	$files = $request->get_file_params();
+	if ( empty( $files['photo'] ) || ! is_array( $files['photo'] ) ) {
+		return new WP_Error( 'owg_media', 'No photo was uploaded.', array( 'status' => 400 ) );
+	}
+
+	$photo = $files['photo'];
+	if ( ! empty( $photo['error'] ) || empty( $photo['tmp_name'] ) ) {
+		return new WP_Error( 'owg_media', 'The upload failed. Try a smaller photo.', array( 'status' => 400 ) );
+	}
+	if ( ! empty( $photo['size'] ) && (int) $photo['size'] > OWG_MAX_PHOTO_MB * 1024 * 1024 ) {
+		return new WP_Error( 'owg_media', 'Each photo must be under ' . OWG_MAX_PHOTO_MB . ' MB.', array( 'status' => 400 ) );
+	}
+
+	$checked = wp_check_filetype_and_ext( (string) $photo['tmp_name'], (string) $photo['name'] );
+	$mime    = (string) ( $checked['type'] ?? '' );
+	if ( ! in_array( $mime, array( 'image/jpeg', 'image/png', 'image/webp' ), true ) ) {
+		return new WP_Error( 'owg_media', 'Use a JPG, PNG or WebP image.', array( 'status' => 400 ) );
+	}
+
+	require_once ABSPATH . 'wp-admin/includes/file.php';
+	require_once ABSPATH . 'wp-admin/includes/media.php';
+	require_once ABSPATH . 'wp-admin/includes/image.php';
+
+	$uploaded = wp_handle_upload(
+		$photo,
+		array(
+			'test_form' => false,
+			'mimes'     => array(
+				'jpg|jpeg|jpe' => 'image/jpeg',
+				'png'          => 'image/png',
+				'webp'         => 'image/webp',
+			),
+		)
+	);
+	if ( ! empty( $uploaded['error'] ) || empty( $uploaded['file'] ) ) {
+		return new WP_Error( 'owg_media', (string) ( $uploaded['error'] ?? 'Upload failed.' ), array( 'status' => 500 ) );
+	}
+
+	owg_compress_image_file( (string) $uploaded['file'], $mime );
+
+	$title     = sanitize_text_field( (string) $request->get_param( 'title' ) ) ?: 'Workshop photo';
+	$attach_id = wp_insert_attachment(
+		array(
+			'post_mime_type' => $mime,
+			'post_title'     => $title,
+			'post_content'   => '',
+			'post_status'    => 'inherit',
+		),
+		$uploaded['file']
+	);
+	if ( is_wp_error( $attach_id ) || ! $attach_id ) {
+		return new WP_Error( 'owg_media', 'Could not add the photo to the media library.', array( 'status' => 500 ) );
+	}
+
+	$metadata = wp_generate_attachment_metadata( $attach_id, $uploaded['file'] );
+	wp_update_attachment_metadata( $attach_id, $metadata );
+	update_post_meta( $attach_id, '_wp_attachment_image_alt', $title );
+
+	return new WP_REST_Response(
+		array(
+			'ok'  => true,
+			'id'  => (int) $attach_id,
+			'url' => wp_get_attachment_image_url( $attach_id, 'large' ),
+		),
+		200
+	);
+}
+
+/**
+ * Recent listings for the manager screen.
+ *
+ * @return WP_REST_Response
+ */
+function owg_rest_admin_listings(): WP_REST_Response {
+	$query = new WP_Query(
+		array(
+			'post_type'      => 'listing',
+			'post_status'    => array( 'publish', 'draft', 'pending', 'future', 'private' ),
+			'posts_per_page' => 30,
+			'orderby'        => 'date',
+			'order'          => 'DESC',
+		)
+	);
+
+	$items = array();
+	foreach ( $query->posts as $post ) {
+		$id      = (int) $post->ID;
+		$market  = owg_listing_market( $id );
+		$items[] = array(
+			'id'       => $id,
+			'title'    => get_the_title( $id ),
+			'status'   => get_post_status( $id ),
+			'date'     => get_post_time( 'c', false, $id ),
+			'view_url' => get_permalink( $id ),
+			'edit_url' => get_edit_post_link( $id, 'raw' ),
+			'market'   => $market,
+			'category' => owg_listing_category( $id ),
+			'city'     => owg_listing_city( $id ),
+			'price'    => (string) get_post_meta( $id, '_owg_price', true ),
+			'currency' => owg_currency_for( $market ),
+			'whatsapp' => (string) get_post_meta( $id, '_owg_whatsapp', true ),
+			'source'   => (string) get_post_meta( $id, '_owg_source', true ),
+			'featured' => (bool) get_post_meta( $id, '_owg_featured', true ),
+			'verified' => (bool) get_post_meta( $id, '_owg_verified', true ),
+		);
+	}
+
+	return new WP_REST_Response(
+		array(
+			'ok'    => true,
+			'items' => $items,
+		),
+		200
+	);
+}
 function owg_rest_status(): WP_REST_Response {
 	$demo = new WP_Query(
 		array(

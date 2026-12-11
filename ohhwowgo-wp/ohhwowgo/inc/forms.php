@@ -14,6 +14,7 @@ defined( 'ABSPATH' ) || exit;
 const OWG_MAX_PHOTOS   = 4;
 const OWG_MAX_PHOTO_MB = 6;
 const OWG_LISTING_DAYS = 30;
+const OWG_TARGET_PHOTO_BYTES = 61440; // 60 KB, after client-side optimisation.
 
 add_action( 'admin_post_nopriv_owg_submit_listing', 'owg_handle_submit_listing' );
 add_action( 'admin_post_owg_submit_listing', 'owg_handle_submit_listing' );
@@ -327,6 +328,78 @@ function owg_create_listing( array $data ) {
 }
 
 /**
+ * Shrink an uploaded image to a byte target while keeping it as large and as
+ * sharp as the target allows. Prefers reducing quality first, then dimensions.
+ *
+ * @param string $file      Absolute path to the image.
+ * @param string $mime      Image mime type.
+ * @param int    $max_bytes Target size in bytes (default 60 KB).
+ * @return bool True when the file is at or below the target.
+ */
+function owg_compress_image_file( string $file, string $mime, int $max_bytes = OWG_TARGET_PHOTO_BYTES ): bool {
+	if ( ! $file || ! is_file( $file ) ) {
+		return false;
+	}
+	$current = (int) @filesize( $file );
+	if ( $current > 0 && $current <= $max_bytes ) {
+		return true;
+	}
+	if ( ! function_exists( 'wp_get_image_editor' ) ) {
+		return false;
+	}
+
+	$editor = wp_get_image_editor( $file );
+	if ( is_wp_error( $editor ) ) {
+		return false;
+	}
+
+	$mime = in_array( $mime, array( 'image/jpeg', 'image/webp', 'image/png' ), true ) ? $mime : 'image/jpeg';
+	$ext  = 'image/webp' === $mime ? 'webp' : ( 'image/png' === $mime ? 'png' : 'jpg' );
+	$size = $editor->get_size();
+	if ( ! empty( $size['width'] ) && max( (int) $size['width'], (int) $size['height'] ) > 1600 ) {
+		$editor->resize( 1600, 1600, false );
+	}
+
+	$quality = 82;
+	for ( $attempt = 0; $attempt < 14; $attempt++ ) {
+		$editor->set_quality( $quality );
+		$tmp   = $file . '.owg-' . $attempt . '.' . $ext;
+		$saved = $editor->save( $tmp, $mime );
+		if ( is_wp_error( $saved ) || empty( $saved['path'] ) ) {
+			@unlink( $tmp );
+			return false;
+		}
+		$out   = (string) $saved['path'];
+		$bytes = (int) @filesize( $out );
+		if ( $bytes > 0 && $bytes <= $max_bytes ) {
+			$ok = @rename( $out, $file );
+			if ( ! $ok ) {
+				$ok = @copy( $out, $file );
+				@unlink( $out );
+			}
+			return (bool) $ok;
+		}
+		@unlink( $out );
+
+		if ( $quality > 45 ) {
+			$quality -= 8;
+			continue;
+		}
+
+		$size = $editor->get_size();
+		$w    = max( 1, (int) round( (int) $size['width'] * 0.85 ) );
+		$h    = max( 1, (int) round( (int) $size['height'] * 0.85 ) );
+		if ( $w < 640 || $h < 640 ) {
+			return false;
+		}
+		$editor->resize( $w, $h, false );
+		$quality = 62;
+	}
+
+	return false;
+}
+
+/**
  * Move valid uploads into the media library. The first becomes the featured image.
  *
  * @param int    $post_id Listing ID.
@@ -377,6 +450,10 @@ function owg_store_photos( int $post_id, string $title ): int {
 		if ( empty( $uploaded['file'] ) || ! empty( $uploaded['error'] ) ) {
 			continue;
 		}
+
+		// Client-side optimisation gets most photos to 60 KB. This is the
+		// server-side safety net for a browser that skipped the script.
+		owg_compress_image_file( (string) $uploaded['file'], (string) $checked['type'] );
 
 		$attachment = array(
 			'post_mime_type' => (string) $checked['type'],

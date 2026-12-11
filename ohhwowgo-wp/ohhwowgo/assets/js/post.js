@@ -55,57 +55,369 @@
 	});
 	setCityOptions();
 
-	if (photoInput) {
-		photoInput.addEventListener('change', function () {
-			var files = Array.prototype.slice.call(photoInput.files || []);
-			var error = '';
-			if (files.length > 4) {
-				error = strings.photoMax || 'Up to 4 photos.';
-				photoInput.value = '';
-				files = [];
-			} else {
-				files.forEach(function (file) {
-					if (file.size > 6 * 1024 * 1024) {
-						error = strings.photoBig || 'Each photo must be under 6 MB.';
+	var MAX_PHOTOS = 4;
+	var MAX_PHOTO_BYTES = 60 * 1024;
+	var photoFiles = [];
+	var photoUid = 0;
+	var cameraBtn = document.getElementById('owg-camera-btn');
+	var galleryBtn = document.getElementById('owg-gallery-btn');
+	var photoStatus = document.getElementById('owg-photo-status');
+	var photoCount = document.getElementById('owg-photo-count');
+	var dropZone = document.getElementById('owg-drop');
+
+	function formatBytes(bytes) {
+		if (!bytes) {
+			return '0 KB';
+		}
+		return Math.round(bytes / 1024) + ' KB';
+	}
+
+	function setPhotoStatus(message, kind) {
+		if (!photoStatus) {
+			return;
+		}
+		photoStatus.textContent = message || '';
+		photoStatus.className = 'owg-up-status' + (kind ? ' ' + kind : '');
+	}
+
+	function syncPhotoInput() {
+		if (!photoInput) {
+			return;
+		}
+		var ready = photoFiles.filter(function (item) {
+			return item.status === 'ready' && item.file;
+		});
+		try {
+			var transfer = new DataTransfer();
+			ready.forEach(function (item) {
+				transfer.items.add(item.file);
+			});
+			photoInput.setAttribute('multiple', '');
+			photoInput.files = transfer.files;
+		} catch (e) {
+			/* Older browser: keep whatever the native input already holds. */
+		}
+	}
+
+	function updatePhotoStatus() {
+		var ready = photoFiles.filter(function (item) { return item.status === 'ready'; });
+		var pending = photoFiles.filter(function (item) { return item.status === 'optimizing'; });
+		var failed = photoFiles.filter(function (item) { return item.status === 'error'; });
+		if (photoCount) {
+			photoCount.textContent = photoFiles.length + ' / ' + MAX_PHOTOS;
+		}
+		if (pending.length) {
+			setPhotoStatus('Optimising ' + pending.length + ' photo' + (pending.length > 1 ? 's' : '') + '…');
+			return;
+		}
+		if (failed.length) {
+			setPhotoStatus(failed.length + ' photo' + (failed.length > 1 ? 's' : '') + ' could not be optimised. Remove and try another.', 'error');
+			return;
+		}
+		if (ready.length) {
+			var total = ready.reduce(function (sum, item) { return sum + item.file.size; }, 0);
+			setPhotoStatus(ready.length + ' photo' + (ready.length > 1 ? 's' : '') + ' ready · ' + formatBytes(total) + ' total', 'ok');
+			return;
+		}
+		setPhotoStatus('');
+	}
+
+	function renderPhotoPreview() {
+		if (!photoPreview) {
+			return;
+		}
+		photoPreview.innerHTML = '';
+		photoFiles.forEach(function (item, index) {
+			var card = document.createElement('div');
+			card.className = 'owg-up-card' + (index === 0 ? ' cover' : '') + (item.status === 'error' ? ' failed' : '');
+
+			var image = document.createElement('img');
+			image.alt = 'Photo ' + (index + 1);
+			image.src = item.url;
+			card.appendChild(image);
+
+			var meta = document.createElement('div');
+			meta.className = 'owg-up-meta';
+			var size = document.createElement('span');
+			size.textContent = item.status === 'optimizing' ? 'Optimising…' : item.status === 'error' ? 'Failed' : formatBytes(item.file.size);
+			meta.appendChild(size);
+			if (index === 0 && item.status === 'ready') {
+				var badge = document.createElement('span');
+				badge.className = 'owg-up-badge';
+				badge.textContent = 'Cover';
+				meta.appendChild(badge);
+			}
+			card.appendChild(meta);
+
+			if (index > 0) {
+				var cover = document.createElement('button');
+				cover.type = 'button';
+				cover.className = 'owg-up-mini';
+				cover.textContent = 'Make cover';
+				cover.addEventListener('click', function () { makeCover(item.id); });
+				card.appendChild(cover);
+			}
+
+			var remove = document.createElement('button');
+			remove.type = 'button';
+			remove.className = 'owg-up-remove';
+			remove.setAttribute('aria-label', 'Remove photo');
+			remove.textContent = '✕';
+			remove.addEventListener('click', function () { removePhoto(item.id); });
+			card.appendChild(remove);
+
+			photoPreview.appendChild(card);
+		});
+	}
+
+	function removePhoto(id) {
+		photoFiles = photoFiles.filter(function (item) {
+			if (item.id === id) {
+				URL.revokeObjectURL(item.url);
+				return false;
+			}
+			return true;
+		});
+		renderPhotoPreview();
+		syncPhotoInput();
+		updatePhotoStatus();
+	}
+
+	function makeCover(id) {
+		var index = photoFiles.findIndex(function (item) { return item.id === id; });
+		if (index > 0) {
+			var picked = photoFiles.splice(index, 1)[0];
+			photoFiles.unshift(picked);
+			renderPhotoPreview();
+			syncPhotoInput();
+		}
+	}
+
+	function addPhotoFiles(list) {
+		var incoming = Array.prototype.slice.call(list || []).filter(function (file) {
+			return file && /^image\//.test(file.type || '');
+		});
+		if (!incoming.length) {
+			setPhotoStatus('Please choose an image file.', 'error');
+			return;
+		}
+		var room = MAX_PHOTOS - photoFiles.length;
+		if (room <= 0) {
+			setPhotoStatus('You already have 4 photos.', 'error');
+			return;
+		}
+		if (incoming.length > room) {
+			incoming = incoming.slice(0, room);
+			setPhotoStatus('Only 4 photos can be added.', 'error');
+		}
+
+		incoming.forEach(function (file) {
+			var item = { id: ++photoUid, file: null, url: URL.createObjectURL(file), status: 'optimizing' };
+			photoFiles.push(item);
+			renderPhotoPreview();
+
+			optimizePhoto(file).then(function (optimized) {
+				URL.revokeObjectURL(item.url);
+				item.file = optimized;
+				item.url = URL.createObjectURL(optimized);
+				item.status = 'ready';
+				renderPhotoPreview();
+				syncPhotoInput();
+				updatePhotoStatus();
+			}).catch(function (error) {
+				item.status = 'error';
+				renderPhotoPreview();
+				updatePhotoStatus();
+				if (error && error.message) {
+					setPhotoStatus(error.message, 'error');
+				}
+			});
+		});
+		updatePhotoStatus();
+	}
+
+	function canvasToBlob(canvas, type, quality) {
+		return new Promise(function (resolve) {
+			if (!canvas.toBlob) {
+				resolve(null);
+				return;
+			}
+			canvas.toBlob(function (blob) { resolve(blob); }, type, quality);
+		});
+	}
+
+	function loadViaElement(file) {
+		return new Promise(function (resolve, reject) {
+			var image = new Image();
+			var url = URL.createObjectURL(file);
+			image.onload = function () { URL.revokeObjectURL(url); resolve(image); };
+			image.onerror = function () { URL.revokeObjectURL(url); reject(new Error('That file is not a readable image.')); };
+			image.src = url;
+		});
+	}
+
+	function loadImageFile(file) {
+		if (window.createImageBitmap) {
+			return window.createImageBitmap(file, { imageOrientation: 'from-image' }).catch(function () {
+				return loadViaElement(file);
+			});
+		}
+		return loadViaElement(file);
+	}
+
+	function photoFileFrom(original, blob) {
+		var ext = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/png' ? 'png' : 'jpg';
+		var base = (original.name || 'photo').replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 40) || 'photo';
+		return new File([blob], base + '.' + ext, { type: blob.type, lastModified: Date.now() });
+	}
+
+	async function optimizePhoto(file) {
+		var source = await loadImageFile(file);
+		var width = source.width || source.naturalWidth;
+		var height = source.height || source.naturalHeight;
+		var maxDimension = 1600;
+		var qualities = [0.82, 0.76, 0.7, 0.65, 0.6, 0.55, 0.5, 0.46];
+		var best = null;
+		var canvas = null;
+
+		for (var round = 0; round < 8; round++) {
+			var scale = Math.min(1, maxDimension / Math.max(width, height));
+			var targetWidth = Math.max(1, Math.round(width * scale));
+			var targetHeight = Math.max(1, Math.round(height * scale));
+			canvas = document.createElement('canvas');
+			canvas.width = targetWidth;
+			canvas.height = targetHeight;
+			var context = canvas.getContext('2d');
+			context.imageSmoothingEnabled = true;
+			context.imageSmoothingQuality = 'high';
+			context.drawImage(source, 0, 0, targetWidth, targetHeight);
+
+			for (var i = 0; i < qualities.length; i++) {
+				var blob = await canvasToBlob(canvas, 'image/webp', qualities[i]);
+				if (!blob || blob.size > MAX_PHOTO_BYTES) {
+					var jpeg = await canvasToBlob(canvas, 'image/jpeg', qualities[i]);
+					if (jpeg && (!blob || jpeg.size < blob.size)) {
+						blob = jpeg;
 					}
-				});
-				if (error) {
-					photoInput.value = '';
-					files = [];
+				}
+				if (blob && (!best || blob.size < best.size)) {
+					best = blob;
+				}
+				if (blob && blob.size <= MAX_PHOTO_BYTES) {
+					if (source.close) { source.close(); }
+					return photoFileFrom(file, blob);
 				}
 			}
-			renderPhotoPreview(files);
-			if (photoPreview) {
-				var existing = document.getElementById('owg-photo-error');
-				if (existing) {
-					existing.remove();
+			if (maxDimension <= 800) {
+				break;
+			}
+			maxDimension = Math.round(maxDimension * 0.82);
+		}
+
+		if (canvas) {
+			var tiny = await canvasToBlob(canvas, 'image/webp', 0.4);
+			if (!tiny || tiny.size > MAX_PHOTO_BYTES) {
+				var tinyJpeg = await canvasToBlob(canvas, 'image/jpeg', 0.4);
+				if (tinyJpeg && (!tiny || tinyJpeg.size < tiny.size)) {
+					tiny = tinyJpeg;
 				}
-				if (error) {
-					var note = document.createElement('p');
-					note.id = 'owg-photo-error';
-					note.className = 'notice error';
-					note.textContent = error;
-					photoPreview.parentNode.insertBefore(note, photoPreview);
-				}
+			}
+			if (tiny && (!best || tiny.size < best.size)) {
+				best = tiny;
+			}
+		}
+		if (source.close) { source.close(); }
+		if (best && best.size <= MAX_PHOTO_BYTES) {
+			return photoFileFrom(file, best);
+		}
+		throw new Error('Could not reduce this photo below 60 KB. Try a different photo.');
+	}
+
+	if (cameraBtn && photoInput) {
+		cameraBtn.addEventListener('click', function () {
+			photoInput.setAttribute('capture', 'environment');
+			photoInput.removeAttribute('multiple');
+			photoInput.click();
+		});
+	}
+
+	if (galleryBtn && photoInput) {
+		galleryBtn.addEventListener('click', function () {
+			photoInput.removeAttribute('capture');
+			photoInput.setAttribute('multiple', '');
+			photoInput.click();
+		});
+	}
+
+	if (photoInput) {
+		photoInput.addEventListener('change', function () {
+			var chosen = Array.prototype.slice.call(photoInput.files || []);
+			photoInput.value = '';
+			photoInput.removeAttribute('capture');
+			photoInput.setAttribute('multiple', '');
+			addPhotoFiles(chosen);
+		});
+	}
+
+	if (dropZone) {
+		['dragenter', 'dragover'].forEach(function (eventName) {
+			dropZone.addEventListener(eventName, function (event) {
+				event.preventDefault();
+				dropZone.classList.add('over');
+			});
+		});
+		['dragleave', 'drop'].forEach(function (eventName) {
+			dropZone.addEventListener(eventName, function (event) {
+				event.preventDefault();
+				dropZone.classList.remove('over');
+			});
+		});
+		dropZone.addEventListener('drop', function (event) {
+			if (event.dataTransfer && event.dataTransfer.files) {
+				addPhotoFiles(event.dataTransfer.files);
 			}
 		});
 	}
 
-	function renderPhotoPreview(files) {
-		if (!photoPreview) {
+	document.addEventListener('paste', function (event) {
+		if (!dropZone || !document.body.contains(dropZone)) {
 			return;
 		}
-		while (photoPreview.firstChild) {
-			photoPreview.removeChild(photoPreview.firstChild);
+		var items = event.clipboardData && event.clipboardData.items;
+		if (!items) {
+			return;
 		}
-		files.slice(0, 4).forEach(function (file) {
-			var image = document.createElement('img');
-			image.alt = file.name;
-			image.src = URL.createObjectURL(file);
-			image.onload = function () {
-				URL.revokeObjectURL(image.src);
-			};
-			photoPreview.appendChild(image);
+		var picked = [];
+		for (var i = 0; i < items.length; i++) {
+			if ((items[i].type || '').indexOf('image/') === 0) {
+				var file = items[i].getAsFile();
+				if (file) {
+					picked.push(file);
+				}
+			}
+		}
+		if (picked.length) {
+			event.preventDefault();
+			addPhotoFiles(picked);
+		}
+	});
+
+	var postForm = photoInput ? photoInput.closest('form') : null;
+	if (postForm) {
+		postForm.addEventListener('submit', function (event) {
+			var pending = photoFiles.some(function (item) { return item.status === 'optimizing'; });
+			if (pending) {
+				event.preventDefault();
+				setPhotoStatus('Please wait — photos are still being optimised.', 'error');
+				return;
+			}
+			var ready = photoFiles.filter(function (item) { return item.status === 'ready'; }).length;
+			if (photoFiles.length && !ready) {
+				event.preventDefault();
+				setPhotoStatus('No photo could be optimised. Remove it and try another.', 'error');
+				return;
+			}
+			syncPhotoInput();
 		});
 	}
 

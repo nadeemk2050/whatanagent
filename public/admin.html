@@ -507,6 +507,20 @@
         .ws-need.done { border-color: #a7f3d0; background: #f0fdf4; }
         .ws-need input[type=checkbox] { margin-top: 2px; width: 16px; height: 16px; flex: none; cursor: pointer; }
 
+                /* ---- managerial add posts: photo uploader ---- */
+                .ws-photo-box { border: 1px solid var(--ws-line); border-radius: 14px; padding: 12px; background: linear-gradient(180deg, #fff, #fbfbfd); }
+                .ws-photo-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+                .ws-photo-grid:empty { display: none; }
+                .ws-photo-card { position: relative; border: 1px solid var(--ws-line); border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06); }
+                .ws-photo-card.is-cover { border-color: #0f766e; box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.14); }
+                .ws-photo-card img { width: 100%; height: 82px; object-fit: cover; display: block; background: #f1f5f9; }
+                .ws-photo-card .meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 6px; font-size: 10px; color: #64748b; }
+                .ws-photo-card .cover-tag { border-radius: 999px; background: #0f766e; color: #fff; padding: 1px 6px; font-size: 9px; font-weight: 800; }
+                .ws-photo-card .remove { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border: 0; border-radius: 50%; background: rgba(15, 23, 42, 0.7); color: #fff; font-size: 11px; line-height: 1; cursor: pointer; }
+                .ws-photo-card .remove:hover { background: #b91c1c; }
+                .ws-photo-card .coverbtn { position: absolute; left: 4px; bottom: 26px; border: 0; border-radius: 999px; padding: 2px 6px; font-size: 9px; font-weight: 800; background: rgba(255, 255, 255, 0.95); color: #111827; cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15); }
+                @media (max-width: 700px) { .ws-photo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
         /* ---- full-bleed: the workshop & antigravity studio use the whole viewport ---- */
         body.ws-bleed .container { max-width: 100% !important; padding: 0 clamp(8px, 1.5vw, 24px) 30px; margin: 4px auto; }
         body.ws-bleed #workshopSection .ws { max-width: none; }
@@ -3363,6 +3377,7 @@
                         <button class="ws-tab active" id="wsTabBtn-add" onclick="wshopTab('add')">➕ Add New Website</button>
                         <button class="ws-tab" id="wsTabBtn-office" onclick="wshopTab('office')">🏢 Workshop Office</button>
                         <button class="ws-tab" id="wsTabBtn-sites" onclick="wshopTab('sites')">🌐 Websites Register</button>
+                        <button class="ws-tab" id="wsTabBtn-posts" onclick="wshopTab('posts')">📝 Managerial Add Posts</button>
                         <button class="ws-tab" id="wsTabBtn-meeting" onclick="wshopTab('meeting')">🚪 Meeting Room <span class="ws-soon">SOON</span></button>
                     </div>
 
@@ -3485,6 +3500,84 @@
                                 <span class="ic">⏳</span>
                                 <span><b>Coming soon</b><span>Reserved for the next module. Nothing is built here yet.</span></span>
                             </button>
+                        </div>
+                    </div>
+
+                    <!-- ---------------- TAB : MANAGERIAL ADD POSTS ----------------
+                         The manager publishes an ad for a friend or client. Every field
+                         the public /post/ form uses is here, plus any WhatsApp number. -->
+                    <div class="ws-pane" id="wsPane-posts">
+                        <div class="ws-card">
+                            <div class="ws-row" style="justify-content:space-between; align-items:flex-end; gap:16px;">
+                                <div>
+                                    <h3 class="ws-h3">📝 Managerial Add Posts</h3>
+                                    <p class="ws-hint" style="margin:6px 0 0; max-width:720px;">Publish an ad on behalf of a friend or client. The manager fills the same fields as the public posting form — including any WhatsApp number — and the ad's Chat button opens that number.</p>
+                                </div>
+                                <div class="ws-field" style="min-width:280px;">
+                                    <label>Website</label>
+                                    <select id="wsPostSite" class="ws-select" onchange="wshopPostSiteChanged()"></select>
+                                </div>
+                            </div>
+
+                            <div id="wsPostEmpty" class="ws-empty" style="display:none; margin-top:14px;">
+                                <div class="big">🌐</div><b>No WordPress website with credentials yet</b>
+                                <div style="margin-top:6px;">Add a site in the <b>Websites Register</b> first, including its WordPress username and application password.</div>
+                            </div>
+
+                            <div id="wsPostFormWrap" style="margin-top:14px; display:none;">
+                                <div class="ws-grid2">
+                                    <div class="ws-field" style="grid-column:1/-1;"><label>Title *</label><input id="wsPostTitle" class="ws-input" maxlength="100" placeholder="e.g. 2021 Toyota Corolla — 60,000 km, full service history"></div>
+                                    <div class="ws-field"><label>Market *</label><select id="wsPostMarket" class="ws-select" onchange="wshopPostMarketChanged()"></select></div>
+                                    <div class="ws-field"><label>Category *</label><select id="wsPostCategory" class="ws-select"></select></div>
+                                    <div class="ws-field"><label>Ad type *</label><select id="wsPostType" class="ws-select"></select></div>
+                                    <div class="ws-field"><label>City *</label><select id="wsPostCity" class="ws-select"></select></div>
+                                    <div class="ws-field"><label>Area / neighbourhood</label><input id="wsPostArea" class="ws-input" maxlength="60" placeholder="e.g. Al Khuwair"></div>
+                                    <div class="ws-field"><label>Condition</label><select id="wsPostCondition" class="ws-select"></select></div>
+                                    <div class="ws-field"><label>Price</label><input id="wsPostPrice" class="ws-input" inputmode="decimal" placeholder="e.g. 14500"></div>
+                                    <div class="ws-field"><label>Price period</label><select id="wsPostUnit" class="ws-select"></select></div>
+                                    <div class="ws-field"><label>Seller / contact name *</label><input id="wsPostName" class="ws-input" maxlength="60" placeholder="Name shown on the ad"></div>
+                                    <div class="ws-field"><label>WhatsApp number * <span style="color:#0f766e;">(any country)</span></label><input id="wsPostWhatsapp" class="ws-input" inputmode="tel" placeholder="e.g. +92 300 1234567 or +44 7911 123456"><span class="ws-hint">This is the number the Chat button opens. It can be your friend's number, not the account owner's.</span></div>
+                                    <div class="ws-field" style="grid-column:1/-1;"><label>Description *</label><textarea id="wsPostDesc" class="ws-input" rows="6" maxlength="5000" style="resize:vertical;" placeholder="Full details: condition, what is included, viewing and pickup, payment terms, any defects..."></textarea></div>
+                                    <div class="ws-field" style="grid-column:1/-1;">
+                                        <label>Photos <span style="color:#0f766e;">(camera or gallery, optimised to 60 KB each)</span></label>
+                                        <div class="ws-photo-box">
+                                            <div class="ws-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+                                                <button type="button" class="ws-btn" onclick="wshopPostCamera()">📷 Take photo</button>
+                                                <button type="button" class="ws-btn" onclick="wshopPostGallery()">🖼 Choose from gallery</button>
+                                                <span class="ws-hint" id="wsPostPhotoStatus" role="status" aria-live="polite"></span>
+                                                <span class="ws-hint" id="wsPostPhotoCount" style="margin-left:auto;">0 / 4</span>
+                                            </div>
+                                            <input type="file" id="wsPostPhotos" accept="image/*" multiple style="display:none;">
+                                            <div id="wsPostPhotoPreview" class="ws-photo-grid"></div>
+                                            <div class="ws-hint" style="margin-top:6px;">The first photo is the cover. Each photo is compressed to 60 KB without losing visible quality.</div>
+                                        </div>
+                                    </div>
+                                    <div class="ws-field"><label>Status</label><select id="wsPostStatus" class="ws-select"><option value="publish">Publish now</option><option value="draft">Save as draft</option></select></div>
+                                    <div class="ws-field"><label>Expires in (days)</label><input id="wsPostDays" class="ws-input" type="number" min="1" max="365" value="30"></div>
+                                </div>
+
+                                <div class="ws-row" style="margin-top:12px; align-items:center; gap:18px; flex-wrap:wrap;">
+                                    <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostFeatured"> Featured</label>
+                                    <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostVerified"> Verified seller</label>
+                                    <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostPriceFrom"> Price is “from”</label>
+                                    <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostNegotiable"> Negotiable</label>
+                                </div>
+
+                                <div class="ws-row" style="margin-top:14px;">
+                                    <button class="ws-btn dark" id="wsPostSubmit" onclick="wshopPostSubmit()">📤 Publish post</button>
+                                    <button class="ws-btn" onclick="wshopPostReset()">Clear form</button>
+                                    <span class="ws-hint" id="wsPostMsg"></span>
+                                </div>
+                                <div id="wsPostResult" style="margin-top:12px;"></div>
+                            </div>
+
+                            <div id="wsPostRecentWrap" style="margin-top:20px; display:none;">
+                                <div class="ws-row" style="justify-content:space-between;">
+                                    <h3 class="ws-h3">Recent posts on this website</h3>
+                                    <button class="ws-btn sm" onclick="wshopPostRecent()">↻ Refresh</button>
+                                </div>
+                                <div id="wsPostRecent" style="margin-top:8px; overflow:auto;"></div>
+                            </div>
                         </div>
                     </div>
 
@@ -13473,7 +13566,7 @@
 (function () {
     'use strict';
 
-    var WS = { data: null, scan: null, checks: {}, modalOk: null, busy: false };
+    var WS = { data: null, scan: null, checks: {}, modalOk: null, busy: false, postPhotos: [], postPhotoUid: 0 };
     var MODELS = [
         ['qwen3.8-flash', 'Qwen3.8-Flash (fast, cheapest)'],
         ['qwen3.8-omni-flash', 'Qwen3.8-Omni-Flash (text + image + audio)'],
@@ -13523,13 +13616,460 @@
 
     /* ---------------- tabs ---------------- */
     function tab(name) {
-        ['add', 'office', 'sites', 'site', 'meeting'].forEach(function (n) {
+        ['add', 'office', 'sites', 'site', 'posts', 'meeting'].forEach(function (n) {
             var b = $('wsTabBtn-' + n), p = $('wsPane-' + n);
             if (b) b.classList.toggle('active', n === name);
             if (p) p.classList.toggle('active', n === name);
         });
         if (name === 'office' || name === 'sites') load(false);
         if (name === 'sites') WS.siteKey = '';
+        if (name === 'posts') { load(true).then(postsInit); }
+    }
+
+    /* ---------------- managerial add posts ---------------- */
+    function postFill(id, pairs) {
+        var el = $(id);
+        if (!el) return;
+        el.innerHTML = (pairs || []).map(function (p) {
+            return '<option value="' + esc(p[0]) + '">' + esc(p[1]) + '</option>';
+        }).join('');
+    }
+
+    function postsInit() {
+        var sel = $('wsPostSite');
+        if (!sel) return;
+        var sites = ((WS.data && WS.data.sites) || []).filter(function (s) {
+            return s.key && /wordpress/i.test(s.cmsPlatform || 'wordpress');
+        });
+        sel.innerHTML = sites.map(function (s) {
+            return '<option value="' + esc(s.key) + '">' + esc(s.name || s.key) + ' — ' + esc(s.url || ('https://' + s.key)) + '</option>';
+        }).join('');
+        $('wsPostEmpty').style.display = sites.length ? 'none' : 'block';
+        $('wsPostFormWrap').style.display = sites.length ? 'block' : 'none';
+        $('wsPostRecentWrap').style.display = sites.length ? 'block' : 'none';
+        if (!sites.length) return;
+        if (!sel.value) sel.value = sites[0].key;
+        postSiteChanged();
+    }
+
+    async function postSiteChanged() {
+        var key = val('wsPostSite');
+        if (!key) return;
+        postPhotoClear();
+        $('wsPostMsg').textContent = 'Loading the posting fields…';
+        $('wsPostResult').innerHTML = '';
+        try {
+            var d = await api('/posts/form?key=' + encodeURIComponent(key));
+            WS.postForm = d;
+            postFill('wsPostMarket', (d.markets || []).map(function (m) { return [m.slug, m.name + ' (' + m.currency + ')']; }));
+            postFill('wsPostCategory', (d.categories || []).map(function (c) { return [c.slug, (c.icon ? c.icon + ' ' : '') + c.name]; }));
+            postFill('wsPostType', (d.types || []).map(function (t) { return [t.slug, t.label]; }));
+            postFill('wsPostCondition', (d.conditions || []).map(function (c) { return [c.slug, c.name]; }));
+            postFill('wsPostUnit', (d.price_units || []).map(function (u) { return [u.slug, u.name]; }));
+            var first = (d.markets || [])[0];
+            if (first) $('wsPostMarket').value = first.slug;
+            postMarketChanged();
+            $('wsPostMsg').textContent = '';
+            postRecent();
+        } catch (e) {
+            $('wsPostMsg').textContent = e.message;
+        }
+    }
+
+    function postMarketChanged() {
+        var slug = val('wsPostMarket');
+        var market = ((WS.postForm && WS.postForm.markets) || []).filter(function (m) { return m.slug === slug; })[0];
+        postFill('wsPostCity', ((market && market.cities) || []).map(function (c) { return [c.slug, c.name]; }));
+    }
+
+    /* ---- photo uploader: camera + gallery, 60 KB client-side compression ---- */
+    function postPhotoFormat(bytes) {
+        return Math.round((Number(bytes) || 0) / 1024) + ' KB';
+    }
+
+    function postPhotoSetStatus(message, kind) {
+        var el = $('wsPostPhotoStatus');
+        if (!el) return;
+        el.textContent = message || '';
+        el.style.color = kind === 'error' ? '#b91c1c' : kind === 'ok' ? '#0f766e' : '';
+        el.style.fontWeight = kind ? '700' : '';
+    }
+
+    function postPhotoRender() {
+        var box = $('wsPostPhotoPreview');
+        if (!box) return;
+        box.innerHTML = '';
+        (WS.postPhotos || []).forEach(function (item, index) {
+            var card = document.createElement('div');
+            card.className = 'ws-photo-card' + (index === 0 ? ' is-cover' : '');
+            var img = document.createElement('img');
+            img.alt = 'Photo ' + (index + 1);
+            img.src = item.url || '';
+            card.appendChild(img);
+
+            var meta = document.createElement('div');
+            meta.className = 'meta';
+            var size = document.createElement('span');
+            size.textContent = item.status === 'optimizing' ? 'Optimising…'
+                : item.status === 'uploading' ? 'Uploading…'
+                : item.status === 'error' ? 'Failed'
+                : postPhotoFormat(item.size);
+            meta.appendChild(size);
+            if (index === 0 && item.status === 'ready') {
+                var tag = document.createElement('span');
+                tag.className = 'cover-tag';
+                tag.textContent = 'Cover';
+                meta.appendChild(tag);
+            }
+            card.appendChild(meta);
+
+            if (index > 0 && item.status === 'ready') {
+                var cover = document.createElement('button');
+                cover.type = 'button';
+                cover.className = 'coverbtn';
+                cover.textContent = 'Make cover';
+                cover.addEventListener('click', function () { postPhotoCover(item.uid); });
+                card.appendChild(cover);
+            }
+
+            var remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'remove';
+            remove.setAttribute('aria-label', 'Remove photo');
+            remove.textContent = '✕';
+            remove.addEventListener('click', function () { postPhotoRemove(item.uid); });
+            card.appendChild(remove);
+
+            box.appendChild(card);
+        });
+        var count = $('wsPostPhotoCount');
+        if (count) count.textContent = (WS.postPhotos || []).length + ' / 4';
+    }
+
+    function postPhotoUpdate() {
+        var list = WS.postPhotos || [];
+        var pending = list.filter(function (i) { return i.status === 'optimizing' || i.status === 'uploading'; });
+        var failed = list.filter(function (i) { return i.status === 'error'; });
+        var ready = list.filter(function (i) { return i.status === 'ready'; });
+        if (pending.length) {
+            postPhotoSetStatus('Optimising / uploading ' + pending.length + ' photo' + (pending.length > 1 ? 's' : '') + '…');
+            return;
+        }
+        if (failed.length) {
+            postPhotoSetStatus(failed.length + ' photo' + (failed.length > 1 ? 's' : '') + ' failed. Remove and try again.', 'error');
+            return;
+        }
+        if (ready.length) {
+            var total = ready.reduce(function (n, i) { return n + (i.size || 0); }, 0);
+            postPhotoSetStatus(ready.length + ' photo' + (ready.length > 1 ? 's' : '') + ' ready · ' + postPhotoFormat(total), 'ok');
+            return;
+        }
+        postPhotoSetStatus('');
+    }
+
+    function postPhotoClear() {
+        (WS.postPhotos || []).forEach(function (i) {
+            if (i.url && i.url.indexOf('blob:') === 0) URL.revokeObjectURL(i.url);
+        });
+        WS.postPhotos = [];
+        postPhotoRender();
+        postPhotoUpdate();
+    }
+
+    function postPhotoRemove(uid) {
+        WS.postPhotos = (WS.postPhotos || []).filter(function (i) {
+            if (i.uid === uid) {
+                if (i.url && i.url.indexOf('blob:') === 0) URL.revokeObjectURL(i.url);
+                return false;
+            }
+            return true;
+        });
+        postPhotoRender();
+        postPhotoUpdate();
+    }
+
+    function postPhotoCover(uid) {
+        var index = (WS.postPhotos || []).findIndex(function (i) { return i.uid === uid; });
+        if (index > 0) {
+            var picked = WS.postPhotos.splice(index, 1)[0];
+            WS.postPhotos.unshift(picked);
+            postPhotoRender();
+        }
+    }
+
+    function postPhotoCamera() {
+        var el = $('wsPostPhotos');
+        if (!el) return;
+        el.setAttribute('capture', 'environment');
+        el.removeAttribute('multiple');
+        el.click();
+    }
+
+    function postPhotoGallery() {
+        var el = $('wsPostPhotos');
+        if (!el) return;
+        el.removeAttribute('capture');
+        el.setAttribute('multiple', '');
+        el.click();
+    }
+
+    function wsCanvasBlob(canvas, type, quality) {
+        return new Promise(function (resolve) {
+            if (!canvas.toBlob) { resolve(null); return; }
+            canvas.toBlob(function (blob) { resolve(blob); }, type, quality);
+        });
+    }
+
+    function wsImageElement(file) {
+        return new Promise(function (resolve, reject) {
+            var image = new Image();
+            var url = URL.createObjectURL(file);
+            image.onload = function () { URL.revokeObjectURL(url); resolve(image); };
+            image.onerror = function () { URL.revokeObjectURL(url); reject(new Error('That file is not a readable image.')); };
+            image.src = url;
+        });
+    }
+
+    function wsLoadImage(file) {
+        if (window.createImageBitmap) {
+            return window.createImageBitmap(file, { imageOrientation: 'from-image' }).catch(function () { return wsImageElement(file); });
+        }
+        return wsImageElement(file);
+    }
+
+    function wsPhotoFile(original, blob) {
+        var ext = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/png' ? 'png' : 'jpg';
+        var base = (original.name || 'photo').replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 40) || 'photo';
+        return new File([blob], base + '.' + ext, { type: blob.type, lastModified: Date.now() });
+    }
+
+    async function wsOptimizePhoto(file) {
+        var target = 60 * 1024;
+        var source = await wsLoadImage(file);
+        var width = source.width || source.naturalWidth;
+        var height = source.height || source.naturalHeight;
+        var maxDimension = 1600;
+        var qualities = [0.82, 0.76, 0.7, 0.65, 0.6, 0.55, 0.5, 0.46];
+        var best = null;
+        var canvas = null;
+
+        for (var round = 0; round < 8; round++) {
+            var scale = Math.min(1, maxDimension / Math.max(width, height));
+            var w = Math.max(1, Math.round(width * scale));
+            var h = Math.max(1, Math.round(height * scale));
+            canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            var context = canvas.getContext('2d');
+            context.imageSmoothingEnabled = true;
+            context.imageSmoothingQuality = 'high';
+            context.drawImage(source, 0, 0, w, h);
+
+            for (var i = 0; i < qualities.length; i++) {
+                var blob = await wsCanvasBlob(canvas, 'image/webp', qualities[i]);
+                if (!blob || blob.size > target) {
+                    var jpeg = await wsCanvasBlob(canvas, 'image/jpeg', qualities[i]);
+                    if (jpeg && (!blob || jpeg.size < blob.size)) blob = jpeg;
+                }
+                if (blob && (!best || blob.size < best.size)) best = blob;
+                if (blob && blob.size <= target) {
+                    if (source.close) source.close();
+                    return wsPhotoFile(file, blob);
+                }
+            }
+            if (maxDimension <= 800) break;
+            maxDimension = Math.round(maxDimension * 0.82);
+        }
+
+        if (canvas) {
+            var tiny = await wsCanvasBlob(canvas, 'image/webp', 0.4);
+            if (!tiny || tiny.size > target) {
+                var tinyJpeg = await wsCanvasBlob(canvas, 'image/jpeg', 0.4);
+                if (tinyJpeg && (!tiny || tinyJpeg.size < tiny.size)) tiny = tinyJpeg;
+            }
+            if (tiny && (!best || tiny.size < best.size)) best = tiny;
+        }
+        if (source.close) source.close();
+        if (best && best.size <= target) return wsPhotoFile(file, best);
+        throw new Error('Could not reduce this photo below 60 KB. Try another photo.');
+    }
+
+    function wsFileBase64(file) {
+        return new Promise(function (resolve, reject) {
+            var reader = new FileReader();
+            reader.onload = function () {
+                var text = String(reader.result || '');
+                var comma = text.indexOf(',');
+                resolve(comma >= 0 ? text.slice(comma + 1) : text);
+            };
+            reader.onerror = function () { reject(new Error('Could not read the photo.')); };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    async function postPhotoUpload(item, file) {
+        var key = val('wsPostSite');
+        if (!key) throw new Error('Choose a website first.');
+        var data = await wsFileBase64(file);
+        var r = await api('/posts/media', {
+            method: 'POST',
+            body: {
+                key: key,
+                name: file.name,
+                type: file.type,
+                data: data,
+                title: val('wsPostTitle')
+            }
+        });
+        if (!r || !r.id) throw new Error('WordPress did not return a photo id.');
+        URL.revokeObjectURL(item.url);
+        item.id = r.id;
+        item.url = r.url || '';
+        item.status = 'ready';
+    }
+
+    function postPhotoAdd(list) {
+        var incoming = Array.prototype.slice.call(list || []).filter(function (file) {
+            return file && /^image\//.test(file.type || '');
+        });
+        if (!incoming.length) { postPhotoSetStatus('Please choose an image file.', 'error'); return; }
+        WS.postPhotos = WS.postPhotos || [];
+        var room = 4 - WS.postPhotos.length;
+        if (room <= 0) { postPhotoSetStatus('You already have 4 photos.', 'error'); return; }
+        if (incoming.length > room) {
+            incoming = incoming.slice(0, room);
+            postPhotoSetStatus('Only 4 photos can be added.', 'error');
+        }
+        incoming.forEach(function (file) {
+            var item = { uid: ++WS.postPhotoUid, id: 0, file: null, size: 0, url: URL.createObjectURL(file), status: 'optimizing' };
+            WS.postPhotos.push(item);
+            postPhotoRender();
+            wsOptimizePhoto(file).then(function (optimized) {
+                item.file = optimized;
+                item.size = optimized.size;
+                item.status = 'uploading';
+                postPhotoRender();
+                return postPhotoUpload(item, optimized);
+            }).then(function () {
+                postPhotoRender();
+                postPhotoUpdate();
+            }).catch(function (error) {
+                item.status = 'error';
+                postPhotoRender();
+                postPhotoUpdate();
+                if (error && error.message) postPhotoSetStatus(error.message, 'error');
+            });
+        });
+        postPhotoUpdate();
+    }
+
+    (function bindPostPhotos() {
+        var el = $('wsPostPhotos');
+        if (!el) return;
+        el.addEventListener('change', function () {
+            var chosen = Array.prototype.slice.call(el.files || []);
+            el.value = '';
+            el.removeAttribute('capture');
+            el.setAttribute('multiple', '');
+            postPhotoAdd(chosen);
+        });
+    })();
+
+    async function postRecent() {
+        var key = val('wsPostSite');
+        var box = $('wsPostRecent');
+        if (!key || !box) return;
+        box.innerHTML = '<p class="ws-hint">Loading recent posts…</p>';
+        try {
+            var d = await api('/posts/list?key=' + encodeURIComponent(key));
+            var items = d.items || [];
+            if (!items.length) { box.innerHTML = '<p class="ws-hint">No posts yet on this website.</p>'; return; }
+            var h = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr><th>Post</th><th>Status</th><th>Market</th><th>Price</th><th>WhatsApp</th><th>Actions</th></tr></thead><tbody>';
+            items.forEach(function (p) {
+                h += '<tr>' +
+                    '<td><b>' + esc(p.title) + '</b><br><span class="ws-hint">' + esc(String(p.date || '').replace('T', ' ').slice(0, 16)) + '</span></td>' +
+                    '<td>' + esc(p.status) + '</td>' +
+                    '<td>' + esc(p.market || '—') + (p.city ? ' · ' + esc(p.city) : '') + '</td>' +
+                    '<td>' + esc((p.currency || '') + ' ' + (p.price || '—')) + '</td>' +
+                    '<td>' + esc(p.whatsapp || '—') + '</td>' +
+                    '<td><a href="' + esc(p.view_url) + '" target="_blank" rel="noopener">View</a> · <a href="' + esc(p.edit_url) + '" target="_blank" rel="noopener">Edit</a></td>' +
+                    '</tr>';
+            });
+            h += '</tbody></table></div>';
+            box.innerHTML = h;
+        } catch (e) {
+            box.innerHTML = '<p class="ws-hint">' + esc(e.message) + '</p>';
+        }
+    }
+
+    async function postSubmit() {
+        var key = val('wsPostSite');
+        if (!key) return;
+        var pending = (WS.postPhotos || []).filter(function (p) { return p.status === 'optimizing' || p.status === 'uploading'; });
+        if (pending.length) {
+            $('wsPostMsg').textContent = 'Please wait — photos are still being optimised/uploaded.';
+            return;
+        }
+        var photos = (WS.postPhotos || []).filter(function (p) { return p.status === 'ready' && p.id; }).map(function (p) { return p.id; }).slice(0, 4);
+        var body = {
+            key: key,
+            title: val('wsPostTitle'),
+            market: val('wsPostMarket'),
+            category: val('wsPostCategory'),
+            type: val('wsPostType'),
+            city: val('wsPostCity'),
+            area: val('wsPostArea'),
+            condition: val('wsPostCondition'),
+            price: val('wsPostPrice'),
+            price_unit: val('wsPostUnit'),
+            name: val('wsPostName'),
+            whatsapp: val('wsPostWhatsapp'),
+            description: val('wsPostDesc'),
+            status: val('wsPostStatus'),
+            expires_days: Number(val('wsPostDays')) || 30,
+            price_from: !!$('wsPostPriceFrom').checked,
+            negotiable: !!$('wsPostNegotiable').checked,
+            featured: !!$('wsPostFeatured').checked,
+            verified: !!$('wsPostVerified').checked,
+            photos: photos
+        };
+        var btn = $('wsPostSubmit');
+        btn.disabled = true;
+        $('wsPostMsg').textContent = 'Publishing…';
+        $('wsPostResult').innerHTML = '';
+        try {
+            var r = await api('/posts/create', { method: 'POST', body: body });
+            $('wsPostMsg').textContent = '';
+            $('wsPostResult').innerHTML =
+                '<div class="ws-card" style="padding:12px 14px; border-left:4px solid #0f766e; box-shadow:none;">' +
+                    '<b>' + esc(r.status === 'draft' ? 'Draft saved' : 'Post published') + '</b> — listing #' + esc(r.id) + '<br>' +
+                    '<a href="' + esc(r.view_url) + '" target="_blank" rel="noopener">View post</a> · ' +
+                    '<a href="' + esc(r.edit_url) + '" target="_blank" rel="noopener">Edit in WordPress</a><br>' +
+                    '<span class="ws-hint">Chat button opens WhatsApp: <b>' + esc(r.whatsapp || body.whatsapp) + '</b></span>' +
+                '</div>';
+            $('wsPostTitle').value = '';
+            $('wsPostDesc').value = '';
+            $('wsPostPrice').value = '';
+            $('wsPostArea').value = '';
+            $('wsPostPhotos').value = '';
+            $('wsPostName').value = '';
+            $('wsPostWhatsapp').value = '';
+            postPhotoClear();
+            postRecent();
+        } catch (e) {
+            $('wsPostMsg').textContent = e.message;
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function postReset() {
+        ['wsPostTitle', 'wsPostDesc', 'wsPostPrice', 'wsPostArea', 'wsPostName', 'wsPostWhatsapp'].forEach(function (id) {
+            var el = $(id); if (el) el.value = '';
+        });
+        postPhotoClear();
+        $('wsPostResult').innerHTML = '';
+        $('wsPostMsg').textContent = '';
     }
 
     /* ---------------- state + rendering ---------------- */
@@ -15412,6 +15952,14 @@
     }
 
     window.wshopTab = tab;
+    window.wshopPostsInit = postsInit;
+    window.wshopPostSiteChanged = postSiteChanged;
+    window.wshopPostMarketChanged = postMarketChanged;
+    window.wshopPostCamera = postPhotoCamera;
+    window.wshopPostGallery = postPhotoGallery;
+    window.wshopPostSubmit = postSubmit;
+    window.wshopPostRecent = postRecent;
+    window.wshopPostReset = postReset;
     window.wshopLoad = function () { return load(false); };
     window.wshopInspect = inspect;
     window.wshopSaveNames = saveSiteNames;

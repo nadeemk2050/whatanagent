@@ -602,6 +602,171 @@ export async function hydrateAppNames(db) {
   }
 }
 
+// Talk to a site's WordPress REST API. Tries the stored application password
+// (Basic auth) first; if WordPress rejects it, falls back to wp-login.php +
+// REST nonce so a site registered with the normal admin password still works.
+async function wpCall(site, key, method, apiPath, body) {
+  const base = trimSlash(site.url || ('https://' + key));
+  const user = String(site.cmsUsername || '').trim();
+  const pass = String(site.cmsPassword || '');
+  if (!user || !pass) throw new Error('This website has no WordPress username or password stored.');
+  const rel = '/wp-json/' + String(apiPath || '').replace(/^\/+/, '');
+
+  const basic = await axios({
+    method,
+    url: base + rel,
+    data: body,
+    auth: { username: user, password: pass },
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    timeout: 90000,
+    validateStatus: () => true,
+  }).catch(() => null);
+  if (basic && basic.status !== 401 && basic.status !== 403) {
+    return { status: basic.status, data: basic.data };
+  }
+
+  const jar = new Map();
+  const store = (res) => {
+    const list = typeof res.headers.getSetCookie === 'function'
+      ? res.headers.getSetCookie()
+      : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')] : []);
+    for (const line of list) {
+      const first = String(line).split(';')[0];
+      const eq = first.indexOf('=');
+      if (eq > 0) jar.set(first.slice(0, eq), first.slice(eq + 1));
+    }
+  };
+  const cookieHeader = () => [...jar.entries()].map(([k, v]) => k + '=' + v).join('; ');
+  const req = async (path, opts = {}) => {
+    const headers = new Headers(opts.headers || {});
+    headers.set('user-agent', UA);
+    if (jar.size) headers.set('cookie', cookieHeader());
+    const res = await fetch(new URL(path, base), { ...opts, headers, redirect: 'manual' });
+    store(res);
+    return res;
+  };
+
+  await req('/wp-login.php');
+  await req('/wp-login.php', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      log: user,
+      pwd: pass,
+      'wp-submit': 'Log In',
+      redirect_to: base + '/wp-admin/',
+      testcookie: '1',
+    }),
+  });
+  if (![...jar.keys()].some(k => k.startsWith('wordpress_logged_in'))) {
+    throw new Error('WordPress rejected the stored username and password. Use an Application Password in the site record.');
+  }
+
+  let nonce = '';
+  const ajax = await req('/wp-admin/admin-ajax.php?action=rest-nonce');
+  const ajaxText = (await ajax.text()).trim();
+  if (/^[A-Za-z0-9]{8,12}$/.test(ajaxText)) nonce = ajaxText;
+  if (!nonce) {
+    const page = await req('/wp-admin/post-new.php?post_type=page');
+    const html = await page.text();
+    const m = html.match(/wpApiSettings\s*=\s*\{[^}]*"nonce"\s*:\s*"([^"]+)"/) || html.match(/"nonce"\s*:\s*"([A-Za-z0-9]{8,12})"/);
+    if (!m) throw new Error('Signed in, but WordPress did not return a REST nonce.');
+    nonce = m[1];
+  }
+
+  const res = await req(rel, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': nonce },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let data = text;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { /* keep text */ }
+  return { status: res.status, data };
+}
+
+async function wpUpload(site, key, photo) {
+  const base = trimSlash(site.url || ('https://' + key));
+  const user = String(site.cmsUsername || '').trim();
+  const pass = String(site.cmsPassword || '');
+  if (!user || !pass) throw new Error('This website has no WordPress username or password stored.');
+  const rel = '/wp-json/owg/v1/admin-media';
+  const build = () => {
+    const form = new FormData();
+    form.append('photo', new Blob([photo.buf], { type: photo.type }), photo.name);
+    if (photo.title) form.append('title', photo.title);
+    return form;
+  };
+
+  const auth = 'Basic ' + Buffer.from(user + ':' + pass).toString('base64');
+  const basic = await fetch(base + rel, {
+    method: 'POST',
+    headers: { Authorization: auth },
+    body: build(),
+  }).catch(() => null);
+  if (basic && basic.status !== 401 && basic.status !== 403) {
+    const text = await basic.text();
+    let data = text;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { /* keep text */ }
+    return { status: basic.status, data };
+  }
+
+  const jar = new Map();
+  const store = (res) => {
+    const list = typeof res.headers.getSetCookie === 'function'
+      ? res.headers.getSetCookie()
+      : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')] : []);
+    for (const line of list) {
+      const first = String(line).split(';')[0];
+      const eq = first.indexOf('=');
+      if (eq > 0) jar.set(first.slice(0, eq), first.slice(eq + 1));
+    }
+  };
+  const cookieHeader = () => [...jar.entries()].map(([k, v]) => k + '=' + v).join('; ');
+  const req = async (path, opts = {}) => {
+    const headers = new Headers(opts.headers || {});
+    headers.set('user-agent', UA);
+    if (jar.size) headers.set('cookie', cookieHeader());
+    const res = await fetch(new URL(path, base), { ...opts, headers, redirect: 'manual' });
+    store(res);
+    return res;
+  };
+
+  await req('/wp-login.php');
+  await req('/wp-login.php', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      log: user,
+      pwd: pass,
+      'wp-submit': 'Log In',
+      redirect_to: base + '/wp-admin/',
+      testcookie: '1',
+    }),
+  });
+  if (![...jar.keys()].some(k => k.startsWith('wordpress_logged_in'))) {
+    throw new Error('WordPress rejected the stored username and password. Use an Application Password in the site record.');
+  }
+
+  let nonce = '';
+  const ajax = await req('/wp-admin/admin-ajax.php?action=rest-nonce');
+  const ajaxText = (await ajax.text()).trim();
+  if (/^[A-Za-z0-9]{8,12}$/.test(ajaxText)) nonce = ajaxText;
+  if (!nonce) {
+    const page = await req('/wp-admin/post-new.php?post_type=page');
+    const html = await page.text();
+    const m = html.match(/wpApiSettings\s*=\s*\{[^}]*"nonce"\s*:\s*"([^"]+)"/) || html.match(/"nonce"\s*:\s*"([A-Za-z0-9]{8,12})"/);
+    if (!m) throw new Error('Signed in, but WordPress did not return a REST nonce.');
+    nonce = m[1];
+  }
+
+  const res = await req(rel, { method: 'POST', headers: { 'X-WP-Nonce': nonce }, body: build() });
+  const text = await res.text();
+  let data = text;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { /* keep text */ }
+  return { status: res.status, data };
+}
+
 export function registerWorkshopRoutes(app, db) {
   attachAgentsDb(db);
   const guard = makeAdminGuard({ adminToken: process.env.ADMIN_TOKEN, label: 'workshop' });
@@ -1822,6 +1987,125 @@ export function registerWorkshopRoutes(app, db) {
       await writeMeta(db, { engineerIds, sites, helpers: hp, ...(meta.managerId === id ? { managerId: '' } : {}) });
       res.json({ ok: true });
     } catch (e) { bad(res, e.message); }
+  });
+
+
+  // ----------------------------------------------- managerial add posts
+  // The manager uses the workshop account (WordPress application password) to
+  // publish an ad for a friend or client. The theme exposes /owg/v1/post-form
+  // for the field schema and /owg/v1/admin-listing to create the post.
+  app.get(api + '/posts/form', async (req, res) => {
+    try {
+      const key = sstr((req.query || {}).key, 200).toLowerCase();
+      const seoSites = await readSeoSites(db);
+      const site = seoSites[key];
+      if (!site) return bad(res, 'That website is not in the register yet.');
+      const base = trimSlash(site.url || ('https://' + key));
+      const r = await axios.get(base + '/wp-json/owg/v1/post-form', {
+        timeout: 15000,
+        validateStatus: () => true,
+      });
+      if (r.status !== 200) {
+        return bad(res, 'This website does not offer the manager form yet (HTTP ' + r.status + '). Deploy the latest OhhWowGo theme first.');
+      }
+      res.json(r.data);
+    } catch (e) {
+      console.error('[WORKSHOP] post form failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  app.post(api + '/posts/media', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const seoSites = await readSeoSites(db);
+      const site = seoSites[key];
+      if (!site) return bad(res, 'That website is not in the register yet.');
+
+      const type = sstr(b.type, 50) || 'image/jpeg';
+      if (!/^image\/(jpeg|png|webp)$/.test(type)) return bad(res, 'Use a JPG, PNG or WebP image.');
+      const data = typeof b.data === 'string' ? b.data : '';
+      if (!data) return bad(res, 'No photo data received.');
+      if (data.length > 12 * 1024 * 1024) return bad(res, 'That photo is too large.');
+
+      let buf;
+      try { buf = Buffer.from(data, 'base64'); } catch (e) { return bad(res, 'Could not read the photo.'); }
+      if (!buf || !buf.length) return bad(res, 'Could not read the photo.');
+      if (buf.length > 6 * 1024 * 1024) return bad(res, 'Each photo must be under 6 MB.');
+
+      const name = sstr(b.name, 120) || ('photo.' + (type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg'));
+      const r = await wpUpload(site, key, { name, type, buf, title: sstr(b.title, 120) });
+      if (r.status >= 200 && r.status < 300) return res.json(r.data);
+      const msg = (r.data && (r.data.message || r.data.error)) || ('WordPress returned HTTP ' + r.status);
+      bad(res, msg);
+    } catch (e) {
+      console.error('[WORKSHOP] media upload failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  app.post(api + '/posts/create', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const seoSites = await readSeoSites(db);
+      const site = seoSites[key];
+      if (!site) return bad(res, 'That website is not in the register yet.');
+      if (!site.cmsUsername || !site.cmsPassword) {
+        return bad(res, 'Add the WordPress username and application password to this website first.');
+      }
+      const base = trimSlash(site.url || ('https://' + key));
+      const payload = {
+        market:      sstr(b.market, 20),
+        category:    sstr(b.category, 40),
+        type:        sstr(b.type, 20),
+        city:        sstr(b.city, 60),
+        title:       sstr(b.title, 120),
+        description: sstr(b.description, 5000),
+        price:       sstr(b.price, 30),
+        price_unit:  sstr(b.price_unit, 10) || 'total',
+        price_from:  !!b.price_from,
+        negotiable:  !!b.negotiable,
+        area:        sstr(b.area, 60),
+        condition:   sstr(b.condition, 20),
+        name:        sstr(b.name, 60),
+        whatsapp:    sstr(b.whatsapp, 40),
+        status:      b.status === 'draft' ? 'draft' : 'publish',
+        featured:    !!b.featured,
+        verified:    !!b.verified,
+        expires_days: Math.max(1, Math.min(365, Number(b.expires_days) || 30)),
+        source:      'workshop',
+        photos:      Array.isArray(b.photos) ? b.photos.slice(0, 4).map(x => sstr(x, 500)).filter(Boolean) : [],
+      };
+      const r = await wpCall(site, key, 'post', '/owg/v1/admin-listing', payload);
+      if (r.status >= 200 && r.status < 300) return res.json(r.data);
+      const msg = (r.data && (r.data.message || r.data.error)) || ('WordPress returned HTTP ' + r.status);
+      bad(res, msg);
+    } catch (e) {
+      console.error('[WORKSHOP] create post failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  app.get(api + '/posts/list', async (req, res) => {
+    try {
+      const key = sstr((req.query || {}).key, 200).toLowerCase();
+      const seoSites = await readSeoSites(db);
+      const site = seoSites[key];
+      if (!site) return bad(res, 'That website is not in the register yet.');
+      if (!site.cmsUsername || !site.cmsPassword) {
+        return bad(res, 'Add the WordPress username and application password to this website first.');
+      }
+      const base = trimSlash(site.url || ('https://' + key));
+      const r = await wpCall(site, key, 'get', '/owg/v1/admin-listings');
+      if (r.status >= 200 && r.status < 300) return res.json(r.data);
+      const msg = (r.data && (r.data.message || r.data.error)) || ('WordPress returned HTTP ' + r.status);
+      bad(res, msg);
+    } catch (e) {
+      console.error('[WORKSHOP] list posts failed:', e.message);
+      bad(res, e.message);
+    }
   });
 
   console.log('[WORKSHOP] 🏗️ Websites Workshop API registered (fail-closed admin guard)');

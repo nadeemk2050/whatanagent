@@ -178,12 +178,24 @@ get_header();
 					<span><?php esc_html_e( 'Show price as “From” (services and starting prices)', 'ohhwowgo' ); ?></span>
 				</label>
 
-				<label class="full">
-					<?php esc_html_e( 'Photos', 'ohhwowgo' ); ?>
-					<input type="file" name="owg_photos[]" id="owg-photos" accept="image/jpeg,image/png,image/webp" multiple>
-					<span class="hint"><?php esc_html_e( 'Up to 4 photos, 6 MB each. The first photo is the cover. Clear daylight photos sell faster.', 'ohhwowgo' ); ?></span>
-					<div class="photo-grid" id="owg-photo-preview"></div>
-				</label>
+				<div class="full owg-uploader" id="owg-uploader">
+					<div class="owg-up-head">
+						<div>
+							<span class="owg-up-title"><?php esc_html_e( 'Photos', 'ohhwowgo' ); ?></span>
+							<span class="hint"><?php esc_html_e( 'Add up to 4 photos from your camera or gallery. Each photo is optimised to 60 KB automatically — the first is the cover.', 'ohhwowgo' ); ?></span>
+						</div>
+						<span class="owg-up-count" id="owg-photo-count">0 / 4</span>
+					</div>
+					<div class="owg-up-actions">
+						<button type="button" class="btn owg-up-btn" id="owg-camera-btn">📷 <?php esc_html_e( 'Take photo', 'ohhwowgo' ); ?></button>
+						<button type="button" class="btn btn-ghost owg-up-btn" id="owg-gallery-btn">🖼 <?php esc_html_e( 'Choose from gallery', 'ohhwowgo' ); ?></button>
+						<span class="owg-up-status" id="owg-photo-status" role="status" aria-live="polite"></span>
+					</div>
+					<input type="file" name="owg_photos[]" id="owg-photos" accept="image/*" multiple class="owg-file-input" tabindex="-1">
+					<noscript><style>#owg-photos{position:static;width:100%;height:auto;opacity:1;pointer-events:auto;}</style><span class="hint">JavaScript is off — use the file field below to add photos.</span></noscript>
+					<div class="photo-grid owg-up-grid" id="owg-photo-preview"></div>
+					<div class="owg-up-drop" id="owg-drop"><span aria-hidden="true">⬆</span> <?php esc_html_e( 'Drag & drop photos here, or paste from the clipboard', 'ohhwowgo' ); ?></div>
+				</div>
 
 				<label>
 					<?php esc_html_e( 'Your name', 'ohhwowgo' ); ?>
