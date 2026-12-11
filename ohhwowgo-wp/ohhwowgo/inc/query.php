@@ -125,6 +125,50 @@ function owg_block_expired_listings(): void {
 	}
 }
 
+add_action( 'template_redirect', 'owg_redirect_root_listing_slug', 1 );
+
+/**
+ * A listing that used to live at the site root (for example an indexed
+ * /beautiful-faces-fresh-faces URL) should 301 to its canonical /listing/…
+ * URL instead of showing a 404. Only runs on a 404 and only for a root-level
+ * path that exactly matches a published listing slug.
+ */
+function owg_redirect_root_listing_slug(): void {
+	if ( ! is_404() || is_admin() || wp_doing_ajax() || is_feed() || is_preview() ) {
+		return;
+	}
+
+	$path = (string) wp_parse_url( (string) ( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH );
+	$home = (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH );
+	if ( '' !== $home && '/' !== $home && 0 === strpos( $path, $home ) ) {
+		$path = substr( $path, strlen( $home ) );
+	}
+
+	$raw = trim( $path, '/' );
+	if ( '' === $raw || false !== strpos( $raw, '/' ) ) {
+		return;
+	}
+	$slug = sanitize_title( $raw );
+	if ( '' === $slug ) {
+		return;
+	}
+
+	$found = get_posts(
+		array(
+			'post_type'      => 'listing',
+			'post_status'    => 'publish',
+			'posts_per_page' => 1,
+			'fields'         => 'ids',
+			'name'           => $slug,
+			'no_found_rows'  => true,
+		)
+	);
+	if ( $found ) {
+		wp_safe_redirect( get_permalink( (int) $found[0] ), 301 );
+		exit;
+	}
+}
+
 add_action( 'pre_get_posts', 'owg_pre_get_posts' );
 
 /**
