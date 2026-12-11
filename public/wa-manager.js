@@ -108,9 +108,18 @@
   function patchLocal(jids, status) {
     const set = new Set(jids);
     S.rows.forEach(r => { if (set.has(r.id)) { r.status = status; r.source = 'explicit'; } });
-    if (Array.isArray(window.waWebCachedChats)) window.waWebCachedChats.forEach(c => { if (set.has(c.id)) c.aiStatus = status; });
-    try { if (typeof window.renderWaWebChatList === 'function' && Array.isArray(window.waWebCachedChats)) window.renderWaWebChatList(window.waWebCachedChats); } catch (e) { /* ignore */ }
-    try { if (window.waWebCurrentJid && typeof window.updateWaWebChatAiPauseButton === 'function') window.updateWaWebChatAiPauseButton(window.waWebCurrentJid); } catch (e) { /* ignore */ }
+    // The dashboard variables are top-level `let` bindings (not window properties), so reference
+    // them by name and guard with typeof instead of window.* which was always undefined here.
+    try {
+      if (typeof waWebCachedChats !== 'undefined' && Array.isArray(waWebCachedChats)) {
+        waWebCachedChats.forEach(c => { if (set.has(c.id)) { c.aiStatus = status; c.aiSource = 'explicit'; } });
+        if (typeof renderWaWebChatList === 'function') renderWaWebChatList(waWebCachedChats);
+      }
+      if (typeof waWebCurrentJid !== 'undefined' && waWebCurrentJid && typeof updateWaWebChatAiPauseButton === 'function') {
+        updateWaWebChatAiPauseButton(waWebCurrentJid);
+        if (typeof updateGroupAiButton === 'function') updateGroupAiButton(waWebCurrentJid);
+      }
+    } catch (e) { /* dashboard section not open - nothing to patch */ }
   }
 
   const WAM = window.WAM = {

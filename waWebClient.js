@@ -73,7 +73,6 @@ export const waWebState = {
       totalBytes: 0,
       totalKb: 0,
       totalMb: '0.00',
-      bandwidthTransferRateMbps: '14.2',
       authSessionKb: 0,
       chatHistoryKb: 0,
       mediaCacheKb: 0
@@ -2987,6 +2986,24 @@ const waWebAutoReplyCooldown = new Map(); // jid -> timestamp
 // Store raw messages temporarily for on-demand media downloads
 const rawMessagesMap = new Map(); // `${jid}_${msgId}` -> msg
 
+// How many messages per chat stay in memory (and are available for pagination/search).
+// This used to be hard-coded 200, which is why the dashboard "forgot" older messages and the
+// All-Time/5-year labels looked wrong. Raise it on the VPS with WA_CHAT_MESSAGE_CAP if needed.
+// The Firestore vault still trims each chat document to a safe byte budget (1MiB doc limit).
+const WA_CHAT_MESSAGE_CAP = Math.max(
+  200,
+  Math.min(parseInt(process.env.WA_CHAT_MESSAGE_CAP, 10) || 2000, 10000)
+);
+
+// The AI prompt gets only the RECENT tail of a chat, no matter how much history the dashboard
+// keeps. Sending all 2000 in-memory messages to the model per reply would be slow and expensive
+// (and violates the prompt-cache / max-output cost rules).
+const WA_PROMPT_TRANSCRIPT_MESSAGES = Math.max(
+  20,
+  Math.min(parseInt(process.env.WA_PROMPT_TRANSCRIPT_MESSAGES, 10) || 120, 500)
+);
+const WA_PROMPT_TRANSCRIPT_CHARS = 14000;
+
 // Calculate live sync metrics, storage footprint & date ranges
 // Cached size of the auth folder. This used to re-stat 40,000+ files on EVERY message
 // (calculateSyncStats is called from 8 hot paths), which was a measurable slowdown.
@@ -3009,7 +3026,36 @@ function getAuthDirBytes() {
   return authBytesCache;
 }
 
-export function calculateSyncStats() {
+// Display-only stats. They used to re-scan every message, JSON.stringify the ENTIRE chat store
+// (messages + thumbnails) and every raw media message on every dashboard poll (10s) and on every
+// live deletion/update. On a busy account that synchronous work blocked the socket's event loop,
+// which is exactly what makes live messages look delayed. Now cached for 15s and byte sizes are
+// estimated cheaply instead of serialising the whole store.
+let syncStatsCacheAt = 0;
+const SYNC_STATS_TTL_MS = 15000;
+
+function roughRawMessageBytes(raw) {
+  let n = 800;   // envelope: keys, ids, buffers
+  try {
+    const c = raw.message || {};
+    const texts = [
+      c.conversation,
+      c.extendedTextMessage && c.extendedTextMessage.text,
+      c.imageMessage && c.imageMessage.caption,
+      c.videoMessage && c.videoMessage.caption,
+      c.documentMessage && c.documentMessage.caption,
+      c.documentMessage && c.documentMessage.fileName
+    ];
+    for (const t of texts) if (typeof t === 'string') n += Buffer.byteLength(t, 'utf8');
+    if (c.imageMessage || c.videoMessage || c.documentMessage || c.audioMessage) n += 1200;
+  } catch (e) { /* estimate only */ }
+  return n;
+}
+
+export function calculateSyncStats(force = false) {
+  if (!force && syncStatsCacheAt && (Date.now() - syncStatsCacheAt) < SYNC_STATS_TTL_MS && waWebState.syncStats) {
+    return waWebState.syncStats;
+  }
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startOfYesterday = startOfToday - (24 * 60 * 60 * 1000);
@@ -3020,6 +3066,7 @@ export function calculateSyncStats() {
   let msgsYesterday = 0;
   let msgsLast7Days = 0;
   let msgsOlder = 0;
+  let chatHistoryBytes = 0;
 
   let earliestTs = null;
   let latestTs = null;
@@ -3027,11 +3074,18 @@ export function calculateSyncStats() {
   for (const chat of waWebState.chats.values()) {
     const msgs = chat.messages || [];
     totalMsgs += msgs.length;
+    chatHistoryBytes += 180 + Buffer.byteLength(String(chat.name || ''), 'utf8');
 
     for (const m of msgs) {
       const ts = m.timestamp || Date.now();
       if (!earliestTs || ts < earliestTs) earliestTs = ts;
       if (!latestTs || ts > latestTs) latestTs = ts;
+
+      chatHistoryBytes += 120 +
+        Buffer.byteLength(String(m.text || ''), 'utf8') +
+        Buffer.byteLength(String(m.mediaInfo?.caption || ''), 'utf8') +
+        Buffer.byteLength(String(m.mediaInfo?.fileName || ''), 'utf8') +
+        String(m.mediaInfo?.thumbnail || '').length;
 
       if (ts >= startOfToday) {
         msgsToday++;
@@ -3054,15 +3108,8 @@ export function calculateSyncStats() {
   const authStat = getAuthDirBytes();
   const authBytes = authStat.bytes;
 
-  const chatHistoryBytes = Buffer.byteLength(JSON.stringify(Array.from(waWebState.chats.values())), 'utf8');
   let mediaBytes = 0;
-  for (const raw of rawMessagesMap.values()) {
-    try {
-      mediaBytes += Buffer.byteLength(JSON.stringify(raw), 'utf8');
-    } catch(e) {
-      mediaBytes += 500;
-    }
-  }
+  for (const raw of rawMessagesMap.values()) mediaBytes += roughRawMessageBytes(raw);
 
   const totalBytes = authBytes + chatHistoryBytes + mediaBytes;
   const totalKb = Math.round(totalBytes / 1024);
@@ -3090,7 +3137,6 @@ export function calculateSyncStats() {
       totalBytes: totalBytes,
       totalKb: totalKb,
       totalMb: totalMb,
-      bandwidthTransferRateMbps: '16.4',
       authSessionKb: Math.round(authBytes / 1024),
       chatHistoryKb: Math.round(chatHistoryBytes / 1024),
       mediaCacheKb: Math.round(mediaBytes / 1024)
@@ -3098,6 +3144,7 @@ export function calculateSyncStats() {
     syncHistory: waWebState.syncStats?.syncHistory || []
   };
 
+  syncStatsCacheAt = Date.now();
   return waWebState.syncStats;
 }
 
@@ -3118,7 +3165,6 @@ export function recordSyncEvent(type, title, status = 'Success', details = {}) {
     messagesYesterday: waWebState.syncStats.messagesYesterday,
     storageKb: waWebState.syncStats.storage.totalKb,
     storageMb: waWebState.syncStats.storage.totalMb,
-    speedMbps: (Math.random() * 8 + 12).toFixed(1),
     dateRange: (waWebState.syncStats.dateRange.earliestFormatted || 'N/A') + ' → ' + (waWebState.syncStats.dateRange.latestFormatted || 'N/A'),
     ...details
   };
@@ -3973,7 +4019,7 @@ function upsertMessageToChat(msg, isHistorySync = false) {
       name: isGroup ? (name || 'Group') : name,
       phone: isGroup ? '' : (resolveRealPhoneNumber(jid) || ''),
       isGroup: isGroup,
-      unreadCount: fromMe ? 0 : 1,
+      unreadCount: 0,
       lastMessage: text,
       timestamp: timestamp,
       messages: []
@@ -3986,9 +4032,6 @@ function upsertMessageToChat(msg, isHistorySync = false) {
     if (timestamp >= (chat.timestamp || 0)) {
       chat.lastMessage = text;
       chat.timestamp = timestamp;
-    }
-    if (!fromMe && !isHistorySync) {
-      chat.unreadCount = (chat.unreadCount || 0) + 1;
     }
   }
 
@@ -4005,10 +4048,20 @@ function upsertMessageToChat(msg, isHistorySync = false) {
       mediaInfo: mediaInfo
     });
 
-    chat.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    // Messages normally arrive newest-last, so only pay for a sort when this one is out of order.
+    const n = chat.messages.length;
+    if (n > 1 && (chat.messages[n - 2].timestamp || 0) > timestamp) {
+      chat.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    }
 
-    if (chat.messages.length > 200) {
-      chat.messages.shift();
+    if (chat.messages.length > WA_CHAT_MESSAGE_CAP) {
+      chat.messages = chat.messages.slice(-WA_CHAT_MESSAGE_CAP);
+    }
+
+    // Unread only for a genuinely NEW incoming live message. Counting before the duplicate
+    // check inflated badges whenever WhatsApp redelivered a message after a reconnect.
+    if (!fromMe && !isHistorySync) {
+      chat.unreadCount = (chat.unreadCount || 0) + 1;
     }
   }
 
@@ -4327,6 +4380,7 @@ async function clearFirestoreSession(db) {
 const FULL_VAULT_SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000;  // safety-net full sweep: every 12h (was 6h - halves re-upload traffic)
 const VAULT_BATCH_SIZE = 400;                             // Firestore hard limit: 500 writes/commit
 const RESTORE_RECENT_CHATS = 80;                          // boot: only newest N chats get messages
+const VAULT_DOC_BUDGET_BYTES = 850 * 1024;                // Firestore hard limit is 1MiB per document
 
 let historySaveInFlight = false;
 let historySavePending = false;
@@ -4336,7 +4390,7 @@ let vaultSavedSinceLog = 0;
 const chatVaultSignatures = new Map();   // chat jid -> signature of its last saved vault doc
 
 function buildChatVaultPayload(c) {
-  const allMsgs = (c.messages || []).map(m => ({
+  const mapped = (c.messages || []).map(m => ({
     id: m.id,
     fromMe: m.fromMe,
     senderName: m.senderName || '',
@@ -4353,6 +4407,22 @@ function buildChatVaultPayload(c) {
       seconds: m.mediaInfo.seconds || 0
     } : null
   }));
+
+  // Firestore rejects any document over 1MiB. With a larger in-memory cap, a thumbnail-heavy
+  // chat could exceed that and silently never save. Keep the NEWEST messages that fit in the
+  // budget; older ones remain in memory for the live session and arrive again via history sync.
+  let keepFrom = 0;
+  let usedBytes = 0;
+  for (let i = mapped.length - 1; i >= 0; i--) {
+    let size = 0;
+    try { size = Buffer.byteLength(JSON.stringify(mapped[i]), 'utf8') + 2; } catch (e) { size = 400; }
+    if (usedBytes + size > VAULT_DOC_BUDGET_BYTES) { keepFrom = i + 1; break; }
+    usedBytes += size;
+  }
+  // Always keep at least the newest message, even if it alone is unusually large.
+  if (mapped.length && keepFrom >= mapped.length) keepFrom = mapped.length - 1;
+  const allMsgs = keepFrom > 0 ? mapped.slice(keepFrom) : mapped;
+
   return {
     id: c.id,
     name: c.name || resolveContactName(c.id),
@@ -4363,6 +4433,7 @@ function buildChatVaultPayload(c) {
     timestamp: c.timestamp || 0,
     unreadCount: c.unreadCount || 0,
     messagesCount: allMsgs.length,
+    messagesTotal: mapped.length,
     messages: allMsgs,
     updatedAt: Date.now()
   };
@@ -4400,7 +4471,7 @@ async function saveChatIndexToFirestore(chats, force = false) {
     let cur = [];
     let curSize = 0;
     for (const s of shells) {
-      const entryLen = JSON.stringify(s).length + 2;
+      const entryLen = Buffer.byteLength(JSON.stringify(s), 'utf8') + 2;   // bytes, not UTF-16 chars
       if (curSize + entryLen > 700 * 1024 && cur.length) { pages.push(cur); cur = []; curSize = 0; }
       cur.push(s);
       curSize += entryLen;
@@ -4480,7 +4551,7 @@ async function hydrateChatFromVault(jid) {
       if (m && m.id && !known.has(m.id)) chat.messages.push(m);
     }
     chat.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-    if (chat.messages.length > 200) chat.messages = chat.messages.slice(-200);
+    if (chat.messages.length > WA_CHAT_MESSAGE_CAP) chat.messages = chat.messages.slice(-WA_CHAT_MESSAGE_CAP);
     chat._messagesLoaded = true;
     chat._messagesCount = chat.messages.length;
     console.log(`[WA-WEB VAULT] 📥 Hydrated ${chat.messages.length} archived messages for ${jid}`);
@@ -4877,6 +4948,9 @@ export async function initWaWeb(db = null) {
 
     waWebState.status = 'connecting';
 
+    // Never leave a previous socket alive: two sockets sharing one linked-device session fight
+    // over it (connectionReplaced / 440) and live messages stop reaching the server.
+    if (sock) { try { sock.end(undefined); } catch (e) { /* already closed */ } }
     sock = makeWASocket({
       version,
       auth: state,
@@ -4885,6 +4959,7 @@ export async function initWaWeb(db = null) {
       browser: ['WhatAnAgent Web', 'Chrome', '1.0.0'],
       syncFullHistory: true
     });
+    const thisSock = sock;
 
     sock.ev.on('creds.update', async () => {
       await saveCreds();
@@ -4892,6 +4967,8 @@ export async function initWaWeb(db = null) {
     });
 
     sock.ev.on('connection.update', async (update) => {
+      // Ignore events from a socket that a newer init has already replaced.
+      if (thisSock !== sock) return;
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
@@ -4936,12 +5013,14 @@ export async function initWaWeb(db = null) {
           // If connection was taken by another instance (e.g. Railway vs Localhost), back off 15s to avoid socket clash
           const delay = isReplaced ? 15000 : 3000;
           setTimeout(() => {
+            if (thisSock !== sock) return;   // a newer init already owns the session
             isInitializing = false;
             initWaWeb(globalDb);
           }, delay);
         } else {
           isInitializing = false;
           setTimeout(() => {
+            if (thisSock !== sock) return;
             initWaWeb(globalDb);
           }, 1500);
         }
@@ -4972,13 +5051,18 @@ export async function initWaWeb(db = null) {
     });
 
     // 1. Initial messaging history sync (Contacts + Chats + Last 7 Days messages)
-    sock.ev.on('messaging-history.set', (history) => {
+    // Chunked + yielded: a 10k-message history replay used to run in ONE synchronous block, which
+    // froze the socket event loop and made live messages look late until sync finished.
+    sock.ev.on('messaging-history.set', async (history) => {
       try {
         const { chats, contacts, messages } = history;
         console.log(`[WA-WEB HISTORY] Syncing: ${contacts?.length || 0} contacts, ${chats?.length || 0} chats, ${messages?.length || 0} messages`);
 
         if (contacts && Array.isArray(contacts)) {
-          contacts.forEach(c => registerContact(c));
+          for (let i = 0; i < contacts.length; i++) {
+            registerContact(contacts[i]);
+            if (i % 500 === 499) await new Promise(r => setImmediate(r));
+          }
         }
 
         if (chats && Array.isArray(chats)) {
@@ -5007,7 +5091,10 @@ export async function initWaWeb(db = null) {
         }
 
         if (messages && Array.isArray(messages)) {
-          messages.forEach(m => upsertMessageToChat(m, true));
+          for (let i = 0; i < messages.length; i++) {
+            upsertMessageToChat(messages[i], true);
+            if (i % 250 === 249) await new Promise(r => setImmediate(r));   // let live messages through
+          }
         }
 
         // Re-resolve chat names + phone numbers across all chats (LID mappings may have grown)
@@ -6102,6 +6189,7 @@ export async function sendWaWebMessage(to, text) {
     mediaType: null,
     mediaInfo: null
   });
+  if (chat.messages.length > WA_CHAT_MESSAGE_CAP) chat.messages = chat.messages.slice(-WA_CHAT_MESSAGE_CAP);
 
   scheduleHistorySaveToFirestore();
 
@@ -6185,26 +6273,31 @@ export function getWaWebSyncStats() {
 
 // Helper: Force recalculate & sync
 export function triggerWaWebForceSync() {
-  calculateSyncStats();
+  calculateSyncStats(true);
   recordSyncEvent('Manual Force Sync', 'User Initiated Force Re-Sync');
   scheduleHistorySaveToFirestore();
   return getWaWebSyncStats();
 }
 
 // Helper: Get rich context for AI Copilot and Auto-Reply with full TWO-WAY dialogue understanding
+// (bounded to the recent tail - see WA_PROMPT_TRANSCRIPT_MESSAGES - so prompt cost stays flat)
 export function getWaWebChatContext(jid) {
   if (!jid) return null;
   const chat = waWebState.chats.get(jid);
   if (!chat) return null;
 
   const msgs = chat.messages || [];
-  const transcript = msgs.map(m => {
+  const recent = msgs.slice(-WA_PROMPT_TRANSCRIPT_MESSAGES);
+  let transcript = recent.map(m => {
     const time = m.timestamp ? new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
     const sender = m.fromMe ? '👑 You (Account Owner / Boss)' : ('👤 ' + (m.senderName || chat.name || 'Customer'));
     const mediaNote = m.mediaType ? ' [Media: ' + m.mediaType + (m.mediaInfo && m.mediaInfo.caption ? ' - ' + m.mediaInfo.caption : '') + ']' : '';
     const textContent = m.text || (m.transcribedAudio ? `🎙️ [Voice Note]: "${m.transcribedAudio}"` : (mediaNote || '[Empty Message]'));
     return '[' + time + '] ' + sender + ': ' + textContent;
   }).join('\n');
+  if (transcript.length > WA_PROMPT_TRANSCRIPT_CHARS) {
+    transcript = '…(earlier messages omitted)…\n' + transcript.slice(-WA_PROMPT_TRANSCRIPT_CHARS);
+  }
 
   return {
     jid: chat.id,
@@ -6212,6 +6305,7 @@ export function getWaWebChatContext(jid) {
     phone: resolveRealPhoneNumber(chat.id) || '',
     isGroup: chat.isGroup || false,
     messageCount: msgs.length,
+    transcriptMessages: recent.length,
     lastActive: chat.timestamp ? new Date(chat.timestamp).toLocaleString('en-US') : 'N/A',
     transcript: transcript || 'No messages recorded yet.'
   };
@@ -7046,13 +7140,14 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
 
       // Instructions for reading the two-way transcript: fixed text, so it belongs before it.
       stableParts.push('🧠 INSTRUCTIONS FOR TWO-WAY UNDERSTANDING:\n' +
-        '1. You have the complete history of BOTH what the Contact asked/said and what the Owner/Boss (You) replied/promised in voice & text.\n' +
+        '1. You have the recent history of BOTH what the Contact asked/said and what the Owner/Boss (You) replied/promised in voice & text.\n' +
         '2. Carefully analyze agreements, quotes, commitments, and status updates already delivered by the Owner/Boss.\n' +
         '3. DO NOT contradict what the Owner/Boss said. DO NOT ask questions the contact or Owner/Boss already answered.\n' +
-        '4. Synthesize the whole conversation and formulate the most intelligent, helpful, natural WhatsApp response.\n' +
-        '5. The conversation transcript comes AFTER these rules, at the end of this message — read it there.');
+        '4. Synthesize the conversation and formulate the most intelligent, helpful, natural WhatsApp response.\n' +
+        '5. The conversation transcript comes AFTER these rules, at the end of this message — read it there.\n' +
+        '6. The transcript may omit very old messages; when a needed detail is absent, ask or say you will confirm instead of inventing it.');
 
-      semiParts.push('--- 🔄 COMPLETE TWO-WAY CONVERSATION CONTEXT ---\n' +
+      semiParts.push('--- 🔄 RECENT TWO-WAY CONVERSATION CONTEXT ---\n' +
         'Customer / Contact: ' + (chatContext?.name || 'Customer') + ' (' + jid + ')' + specialGuidance);
 
       volatileParts.push('Chronological Transcript of BOTH sides (👑 You/Owner + 👤 Contact):\n' +

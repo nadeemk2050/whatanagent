@@ -41,7 +41,7 @@ import { attachAiTrackerDb, isAiAutoFetchStopped, setAiAutoFetchStopped, getAiAc
 import { attachPersonaDb, registerPersonaRoutes, getGlobalPersonaText } from './personaStore.mjs';
 import { cachedTokensFrom } from './promptCache.mjs';
 import { resolveDeepSeek, deepseekOpenAIOptions, hasDeepSeek, GEMINI_TEXT_MODEL, GEMINI_TEXT_CHAIN, normaliseModelId, ZAI_COMPAT_BASE, GLM_PAID_MODELS, GLM_REASONING_EFFORT, OPENROUTER_BASE, OPENAI_BASE, LUNA_TEXT_MODEL } from './aiProviders.mjs';
-import { makeAdminGuard } from './adminGuard.mjs';
+import { makeAdminGuard, adminTokenMatches } from './adminGuard.mjs';
 import { QWEN_TEXT_MODEL, DEFAULT_TEXT_MODEL, DEEPSEEK_DASHSCOPE_MODEL, GLM_TEXT_MODEL, GLM_FLAGSHIP_MODEL } from './aiProviders.mjs';
 // The BrandsPoint e-commerce agent is optional: if its own node_modules is missing or it
 // fails to load, WhatAnAgent must still boot. A crash here would take the WhatsApp bot down.
@@ -85,6 +85,7 @@ import {
   transcribeAudioBuffer,
   attachWaWebDb,
   resolveRealPhoneNumber,
+  addWaMessageListener,
   bossAlignTaskAdd,
   logBossOrder
 } from './waWebClient.js';
@@ -499,6 +500,13 @@ const waAdminGuard = makeAdminGuard({ adminToken: process.env.ADMIN_TOKEN, label
 const waGuardUnless = (req, res, next) => {
   // status probe and <img> media stay open; every chat/read/write below needs the token.
   if (req.path === '/status' || req.path === '/download-media') return next();
+  // The SSE stream is checked with constant-time comparison but WITHOUT the brute-force lockout:
+  // EventSource retries automatically, and a stale browser token must never lock the owner's IP.
+  if (req.path === '/events') {
+    const token = String(process.env.ADMIN_TOKEN || '');
+    if (!token || adminTokenMatches(req, token)) return next();
+    return res.status(401).json({ error: 'Unauthorized - send the admin token in ?token=', code: 'ADMIN_UNAUTHORIZED' });
+  }
   return waAdminGuard(req, res, next);
 };
 app.use('/api/wa-web', waGuardUnless);
@@ -506,6 +514,60 @@ app.use('/api/boss-chat', waAdminGuard);
 
 app.get('/api/wa-web/status', (req, res) => {
   res.json(getWaWebStatus());
+});
+
+// --- 📡 WhatsApp Web live stream (SSE) ---
+// Before this, the dashboard only learned about a new message on its next poll tick (up to 18s
+// for the open chat, 30s for the list), which is why live chats looked "delayed". A tiny event
+// is now pushed the moment Baileys delivers a message; the browser refreshes just that chat.
+// Slow polling stays as a fallback when the stream is unavailable.
+const waWebSseClients = new Set();
+let waWebSseHeartbeat = null;
+
+app.get('/api/wa-web/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');   // no-transform: skip gzip buffering
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');                   // nginx: stream immediately
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+  res.write(': connected\n\n');
+  waWebSseClients.add(res);
+  if (!waWebSseHeartbeat) {
+    waWebSseHeartbeat = setInterval(() => {
+      for (const client of waWebSseClients) {
+        try { client.write(': ping\n\n'); } catch (e) { waWebSseClients.delete(client); }
+      }
+    }, 25000);
+    if (waWebSseHeartbeat.unref) waWebSseHeartbeat.unref();
+  }
+  req.on('close', () => {
+    waWebSseClients.delete(res);
+    if (!waWebSseClients.size && waWebSseHeartbeat) {
+      clearInterval(waWebSseHeartbeat);
+      waWebSseHeartbeat = null;
+    }
+  });
+});
+
+function broadcastWaWebEvent(payload) {
+  if (!waWebSseClients.size) return;
+  const frame = 'data: ' + JSON.stringify(payload) + '\n\n';
+  for (const client of waWebSseClients) {
+    try { client.write(frame); } catch (e) { waWebSseClients.delete(client); }
+  }
+}
+
+// One listener for every live (non-history) message - incoming, outgoing from the phone, media.
+addWaMessageListener((msg, meta) => {
+  try {
+    broadcastWaWebEvent({
+      type: 'message',
+      jid: (meta && meta.jid) || (msg && msg.key && msg.key.remoteJid) || '',
+      id: (msg && msg.key && msg.key.id) || '',
+      fromMe: !!(msg && msg.key && msg.key.fromMe),
+      timestamp: (meta && meta.timestamp) || Date.now()
+    });
+  } catch (e) { /* a diagnostic push must never break the message pipeline */ }
 });
 
 app.get('/api/wa-web/archive/search', async (req, res) => {

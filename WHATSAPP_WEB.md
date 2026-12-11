@@ -34,7 +34,8 @@ WhatsApp phone  ⇄  Baileys socket (initWaWeb)
 
 ## 2. Features
 
-- 🟢 **Live chat list & threads** in the dashboard's WhatsApp Web section, with unread counts.
+- 🟢 **Live chat list & threads** in the dashboard's WhatsApp Web section, with unread counts and
+  an SSE push (`/api/wa-web/events`) so a new message appears immediately, not on the next poll.
 - 📥 **Paginated history** — first page = last 7 days (min 50, max 1000); older pages on demand via
   `?before=<ts>` (egress saver).
 - 🖼️ **Media** — images, documents, audio, stickers; on-demand download
@@ -49,6 +50,10 @@ WhatsApp phone  ⇄  Baileys socket (initWaWeb)
   seeds, so numbers display correctly.
 - 🗄️ **Permanent history vault** — chats persisted to Firestore with a compact chat index and a
   one-time full-archive enrichment, so years of history stay visible without re-reading everything.
+  Each chat keeps up to `WA_CHAT_MESSAGE_CAP` messages in memory (default **2000**, override on the
+  VPS); each vault document is trimmed to an 850 KB byte budget so it never hits Firestore's hard
+  1 MiB per-document limit. The AI prompt only receives the recent tail
+  (`WA_PROMPT_TRANSCRIPT_MESSAGES`, default 120) so raising the history cap never inflates token cost.
 - 🧾 **Chat actions** — clear / delete chat, delete single message.
 
 ---
@@ -58,6 +63,7 @@ WhatsApp phone  ⇄  Baileys socket (initWaWeb)
 | Method | Path | Notes |
 | --- | --- | --- |
 | `GET` | `/api/wa-web/status` | Open (status probe / QR) |
+| `GET` | `/api/wa-web/events` | SSE stream - pushes `{type:'message', jid, id, fromMe, timestamp}` the moment a live message arrives. `EventSource` sends the admin token as `?token=` |
 | `GET` | `/api/wa-web/chats` | Chat list |
 | `GET` | `/api/wa-web/messages?jid=&before=&limit=` | Paginated messages |
 | `GET` | `/api/wa-web/download-media?jid=&msgId=` | Open (media for `<img>`) |
@@ -71,7 +77,9 @@ WhatsApp phone  ⇄  Baileys socket (initWaWeb)
 | `GET/POST` | `/api/wa-web/manager…`, `/api/wa-web/ai-chain` | AI-manager / chain info |
 
 All routes except `/status` and `/download-media` are behind the WhatsApp/Boss admin guard
-(`makeAdminGuard({ label: 'wa-web' })`).
+(`makeAdminGuard({ label: 'wa-web' })`). The SSE route accepts the token as `?token=` (EventSource
+cannot set headers) and is excluded from the brute-force IP lockout, because an auto-retrying
+stream must never lock the owner out.
 
 ### Admin guard behaviour (important)
 
@@ -124,7 +132,10 @@ All routes except `/status` and `/download-media` are behind the WhatsApp/Boss a
 - Auth: `auth_info_baileys/` on disk + Firestore chunks (`waWebSessionChunks`), v2 gzip+encrypted
   when `WA_SESSION_KEY` is present. A restart restores the session so no QR re-scan is needed.
 - History: Firestore `waWebChatHistory` vault with a compact chat index; boot restores only the
-  newest chats' messages, older chats hydrate on demand.
+  newest chats' messages, older chats hydrate on demand. Each chat keeps up to
+  `WA_CHAT_MESSAGE_CAP` messages in memory (default 2000, max 10000) and each vault document is
+  trimmed to an 850 KB byte budget (Firestore's per-document limit is 1 MiB). AI prompts only take
+  the recent tail (`WA_PROMPT_TRANSCRIPT_MESSAGES`, default 120).
 - Knowledge base: `appData/waWebKnowledgeBase` (auto-reply settings, rules, boss config, etc.).
 - Boss session: `appData/waWebBossAuth` (8h sliding idle window).
 
@@ -177,6 +188,35 @@ sudo journalctl -u whatanagent -f
 
 ## 9. Recent fixes (this change)
 
+- **Live messages are pushed, not polled.** The dashboard used to refresh the open chat on every
+  3rd 6-second status poll (≈18s) and the chat list every 5th (≈30s), so messages looked badly
+  delayed. A Server-Sent Events stream (`/api/wa-web/events`) now pushes every live
+  `messages.upsert` (`fromMe` included) and the browser refreshes just that chat within ~250ms.
+  Polling remains as a slower fallback (30s chat / 60s list) when the stream is unavailable.
+- **Slow synchronous stats removed.** `calculateSyncStats()` used to `JSON.stringify` the whole
+  chat store (messages + thumbnails) and up to 1000 raw media messages on every 10s dashboard
+  poll, blocking the socket event loop. It is now cached for 15s and uses cheap byte estimates.
+- **History sync no longer freezes the socket.** `messaging-history.set` processes contacts and
+  messages in chunks with `setImmediate` yields, so live messages keep flowing during a large
+  post-restart replay.
+- **One socket only.** A stale socket's `close` handler could start a second socket while a newer
+  one was already connected, producing `connectionReplaced` (440) loops that made messages stop.
+  Each socket is now generation-guarded, and a new init ends the previous socket first.
+- **Unread badge no longer inflates** when WhatsApp redelivers the same message after reconnect.
+- **Broken chat-header buttons implemented.** `Mark as Boss`, `Link Phone`, `Edit Name`,
+  `Clear Chat`, `Delete Chat` and the per-message delete button referenced functions that did not
+  exist (ReferenceError). They now call the existing contact/chat/message APIs.
+- **Ribbon fixed.** `All-Time History` was never updated (always `0 msgs`); the fake hard-coded
+  Mbps meter was replaced with a real chat counter and a live/offline socket card.
+- **Stale-message race fixed.** Switching chats while a messages fetch was in flight could paint
+  the previous chat's messages into the newly opened chat. Responses are now discarded when
+  `waWebCurrentJid` changed, and concurrent poll fetches are de-duplicated.
+- **Chat rows with apostrophes in the name** no longer throw on click (values moved to `data-*`
+  attributes instead of being interpolated into the `onclick` JS string).
+- **Message cap raised.** The hard-coded 200-message window per chat (which made the dashboard
+  "forget" older messages) is now `WA_CHAT_MESSAGE_CAP`, default **2000** (max 10000). AI prompts
+  stay bounded via `WA_PROMPT_TRANSCRIPT_MESSAGES` (default 120) and vault documents are trimmed
+  to an 850 KB budget to respect Firestore's 1 MiB document limit.
 - **LID vs phone chat split — messages hidden in the other copy.** The same person could exist as two
   chat entries (one `<lid>@lid`, one `<phone>@s.whatsapp.net`). A message sent from the phone landed
   under one id while the dashboard had the other open, so it looked like it never arrived. The chat

@@ -933,7 +933,7 @@
                     </button>
 
                     <!-- Button 2: AI Assistant (Copilot) -->
-                    <button id="waWebBossKbBtn" onclick="openWaWebBossKbModal()" title="Boss Knowledge Base - Configure Boss Number (+971529244592), Passcode (2831), Executive Powers & Rules" style="background:linear-gradient(135deg, #f59e0b, #d97706); border:none; color:#111827; padding:7px 13px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:800; display:flex; align-items:center; gap:6px; box-shadow:0 0 14px rgba(245,158,11,0.45); transition:all 0.2s;">
+                    <button id="waWebBossKbBtn" onclick="openWaWebBossKbModal()" title="Boss Knowledge Base - Boss number, passcode, executive powers & rules" style="background:linear-gradient(135deg, #f59e0b, #d97706); border:none; color:#111827; padding:7px 13px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:800; display:flex; align-items:center; gap:6px; box-shadow:0 0 14px rgba(245,158,11,0.45); transition:all 0.2s;">
                         <span>👑 Boss KB</span>
                         <span style="background:#111827; color:#fbbf24; font-size:9px; padding:1px 5px; border-radius:6px; font-weight:800;">EXECUTIVE</span>
                     </button>
@@ -976,7 +976,7 @@
                     <span style="background:#202c33; padding:3px 8px; border-radius:12px; border:1px solid #2a3942; color:#e9edef;">📅 Yesterday: <b id="waWebRibbonYesterday" style="color:#53bdeb;">0</b></span>
                     <span style="background:#202c33; padding:3px 8px; border-radius:12px; border:1px solid #2a3942; color:#e9edef;">🗄️ All-Time History: <b id="waWebRibbonTotalHistory" style="color:#a855f7;">0 msgs</b></span>
                     <span style="background:#202c33; padding:3px 8px; border-radius:12px; border:1px solid #2a3942; color:#e9edef;">💾 Storage: <b id="waWebRibbonStorage" style="color:#f39c12;">0 KB</b></span>
-                    <span style="background:#202c33; padding:3px 8px; border-radius:12px; border:1px solid #2a3942; color:#e9edef;">⚡ <b id="waWebRibbonSpeed" style="color:#38bdf8;">14.2 Mbps</b></span>
+                    <span style="background:#202c33; padding:3px 8px; border-radius:12px; border:1px solid #2a3942; color:#e9edef;">💬 Chats: <b id="waWebRibbonChats" style="color:#38bdf8;">0</b></span>
                 </div>
             </div>
 
@@ -1100,7 +1100,7 @@
                                     <span id="waWebGroupAiIcon">👥</span>
                                     <span id="waWebGroupAiText">AI in this Group: Not allowed</span>
                                 </button>
-                                <button onclick="markCurrentChatAsBoss()" title="Mark this chat as The Boss (+966 55 268 3250)" style="background:linear-gradient(135deg, #f59e0b, #d97706); border:none; color:#111827; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer; display:flex; align-items:center; gap:4px; box-shadow:0 0 8px rgba(245,158,11,0.35);">
+                                <button onclick="markCurrentChatAsBoss()" title="Mark this chat as the Boss number" style="background:linear-gradient(135deg, #f59e0b, #d97706); border:none; color:#111827; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer; display:flex; align-items:center; gap:4px; box-shadow:0 0 8px rgba(245,158,11,0.35);">
                                     <span>👑 Mark as Boss</span>
                                 </button>
                                 <button onclick="promptLinkWaWebContactPhone()" title="Link real phone number if WhatsApp shows an internal LID" style="background:#202c33; border:1px solid #00a884; color:#00a884; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:4px;">
@@ -1184,7 +1184,7 @@
                                 <h3 style="margin:0; color:#fbbf24; font-size:18px; font-weight:bold;">Boss Knowledge Base & Executive Control</h3>
                                 <span style="background:#78350f; color:#fde68a; font-size:10px; padding:2px 8px; border-radius:10px; font-weight:800; border:1px solid #d97706;">TOP LEVEL CLEARANCE</span>
                             </div>
-                            <div style="font-size:12px; color:#94a3b8;">Manage Boss details (+971529244592), passcode (2831), executive powers, and AI obedience rules</div>
+                            <div style="font-size:12px; color:#94a3b8;">Manage the Boss number, passcode, executive powers, and AI obedience rules</div>
                         </div>
                     </div>
                     <button onclick="closeWaWebBossKbModal()" style="background:none; border:none; color:#94a3b8; font-size:24px; cursor:pointer; padding:4px;">✕</button>
@@ -1209,7 +1209,7 @@
                             </div>
                             <div>
                                 <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px; font-weight:bold;">🔒 4-Digit Passcode:</label>
-                                <input type="text" id="bossKbPasscode" value="2831" placeholder="2831" style="width:100%; background:#0f172a; border:1px solid #334155; color:#fbbf24; padding:8px 10px; border-radius:6px; font-size:13px; font-weight:bold; font-family:monospace; letter-spacing:2px;">
+                                <input type="text" id="bossKbPasscode" value="" placeholder="Leave blank to keep the current passcode" style="width:100%; background:#0f172a; border:1px solid #334155; color:#fbbf24; padding:8px 10px; border-radius:6px; font-size:13px; font-weight:bold; font-family:monospace; letter-spacing:2px;">
                             </div>
                             <div>
                                 <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px; font-weight:bold;">⚡ Boss AI Executive Model:</label>
@@ -1242,7 +1242,7 @@
                             </div>
                             <div style="background:#0f172a; border:1px solid #334155; border-radius:8px; padding:10px;">
                                 <div style="font-size:12px; font-weight:bold; color:#f43f5e; margin-bottom:3px;">🔒 Security Passcode Lock</div>
-                                <div style="font-size:11px; color:#94a3b8; line-height:1.4;">Requires code <b>2831</b> before unlocking command mode for total security against unauthorized use.</div>
+                                <div style="font-size:11px; color:#94a3b8; line-height:1.4;">Executive commands require the Boss passcode. Set it here once, or centrally in the server's <code>BOSS_PASSCODE</code> environment variable — the env value always wins and is never returned to the browser.</div>
                             </div>
                         </div>
                     </div>
@@ -1442,15 +1442,15 @@
                                 </div>
                                 <div>
                                     <label style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px; font-weight:bold;">🔒 Secret Boss Verification Passcode:</label>
-                                    <input type="text" id="waWebKbBossPasscode" value="2831" placeholder="2831" style="width:100%; background:#1e293b; border:1px solid #475569; color:#38bdf8; padding:8px 10px; border-radius:6px; font-size:13px; font-weight:bold; font-family:monospace; letter-spacing:2px;">
+                                    <input type="text" id="waWebKbBossPasscode" value="" placeholder="Leave blank to keep the current passcode" style="width:100%; background:#1e293b; border:1px solid #475569; color:#38bdf8; padding:8px 10px; border-radius:6px; font-size:13px; font-weight:bold; font-family:monospace; letter-spacing:2px;">
                                 </div>
                             </div>
 
                             <div style="background:#1e293b; border-radius:8px; padding:10px; font-size:12px; color:#cbd5e1; line-height:1.5;">
                                 <b style="color:#fde68a;">How Boss Mode Works:</b>
                                 <ul style="margin:6px 0 0 16px; padding:0;">
-                                    <li>When a message arrives from <code style="color:#38bdf8;">+971529244592</code>, the AI recognizes the sender as <b>The Boss</b>.</li>
-                                    <li>The AI will ask for security passcode <code style="color:#38bdf8;">2831</code> to verify identity.</li>
+                                    <li>When a message arrives from the configured Boss number, the AI recognizes the sender as <b>The Boss</b>.</li>
+                                    <li>The AI asks for the Boss passcode to verify identity. Set it above or in <code style="color:#38bdf8;">BOSS_PASSCODE</code>; an empty box keeps the current code.</li>
                                     <li>Once verified, AI unlocks <b>Executive Command Mode</b> and will strictly obey all instructions (e.g. <i>"Send msg to 05... : Hello"</i>, checking invoices, fetching data, or running tasks).</li>
                                 </ul>
                             </div>
@@ -1629,7 +1629,7 @@
                         <span style="font-size:22px;">📊</span>
                         <div>
                             <h3 style="margin:0; color:#e9edef; font-size:17px;">WhatsApp Saving & Syncing History</h3>
-                            <div style="font-size:12px; color:#8696a0;">Live storage utilization, date-wise message sync breakdowns & bandwidth logs</div>
+                            <div style="font-size:12px; color:#8696a0;">Live storage utilization, date-wise message sync breakdowns & connection logs</div>
                         </div>
                     </div>
                     <button onclick="closeWaWebSyncHistoryModal()" style="background:none; border:none; color:#8696a0; font-size:22px; cursor:pointer; padding:4px 8px;">✕</button>
@@ -1661,11 +1661,11 @@
                             <div id="waWebModalVolumeSub" style="font-size:11px; color:#8696a0; margin-top:2px;">0 chats, 0 contacts</div>
                         </div>
 
-                        <!-- Card 4: Bandwidth / Speed -->
+                        <!-- Card 4: Socket Health -->
                         <div style="background:#202c33; padding:14px; border-radius:12px; border:1px solid #2a3942;">
-                            <div style="font-size:11px; color:#8696a0; text-transform:uppercase; font-weight:bold;">Sync Transfer Rate</div>
-                            <div id="waWebModalSpeed" style="font-size:22px; font-weight:bold; color:#a855f7; margin-top:4px;">14.2 Mbps</div>
-                            <div style="font-size:11px; color:#00a884; margin-top:2px;">🟢 Socket connection live</div>
+                            <div style="font-size:11px; color:#8696a0; text-transform:uppercase; font-weight:bold;">Socket Health</div>
+                            <div id="waWebModalSpeed" style="font-size:22px; font-weight:bold; color:#a855f7; margin-top:4px;">OFFLINE</div>
+                            <div style="font-size:11px; color:#00a884; margin-top:2px;">🟢 WhatsApp socket status</div>
                         </div>
                     </div>
 
@@ -1731,7 +1731,7 @@
                                             <th style="padding:8px 12px;">Sync Type / Title</th>
                                             <th style="padding:8px 12px;">Synced Items</th>
                                             <th style="padding:8px 12px;">Storage</th>
-                                            <th style="padding:8px 12px;">Bandwidth</th>
+                                            <th style="padding:8px 12px;">Contacts</th>
                                             <th style="padding:8px 12px;">Status</th>
                                         </tr>
                                     </thead>
@@ -1750,7 +1750,7 @@
                 <!-- Modal Footer -->
                 <div style="background:#202c33; padding:12px 22px; display:flex; justify-content:space-between; align-items:center; border-top:1px solid #2a3942;">
                     <div style="font-size:12px; color:#8696a0;">
-                        Auto-syncing every 5 seconds with Cloud Persistence
+                        Auto-syncing live & saving to cloud persistence
                     </div>
                     <div style="display:flex; gap:10px;">
                         <button onclick="triggerWaWebForceSyncNow()" style="background:#00a884; border:none; color:#fff; padding:8px 16px; border-radius:8px; font-weight:bold; font-size:13px; cursor:pointer;">
@@ -8665,6 +8665,7 @@
             }).catch(() => {});
 
             refreshWaWebState();
+            connectWaWebLiveStream();
             if (waWebPollInterval) clearInterval(waWebPollInterval);
             waWebPollInterval = setInterval(() => { if (!document.hidden) pollWaWebStatus(); }, 6000);
             if (waWebStatsInterval) clearInterval(waWebStatsInterval);
@@ -8675,6 +8676,7 @@
             try {
                 const page = document.getElementById('waWebPage');
                 if (page) page.style.display = 'none';
+                disconnectWaWebLiveStream();
                 if (typeof waWebPollInterval !== 'undefined' && waWebPollInterval) {
                     clearInterval(waWebPollInterval);
                     waWebPollInterval = null;
@@ -8699,6 +8701,82 @@
             } catch (err) {
                 console.warn('[WA-WEB] Status polling error:', err);
             }
+        }
+
+        // ---- 📡 LIVE STREAM (SSE) ----
+        // New messages are pushed by the server the moment they arrive. Without this, the open
+        // chat only refreshed on every 3rd 6s poll (18s) and the chat list on every 5th (30s).
+        let waWebEventSource = null;
+        let waWebLiveStreamReady = false;
+        let waWebLiveRefreshTimer = null;
+        let waWebLiveToken = null;
+        let waWebLiveErrors = 0;
+
+        function connectWaWebLiveStream() {
+            if (waWebEventSource) return;
+            try {
+                waWebLiveErrors = 0;
+                const base = (typeof getBackendBaseUrl === 'function') ? getBackendBaseUrl() : '';
+                let token = '';
+                try { token = localStorage.getItem('wat_admin_token') || ''; } catch (e) {}
+                waWebLiveToken = token;
+                const url = base + '/api/wa-web/events' + (token ? ('?token=' + encodeURIComponent(token)) : '');
+                waWebEventSource = new EventSource(url);
+                waWebEventSource.onopen = () => {
+                    waWebLiveErrors = 0;
+                    waWebLiveStreamReady = true;
+                    scheduleWaWebLiveRefresh();   // catch up on anything missed while connecting
+                };
+                waWebEventSource.onerror = () => {
+                    waWebLiveStreamReady = false;   // EventSource auto-retries
+                    waWebLiveErrors++;
+                    // If the owner just saved the admin token (guard prompt), rebuild the URL with it.
+                    let nowToken = '';
+                    try { nowToken = localStorage.getItem('wat_admin_token') || ''; } catch (e) {}
+                    if (nowToken !== waWebLiveToken) {
+                        disconnectWaWebLiveStream();
+                        setTimeout(connectWaWebLiveStream, 300);
+                        return;
+                    }
+                    // A wrong/absent token retries ~every 3s forever. Back off so the server log and
+                    // the network stay quiet; the REST polling fallback still works meanwhile.
+                    if (waWebLiveErrors >= 5) {
+                        disconnectWaWebLiveStream();
+                        setTimeout(connectWaWebLiveStream, 30000);
+                    }
+                };
+                waWebEventSource.onmessage = (ev) => {
+                    waWebLiveStreamReady = true;
+                    let data = null;
+                    try { data = JSON.parse(ev.data || '{}'); } catch (e) { return; }
+                    if (data && data.type === 'message') scheduleWaWebLiveRefresh();
+                };
+            } catch (err) {
+                console.warn('[WA-WEB] Live stream unavailable, using polling:', err);
+                waWebEventSource = null;
+            }
+        }
+
+        function disconnectWaWebLiveStream() {
+            if (waWebEventSource) { try { waWebEventSource.close(); } catch (e) {} waWebEventSource = null; }
+            waWebLiveStreamReady = false;
+            if (waWebLiveRefreshTimer) { clearTimeout(waWebLiveRefreshTimer); waWebLiveRefreshTimer = null; }
+        }
+
+        // Debounced: a burst of messages triggers one refresh, not one per message.
+        function scheduleWaWebLiveRefresh() {
+            if (waWebLiveRefreshTimer) clearTimeout(waWebLiveRefreshTimer);
+            waWebLiveRefreshTimer = setTimeout(async () => {
+                waWebLiveRefreshTimer = null;
+                if (waWebCurrentJid) {
+                    const mc = document.getElementById('waWebMessagesContainer');
+                    const atBottom = mc ? (mc.scrollHeight - mc.scrollTop - mc.clientHeight < 80) : true;
+                    // Messages first: the server clears the open chat's unread count on this call,
+                    // so the chat list fetched afterwards shows the corrected badge.
+                    await loadWaWebMessages(waWebCurrentJid, atBottom);
+                }
+                loadWaWebChats();
+            }, 250);
         }
 
         function refreshWaWebState() {
@@ -8739,15 +8817,17 @@
                 if (logoutBtn) logoutBtn.style.display = 'block';
 
                 // PERF: never re-fetch the whole (4k+) chat list on every poll tick.
-                // Full refresh only when the connection state changes; list ~every 30s; open chat ~every 18s.
+                // Full refresh only when the connection state changes. With the SSE stream live
+                // the poll is only a slow safety net; without it we keep the faster cadence.
                 const stateChanged = (waWebLastStatus !== 'connected');
+                const live = !!waWebLiveStreamReady;
                 window.__waWebPollTick = (window.__waWebPollTick || 0) + 1;
                 if (stateChanged) {
                     loadWaWebChats();
                     if (waWebCurrentJid) loadWaWebMessages(waWebCurrentJid, false);
                 } else {
-                    if (window.__waWebPollTick % 5 === 0) loadWaWebChats();
-                    if (waWebCurrentJid && window.__waWebPollTick % 3 === 0) loadWaWebMessages(waWebCurrentJid, false);
+                    if (window.__waWebPollTick % (live ? 10 : 5) === 0) loadWaWebChats();
+                    if (waWebCurrentJid && window.__waWebPollTick % (live ? 5 : 3) === 0) loadWaWebMessages(waWebCurrentJid, false);
                 }
             } else if (data.status === 'qr_ready' && data.qr) {
                 statusDot.style.background = '#f39c12';
@@ -8853,7 +8933,7 @@
                 const lastMsgSnippet = escapeHtml(c.lastMessage || '(no messages)');
 
                 html += `
-                    <div onclick="selectWaWebChat('${escapeHtml(c.id)}', '${escapeHtml(displayName)}', '${escapeHtml(cleanPhone)}')" style="display:flex; align-items:center; gap:12px; padding:12px 16px; border-bottom:1px solid #202c33; cursor:pointer; background:${isSelected ? '#2a3942' : 'transparent'}; transition:background 0.2s;">
+                    <div data-jid="${escapeHtml(c.id)}" data-name="${escapeHtml(displayName)}" data-phone="${escapeHtml(cleanPhone)}" onclick="selectWaWebChat(this.dataset.jid, this.dataset.name, this.dataset.phone)" style="display:flex; align-items:center; gap:12px; padding:12px 16px; border-bottom:1px solid #202c33; cursor:pointer; background:${isSelected ? '#2a3942' : 'transparent'}; transition:background 0.2s;">
                         <div style="width:44px; height:44px; border-radius:50%; background:#00a884; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:16px; flex-shrink:0;">
                             ${initial}
                         </div>
@@ -8933,7 +9013,7 @@
             results.forEach(r => {
                 const dateStr = r.timestamp ? formatWaWebTime(r.timestamp) : '';
                 html += `
-                    <div onclick="selectWaWebChat('${escapeHtml(r.chatId)}', '${escapeHtml(r.contactName)}', '${escapeHtml(r.phone)}')" style="padding:10px 14px; border-bottom:1px solid #202c33; cursor:pointer; background:#111b21; transition:background 0.2s;">
+                    <div data-jid="${escapeHtml(r.chatId)}" data-name="${escapeHtml(r.contactName)}" data-phone="${escapeHtml(r.phone)}" onclick="selectWaWebChat(this.dataset.jid, this.dataset.name, this.dataset.phone)" style="padding:10px 14px; border-bottom:1px solid #202c33; cursor:pointer; background:#111b21; transition:background 0.2s;">
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
                             <div style="font-weight:bold; color:#e9edef; font-size:13px;">${escapeHtml(r.contactName)}</div>
                             <div style="font-size:10px; color:#8696a0;">${dateStr}</div>
@@ -9106,6 +9186,11 @@
             updateWaWebChatAiPauseButton(jid);
             updateGroupAiButton(jid);
 
+            // Opening a chat reads it: drop its badge immediately (the server clears the stored
+            // count when the message page is served; without this the row kept showing the badge).
+            const opened = (waWebCachedChats || []).find(x => x.id === jid);
+            if (opened) opened.unreadCount = 0;
+
             renderWaWebChatList(waWebCachedChats);
             await loadWaWebMessages(jid, true);
         }
@@ -9133,22 +9218,28 @@
                     const res = await fetch(`/api/wa-web/messages?jid=${encodeURIComponent(jid)}&before=${cache.oldestTs}`);
                     if (res.ok) {
                         const data = await res.json();
+                        if (jid !== waWebCurrentJid) return;   // user switched chats mid-flight
                         const older = data.messages || [];
                         if (older.length) cache.older = older.concat(cache.older);
                         cache.oldestTs = data.oldestTs || 0;
                         cache.hasMore = !!data.hasMore;
+                        cache.at = Date.now();
+                        renderWaWebMessages(cache.older.concat(cache.page1), false, true);
                     }
                 } catch (err) { console.warn('[WA-WEB] Older page failed:', err); }
-                cache.loadingOlder = false;
-                cache.at = Date.now();
-                renderWaWebMessages(cache.older.concat(cache.page1), false, true);
+                finally { cache.loadingOlder = false; }
                 return;
             }
 
+            // A background poll may already be fetching this chat. Block only the low-priority
+            // (non auto-scroll) caller; a send/SSE refresh must still go through.
+            if (cache.inflight && !autoScroll) return;
+            cache.inflight = true;
             try {
                 const res = await fetch(`/api/wa-web/messages?jid=${encodeURIComponent(jid)}`);
                 if (!res.ok) return;
                 const data = await res.json();
+                if (jid !== waWebCurrentJid) return;   // user switched chats mid-flight - never paint another chat
                 cache.page1 = data.messages || [];
                 if (!cache.older.length) { cache.oldestTs = data.oldestTs || 0; cache.hasMore = !!data.hasMore; }
                 cache.at = Date.now();
@@ -9158,6 +9249,8 @@
                 renderWaWebMessages(cache.older.concat(cache.page1), autoScroll, false);
             } catch (err) {
                 console.warn('[WA-WEB] Error loading messages:', err);
+            } finally {
+                cache.inflight = false;
             }
         }
 
@@ -9309,9 +9402,11 @@
                     loadWaWebChats();
                 } else {
                     const errData = await res.json();
+                    input.value = text;   // never lose the typed message on a failed send
                     alert('Error sending message: ' + (errData.error || 'Failed'));
                 }
             } catch (err) {
+                input.value = text;
                 alert('Network error sending message: ' + err.message);
             }
         }
@@ -9321,6 +9416,129 @@
                 event.preventDefault();
                 sendWaWebChatMessage();
             }
+        }
+
+        // ---- Chat header actions (these buttons were rendered but had no handler) ----
+        async function confirmDeleteWaWebMessage(msgId) {
+            if (!waWebCurrentJid || !msgId) return;
+            if (!confirm('Delete this message?\n\nIt is removed from the dashboard archive and, when WhatsApp allows it, revoked for both sides.')) return;
+            try {
+                const res = await fetch('/api/wa-web/message/delete', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ jid: waWebCurrentJid, msgId: msgId })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.success === false) { alert('Could not delete message: ' + (data.error || ('HTTP ' + res.status))); return; }
+                const c = waWebMsgCache.get(waWebCurrentJid);
+                if (c) {
+                    c.page1 = (c.page1 || []).filter(m => m.id !== msgId);
+                    c.older = (c.older || []).filter(m => m.id !== msgId);
+                    c.page1Sig = '';
+                }
+                await loadWaWebMessages(waWebCurrentJid, false);
+                loadWaWebChats();
+                toastMsg('🗑️ Message deleted', 2500);
+            } catch (err) { alert('Network error: ' + err.message); }
+        }
+
+        async function confirmClearWaWebChat() {
+            const jid = waWebCurrentJid;
+            if (!jid) return;
+            if (!confirm('Clear ALL messages in this chat?\n\nThis also clears them from the saved dashboard vault. WhatsApp itself may keep its own copy.')) return;
+            try {
+                const res = await fetch('/api/wa-web/chat/clear', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ jid: jid })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.success === false) { alert('Could not clear chat: ' + (data.error || ('HTTP ' + res.status))); return; }
+                waWebMsgCache.delete(jid);
+                await loadWaWebMessages(jid, false);
+                loadWaWebChats();
+                toastMsg('🧹 Chat cleared', 2500);
+            } catch (err) { alert('Network error: ' + err.message); }
+        }
+
+        async function confirmDeleteWaWebChat() {
+            const jid = waWebCurrentJid;
+            if (!jid) return;
+            if (!confirm('Delete this entire conversation permanently?\n\nThe dashboard vault copy is removed and WhatsApp is asked to delete the chat.')) return;
+            try {
+                const res = await fetch('/api/wa-web/chat/delete', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ jid: jid })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.success === false) { alert('Could not delete chat: ' + (data.error || ('HTTP ' + res.status))); return; }
+                waWebMsgCache.delete(jid);
+                waWebCurrentJid = null;
+                document.getElementById('waWebActiveChatBox').style.display = 'none';
+                document.getElementById('waWebEmptyPlaceholder').style.display = 'flex';
+                loadWaWebChats();
+                toastMsg('🗑️ Chat deleted', 2500);
+            } catch (err) { alert('Network error: ' + err.message); }
+        }
+
+        async function promptLinkWaWebContactPhone() {
+            const jid = waWebCurrentJid;
+            if (!jid) return;
+            const cached = (waWebCachedChats || []).find(x => x.id === jid) || {};
+            const phone = prompt('Link the real WhatsApp phone number for this chat (with country code):', cached.realPhone || '');
+            if (!phone) return;
+            const digits = phone.replace(/\D/g, '');
+            if (digits.length < 8) { alert('Please enter a valid international phone number.'); return; }
+            try {
+                const res = await fetch('/api/wa-web/contact/link-phone', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ jid: jid, phone: digits })
+                });
+                if (!res.ok) { const e = await res.json().catch(() => ({})); alert('Could not link phone: ' + (e.error || ('HTTP ' + res.status))); return; }
+                document.getElementById('waWebChatPhone').innerText = '+' + digits;
+                await loadWaWebChats();
+                toastMsg('🔗 Phone number linked: +' + digits, 3000);
+            } catch (err) { alert('Network error: ' + err.message); }
+        }
+
+        async function promptEditWaWebContactName() {
+            const jid = waWebCurrentJid;
+            if (!jid) return;
+            const cached = (waWebCachedChats || []).find(x => x.id === jid) || {};
+            const name = prompt('Contact name:', cached.name || '');
+            if (!name || !name.trim()) return;
+            try {
+                const res = await fetch('/api/wa-web/contact/update', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ jid: jid, name: name.trim() })
+                });
+                if (!res.ok) { const e = await res.json().catch(() => ({})); alert('Could not save name: ' + (e.error || ('HTTP ' + res.status))); return; }
+                document.getElementById('waWebChatName').innerText = name.trim();
+                document.getElementById('waWebChatAvatar').innerText = name.trim().charAt(0).toUpperCase();
+                if (cached) cached.name = name.trim();
+                renderWaWebChatList(waWebCachedChats);
+                toastMsg('✏️ Name saved', 2500);
+            } catch (err) { alert('Network error: ' + err.message); }
+        }
+
+        async function markCurrentChatAsBoss() {
+            const jid = waWebCurrentJid;
+            if (!jid || String(jid).endsWith('@g.us')) { alert('Open a one-to-one chat first.'); return; }
+            const cached = (waWebCachedChats || []).find(x => x.id === jid) || {};
+            const phone = String(cached.realPhone || cached.phone || jid.split('@')[0] || '').replace(/\D/g, '');
+            if (!phone) { alert('This chat has no visible phone number yet. Use "Link Phone" first.'); return; }
+            if (!confirm('Mark +' + phone + ' as the Boss number?\n\nBoss messages are always answered (even when customer auto-reply is off) and executive commands stay protected by the Boss passcode.')) return;
+            try {
+                const kb = waWebKnowledgeBaseData || {};
+                const bossKnowledge = Object.assign({}, kb.bossKnowledge || {}, { bossPhone: '+' + phone });
+                const res = await fetch('/api/wa-web/knowledge-base', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ knowledge: { bossPhone: '+' + phone, bossKnowledge: bossKnowledge } })
+                });
+                if (!res.ok) { const e = await res.json().catch(() => ({})); alert('Could not save Boss number: ' + (e.error || ('HTTP ' + res.status))); return; }
+                const data = await res.json().catch(() => ({}));
+                if (data.knowledge) waWebKnowledgeBaseData = data.knowledge;
+                loadWaWebChats();
+                toastMsg('👑 +' + phone + ' marked as the Boss number', 4000);
+            } catch (err) { alert('Network error: ' + err.message); }
         }
 
         function promptNewWaWebChat() {
@@ -9390,8 +9608,9 @@
             const ribbonToday = document.getElementById('waWebRibbonToday');
             const ribbonYesterday = document.getElementById('waWebRibbonYesterday');
             const ribbon7Days = document.getElementById('waWebRibbon7Days');
+            const ribbonTotal = document.getElementById('waWebRibbonTotalHistory');
+            const ribbonChats = document.getElementById('waWebRibbonChats');
             const ribbonStorage = document.getElementById('waWebRibbonStorage');
-            const ribbonSpeed = document.getElementById('waWebRibbonSpeed');
 
             if (bar) bar.style.width = (stats.progressPercent || 100) + '%';
             if (phase) phase.innerText = stats.phaseText || '100% Synced';
@@ -9402,8 +9621,9 @@
             if (ribbonToday) ribbonToday.innerText = (stats.messagesToday || 0) + ' msgs';
             if (ribbonYesterday) ribbonYesterday.innerText = (stats.messagesYesterday || 0) + ' msgs';
             if (ribbon7Days) ribbon7Days.innerText = (stats.messagesLast7Days || 0) + ' msgs';
+            if (ribbonTotal) ribbonTotal.innerText = (stats.totalMessages || 0) + ' msgs';
+            if (ribbonChats) ribbonChats.innerText = (stats.totalChats || 0) + ' chats';
             if (ribbonStorage) ribbonStorage.innerText = (stats.storage?.totalKb || 0) + ' KB (' + (stats.storage?.totalMb || '0.00') + ' MB)';
-            if (ribbonSpeed) ribbonSpeed.innerText = (stats.storage?.bandwidthTransferRateMbps || '14.2') + ' Mbps';
 
             // If Modal is open, update modal contents live
             const modal = document.getElementById('waWebSyncHistoryModal');
@@ -9435,7 +9655,7 @@
 
             document.getElementById('waWebModalVolume').innerText = (stats.totalMessages || 0) + ' msgs';
             document.getElementById('waWebModalVolumeSub').innerText = (stats.totalChats || 0) + ' chats, ' + (stats.totalContacts || 0) + ' contacts';
-            document.getElementById('waWebModalSpeed').innerText = (stats.storage?.bandwidthTransferRateMbps || '14.2') + ' Mbps';
+            document.getElementById('waWebModalSpeed').innerText = (stats.status === 'synced') ? 'LIVE' : 'OFFLINE';
 
             // Breakdown
             document.getElementById('waWebBreakdownToday').innerText = stats.messagesToday || 0;
@@ -9462,7 +9682,7 @@
                                 <td style="padding:8px 12px; color:#e9edef; font-weight:600;">${escapeHtml(l.title || l.type)}</td>
                                 <td style="padding:8px 12px; color:#38bdf8;">${l.messagesCount || 0} msgs (${l.chatsCount || 0} chats)</td>
                                 <td style="padding:8px 12px; color:#f39c12;">${l.storageKb || 0} KB</td>
-                                <td style="padding:8px 12px; color:#a855f7;">${l.speedMbps || '14.5'} Mbps</td>
+                                <td style="padding:8px 12px; color:#a855f7;">${l.contactsCount || 0} contacts</td>
                                 <td style="padding:8px 12px;"><span style="background:#005c4b; color:#25d366; padding:2px 8px; border-radius:10px; font-size:10px; font-weight:bold;">${l.status || 'Success'}</span></td>
                             </tr>
                         `;
@@ -9754,6 +9974,7 @@
         // WHATSAPP WEB AI KNOWLEDGE BASE & AUTO-PILOT
         // ==========================================
         let waWebKnowledgeBaseData = null;
+        let waWebBossPasscodeSet = false;
 
         async function openWaWebBossKbModal() {
             const modal = document.getElementById('waWebBossKbModal');
@@ -9782,7 +10003,10 @@
             if (phoneInput) phoneInput.value = boss.bossPhone || kb.bossPhone || '+971529244592';
 
             const passInput = document.getElementById('bossKbPasscode');
-            if (passInput) passInput.value = boss.bossPasscode || kb.bossPasscode || '2831';
+            if (passInput) {
+                passInput.value = '';   // the secret is never sent to the browser
+                passInput.placeholder = waWebBossPasscodeSet ? 'Passcode is set - leave blank to keep it' : 'Set a Boss passcode';
+            }
 
             const rulesInput = document.getElementById('bossKbRules');
             if (rulesInput) {
@@ -9805,7 +10029,7 @@
             const chosenModel = document.getElementById('bossKbModelSelect')?.value || 'gemini-2.5-flash';
             const name = document.getElementById('bossKbName')?.value.trim() || 'Mr. Nadeem';
             const phone = document.getElementById('bossKbPhone')?.value.trim() || '+971529244592';
-            const passcode = document.getElementById('bossKbPasscode')?.value.trim() || '2831';
+            const passcode = document.getElementById('bossKbPasscode')?.value.trim() || '';
             const rules = document.getElementById('bossKbRules')?.value || '';
             const custom = document.getElementById('bossKbCustom')?.value || '';
 
@@ -9820,7 +10044,7 @@
                     { title: '✉️ Direct Contact Messaging & Relay', description: 'Can command AI to send messages to any WhatsApp contact.' },
                     { title: '📊 Instant Business & Operations Intel', description: 'Can ask for real-time order summaries, client chat histories, delivery updates.' },
                     { title: '⚙️ Administrative Overrides', description: 'Can override chatbot replies and pause/resume AI.' },
-                    { title: '🔒 High-Security Passcode Shield', description: 'Protected by 4-digit authentication code (2831).' }
+                    { title: '🔒 High-Security Passcode Shield', description: 'Protected by the configured Boss passcode.' }
                 ]
             };
 
@@ -9918,6 +10142,7 @@
                 if (!res.ok) return;
                 const data = await res.json();
                 waWebKnowledgeBaseData = data.knowledge || {};
+                waWebBossPasscodeSet = !!data.bossPasscodeSet;
                 renderWaWebKnowledgeBaseData(waWebKnowledgeBaseData);
             } catch (err) {
                 console.warn('[WA-WEB KB] Error loading knowledge base:', err);
@@ -9945,7 +10170,10 @@
             if (bossPhoneInput) bossPhoneInput.value = kb.bossPhone || '+971529244592';
 
             const bossPasscodeInput = document.getElementById('waWebKbBossPasscode');
-            if (bossPasscodeInput) bossPasscodeInput.value = kb.bossPasscode || '2831';
+            if (bossPasscodeInput) {
+                bossPasscodeInput.value = '';   // the secret is never sent to the browser
+                bossPasscodeInput.placeholder = waWebBossPasscodeSet ? 'Passcode is set - leave blank to keep it' : 'Set a Boss passcode';
+            }
 
             // Vision cost control (power customers for image/document reading)
             const mediaModeSel = document.getElementById('waWebKbMediaMode');
@@ -10198,7 +10426,7 @@
             const sys = document.getElementById('waWebKbSystemPrompt')?.value || '';
             const custom = document.getElementById('waWebKbCustomText')?.value || '';
             const bossPhone = document.getElementById('waWebKbBossPhone')?.value.trim() || '+971529244592';
-            const bossPasscode = document.getElementById('waWebKbBossPasscode')?.value.trim() || '2831';
+            const bossPasscode = document.getElementById('waWebKbBossPasscode')?.value.trim() || '';
             const autoEnabled = Boolean(document.getElementById('waWebKbAutoReplyCheckbox')?.checked);
             const scope = document.getElementById('waWebKbAutoReplyScope')?.value || 'all';
             const cooldown = parseInt(document.getElementById('waWebKbCooldown')?.value || '30', 10);
