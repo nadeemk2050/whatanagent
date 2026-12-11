@@ -34,6 +34,7 @@ import { registerPricesRoutes } from './pricesApi.mjs';
 import { registerRuleBookRoutes } from './ruleBookApi.mjs';
 import { registerBusinessRoutes } from './businessTankApi.mjs';
 import { registerAlignRoutes } from './alignApi.mjs';
+import { registerOhhwowgoAiRoutes } from './ohhwowgoAi.mjs';
 import { installBandwidthTracker, bandwidthReport, resetBandwidth, instanceReport } from './bandwidthTracker.mjs';
 import { mediaPrepReport, mediaSelfTest } from './mediaPrep.mjs';
 import { analyzeSession, archiveOldSession } from './sessionCleanup.mjs';
@@ -258,6 +259,9 @@ registerCatalogRoutes(app);
 registerOtAccountRoutes(app);
 // Ã°Å¸Å½Â¯ AlignTasks: name-based staff login, team unlock gate, stamped task writes
 registerAlignRoutes(app);
+// 🛍️ OhhWowGo — the WordPress classifieds theme calls this server-side for AI drafts;
+// the shared secret and the provider key stay on the server, never in the browser.
+registerOhhwowgoAiRoutes(app);
 
 // 🛒 BrandsPoint e-commerce agent — the full shopifybrandsai app, mounted at /ecommerce.
 // Its API requires the admin token (same x-admin-token as admin.html). The SPA bundle is

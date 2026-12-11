@@ -117,7 +117,13 @@ service cloud.firestore {
       }
     }
 
-    // ---------- everything else: unchanged ----------
+    // ---------- everything else ----------
+    // WARNING: the Workshop / SEO server routes in index.js use the Firebase WEB
+    // CLIENT SDK (firebase/firestore), not the Admin SDK. Locking appData/** here
+    // makes /api/workshop/state return "Missing or insufficient permissions".
+    // Until those routes are migrated to firebase-admin, do NOT store live
+    // WordPress/FTP credentials in appData/seoAgent — this collection is readable
+    // by anyone holding the public web config.
     match /{col}/{doc=**} {
       allow read, write: if col != 'artifacts';
     }

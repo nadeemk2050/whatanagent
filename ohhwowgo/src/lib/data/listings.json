@@ -1,0 +1,615 @@
+{
+  "generatedAt": "2026-12-11",
+  "note": "Demo catalogue. Sellers, phone numbers and prices are fictional examples for the Oman and UAE launch build.",
+  "listings": [
+    {
+      "id": "owg-1001",
+      "slug": "2019-toyota-corolla-altis-1-6-dubai",
+      "country": "uae",
+      "category": "motors",
+      "type": "sell",
+      "title": "2019 Toyota Corolla Altis 1.6 — 78,000 km, full service history",
+      "description": "Single-owner Corolla Altis bought new in Dubai. 78,000 km, full Toyota service history, two keys, no accident history and a clean UAE registration. Tyres and brakes were replaced this year.\n\nSold with the original mats and a spare wheel. Inspection welcome at any garage in Al Quoz before you commit. Message on WhatsApp for the chassis number and more photos.",
+      "price": 46500,
+      "currency": "AED",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "dubai",
+      "area": "Al Quoz",
+      "condition": "used",
+      "attributes": {
+        "Year": "2019",
+        "Kilometres": "78,000 km",
+        "Transmission": "Automatic",
+        "Body type": "Sedan",
+        "Fuel": "Petrol"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Rashid A.",
+        "verified": true,
+        "whatsapp": "971500000001"
+      },
+      "publishedAt": "2026-12-10",
+      "expiresAt": "2027-06-30",
+      "status": "live",
+      "featured": true
+    },
+    {
+      "id": "owg-1002",
+      "slug": "bright-studio-al-nahda-sharjah-bills-included",
+      "country": "uae",
+      "category": "property",
+      "type": "rent",
+      "title": "Bright studio in Al Nahda, Sharjah — bills included, 12 cheques",
+      "description": "Clean 420 sq ft studio on the fourth floor with a balcony and a partial city view. Rent includes building maintenance and water; DEWA is separate and metered. Chiller free. Ready to move in with 12 post-dated cheques.\n\nWalking distance to Sahara Centre and Al Nahda Park, with easy access to Dubai. Viewings daily from 5 pm — WhatsApp to book a slot. No agents, no commission.",
+      "price": 32000,
+      "currency": "AED",
+      "priceUnit": "year",
+      "negotiable": false,
+      "city": "sharjah",
+      "area": "Al Nahda",
+      "condition": "",
+      "attributes": {
+        "Size": "420 sq ft",
+        "Cheques": "12",
+        "Furnished": "No",
+        "Balcony": "Yes"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Fatima K.",
+        "verified": true,
+        "whatsapp": "971500000002"
+      },
+      "publishedAt": "2026-12-08",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1003",
+      "slug": "iphone-15-pro-256gb-natural-titanium-abu-dhabi",
+      "country": "uae",
+      "category": "mobiles",
+      "type": "sell",
+      "title": "iPhone 15 Pro 256 GB — natural titanium, 91% battery",
+      "description": "Used iPhone 15 Pro in natural titanium, 256 GB. Battery health 91%, always in a case with a screen protector. No dents or cracks; there is a small scuff on the bottom-left corner, photos on request.\n\nComes with the box and a USB-C cable. Face ID, cameras, speakers and charging all work perfectly. Meet at a mall in Abu Dhabi for inspection; cash or same-bank transfer.",
+      "price": 2750,
+      "currency": "AED",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "abu-dhabi",
+      "area": "Al Reem Island",
+      "condition": "used",
+      "attributes": {
+        "Storage": "256 GB",
+        "Battery health": "91%",
+        "Box": "Yes"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Omar S.",
+        "verified": false,
+        "whatsapp": "971500000003"
+      },
+      "publishedAt": "2026-12-09",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1004",
+      "slug": "l-shaped-sofa-sand-fabric-dubai-marina",
+      "country": "uae",
+      "category": "home",
+      "type": "sell",
+      "title": "L-shaped sofa, sand fabric — delivery available in Dubai",
+      "description": "Comfortable six-seater L-shaped sofa in a neutral sand fabric. Bought two years ago for a spare majlis and barely used. Clean, no tears and no pet smells. Cushions included; the covers are removable and washable.\n\nSize is 280 cm by 190 cm. Pick up from Dubai Marina or we can arrange delivery within Dubai for a small fee. WhatsApp for close-up photos.",
+      "price": 850,
+      "currency": "AED",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "dubai",
+      "area": "Dubai Marina",
+      "condition": "used",
+      "attributes": {
+        "Seats": "6",
+        "Length": "280 cm",
+        "Pickup": "Dubai Marina"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Aisha M.",
+        "verified": false,
+        "whatsapp": "971500000004"
+      },
+      "publishedAt": "2026-12-07",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1005",
+      "slug": "sales-executive-outdoor-advertising-dubai",
+      "country": "uae",
+      "category": "jobs",
+      "type": "job",
+      "title": "Sales executive — outdoor advertising, Dubai (full-time)",
+      "description": "Wow Media FZE is hiring a sales executive for its outdoor advertising team in Dubai. You will manage a small portfolio of SME clients, prepare quotes and follow up on renewals. Two years of B2B sales experience is preferred; a UAE driving licence is a plus.\n\nSalary is AED 5,500 per month plus commission, medical insurance and annual leave as per UAE labour law. Working hours are Sunday to Thursday, 9 am to 6 pm. Send a short introduction and your CV on WhatsApp.",
+      "price": 5500,
+      "currency": "AED",
+      "priceUnit": "month",
+      "negotiable": false,
+      "city": "dubai",
+      "area": "Business Bay",
+      "condition": "",
+      "attributes": {
+        "Type": "Full-time",
+        "Experience": "2+ years",
+        "Commission": "Yes"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Wow Media FZE",
+        "verified": true,
+        "whatsapp": "971500000005"
+      },
+      "publishedAt": "2026-12-06",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1006",
+      "slug": "split-ac-repair-gas-refill-dubai",
+      "country": "uae",
+      "category": "services",
+      "type": "service",
+      "title": "Split AC repair, gas refill and deep clean — Dubai",
+      "description": "Independent technician with 11 years in Dubai. Split and window AC servicing, gas top-up, thermostat replacement, water leakage fixes and full deep cleaning. We carry common spares so most jobs are finished in one visit.\n\nCall-out and basic service starts from AED 150; gas refill from AED 250 depending on the gas type. Same-day slots in Dubai and Sharjah. WhatsApp a photo of the unit and your area for a fixed quote.",
+      "price": 150,
+      "currency": "AED",
+      "priceUnit": "total",
+      "priceFrom": true,
+      "negotiable": false,
+      "city": "dubai",
+      "area": "Covers Dubai and Sharjah",
+      "condition": "",
+      "attributes": {
+        "Experience": "11 years",
+        "Same day": "Yes",
+        "Warranty": "30 days on work"
+      },
+      "photos": [],
+      "seller": {
+        "name": "CoolFix Technical Services",
+        "verified": true,
+        "whatsapp": "971500000006"
+      },
+      "publishedAt": "2026-12-05",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1007",
+      "slug": "industrial-sewing-machines-12-units-sharjah",
+      "country": "uae",
+      "category": "business",
+      "type": "sell",
+      "title": "Industrial single-needle sewing machines — 12 units, serviced",
+      "description": "Twelve industrial single-needle lockstitch machines from a garment workshop that upgraded its line. All serviced last month, motors and belts included, tables in good condition. Suitable for a small factory, tailor or training centre.\n\nAvailable as a lot or in smaller quantities. Price is AED 3,800 per unit; take all twelve for AED 42,000. Viewing and testing in Sharjah Industrial Area 6 by appointment.",
+      "price": 3800,
+      "currency": "AED",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "sharjah",
+      "area": "Industrial Area 6",
+      "condition": "used",
+      "attributes": {
+        "Quantity": "12",
+        "Per unit": "AED 3,800",
+        "Serviced": "Yes"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Stitchline Trading",
+        "verified": true,
+        "whatsapp": "971500000007"
+      },
+      "publishedAt": "2026-12-04",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1008",
+      "slug": "hand-embroidered-abayas-new-collection-ajman",
+      "country": "uae",
+      "category": "fashion",
+      "type": "sell",
+      "title": "Hand-embroidered abayas — new collection, wholesale welcome",
+      "description": "New collection of hand-embroidered abayas in crepe and nida fabric. Sizes 52 to 60, six colours, with matching shaylas. Each piece is finished by hand, so small variations are part of the design.\n\nRetail price is AED 180 each. Wholesale from ten pieces at AED 145, mixed sizes and colours. Delivery across the UAE in two to three days. WhatsApp for the catalogue and fabric close-ups.",
+      "price": 180,
+      "currency": "AED",
+      "priceUnit": "total",
+      "negotiable": false,
+      "city": "ajman",
+      "area": "Al Rashidiya",
+      "condition": "new",
+      "attributes": {
+        "Sizes": "52 to 60",
+        "Fabric": "Crepe / nida",
+        "Wholesale": "From 10 pieces"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Noor Abaya Studio",
+        "verified": true,
+        "whatsapp": "971500000008"
+      },
+      "publishedAt": "2026-12-03",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1009",
+      "slug": "baby-stroller-and-car-seat-bundle-abu-dhabi",
+      "country": "uae",
+      "category": "kids-pets",
+      "type": "sell",
+      "title": "Baby stroller and infant car seat bundle — clean",
+      "description": "Joie stroller and an infant car seat, both used by one child and cleaned after every trip. The stroller folds flat with one hand and the car seat fits the stroller frame. No tears or stains; harnesses and brakes work perfectly.\n\nSelling as a bundle because they are used together. Pickup from Khalifa City, Abu Dhabi, or meet nearby. WhatsApp if you want more photos or the model numbers.",
+      "price": 420,
+      "currency": "AED",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "abu-dhabi",
+      "area": "Khalifa City",
+      "condition": "used",
+      "attributes": {
+        "Brand": "Joie",
+        "Includes": "Stroller and car seat",
+        "Age": "0 to 12 months"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Priya N.",
+        "verified": false,
+        "whatsapp": "971500000009"
+      },
+      "publishedAt": "2026-12-02",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1010",
+      "slug": "carbon-road-bike-size-54-al-ain",
+      "country": "uae",
+      "category": "leisure",
+      "type": "sell",
+      "title": "Carbon road bike, size 54 — Shimano 105, ready to ride",
+      "description": "Carbon frame road bike in size 54, built with a full Shimano 105 groupset and Mavic wheels. Recently serviced with new bar tape, chain and brake pads. A few cosmetic marks on the top tube, no cracks and no crash history.\n\nGreat for Al Ain's cycle tracks or weekend rides in Dubai. Includes bottle cages and a basic computer mount. Test rides welcome at Al Ain Cycle Park with a valid ID.",
+      "price": 1900,
+      "currency": "AED",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "al-ain",
+      "area": "Al Ain Cycle Park",
+      "condition": "used",
+      "attributes": {
+        "Size": "54",
+        "Groupset": "Shimano 105",
+        "Wheels": "Mavic"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Daniel R.",
+        "verified": false,
+        "whatsapp": "971500000010"
+      },
+      "publishedAt": "2026-12-01",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1101",
+      "slug": "2022-toyota-land-cruiser-prado-muscat",
+      "country": "oman",
+      "category": "motors",
+      "type": "sell",
+      "title": "2022 Toyota Land Cruiser Prado — full service history",
+      "description": "Well-kept Prado in Muscat with complete Toyota service records, one owner and no accident history. The 4x4 system, climate control, cameras and audio system all work correctly.\n\nAvailable for inspection in Bawshar before purchase. Serious buyers can WhatsApp for more photos and the registration details.",
+      "price": 14500,
+      "currency": "OMR",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "muscat",
+      "area": "Bawshar",
+      "condition": "used",
+      "attributes": {
+        "Year": "2022",
+        "Kilometres": "62,000 km",
+        "Transmission": "Automatic",
+        "Fuel": "Petrol"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Ahmed R.",
+        "verified": true,
+        "whatsapp": "96800000000"
+      },
+      "publishedAt": "2026-12-10",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1102",
+      "slug": "2-bedroom-apartment-seeb-rent",
+      "country": "oman",
+      "category": "property",
+      "type": "rent",
+      "title": "2-bedroom apartment for rent in Seeb",
+      "description": "Bright two-bedroom apartment in a well-maintained building in Seeb, close to Muscat International Airport. The unit has a fitted kitchen, two bathrooms, covered parking and a family-size balcony.\n\nAvailable for immediate viewing. Rent is OMR 280 per month; water and building maintenance are included.",
+      "price": 280,
+      "currency": "OMR",
+      "priceUnit": "month",
+      "negotiable": false,
+      "city": "seeb",
+      "area": "Al Mawaleh",
+      "condition": "",
+      "attributes": {
+        "Size": "1,100 sq ft",
+        "Furnished": "No",
+        "Parking": "Yes",
+        "Balcony": "Yes"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Fatima H.",
+        "verified": true,
+        "whatsapp": "96800000000"
+      },
+      "publishedAt": "2026-12-09",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1103",
+      "slug": "iphone-15-pro-256gb-muscat",
+      "country": "oman",
+      "category": "mobiles",
+      "type": "sell",
+      "title": "iPhone 15 Pro 256 GB — natural titanium",
+      "description": "Used iPhone 15 Pro in natural titanium with 256 GB storage and an 91% battery health reading. The screen is protected and the body has only minor edge marks.\n\nThe box, cable and case are included. Inspection and handover can be arranged in Muscat.",
+      "price": 320,
+      "currency": "OMR",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "muscat",
+      "area": "Al Khuwair",
+      "condition": "used",
+      "attributes": {
+        "Storage": "256 GB",
+        "Battery health": "91%",
+        "Box": "Yes"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Omar S.",
+        "verified": false,
+        "whatsapp": "96800000000"
+      },
+      "publishedAt": "2026-12-08",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1104",
+      "slug": "wooden-dining-table-six-chairs-sohar",
+      "country": "oman",
+      "category": "home",
+      "type": "sell",
+      "title": "Wooden dining table with six chairs — Sohar",
+      "description": "Solid wooden dining table with six matching chairs in good condition. The set was used for one year and has only light everyday marks.\n\nThe buyer can collect from Sohar or arrange local delivery. More photos and the table measurements are available on WhatsApp.",
+      "price": 95,
+      "currency": "OMR",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "sohar",
+      "area": "Falaj Al Qabail",
+      "condition": "used",
+      "attributes": {
+        "Seats": "6",
+        "Length": "180 cm",
+        "Delivery": "Available"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Nasser A.",
+        "verified": false,
+        "whatsapp": "96800000000"
+      },
+      "publishedAt": "2026-12-07",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1105",
+      "slug": "accounts-officer-muscat-full-time",
+      "country": "oman",
+      "category": "jobs",
+      "type": "job",
+      "title": "Accounts officer — Muscat, full-time",
+      "description": "A growing trading company in Muscat is hiring an accounts officer. Duties include daily bookkeeping, supplier reconciliations, VAT reports and monthly payroll support.\n\nCandidates should have three years of accounting experience and good Excel skills. Salary is OMR 500 per month and benefits follow Omani labour regulations.",
+      "price": 500,
+      "currency": "OMR",
+      "priceUnit": "month",
+      "negotiable": false,
+      "city": "muscat",
+      "area": "Ghala",
+      "condition": "",
+      "attributes": {
+        "Type": "Full-time",
+        "Experience": "3+ years",
+        "VAT": "Required"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Gulf Trading LLC",
+        "verified": true,
+        "whatsapp": "96800000000"
+      },
+      "publishedAt": "2026-12-06",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1106",
+      "slug": "ac-repair-servicing-muscat",
+      "country": "oman",
+      "category": "services",
+      "type": "service",
+      "title": "AC repair and deep cleaning — Muscat",
+      "description": "Independent technician offering split AC servicing, gas refill, deep cleaning and thermostat replacement across Muscat.\n\nService calls start from OMR 12. WhatsApp a photo of the unit and your area for an estimate.",
+      "price": 12,
+      "currency": "OMR",
+      "priceUnit": "total",
+      "priceFrom": true,
+      "negotiable": false,
+      "city": "muscat",
+      "area": "Covers Greater Muscat",
+      "condition": "",
+      "attributes": {
+        "Experience": "9 years",
+        "Same day": "Available",
+        "Warranty": "30 days"
+      },
+      "photos": [],
+      "seller": {
+        "name": "CoolPro Oman",
+        "verified": true,
+        "whatsapp": "96800000000"
+      },
+      "publishedAt": "2026-12-05",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1107",
+      "slug": "commercial-generator-nizwa",
+      "country": "oman",
+      "category": "business",
+      "type": "sell",
+      "title": "15 kVA diesel generator — serviced",
+      "description": "A 15 kVA diesel generator in working condition, suitable for a workshop or small commercial site. It was recently serviced and starts reliably.\n\nInspection is available in Nizwa. Transport and loading can be arranged at the buyer’s cost.",
+      "price": 850,
+      "currency": "OMR",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "nizwa",
+      "area": "Industrial Area",
+      "condition": "used",
+      "attributes": {
+        "Output": "15 kVA",
+        "Fuel": "Diesel",
+        "Hours": "1,200"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Al Wadi Equipment",
+        "verified": true,
+        "whatsapp": "96800000000"
+      },
+      "publishedAt": "2026-12-04",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1108",
+      "slug": "handmade-abayas-wholesale-muscat",
+      "country": "oman",
+      "category": "fashion",
+      "type": "sell",
+      "title": "Handmade abayas — wholesale and retail",
+      "description": "A collection of handmade abayas in plain and embroidered designs. Several sizes and colours are available for retail and small wholesale buyers.\n\nRetail price starts from OMR 18. WhatsApp for a catalogue and appointment in Muttrah.",
+      "price": 18,
+      "currency": "OMR",
+      "priceUnit": "total",
+      "priceFrom": true,
+      "negotiable": true,
+      "city": "muttrah",
+      "area": "Muttrah Souq",
+      "condition": "new",
+      "attributes": {
+        "Sizes": "S to XXL",
+        "Wholesale": "Available",
+        "Made": "Oman"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Omani Threads",
+        "verified": false,
+        "whatsapp": "96800000000"
+      },
+      "publishedAt": "2026-12-03",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1109",
+      "slug": "baby-stroller-car-seat-salalah",
+      "country": "oman",
+      "category": "kids-pets",
+      "type": "sell",
+      "title": "Baby stroller and infant car seat — Salalah",
+      "description": "Clean stroller and infant car seat in excellent condition, both with working safety straps and removable washable covers.\n\nNo accidents or damage. Inspection and pickup are available in Salalah.",
+      "price": 45,
+      "currency": "OMR",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "salalah",
+      "area": "Al Dahariz",
+      "condition": "used",
+      "attributes": {
+        "Stroller": "Yes",
+        "Car seat": "Yes",
+        "Age": "For infants"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Sara M.",
+        "verified": false,
+        "whatsapp": "96800000000"
+      },
+      "publishedAt": "2026-12-02",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    },
+    {
+      "id": "owg-1110",
+      "slug": "carbon-road-bike-muscat",
+      "country": "oman",
+      "category": "leisure",
+      "type": "sell",
+      "title": "Carbon road bike — size 54, Shimano groupset",
+      "description": "Lightweight carbon road bike in size 54 with a Shimano 105 groupset, new tyres and recently serviced gears and brakes.\n\nSuitable for a road cyclist around Muscat. Inspection and test ride can be arranged in Muttrah.",
+      "price": 420,
+      "currency": "OMR",
+      "priceUnit": "total",
+      "negotiable": true,
+      "city": "muscat",
+      "area": "Muttrah",
+      "condition": "used",
+      "attributes": {
+        "Frame": "Carbon",
+        "Size": "54 cm",
+        "Groupset": "Shimano 105"
+      },
+      "photos": [],
+      "seller": {
+        "name": "Khalid B.",
+        "verified": true,
+        "whatsapp": "96800000000"
+      },
+      "publishedAt": "2026-12-01",
+      "expiresAt": "2027-06-30",
+      "status": "live"
+    }
+  ]
+}
