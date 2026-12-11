@@ -166,6 +166,8 @@ least 44px tall, and the header/footer respect phone safe areas.
   each one to **60 KB or less** (WebP where supported) before upload; the server re-checks and
   compresses again, so a 12 MP phone photo still arrives small without visible quality loss.
 - The first photo is the cover; the upload box also supports drag-and-drop and clipboard paste.
+- **Cosmetics** has its own category, and an optional **product website** field adds a
+  “Visit product website” button to the ad (useful when a cosmetics seller has their own shop).
 - The server validates everything, normalises `050…` to `971…` (UAE) / `968…` (Oman), checks a honeypot and
   limits an IP to 3 posts per 10 minutes.
 - Listings publish immediately, as requested. Moderation is done in **Listings** in WP admin:

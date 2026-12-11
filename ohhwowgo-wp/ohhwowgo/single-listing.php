@@ -27,6 +27,7 @@ $gallery     = owg_gallery_ids( $post_id );
 $main_photo  = $gallery ? (int) $gallery[0] : 0;
 $art         = owg_category_art( $category );
 $wa_link     = owg_wa_link( $post_id );
+$website     = owg_listing_website( $post_id );
 $seller      = owg_seller_name( $post_id );
 $verified    = owg_is_verified( $post_id );
 $attrs       = owg_attributes( $post_id );
@@ -103,6 +104,9 @@ get_header();
 
 				<h1 class="listing-title"><?php the_title(); ?></h1>
 				<p class="detail-price"><?php echo esc_html( owg_price_label( $post_id ) ); ?></p>
+				<?php if ( $website ) : ?>
+					<p class="listing-website"><a class="btn btn-website" href="<?php echo esc_url( $website ); ?>" target="_blank" rel="noopener nofollow">🌐 <?php esc_html_e( 'Visit product website', 'ohhwowgo' ); ?></a></p>
+				<?php endif; ?>
 				<p class="meta-line">
 					<span><?php echo esc_html( $city ); ?></span>
 					<?php if ( $area ) : ?>
@@ -156,6 +160,10 @@ get_header();
 						<a class="btn btn-wa" href="<?php echo esc_url( $wa_link ); ?>" target="_blank" rel="noopener nofollow"><?php esc_html_e( 'Chat on WhatsApp', 'ohhwowgo' ); ?></a>
 					<?php else : ?>
 						<p class="muted small"><?php esc_html_e( 'This ad has no WhatsApp number. Report it if you cannot reach the seller.', 'ohhwowgo' ); ?></p>
+					<?php endif; ?>
+
+					<?php if ( $website ) : ?>
+						<a class="btn btn-website" href="<?php echo esc_url( $website ); ?>" target="_blank" rel="noopener nofollow">🌐 <?php esc_html_e( 'Visit product website', 'ohhwowgo' ); ?></a>
 					<?php endif; ?>
 
 					<ul class="trust-list">

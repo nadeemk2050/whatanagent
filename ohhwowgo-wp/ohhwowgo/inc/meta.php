@@ -41,6 +41,7 @@ function owg_meta_values( int $post_id ): array {
 		'seller'     => (string) get_post_meta( $post_id, '_owg_seller_name', true ),
 		'whatsapp'   => (string) get_post_meta( $post_id, '_owg_whatsapp', true ),
 		'area'       => (string) get_post_meta( $post_id, '_owg_area', true ),
+		'link'       => (string) get_post_meta( $post_id, '_owg_link', true ),
 		'verified'   => (bool) get_post_meta( $post_id, '_owg_verified', true ),
 		'featured'   => (bool) get_post_meta( $post_id, '_owg_featured', true ),
 		'expires'    => (string) get_post_meta( $post_id, '_owg_expires_at', true ) ?: $default_expiry,
@@ -123,6 +124,13 @@ function owg_render_meta_box( WP_Post $post ): void {
 			<label><strong><?php esc_html_e( 'Area / neighbourhood', 'ohhwowgo' ); ?></strong><br>
 				<input type="text" name="owg_area" value="<?php echo esc_attr( $values['area'] ); ?>" style="width:100%">
 			</label>
+		</p>
+
+		<p>
+			<label><strong><?php esc_html_e( 'Product website (optional)', 'ohhwowgo' ); ?></strong><br>
+				<input type="text" name="owg_link" value="<?php echo esc_attr( $values['link'] ); ?>" style="width:100%" placeholder="https://your-product-website.com">
+			</label>
+			<span class="description"><?php esc_html_e( 'Shown as a “Visit product website” button on the ad. Leave empty to hide it.', 'ohhwowgo' ); ?></span>
 		</p>
 
 		<p>
@@ -223,6 +231,13 @@ function owg_save_meta( int $post_id, WP_Post $post ): void {
 
 	$area = isset( $_POST['owg_area'] ) ? sanitize_text_field( wp_unslash( $_POST['owg_area'] ) ) : '';
 	update_post_meta( $post_id, '_owg_area', $area );
+
+	$link = isset( $_POST['owg_link'] ) ? owg_normalise_link( sanitize_text_field( wp_unslash( $_POST['owg_link'] ) ) ) : '';
+	if ( '' !== $link ) {
+		update_post_meta( $post_id, '_owg_link', $link );
+	} else {
+		delete_post_meta( $post_id, '_owg_link' );
+	}
 
 	update_post_meta( $post_id, '_owg_negotiable', isset( $_POST['owg_negotiable'] ) ? '1' : '' );
 	update_post_meta( $post_id, '_owg_price_from', isset( $_POST['owg_price_from'] ) ? '1' : '' );

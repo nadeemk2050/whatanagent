@@ -111,6 +111,28 @@ function owg_post_value( string $key, string $fallback = '' ): string {
 }
 
 /**
+ * Normalise an optional product website. Accepts example.com, adds https://,
+ * and returns an empty string when the value is not a usable http(s) URL.
+ *
+ * @param string $raw Raw value.
+ * @return string
+ */
+function owg_normalise_link( string $raw ): string {
+	$raw = trim( $raw );
+	if ( '' === $raw ) {
+		return '';
+	}
+	if ( ! preg_match( '#^https?://#i', $raw ) ) {
+		$raw = 'https://' . ltrim( $raw, '/' );
+	}
+	$url = esc_url_raw( $raw );
+	if ( '' === $url || ! wp_http_validate_url( $url ) ) {
+		return '';
+	}
+	return $url;
+}
+
+/**
  * Collect and sanitise the posting form.
  *
  * @return array<string, string>
@@ -129,6 +151,7 @@ function owg_collect_form(): array {
 		'negotiable'  => owg_post_value( 'owg_negotiable' ) ? '1' : '',
 		'area'        => sanitize_text_field( owg_post_value( 'owg_area' ) ),
 		'condition'   => sanitize_key( owg_post_value( 'owg_condition' ) ),
+		'link'        => owg_normalise_link( owg_post_value( 'owg_link' ) ),
 		'name'        => sanitize_text_field( owg_post_value( 'owg_name' ) ),
 		'whatsapp'    => sanitize_text_field( owg_post_value( 'owg_whatsapp' ) ),
 		'agree'       => owg_post_value( 'owg_agree' ) ? '1' : '',
@@ -171,6 +194,12 @@ function owg_validate_listing( array $data ): string {
 	}
 	if ( strlen( $data['area'] ) > 60 ) {
 		return 'area';
+	}
+	if ( strlen( $data['link'] ) > 300 ) {
+		return 'link';
+	}
+	if ( '' !== $data['link'] && ! wp_http_validate_url( $data['link'] ) ) {
+		return 'link';
 	}
 	if ( ! in_array( $data['price_unit'], array( 'total', 'month', 'year' ), true ) ) {
 		return 'unit';
@@ -313,6 +342,11 @@ function owg_create_listing( array $data ) {
 	update_post_meta( $post_id, '_owg_seller_name', $data['name'] );
 	update_post_meta( $post_id, '_owg_whatsapp', $data['whatsapp'] );
 	update_post_meta( $post_id, '_owg_area', $data['area'] );
+	if ( '' !== $data['link'] ) {
+		update_post_meta( $post_id, '_owg_link', $data['link'] );
+	} else {
+		delete_post_meta( $post_id, '_owg_link' );
+	}
 	update_post_meta( $post_id, '_owg_expires_at', $expires );
 	update_post_meta( $post_id, '_owg_verified', '' );
 	update_post_meta( $post_id, '_owg_featured', '' );

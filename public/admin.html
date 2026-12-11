@@ -3537,6 +3537,7 @@
                                     <div class="ws-field"><label>Price period</label><select id="wsPostUnit" class="ws-select"></select></div>
                                     <div class="ws-field"><label>Seller / contact name *</label><input id="wsPostName" class="ws-input" maxlength="60" placeholder="Name shown on the ad"></div>
                                     <div class="ws-field"><label>WhatsApp number * <span style="color:#0f766e;">(any country)</span></label><input id="wsPostWhatsapp" class="ws-input" inputmode="tel" placeholder="e.g. +92 300 1234567 or +44 7911 123456"><span class="ws-hint">This is the number the Chat button opens. It can be your friend's number, not the account owner's.</span></div>
+                                    <div class="ws-field" style="grid-column:1/-1;"><label>Product website (optional)</label><input id="wsPostLink" class="ws-input" maxlength="300" inputmode="url" placeholder="https://your-product-website.com"><span class="ws-hint">If this cosmetics product has its own website or shop page, the ad gets a “Visit product website” button. Leave empty to hide it.</span></div>
                                     <div class="ws-field" style="grid-column:1/-1;"><label>Description *</label><textarea id="wsPostDesc" class="ws-input" rows="6" maxlength="5000" style="resize:vertical;" placeholder="Full details: condition, what is included, viewing and pickup, payment terms, any defects..."></textarea></div>
                                     <div class="ws-field" style="grid-column:1/-1;">
                                         <label>Photos <span style="color:#0f766e;">(camera or gallery, optimised to 60 KB each)</span></label>
@@ -14024,6 +14025,7 @@
             price_unit: val('wsPostUnit'),
             name: val('wsPostName'),
             whatsapp: val('wsPostWhatsapp'),
+            link: val('wsPostLink'),
             description: val('wsPostDesc'),
             status: val('wsPostStatus'),
             expires_days: Number(val('wsPostDays')) || 30,
@@ -14054,6 +14056,7 @@
             $('wsPostPhotos').value = '';
             $('wsPostName').value = '';
             $('wsPostWhatsapp').value = '';
+            $('wsPostLink').value = '';
             postPhotoClear();
             postRecent();
         } catch (e) {
@@ -14064,7 +14067,7 @@
     }
 
     function postReset() {
-        ['wsPostTitle', 'wsPostDesc', 'wsPostPrice', 'wsPostArea', 'wsPostName', 'wsPostWhatsapp'].forEach(function (id) {
+        ['wsPostTitle', 'wsPostDesc', 'wsPostPrice', 'wsPostArea', 'wsPostName', 'wsPostWhatsapp', 'wsPostLink'].forEach(function (id) {
             var el = $(id); if (el) el.value = '';
         });
         postPhotoClear();

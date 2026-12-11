@@ -128,6 +128,13 @@ function owg_categories(): array {
 			'art'      => array( '#e8468c', '#9d174d' ),
 			'keywords' => 'abaya lawn dress shoes bag makeup cosmetics fabric',
 		),
+		'cosmetics'  => array(
+			'name'     => 'Cosmetics',
+			'icon'     => '💄',
+			'blurb'    => 'Makeup, skincare, perfume and beauty',
+			'art'      => array( '#f472b6', '#be185d' ),
+			'keywords' => 'cosmetics makeup skincare perfume lipstick serum foundation beauty',
+		),
 		'kids-pets'  => array(
 			'name'     => 'Kids & Pets',
 			'icon'     => '🧸',
@@ -335,6 +342,20 @@ function owg_listing_category( int $post_id ): string {
 
 function owg_listing_city( int $post_id ): string {
 	return owg_listing_tax_slug( $post_id, 'listing_city' );
+}
+
+/**
+ * Optional external website / product link, only when it is http(s).
+ *
+ * @param int $post_id Listing ID.
+ * @return string
+ */
+function owg_listing_website( int $post_id ): string {
+	$url = trim( (string) get_post_meta( $post_id, '_owg_link', true ) );
+	if ( '' === $url || ! preg_match( '#^https?://#i', $url ) ) {
+		return '';
+	}
+	return esc_url_raw( $url );
 }
 
 function owg_city_name( string $market, string $city ): string {

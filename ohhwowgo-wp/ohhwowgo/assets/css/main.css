@@ -546,6 +546,9 @@ body.admin-bar .seller-card { top: 120px; }
 .price-block { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 14px 0; margin: 14px 0; }
 .btn-wa { background: #25d366; color: #062b14; width: 100%; font-weight: 800; }
 .btn-wa:hover { background: #1fbe5b; }
+.btn-website { background: #eef7f5; border: 1px solid #bfe0d8; color: #0b5e52; width: 100%; font-weight: 800; }
+.btn-website:hover { background: #e3f2ee; border-color: #9fd0c4; }
+.listing-website { margin: 10px 0 0; }
 .trust-list { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 8px; font-size: 0.84rem; color: var(--muted); }
 .trust-list li { display: flex; gap: 8px; }
 .trust-list li::before { content: "✓"; color: #0b7a3e; font-weight: 800; }

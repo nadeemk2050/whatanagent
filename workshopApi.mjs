@@ -2069,6 +2069,7 @@ export function registerWorkshopRoutes(app, db) {
         negotiable:  !!b.negotiable,
         area:        sstr(b.area, 60),
         condition:   sstr(b.condition, 20),
+        link:        sstr(b.link, 300),
         name:        sstr(b.name, 60),
         whatsapp:    sstr(b.whatsapp, 40),
         status:      b.status === 'draft' ? 'draft' : 'publish',

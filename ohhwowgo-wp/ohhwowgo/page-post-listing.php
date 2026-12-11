@@ -35,6 +35,7 @@ $area     = $value( 'area' );
 $cond     = $value( 'condition' );
 $name     = $value( 'name' );
 $wa       = $value( 'whatsapp' );
+$link     = $value( 'link' );
 $agree    = '1' === $value( 'agree' );
 $negotiable = '1' === $value( 'negotiable' );
 $price_from = '1' === $value( 'price_from' );
@@ -166,6 +167,12 @@ get_header();
 				<label>
 					<?php esc_html_e( 'Area / neighbourhood', 'ohhwowgo' ); ?>
 					<input type="text" name="owg_area" value="<?php echo esc_attr( $area ); ?>" maxlength="60" placeholder="<?php esc_attr_e( 'e.g. Al Quoz, Johar Town', 'ohhwowgo' ); ?>">
+				</label>
+
+				<label class="full">
+					<?php esc_html_e( 'Product website (optional)', 'ohhwowgo' ); ?>
+					<input type="text" name="owg_link" value="<?php echo esc_attr( $link ); ?>" maxlength="300" inputmode="url" placeholder="https://your-product-website.com">
+					<span class="hint"><?php esc_html_e( 'If this cosmetics product has its own website or shop page, buyers get a “Visit product website” button on the ad.', 'ohhwowgo' ); ?></span>
 				</label>
 
 				<label class="check">
