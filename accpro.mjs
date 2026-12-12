@@ -390,21 +390,66 @@ const readBearer = (req) => {
     return match ? match[1].trim() : '';
 };
 
+// ACCPRO's Firebase project is `cashshams`, while this server's admin SDK belongs to
+// the workshop project. Verifying a cashshams token with the wrong project fails, so
+// fall back to Google's Identity Toolkit lookup, which needs only the public Web API
+// key that already ships inside the ACCPRO bundle.
+const ACCPRO_FIREBASE_API_KEY = process.env.ACCPRO_FIREBASE_API_KEY || 'AIzaSyDaKgWXJiz_NTYo4NBCXhVZ7qIo9SwkooY';
+let adminVerificationUnusable = false;
+
+const verifyWithIdentityToolkit = async (idToken) => {
+    try {
+        const res = await fetch(
+            `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${ACCPRO_FIREBASE_API_KEY}`,
+            { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }) }
+        );
+        if (!res.ok) {
+            const text = await res.text();
+            console.warn('[ACCPRO] token lookup failed:', res.status, String(text).slice(0, 200));
+            return null;
+        }
+        const data = await res.json();
+        const account = data && Array.isArray(data.users) ? data.users[0] : null;
+        if (!account || !account.localId) return null;
+        return { uid: account.localId, email: String(account.email || '').toLowerCase() };
+    } catch (e) {
+        console.warn('[ACCPRO] token lookup error:', e?.message || e);
+        return null;
+    }
+};
+
+const verifyAnyIdToken = async (idToken) => {
+    if (!adminVerificationUnusable) {
+        try {
+            const auth = await getFirebaseAuth();
+            const decoded = await auth.verifyIdToken(idToken);
+            return { uid: decoded.uid, email: String(decoded.email || '').toLowerCase() };
+        } catch (e) {
+            const message = String(e?.message || '');
+            // Wrong project / missing credentials: stop retrying admin, use the lookup.
+            if (/aud|audience|project|issuer|credential|permission/i.test(message)) {
+                adminVerificationUnusable = true;
+                console.warn('[ACCPRO] admin SDK cannot verify ACCPRO tokens, using token lookup:', message);
+            } else {
+                console.warn('[ACCPRO] admin verify failed:', e?.code || message);
+            }
+        }
+    }
+    return verifyWithIdentityToolkit(idToken);
+};
+
 const requireUser = async (req, res) => {
     const token = readBearer(req);
     if (!token) {
         res.status(401).json({ error: 'Missing Firebase ID token' });
         return null;
     }
-    try {
-        const auth = await getFirebaseAuth();
-        const decoded = await auth.verifyIdToken(token);
-        return { uid: decoded.uid, email: (decoded.email || '').toLowerCase() };
-    } catch (e) {
-        console.warn('[ACCPRO] token rejected:', e?.message || e);
+    const user = await verifyAnyIdToken(token);
+    if (!user) {
         res.status(401).json({ error: 'Invalid or expired token' });
         return null;
     }
+    return user;
 };
 
 const adminConfigured = () => !!process.env.ADMIN_TOKEN;
