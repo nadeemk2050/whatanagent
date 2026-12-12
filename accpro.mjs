@@ -460,7 +460,7 @@ const requireUser = async (req, res) => {
         res.status(401).json({ error: 'Invalid or expired token' });
         return null;
     }
-    return user;
+    return { ...user, licence: readLicence(req) };
 };
 
 const adminConfigured = () => !!process.env.ADMIN_TOKEN;
@@ -482,11 +482,32 @@ const requireAdmin = (req, res, next) => {
     return next();
 };
 
+/** Licence identity sent by the desktop app (stable across devices, unlike the UID). */
+const readLicence = (req) => ({
+    email: String(req.headers['x-accpro-license-email'] || '').toLowerCase().trim(),
+    key: String(req.headers['x-accpro-license-key'] || '').trim()
+});
+
+/**
+ * A company is reachable by its creator's UID, its owner email, or the ACCPRO
+ * licence that registered it. The licence is what makes a company visible on a
+ * second PC, exactly like the Firebase registry's ownerEmail/licenseKey filter.
+ */
 const ownsCompany = (company, user) => {
     if (!company || !user) return false;
-    if (company.ownerUid && company.ownerUid === user.uid) return true;
-    const ownerEmail = String(company.ownerEmail || '').toLowerCase();
-    return !!user.email && !!ownerEmail && ownerEmail === user.email;
+    const licence = user.licence || {};
+    const owners = [
+        company.ownerUid,
+        String(company.ownerEmail || '').toLowerCase(),
+        String(company.createdBy || '').toLowerCase()
+    ].filter(Boolean);
+    const callers = [
+        user.uid,
+        String(user.email || '').toLowerCase(),
+        String(licence.email || '').toLowerCase(),
+        String(licence.key || '').toLowerCase()
+    ].filter(Boolean);
+    return callers.some((value) => owners.includes(value));
 };
 
 const publicCompany = (company) => ({
@@ -517,7 +538,7 @@ export function registerAccProRoutes(app) {
     app.use(base, (req, res, next) => {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization, x-admin-token');
+        res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization, x-admin-token, x-accpro-license-email, x-accpro-license-key');
         res.setHeader('Access-Control-Max-Age', '86400');
         if (req.method === 'OPTIONS') return res.status(204).end();
         return next();
@@ -559,8 +580,8 @@ export function registerAccProRoutes(app) {
                 id: companyId,
                 name: String(body.name || existing?.name || 'Untitled Company').trim(),
                 ownerUid: existing?.ownerUid || user.uid,
-                ownerEmail: existing?.ownerEmail || user.email,
-                createdBy: String(body.createdBy || existing?.createdBy || user.email || ''),
+                ownerEmail: existing?.ownerEmail || user.licence.email || user.email,
+                createdBy: String(body.createdBy || existing?.createdBy || user.licence.key || user.licence.email || user.email || ''),
                 stats: body.stats || existing?.stats || null
             });
             res.json({ ok: true, company: publicCompany(company) });
@@ -658,8 +679,8 @@ export function registerAccProRoutes(app) {
                     id,
                     name: String(req.body?.companyName || 'Untitled Company').trim(),
                     ownerUid: user.uid,
-                    ownerEmail: user.email,
-                    createdBy: user.email,
+                    ownerEmail: user.licence.email || user.email,
+                    createdBy: user.licence.key || user.licence.email || user.email || '',
                     stats: null
                 });
             } else if (!ownsCompany(company, user)) {
