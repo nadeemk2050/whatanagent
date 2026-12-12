@@ -26,7 +26,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.ACCPRO_DATA_DIR || path.join(__dirname, 'data', 'accpro');
 const DB_FILE = path.join(DATA_DIR, 'accpro.db');
 const JSON_FILE = path.join(DATA_DIR, 'accpro.json');
-const MAX_RECORDS_PER_PUSH = 500;
+const MAX_RECORDS_PER_PUSH = 2000;
 const MAX_PULL_LIMIT = 1000;
 const VERSION = '1.0.0';
 
@@ -425,12 +425,51 @@ const verifyWithIdentityToolkit = async (idToken) => {
     }
 };
 
+// Verifying a token used to cost a ~260ms round trip to Google on EVERY request.
+// Tokens are valid for an hour, so a short-lived cache removes that entirely.
+const TOKEN_CACHE_TTL_MS = 10 * 60 * 1000;
+const TOKEN_CACHE_MAX = 500;
+const tokenCache = new Map(); // sha256(token) -> { uid, email, expiresAt }
+
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+const readCachedToken = (token) => {
+    const key = hashToken(token);
+    const hit = tokenCache.get(key);
+    if (!hit) return null;
+    if (hit.expiresAt <= Date.now()) {
+        tokenCache.delete(key);
+        return null;
+    }
+    // Refresh recency so the oldest entries are the ones evicted.
+    tokenCache.delete(key);
+    tokenCache.set(key, hit);
+    return { uid: hit.uid, email: hit.email };
+};
+
+const writeCachedToken = (token, user) => {
+    tokenCache.set(hashToken(token), {
+        uid: user.uid,
+        email: user.email,
+        expiresAt: Date.now() + TOKEN_CACHE_TTL_MS
+    });
+    while (tokenCache.size > TOKEN_CACHE_MAX) {
+        const oldest = tokenCache.keys().next().value;
+        if (oldest === undefined) break;
+        tokenCache.delete(oldest);
+    }
+};
+
 const verifyAnyIdToken = async (idToken) => {
+    const cached = readCachedToken(idToken);
+    if (cached) return cached;
+
+    let user = null;
     if (!adminVerificationUnusable) {
         try {
             const auth = await getFirebaseAuth();
             const decoded = await auth.verifyIdToken(idToken);
-            return { uid: decoded.uid, email: String(decoded.email || '').toLowerCase() };
+            user = { uid: decoded.uid, email: String(decoded.email || '').toLowerCase() };
         } catch (e) {
             const code = String(e?.code || '');
             const message = String(e?.message || '');
@@ -446,7 +485,9 @@ const verifyAnyIdToken = async (idToken) => {
             }
         }
     }
-    return verifyWithIdentityToolkit(idToken);
+    if (!user) user = await verifyWithIdentityToolkit(idToken);
+    if (user) writeCachedToken(idToken, user);
+    return user;
 };
 
 const requireUser = async (req, res) => {
@@ -675,14 +716,20 @@ export function registerAccProRoutes(app) {
             // so the registry row is created on demand from the token's identity.
             let company = s.getCompany(id);
             if (!company) {
-                company = s.upsertCompany({
-                    id,
-                    name: String(req.body?.companyName || 'Untitled Company').trim(),
-                    ownerUid: user.uid,
-                    ownerEmail: user.licence.email || user.email,
-                    createdBy: user.licence.key || user.licence.email || user.email || '',
-                    stats: null
-                });
+                try {
+                    company = s.upsertCompany({
+                        id,
+                        name: String(req.body?.companyName || 'Untitled Company').trim(),
+                        ownerUid: user.uid,
+                        ownerEmail: user.licence.email || user.email,
+                        createdBy: user.licence.key || user.licence.email || user.email || '',
+                        stats: null
+                    });
+                } catch (createErr) {
+                    // Parallel batches can race to create the same company; the winner's row wins.
+                    company = s.getCompany(id);
+                    if (!company) throw createErr;
+                }
             } else if (!ownsCompany(company, user)) {
                 return res.status(403).json({ error: 'Not your company' });
             }
