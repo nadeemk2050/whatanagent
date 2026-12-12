@@ -586,7 +586,8 @@ export function registerAccProRoutes(app) {
             const s = getAccProStore();
             const id = String(req.params.companyId);
             const existing = s.getCompany(id);
-            if (!existing) return res.status(404).json({ error: 'Unknown company' });
+            // Idempotent: deleting something already gone is a success, never a 404.
+            if (!existing) return res.json({ ok: true, alreadyDeleted: true });
             if (!ownsCompany(existing, user) && !adminOk(req)) return res.status(403).json({ error: 'Not your company' });
             s.deleteCompany(id);
             res.json({ ok: true });
@@ -636,10 +637,16 @@ export function registerAccProRoutes(app) {
     });
 
     app.delete(`${base}/company/:companyId`, async (req, res) => {
-        const ctx = await guardCompany(req, res);
-        if (!ctx) return;
+        const user = await requireUser(req, res);
+        if (!user) return;
         try {
-            ctx.store.deleteCompany(ctx.company.id);
+            const s = getAccProStore();
+            const id = String(req.params.companyId);
+            const existing = s.getCompany(id);
+            // Idempotent, and ownership still enforced when the company exists.
+            if (!existing) return res.json({ ok: true, alreadyDeleted: true });
+            if (!ownsCompany(existing, user)) return res.status(403).json({ error: 'Not your company' });
+            s.deleteCompany(id);
             res.json({ ok: true });
         } catch (e) {
             res.status(503).json({ error: e?.message || 'store unavailable' });
