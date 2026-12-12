@@ -56,7 +56,6 @@
 	setCityOptions();
 
 	var MAX_PHOTOS = 4;
-	var MAX_PHOTO_BYTES = 60 * 1024;
 	var photoFiles = [];
 	var photoUid = 0;
 	var cameraBtn = document.getElementById('owg-camera-btn');
@@ -68,6 +67,9 @@
 	function formatBytes(bytes) {
 		if (!bytes) {
 			return '0 KB';
+		}
+		if (bytes >= 1048576) {
+			return (bytes / 1048576).toFixed(1) + ' MB';
 		}
 		return Math.round(bytes / 1024) + ' KB';
 	}
@@ -275,62 +277,41 @@
 		var source = await loadImageFile(file);
 		var width = source.width || source.naturalWidth;
 		var height = source.height || source.naturalHeight;
-		var maxDimension = 1600;
-		var qualities = [0.82, 0.76, 0.7, 0.65, 0.6, 0.55, 0.5, 0.46];
-		var best = null;
-		var canvas = null;
+		var maxDimension = 1920;
+		var scale = Math.min(1, maxDimension / Math.max(width, height));
+		var targetWidth = Math.max(1, Math.round(width * scale));
+		var targetHeight = Math.max(1, Math.round(height * scale));
 
-		for (var round = 0; round < 8; round++) {
-			var scale = Math.min(1, maxDimension / Math.max(width, height));
-			var targetWidth = Math.max(1, Math.round(width * scale));
-			var targetHeight = Math.max(1, Math.round(height * scale));
-			canvas = document.createElement('canvas');
-			canvas.width = targetWidth;
-			canvas.height = targetHeight;
-			var context = canvas.getContext('2d');
-			context.imageSmoothingEnabled = true;
-			context.imageSmoothingQuality = 'high';
-			context.drawImage(source, 0, 0, targetWidth, targetHeight);
+		var canvas = document.createElement('canvas');
+		canvas.width = targetWidth;
+		canvas.height = targetHeight;
+		var context = canvas.getContext('2d');
+		context.imageSmoothingEnabled = true;
+		context.imageSmoothingQuality = 'high';
+		context.drawImage(source, 0, 0, targetWidth, targetHeight);
 
-			for (var i = 0; i < qualities.length; i++) {
-				var blob = await canvasToBlob(canvas, 'image/webp', qualities[i]);
-				if (!blob || blob.size > MAX_PHOTO_BYTES) {
-					var jpeg = await canvasToBlob(canvas, 'image/jpeg', qualities[i]);
-					if (jpeg && (!blob || jpeg.size < blob.size)) {
-						blob = jpeg;
-					}
-				}
-				if (blob && (!best || blob.size < best.size)) {
-					best = blob;
-				}
-				if (blob && blob.size <= MAX_PHOTO_BYTES) {
-					if (source.close) { source.close(); }
-					return photoFileFrom(file, blob);
-				}
-			}
-			if (maxDimension <= 800) {
-				break;
-			}
-			maxDimension = Math.round(maxDimension * 0.82);
-		}
-
-		if (canvas) {
-			var tiny = await canvasToBlob(canvas, 'image/webp', 0.4);
-			if (!tiny || tiny.size > MAX_PHOTO_BYTES) {
-				var tinyJpeg = await canvasToBlob(canvas, 'image/jpeg', 0.4);
-				if (tinyJpeg && (!tiny || tinyJpeg.size < tiny.size)) {
-					tiny = tinyJpeg;
-				}
-			}
-			if (tiny && (!best || tiny.size < best.size)) {
-				best = tiny;
+		// Lossless PNG first. Only a very large PNG falls back to high-quality
+		// WebP/JPEG so the upload stays under the server ceiling.
+		var limit = 7.5 * 1024 * 1024;
+		var blob = await canvasToBlob(canvas, 'image/png', 1);
+		if (!blob || blob.size > limit) {
+			var webp = await canvasToBlob(canvas, 'image/webp', 0.92);
+			if (webp && (!blob || webp.size < blob.size)) {
+				blob = webp;
 			}
 		}
+		if (!blob || blob.size > limit) {
+			var jpeg = await canvasToBlob(canvas, 'image/jpeg', 0.92);
+			if (jpeg && (!blob || jpeg.size < blob.size)) {
+				blob = jpeg;
+			}
+		}
+
 		if (source.close) { source.close(); }
-		if (best && best.size <= MAX_PHOTO_BYTES) {
-			return photoFileFrom(file, best);
+		if (!blob) {
+			throw new Error('Could not prepare this photo.');
 		}
-		throw new Error('Could not reduce this photo below 60 KB. Try a different photo.');
+		return photoFileFrom(file, blob);
 	}
 
 	if (cameraBtn && photoInput) {

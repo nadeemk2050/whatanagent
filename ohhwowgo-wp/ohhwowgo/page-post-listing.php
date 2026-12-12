@@ -189,7 +189,7 @@ get_header();
 					<div class="owg-up-head">
 						<div>
 							<span class="owg-up-title"><?php esc_html_e( 'Photos', 'ohhwowgo' ); ?></span>
-							<span class="hint"><?php esc_html_e( 'Add up to 4 photos from your camera or gallery. Each photo is optimised to 60 KB automatically — the first is the cover.', 'ohhwowgo' ); ?></span>
+							<span class="hint"><?php esc_html_e( 'Add up to 4 photos from your camera or gallery. Photos are saved in high quality (PNG) and only resized if very large — the first is the cover.', 'ohhwowgo' ); ?></span>
 						</div>
 						<span class="owg-up-count" id="owg-photo-count">0 / 4</span>
 					</div>

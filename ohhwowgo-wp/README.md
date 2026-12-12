@@ -162,10 +162,12 @@ least 44px tall, and the header/footer respect phone safe areas.
 
 - `/post/` has no account requirement: name, WhatsApp, title, description, category, market,
   city, price, optional area/condition, up to 4 photos, and the rules checkbox.
-- Photos can be **taken with the camera or chosen from the gallery**. The browser compresses
-  each one to **60 KB or less** (WebP where supported) before upload; the server re-checks and
-  compresses again, so a 12 MP phone photo still arrives small without visible quality loss.
+- Photos can be **taken with the camera or chosen from the gallery**. The browser saves them as
+  **high-quality PNG** (WebP/JPEG fallback only if a PNG would exceed the upload ceiling) and only
+  resizes images larger than 1920px. Nothing is squeezed to a byte target.
 - The first photo is the cover; the upload box also supports drag-and-drop and clipboard paste.
+- Every photo gets a search-friendly file name (from the ad title) and descriptive alt text
+  (title, category, city and market).
 - **Cosmetics** has its own category, and an optional **product website** field adds a
   “Visit product website” button to the ad (useful when a cosmetics seller has their own shop).
 - The server validates everything, normalises `050…` to `971…` (UAE) / `968…` (Oman), checks a honeypot and

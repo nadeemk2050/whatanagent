@@ -12,9 +12,9 @@
 defined( 'ABSPATH' ) || exit;
 
 const OWG_MAX_PHOTOS   = 4;
-const OWG_MAX_PHOTO_MB = 6;
+const OWG_MAX_PHOTO_MB = 8;
 const OWG_LISTING_DAYS = 30;
-const OWG_TARGET_PHOTO_BYTES = 61440; // 60 KB, after client-side optimisation.
+const OWG_PHOTO_MAX_DIMENSION = 2560;
 
 add_action( 'admin_post_nopriv_owg_submit_listing', 'owg_handle_submit_listing' );
 add_action( 'admin_post_owg_submit_listing', 'owg_handle_submit_listing' );
@@ -362,22 +362,20 @@ function owg_create_listing( array $data ) {
 }
 
 /**
- * Shrink an uploaded image to a byte target while keeping it as large and as
- * sharp as the target allows. Prefers reducing quality first, then dimensions.
+ * Keep the uploaded image close to its original quality. Nothing is squeezed to
+ * a byte target: the image is only resized when it is very large or when the
+ * file would exceed the upload ceiling.
  *
- * @param string $file      Absolute path to the image.
- * @param string $mime      Image mime type.
- * @param int    $max_bytes Target size in bytes (default 60 KB).
- * @return bool True when the file is at or below the target.
+ * @param string $file Absolute path to the image.
+ * @param string $mime Image mime type.
+ * @return bool
  */
-function owg_compress_image_file( string $file, string $mime, int $max_bytes = OWG_TARGET_PHOTO_BYTES ): bool {
+function owg_optimize_image_file( string $file, string $mime ): bool {
 	if ( ! $file || ! is_file( $file ) ) {
 		return false;
 	}
-	$current = (int) @filesize( $file );
-	if ( $current > 0 && $current <= $max_bytes ) {
-		return true;
-	}
+	$limit = OWG_MAX_PHOTO_MB * 1024 * 1024;
+	$size  = (int) @filesize( $file );
 	if ( ! function_exists( 'wp_get_image_editor' ) ) {
 		return false;
 	}
@@ -387,15 +385,20 @@ function owg_compress_image_file( string $file, string $mime, int $max_bytes = O
 		return false;
 	}
 
-	$mime = in_array( $mime, array( 'image/jpeg', 'image/webp', 'image/png' ), true ) ? $mime : 'image/jpeg';
-	$ext  = 'image/webp' === $mime ? 'webp' : ( 'image/png' === $mime ? 'png' : 'jpg' );
-	$size = $editor->get_size();
-	if ( ! empty( $size['width'] ) && max( (int) $size['width'], (int) $size['height'] ) > 1600 ) {
-		$editor->resize( 1600, 1600, false );
+	$dim = $editor->get_size();
+	$max = max( (int) ( $dim['width'] ?? 0 ), (int) ( $dim['height'] ?? 0 ) );
+	if ( $max <= OWG_PHOTO_MAX_DIMENSION && $size <= $limit ) {
+		return true;
 	}
 
-	$quality = 82;
-	for ( $attempt = 0; $attempt < 14; $attempt++ ) {
+	$mime = in_array( $mime, array( 'image/jpeg', 'image/webp', 'image/png' ), true ) ? $mime : 'image/jpeg';
+	$ext  = 'image/webp' === $mime ? 'webp' : ( 'image/png' === $mime ? 'png' : 'jpg' );
+	if ( $max > OWG_PHOTO_MAX_DIMENSION ) {
+		$editor->resize( OWG_PHOTO_MAX_DIMENSION, OWG_PHOTO_MAX_DIMENSION, false );
+	}
+
+	$quality = 92;
+	for ( $attempt = 0; $attempt < 6; $attempt++ ) {
 		$editor->set_quality( $quality );
 		$tmp   = $file . '.owg-' . $attempt . '.' . $ext;
 		$saved = $editor->save( $tmp, $mime );
@@ -405,7 +408,7 @@ function owg_compress_image_file( string $file, string $mime, int $max_bytes = O
 		}
 		$out   = (string) $saved['path'];
 		$bytes = (int) @filesize( $out );
-		if ( $bytes > 0 && $bytes <= $max_bytes ) {
+		if ( $bytes > 0 && $bytes <= $limit ) {
 			$ok = @rename( $out, $file );
 			if ( ! $ok ) {
 				$ok = @copy( $out, $file );
@@ -415,22 +418,86 @@ function owg_compress_image_file( string $file, string $mime, int $max_bytes = O
 		}
 		@unlink( $out );
 
-		if ( $quality > 45 ) {
-			$quality -= 8;
-			continue;
-		}
-
-		$size = $editor->get_size();
-		$w    = max( 1, (int) round( (int) $size['width'] * 0.85 ) );
-		$h    = max( 1, (int) round( (int) $size['height'] * 0.85 ) );
+		$dim = $editor->get_size();
+		$w   = max( 1, (int) round( (int) $dim['width'] * 0.85 ) );
+		$h   = max( 1, (int) round( (int) $dim['height'] * 0.85 ) );
 		if ( $w < 640 || $h < 640 ) {
 			return false;
 		}
 		$editor->resize( $w, $h, false );
-		$quality = 62;
+		$quality = 90;
 	}
 
 	return false;
+}
+
+/**
+ * A clean, search-friendly file name for an uploaded photo.
+ *
+ * @param string $title Listing title.
+ * @param int    $index 1-based photo number.
+ * @return string
+ */
+function owg_seo_photo_basename( string $title, int $index ): string {
+	$base = sanitize_title( $title );
+	if ( '' === $base ) {
+		$base = 'ohhwowgo-photo';
+	}
+	return $base . '-' . max( 1, $index );
+}
+
+/**
+ * Rename an uploaded file to its SEO name without changing the extension.
+ *
+ * @param string $file  Absolute path.
+ * @param string $title Listing title.
+ * @param int    $index 1-based photo number.
+ * @return string The new path (or the original on failure).
+ */
+function owg_rename_uploaded_photo( string $file, string $title, int $index ): string {
+	if ( ! $file || ! is_file( $file ) ) {
+		return $file;
+	}
+	$info = pathinfo( $file );
+	$ext  = isset( $info['extension'] ) ? strtolower( (string) $info['extension'] ) : 'jpg';
+	$dir  = (string) ( $info['dirname'] ?? '' );
+	if ( '' === $dir || ! is_dir( $dir ) ) {
+		return $file;
+	}
+	$name = wp_unique_filename( $dir, owg_seo_photo_basename( $title, $index ) . '.' . $ext );
+	$new  = trailingslashit( $dir ) . $name;
+	return @rename( $file, $new ) ? $new : $file;
+}
+
+/**
+ * SEO alt text for a listing photo.
+ *
+ * @param int $post_id Listing ID.
+ * @param int $index   1-based photo number.
+ * @return string
+ */
+function owg_photo_alt_text( int $post_id, int $index ): string {
+	$title    = get_the_title( $post_id );
+	$category = owg_get_category( owg_listing_category( $post_id ) );
+	$city     = owg_listing_city_label( $post_id );
+	$market   = owg_get_market( owg_listing_market( $post_id ) );
+
+	$parts = array( $title );
+	if ( $category ) {
+		$parts[] = (string) $category['name'];
+	}
+	if ( $city ) {
+		$parts[] = $city;
+	}
+	if ( $market ) {
+		$parts[] = (string) $market['name'];
+	}
+
+	$alt = implode( ' – ', array_filter( $parts ) );
+	if ( $index > 1 ) {
+		$alt .= ' – photo ' . $index;
+	}
+	return $alt;
 }
 
 /**
@@ -485,9 +552,10 @@ function owg_store_photos( int $post_id, string $title ): int {
 			continue;
 		}
 
-		// Client-side optimisation gets most photos to 60 KB. This is the
-		// server-side safety net for a browser that skipped the script.
-		owg_compress_image_file( (string) $uploaded['file'], (string) $checked['type'] );
+		// Keep the original quality. This only resizes a genuinely huge image
+		// or re-encodes when the file would exceed the upload ceiling.
+		owg_optimize_image_file( (string) $uploaded['file'], (string) $checked['type'] );
+		$uploaded['file'] = owg_rename_uploaded_photo( (string) $uploaded['file'], $title, $stored + 1 );
 
 		$attachment = array(
 			'post_mime_type' => (string) $checked['type'],
@@ -502,7 +570,7 @@ function owg_store_photos( int $post_id, string $title ): int {
 
 		$metadata = wp_generate_attachment_metadata( $attach_id, $uploaded['file'] );
 		wp_update_attachment_metadata( $attach_id, $metadata );
-		update_post_meta( $attach_id, '_wp_attachment_image_alt', $title );
+		update_post_meta( $attach_id, '_wp_attachment_image_alt', owg_photo_alt_text( $post_id, $stored + 1 ) );
 
 		if ( ! $first_done ) {
 			set_post_thumbnail( $post_id, $attach_id );

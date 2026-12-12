@@ -2032,7 +2032,7 @@ export function registerWorkshopRoutes(app, db) {
       let buf;
       try { buf = Buffer.from(data, 'base64'); } catch (e) { return bad(res, 'Could not read the photo.'); }
       if (!buf || !buf.length) return bad(res, 'Could not read the photo.');
-      if (buf.length > 6 * 1024 * 1024) return bad(res, 'Each photo must be under 6 MB.');
+      if (buf.length > 8 * 1024 * 1024) return bad(res, 'Each photo must be under 8 MB.');
 
       const name = sstr(b.name, 120) || ('photo.' + (type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg'));
       const r = await wpUpload(site, key, { name, type, buf, title: sstr(b.title, 120) });

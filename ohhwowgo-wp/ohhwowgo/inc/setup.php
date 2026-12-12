@@ -19,19 +19,19 @@ function owg_setup(): void {
 	add_theme_support( 'automatic-feed-links' );
 
 	add_image_size( 'owg-card', 640, 480, true );
-	add_image_size( 'owg-hero', 1200, 750, true );
+	add_image_size( 'owg-hero', 1600, 1000, true );
 	add_image_size( 'owg-thumb', 240, 180, true );
 
 	add_filter(
 		'jpeg_quality',
 		static function () {
-			return 82;
+			return 90;
 		}
 	);
 	add_filter(
 		'big_image_size_threshold',
 		static function () {
-			return 1600;
+			return 2560;
 		}
 	);
 	add_filter(

@@ -486,6 +486,9 @@ function owg_rest_admin_listing( WP_REST_Request $request ) {
 	}
 
 	$photos = owg_rest_attach_photos( (int) $post_id, $request->get_param( 'photos' ), $data['title'] );
+	foreach ( $photos as $index => $attachment_id ) {
+		update_post_meta( (int) $attachment_id, '_wp_attachment_image_alt', owg_photo_alt_text( (int) $post_id, (int) $index + 1 ) );
+	}
 
 	return new WP_REST_Response(
 		array(
@@ -544,7 +547,7 @@ function owg_rest_attach_photos( int $post_id, $photos, string $title ): array {
 		if ( $downloaded ) {
 			$path = get_attached_file( $attachment_id );
 			$mime = (string) get_post_mime_type( $attachment_id );
-			if ( $path && owg_compress_image_file( $path, $mime ) ) {
+			if ( $path && owg_optimize_image_file( $path, $mime ) ) {
 				$metadata = wp_generate_attachment_metadata( $attachment_id, $path );
 				wp_update_attachment_metadata( $attachment_id, $metadata );
 			}
@@ -566,8 +569,7 @@ function owg_rest_attach_photos( int $post_id, $photos, string $title ): array {
 }
 
 /**
- * Upload one manager photo, compress it to the 60 KB target and return its
- * attachment id. The workshop sends the already-compressed file here.
+ * Upload one manager photo at high quality and return its attachment id.
  *
  * @param WP_REST_Request $request Request.
  * @return WP_REST_Response|WP_Error
@@ -596,6 +598,8 @@ function owg_rest_admin_media( WP_REST_Request $request ) {
 	require_once ABSPATH . 'wp-admin/includes/media.php';
 	require_once ABSPATH . 'wp-admin/includes/image.php';
 
+	$title = sanitize_text_field( (string) $request->get_param( 'title' ) ) ?: 'Workshop photo';
+
 	$uploaded = wp_handle_upload(
 		$photo,
 		array(
@@ -611,9 +615,9 @@ function owg_rest_admin_media( WP_REST_Request $request ) {
 		return new WP_Error( 'owg_media', (string) ( $uploaded['error'] ?? 'Upload failed.' ), array( 'status' => 500 ) );
 	}
 
-	owg_compress_image_file( (string) $uploaded['file'], $mime );
+	owg_optimize_image_file( (string) $uploaded['file'], $mime );
+	$uploaded['file'] = owg_rename_uploaded_photo( (string) $uploaded['file'], $title, 1 );
 
-	$title     = sanitize_text_field( (string) $request->get_param( 'title' ) ) ?: 'Workshop photo';
 	$attach_id = wp_insert_attachment(
 		array(
 			'post_mime_type' => $mime,
