@@ -609,27 +609,53 @@ export function registerAccProRoutes(app) {
     };
 
     app.get(`${base}/company/:companyId/records`, async (req, res) => {
-        const ctx = await guardCompany(req, res);
-        if (!ctx) return;
+        const user = await requireUser(req, res);
+        if (!user) return;
         try {
+            const s = getAccProStore();
+            const id = String(req.params.companyId);
             const since = Number(req.query.since) || 0;
             const limit = Math.min(MAX_PULL_LIMIT, Math.max(1, Number(req.query.limit) || MAX_PULL_LIMIT));
-            res.json(ctx.store.pullRecords(ctx.company.id, since, limit));
+            const company = s.getCompany(id);
+            // Empty page for a company we have never seen: nothing to leak, no 404 noise
+            // from the 45s background sync.
+            if (!company) return res.json({ records: [], cursor: since, hasMore: false });
+            if (!ownsCompany(company, user)) return res.status(403).json({ error: 'Not your company' });
+            res.json(s.pullRecords(id, since, limit));
         } catch (e) {
             res.status(503).json({ error: e?.message || 'store unavailable' });
         }
     });
 
     app.post(`${base}/company/:companyId/records`, async (req, res) => {
-        const ctx = await guardCompany(req, res);
-        if (!ctx) return;
+        const user = await requireUser(req, res);
+        if (!user) return;
         try {
+            const s = getAccProStore();
+            const id = String(req.params.companyId);
             const records = Array.isArray(req.body?.records) ? req.body.records : null;
             if (!records) return res.status(400).json({ error: 'records[] is required' });
             if (records.length > MAX_RECORDS_PER_PUSH) {
                 return res.status(413).json({ error: `At most ${MAX_RECORDS_PER_PUSH} records per request` });
             }
-            const result = ctx.store.pushRecords(ctx.company.id, records);
+
+            // The desktop app pushes its first batch before it registers the company,
+            // so the registry row is created on demand from the token's identity.
+            let company = s.getCompany(id);
+            if (!company) {
+                company = s.upsertCompany({
+                    id,
+                    name: String(req.body?.companyName || 'Untitled Company').trim(),
+                    ownerUid: user.uid,
+                    ownerEmail: user.email,
+                    createdBy: user.email,
+                    stats: null
+                });
+            } else if (!ownsCompany(company, user)) {
+                return res.status(403).json({ error: 'Not your company' });
+            }
+
+            const result = s.pushRecords(company.id, records);
             res.json({ ok: true, ...result });
         } catch (e) {
             res.status(503).json({ error: e?.message || 'store unavailable' });
