@@ -153,14 +153,22 @@ function createSqliteStore() {
                     doc_ts = excluded.doc_ts,
                     updated_at = excluded.updated_at,
                     deleted = excluded.deleted`);
-            for (const record of records) {
-                if (!record || !record.id) continue;
-                const at = nowMonotonic();
-                insert.run(String(companyId), String(record.id), String(record.collectionName || ''),
-                    JSON.stringify(record.data === undefined ? {} : record.data),
-                    Number(record.timestamp) || at, at, record.deleted ? 1 : 0);
-                upserted++;
-                cursor = at;
+            // One transaction per batch: without it SQLite commits (and fsyncs) 1500 times.
+            db.exec('BEGIN');
+            try {
+                for (const record of records) {
+                    if (!record || !record.id) continue;
+                    const at = nowMonotonic();
+                    insert.run(String(companyId), String(record.id), String(record.collectionName || ''),
+                        JSON.stringify(record.data === undefined ? {} : record.data),
+                        Number(record.timestamp) || at, at, record.deleted ? 1 : 0);
+                    upserted++;
+                    cursor = at;
+                }
+                db.exec('COMMIT');
+            } catch (batchErr) {
+                try { db.exec('ROLLBACK'); } catch (_e) { /* already rolled back */ }
+                throw batchErr;
             }
             const countRow = db.prepare('SELECT COUNT(*) AS c FROM accpro_record WHERE company_id = ? AND deleted = 0').get(String(companyId));
             db.prepare('UPDATE accpro_company SET record_count = ?, last_synced_at = ?, updated_at = ? WHERE company_id = ?')
