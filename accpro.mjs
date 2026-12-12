@@ -369,11 +369,18 @@ export const getAccProStore = () => {
 
 let adminAuthPromise = null;
 
+/** firebase-admin is CJS; ESM interop has varied across versions. Find the real API. */
+const resolveAdminSdk = (mod) => {
+    const candidates = [mod && mod.default && mod.default.default, mod && mod.default, mod];
+    return candidates.find((candidate) => candidate && typeof candidate.auth === 'function') || null;
+};
+
 const getFirebaseAuth = async () => {
     if (!adminAuthPromise) {
         adminAuthPromise = (async () => {
             const mod = await import('firebase-admin');
-            const admin = mod.default || mod;
+            const admin = resolveAdminSdk(mod);
+            if (!admin) throw new Error('firebase-admin auth API not found in module');
             if (!admin.apps || admin.apps.length === 0) admin.initializeApp();
             return admin.auth();
         })().catch((err) => {
@@ -425,13 +432,17 @@ const verifyAnyIdToken = async (idToken) => {
             const decoded = await auth.verifyIdToken(idToken);
             return { uid: decoded.uid, email: String(decoded.email || '').toLowerCase() };
         } catch (e) {
+            const code = String(e?.code || '');
             const message = String(e?.message || '');
-            // Wrong project / missing credentials: stop retrying admin, use the lookup.
-            if (/aud|audience|project|issuer|credential|permission/i.test(message)) {
+            // A real auth/* rejection is just a bad token. Anything else means the admin
+            // SDK cannot serve this project (wrong project, no credentials, bad interop),
+            // so switch to the lookup once instead of retrying on every request.
+            const tokenProblem = code.startsWith('auth/') && !/aud|audience|project|issuer/i.test(message);
+            if (tokenProblem) {
+                console.warn('[ACCPRO] admin verify rejected token:', code);
+            } else {
                 adminVerificationUnusable = true;
                 console.warn('[ACCPRO] admin SDK cannot verify ACCPRO tokens, using token lookup:', message);
-            } else {
-                console.warn('[ACCPRO] admin verify failed:', e?.code || message);
             }
         }
     }
