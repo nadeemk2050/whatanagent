@@ -1,0 +1,628 @@
+// ============================================================================
+// 🏢 ACCPRO DATA CENTRE — company records synced from the ACCPRO desktop app
+// ============================================================================
+// ACCPRO users can make a company live either on Firebase (original) or on this
+// VPS. This module is the VPS side of that second option.
+//
+// Storage: SQLite (node:sqlite, Node 22.5+) with a JSON-file fallback for older
+// Node — same two-mode approach as commissionApi.mjs, so the server always runs.
+//   data/accpro/accpro.db     (preferred)
+//   data/accpro/accpro.json   (fallback)
+//
+// Identity: the desktop app sends its Firebase ID token. We verify it with
+// firebase-admin and key every company to that UID. Licensing stays in Firebase,
+// so a VPS company is still a licensed company.
+//
+// Browser access for the /accpro/ dashboard uses the workshop admin token
+// (x-admin-token, same as admin.html), fail-closed when ADMIN_TOKEN is unset.
+// ============================================================================
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = process.env.ACCPRO_DATA_DIR || path.join(__dirname, 'data', 'accpro');
+const DB_FILE = path.join(DATA_DIR, 'accpro.db');
+const JSON_FILE = path.join(DATA_DIR, 'accpro.json');
+const MAX_RECORDS_PER_PUSH = 500;
+const MAX_PULL_LIMIT = 1000;
+const VERSION = '1.0.0';
+
+const require = createRequire(import.meta.url);
+
+let DatabaseSync = null;
+try { ({ DatabaseSync } = require('node:sqlite')); } catch (_e) { DatabaseSync = null; }
+
+let store = null;
+let lastUpdatedAt = 0;
+
+const nowMonotonic = () => {
+    const now = Date.now();
+    lastUpdatedAt = now > lastUpdatedAt ? now : lastUpdatedAt + 1;
+    return lastUpdatedAt;
+};
+
+const ensureDir = () => { try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (_e) { /* exists */ } };
+
+// ──────────────────────────────────────────────────────────────── SQLite store
+
+function createSqliteStore() {
+    if (!DatabaseSync) return null;
+    ensureDir();
+    const db = new DatabaseSync(DB_FILE);
+    db.exec('PRAGMA journal_mode = WAL;');
+    db.exec('PRAGMA synchronous = NORMAL;');
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS accpro_company (
+            company_id     TEXT PRIMARY KEY,
+            name           TEXT NOT NULL,
+            owner_uid      TEXT NOT NULL,
+            owner_email    TEXT,
+            created_by     TEXT,
+            stats          TEXT,
+            record_count   INTEGER NOT NULL DEFAULT 0,
+            created_at     INTEGER NOT NULL,
+            updated_at     INTEGER NOT NULL,
+            last_synced_at INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS accpro_record (
+            company_id      TEXT NOT NULL,
+            id              TEXT NOT NULL,
+            collection_name TEXT NOT NULL,
+            body            TEXT NOT NULL,
+            doc_ts          INTEGER NOT NULL,
+            updated_at      INTEGER NOT NULL,
+            deleted         INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (company_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_accpro_record_updated
+            ON accpro_record (company_id, updated_at);
+    `);
+
+    try {
+        const row = db.prepare('SELECT MAX(updated_at) AS m FROM accpro_record').get();
+        if (row && Number(row.m) > lastUpdatedAt) lastUpdatedAt = Number(row.m);
+    } catch (_e) { /* empty table */ }
+
+    const readCompany = (id) => {
+        const row = db.prepare('SELECT * FROM accpro_company WHERE company_id = ?').get(String(id));
+        if (!row) return null;
+        return {
+            id: row.company_id,
+            name: row.name,
+            ownerUid: row.owner_uid,
+            ownerEmail: row.owner_email || '',
+            createdBy: row.created_by || '',
+            stats: row.stats ? JSON.parse(row.stats) : null,
+            recordCount: Number(row.record_count) || 0,
+            createdAt: Number(row.created_at) || 0,
+            updatedAt: Number(row.updated_at) || 0,
+            lastSyncedAt: Number(row.last_synced_at) || 0
+        };
+    };
+
+    return {
+        mode: 'sqlite',
+        file: DB_FILE,
+
+        getCompany: readCompany,
+
+        listCompanies() {
+            return db.prepare('SELECT company_id FROM accpro_company ORDER BY updated_at DESC')
+                .all()
+                .map((row) => readCompany(row.company_id))
+                .filter(Boolean);
+        },
+
+        upsertCompany(company) {
+            const existing = readCompany(company.id);
+            const at = nowMonotonic();
+            if (!existing) {
+                db.prepare(`INSERT INTO accpro_company
+                    (company_id, name, owner_uid, owner_email, created_by, stats, record_count, created_at, updated_at, last_synced_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`)
+                    .run(company.id, company.name, company.ownerUid, company.ownerEmail || '',
+                        company.createdBy || '', company.stats ? JSON.stringify(company.stats) : null,
+                        at, at, at);
+            } else {
+                db.prepare(`UPDATE accpro_company SET name = ?, stats = ?, updated_at = ?, last_synced_at = ?
+                    WHERE company_id = ?`)
+                    .run(company.name || existing.name,
+                        company.stats ? JSON.stringify(company.stats) : JSON.stringify(existing.stats || null),
+                        at, at, company.id);
+            }
+            return readCompany(company.id);
+        },
+
+        deleteCompany(id) {
+            db.prepare('DELETE FROM accpro_record WHERE company_id = ?').run(String(id));
+            db.prepare('DELETE FROM accpro_company WHERE company_id = ?').run(String(id));
+        },
+
+        pushRecords(companyId, records) {
+            let upserted = 0;
+            let cursor = 0;
+            const insert = db.prepare(`INSERT INTO accpro_record
+                (company_id, id, collection_name, body, doc_ts, updated_at, deleted)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(company_id, id) DO UPDATE SET
+                    collection_name = excluded.collection_name,
+                    body = excluded.body,
+                    doc_ts = excluded.doc_ts,
+                    updated_at = excluded.updated_at,
+                    deleted = excluded.deleted`);
+            for (const record of records) {
+                if (!record || !record.id) continue;
+                const at = nowMonotonic();
+                insert.run(String(companyId), String(record.id), String(record.collectionName || ''),
+                    JSON.stringify(record.data === undefined ? {} : record.data),
+                    Number(record.timestamp) || at, at, record.deleted ? 1 : 0);
+                upserted++;
+                cursor = at;
+            }
+            const countRow = db.prepare('SELECT COUNT(*) AS c FROM accpro_record WHERE company_id = ? AND deleted = 0').get(String(companyId));
+            db.prepare('UPDATE accpro_company SET record_count = ?, last_synced_at = ?, updated_at = ? WHERE company_id = ?')
+                .run(Number(countRow?.c) || 0, nowMonotonic(), nowMonotonic(), String(companyId));
+            return { upserted, cursor };
+        },
+
+        pullRecords(companyId, since, limit) {
+            const rows = db.prepare(`SELECT * FROM accpro_record
+                WHERE company_id = ? AND updated_at > ?
+                ORDER BY updated_at ASC LIMIT ?`)
+                .all(String(companyId), Number(since) || 0, limit);
+            return decodePage(rows, since);
+        },
+
+        companyBytes(companyId) {
+            const row = db.prepare('SELECT SUM(LENGTH(body)) AS b FROM accpro_record WHERE company_id = ?').get(String(companyId));
+            return Number(row?.b) || 0;
+        },
+
+        backup(companyId) {
+            const rows = db.prepare('SELECT * FROM accpro_record WHERE company_id = ? ORDER BY updated_at ASC')
+                .all(String(companyId));
+            return { company: readCompany(companyId), records: decodePage(rows, 0).records };
+        },
+
+        summary() {
+            const companies = db.prepare('SELECT COUNT(*) AS c FROM accpro_company').get();
+            const records = db.prepare('SELECT COUNT(*) AS c, SUM(LENGTH(body)) AS b FROM accpro_record WHERE deleted = 0').get();
+            return {
+                companies: Number(companies?.c) || 0,
+                records: Number(records?.c) || 0,
+                bytes: Number(records?.b) || 0
+            };
+        }
+    };
+}
+
+// ──────────────────────────────────────────────────────────────── JSON store
+
+function createJsonStore() {
+    ensureDir();
+    let data = { companies: {}, records: {} };
+    try {
+        if (fs.existsSync(JSON_FILE)) {
+            const parsed = JSON.parse(fs.readFileSync(JSON_FILE, 'utf8'));
+            if (parsed && typeof parsed === 'object') {
+                data = { companies: parsed.companies || {}, records: parsed.records || {} };
+            }
+        }
+    } catch (e) {
+        console.warn('[ACCPRO] ignoring unreadable store file:', e?.message || e);
+    }
+
+    const flush = () => {
+        try {
+            const tmp = `${JSON_FILE}.tmp`;
+            fs.writeFileSync(tmp, JSON.stringify(data));
+            fs.renameSync(tmp, JSON_FILE);
+        } catch (e) {
+            console.error('[ACCPRO] could not persist store:', e?.message || e);
+        }
+    };
+
+    for (const records of Object.values(data.records)) {
+        for (const record of Object.values(records)) {
+            if (Number(record.updatedAt) > lastUpdatedAt) lastUpdatedAt = Number(record.updatedAt);
+        }
+    }
+
+    const listFor = (companyId) => (data.records[String(companyId)] = data.records[String(companyId)] || {});
+
+    const view = (companyId) => {
+        const company = data.companies[String(companyId)];
+        if (!company) return null;
+        return {
+            ...company,
+            recordCount: Object.values(listFor(companyId)).filter((r) => !r.deleted).length
+        };
+    };
+
+    return {
+        mode: 'json',
+        file: JSON_FILE,
+
+        getCompany: view,
+
+        listCompanies() {
+            return Object.keys(data.companies)
+                .map(view)
+                .filter(Boolean)
+                .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        },
+
+        upsertCompany(company) {
+            const at = nowMonotonic();
+            const existing = data.companies[String(company.id)] || {};
+            data.companies[String(company.id)] = {
+                id: String(company.id),
+                name: company.name || existing.name || 'Untitled',
+                ownerUid: company.ownerUid || existing.ownerUid || '',
+                ownerEmail: company.ownerEmail || existing.ownerEmail || '',
+                createdBy: company.createdBy || existing.createdBy || '',
+                stats: company.stats || existing.stats || null,
+                createdAt: existing.createdAt || at,
+                updatedAt: at,
+                lastSyncedAt: at
+            };
+            listFor(company.id);
+            flush();
+            return view(company.id);
+        },
+
+        deleteCompany(id) {
+            delete data.records[String(id)];
+            delete data.companies[String(id)];
+            flush();
+        },
+
+        pushRecords(companyId, records) {
+            const bucket = listFor(companyId);
+            let upserted = 0;
+            let cursor = 0;
+            for (const record of records) {
+                if (!record || !record.id) continue;
+                const at = nowMonotonic();
+                bucket[String(record.id)] = {
+                    id: String(record.id),
+                    collectionName: String(record.collectionName || ''),
+                    data: record.data === undefined ? {} : record.data,
+                    timestamp: Number(record.timestamp) || at,
+                    updatedAt: at,
+                    deleted: !!record.deleted
+                };
+                upserted++;
+                cursor = at;
+            }
+            const company = data.companies[String(companyId)];
+            if (company) {
+                company.recordCount = Object.values(bucket).filter((r) => !r.deleted).length;
+                company.lastSyncedAt = nowMonotonic();
+            }
+            flush();
+            return { upserted, cursor };
+        },
+
+        pullRecords(companyId, since, limit) {
+            const rows = Object.values(listFor(companyId))
+                .filter((r) => Number(r.updatedAt) > Number(since || 0))
+                .sort((a, b) => a.updatedAt - b.updatedAt)
+                .slice(0, limit);
+            return decodePage(rows, since);
+        },
+
+        companyBytes(companyId) {
+            return Object.values(listFor(companyId))
+                .reduce((sum, record) => sum + Buffer.byteLength(JSON.stringify(record.data || {})), 0);
+        },
+
+        backup(companyId) {
+            return {
+                company: view(companyId),
+                records: decodePage(Object.values(listFor(companyId)), 0).records
+            };
+        },
+
+        summary() {
+            const companies = Object.keys(data.companies).length;
+            let records = 0;
+            let bytes = 0;
+            for (const bucket of Object.values(data.records)) {
+                for (const record of Object.values(bucket)) {
+                    if (record.deleted) continue;
+                    records++;
+                    bytes += Buffer.byteLength(JSON.stringify(record.data || {}));
+                }
+            }
+            return { companies, records, bytes };
+        }
+    };
+}
+
+/** Shared row → wire shape, so both stores return identical JSON. */
+function decodePage(rows, since) {
+    const records = rows.map((row) => ({
+        id: row.id,
+        collectionName: row.collection_name !== undefined ? row.collection_name : row.collectionName,
+        data: typeof row.body === 'string' ? safeParse(row.body) : (row.data || {}),
+        timestamp: Number(row.doc_ts !== undefined ? row.doc_ts : row.timestamp) || 0,
+        deleted: Number(row.deleted) === 1 || row.deleted === true
+    }));
+    const cursor = records.length
+        ? Math.max(...rows.map((row) => Number(row.updated_at !== undefined ? row.updated_at : row.updatedAt) || 0))
+        : Number(since) || 0;
+    return { records, cursor, hasMore: rows.length > 0 && rows.length >= MAX_PULL_LIMIT };
+}
+
+const safeParse = (text) => { try { return JSON.parse(text); } catch (_e) { return {}; } };
+
+export const getAccProStore = () => {
+    if (!store) store = createSqliteStore() || createJsonStore();
+    return store;
+};
+
+// ──────────────────────────────────────────────────────────────────── auth
+
+let adminAuthPromise = null;
+
+const getFirebaseAuth = async () => {
+    if (!adminAuthPromise) {
+        adminAuthPromise = (async () => {
+            const mod = await import('firebase-admin');
+            const admin = mod.default || mod;
+            if (!admin.apps || admin.apps.length === 0) admin.initializeApp();
+            return admin.auth();
+        })().catch((err) => {
+            adminAuthPromise = null;
+            throw err;
+        });
+    }
+    return adminAuthPromise;
+};
+
+const readBearer = (req) => {
+    const header = String(req.headers.authorization || '');
+    const match = /^Bearer\s+(.+)$/i.exec(header);
+    return match ? match[1].trim() : '';
+};
+
+const requireUser = async (req, res) => {
+    const token = readBearer(req);
+    if (!token) {
+        res.status(401).json({ error: 'Missing Firebase ID token' });
+        return null;
+    }
+    try {
+        const auth = await getFirebaseAuth();
+        const decoded = await auth.verifyIdToken(token);
+        return { uid: decoded.uid, email: (decoded.email || '').toLowerCase() };
+    } catch (e) {
+        console.warn('[ACCPRO] token rejected:', e?.message || e);
+        res.status(401).json({ error: 'Invalid or expired token' });
+        return null;
+    }
+};
+
+const adminConfigured = () => !!process.env.ADMIN_TOKEN;
+
+const adminOk = (req) => {
+    const expected = String(process.env.ADMIN_TOKEN || '');
+    if (!expected) return false;
+    const given = String(req.headers['x-admin-token'] || '');
+    if (!given || given.length !== expected.length) return false;
+    try { return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected)); } catch (_e) { return false; }
+};
+
+/** Fail-closed admin gate, mirroring makeAdminGuard's behaviour. */
+const requireAdmin = (req, res, next) => {
+    if (!adminConfigured()) {
+        return res.status(503).json({ error: 'ADMIN_TOKEN is not set on the server' });
+    }
+    if (!adminOk(req)) return res.status(401).json({ error: 'Admin token required' });
+    return next();
+};
+
+const ownsCompany = (company, user) => {
+    if (!company || !user) return false;
+    if (company.ownerUid && company.ownerUid === user.uid) return true;
+    const ownerEmail = String(company.ownerEmail || '').toLowerCase();
+    return !!user.email && !!ownerEmail && ownerEmail === user.email;
+};
+
+const publicCompany = (company) => ({
+    id: company.id,
+    name: company.name,
+    ownerEmail: company.ownerEmail || '',
+    createdBy: company.createdBy || '',
+    stats: company.stats || null,
+    recordCount: company.recordCount || 0,
+    createdAt: company.createdAt || 0,
+    updatedAt: company.updatedAt || 0,
+    lastSyncedAt: company.lastSyncedAt || 0
+});
+
+const adminCompany = (company) => ({
+    ...publicCompany(company),
+    ownerUid: company.ownerUid || '',
+    bytes: (() => { try { return getAccProStore().companyBytes(company.id); } catch (_e) { return 0; } })()
+});
+
+// ──────────────────────────────────────────────────────────────── routes
+
+export function registerAccProRoutes(app) {
+    const base = '/api/accpro';
+
+    app.get(`${base}/health`, (req, res) => {
+        const s = getAccProStore();
+        res.json({ ok: true, version: VERSION, time: Date.now(), store: s.mode });
+    });
+
+    // ---- registry (desktop clients, Firebase token) ----------------------
+    app.get(`${base}/registry`, async (req, res) => {
+        const user = await requireUser(req, res);
+        if (!user) return;
+        try {
+            const companies = getAccProStore().listCompanies()
+                .filter((company) => ownsCompany(company, user))
+                .map(publicCompany);
+            res.json({ companies });
+        } catch (e) {
+            res.status(503).json({ error: e?.message || 'store unavailable' });
+        }
+    });
+
+    app.post(`${base}/registry`, async (req, res) => {
+        const user = await requireUser(req, res);
+        if (!user) return;
+        try {
+            const body = req.body || {};
+            const companyId = String(body.companyId || '').trim();
+            if (!companyId) return res.status(400).json({ error: 'companyId is required' });
+
+            const s = getAccProStore();
+            const existing = s.getCompany(companyId);
+            if (existing && !ownsCompany(existing, user)) {
+                return res.status(403).json({ error: 'This company belongs to another account' });
+            }
+            const company = s.upsertCompany({
+                id: companyId,
+                name: String(body.name || existing?.name || 'Untitled Company').trim(),
+                ownerUid: existing?.ownerUid || user.uid,
+                ownerEmail: existing?.ownerEmail || user.email,
+                createdBy: String(body.createdBy || existing?.createdBy || user.email || ''),
+                stats: body.stats || existing?.stats || null
+            });
+            res.json({ ok: true, company: publicCompany(company) });
+        } catch (e) {
+            res.status(503).json({ error: e?.message || 'store unavailable' });
+        }
+    });
+
+    app.patch(`${base}/registry/:companyId`, async (req, res) => {
+        const user = await requireUser(req, res);
+        if (!user) return;
+        try {
+            const s = getAccProStore();
+            const id = String(req.params.companyId);
+            const existing = s.getCompany(id);
+            if (!existing) return res.status(404).json({ error: 'Unknown company' });
+            if (!ownsCompany(existing, user) && !adminOk(req)) return res.status(403).json({ error: 'Not your company' });
+            const body = req.body || {};
+            s.upsertCompany({
+                ...existing,
+                name: body.name || existing.name,
+                stats: body.stats || existing.stats
+            });
+            res.json({ ok: true });
+        } catch (e) {
+            res.status(503).json({ error: e?.message || 'store unavailable' });
+        }
+    });
+
+    app.delete(`${base}/registry/:companyId`, async (req, res) => {
+        const user = await requireUser(req, res);
+        if (!user) return;
+        try {
+            const s = getAccProStore();
+            const id = String(req.params.companyId);
+            const existing = s.getCompany(id);
+            if (!existing) return res.status(404).json({ error: 'Unknown company' });
+            if (!ownsCompany(existing, user) && !adminOk(req)) return res.status(403).json({ error: 'Not your company' });
+            s.deleteCompany(id);
+            res.json({ ok: true });
+        } catch (e) {
+            res.status(503).json({ error: e?.message || 'store unavailable' });
+        }
+    });
+
+    // ---- records (desktop clients, Firebase token) -----------------------
+    const guardCompany = async (req, res) => {
+        const user = await requireUser(req, res);
+        if (!user) return null;
+        const s = getAccProStore();
+        const id = String(req.params.companyId);
+        const company = s.getCompany(id);
+        if (!company) { res.status(404).json({ error: 'Unknown company' }); return null; }
+        if (!ownsCompany(company, user)) { res.status(403).json({ error: 'Not your company' }); return null; }
+        return { company, user, store: s };
+    };
+
+    app.get(`${base}/company/:companyId/records`, async (req, res) => {
+        const ctx = await guardCompany(req, res);
+        if (!ctx) return;
+        try {
+            const since = Number(req.query.since) || 0;
+            const limit = Math.min(MAX_PULL_LIMIT, Math.max(1, Number(req.query.limit) || MAX_PULL_LIMIT));
+            res.json(ctx.store.pullRecords(ctx.company.id, since, limit));
+        } catch (e) {
+            res.status(503).json({ error: e?.message || 'store unavailable' });
+        }
+    });
+
+    app.post(`${base}/company/:companyId/records`, async (req, res) => {
+        const ctx = await guardCompany(req, res);
+        if (!ctx) return;
+        try {
+            const records = Array.isArray(req.body?.records) ? req.body.records : null;
+            if (!records) return res.status(400).json({ error: 'records[] is required' });
+            if (records.length > MAX_RECORDS_PER_PUSH) {
+                return res.status(413).json({ error: `At most ${MAX_RECORDS_PER_PUSH} records per request` });
+            }
+            const result = ctx.store.pushRecords(ctx.company.id, records);
+            res.json({ ok: true, ...result });
+        } catch (e) {
+            res.status(503).json({ error: e?.message || 'store unavailable' });
+        }
+    });
+
+    app.delete(`${base}/company/:companyId`, async (req, res) => {
+        const ctx = await guardCompany(req, res);
+        if (!ctx) return;
+        try {
+            ctx.store.deleteCompany(ctx.company.id);
+            res.json({ ok: true });
+        } catch (e) {
+            res.status(503).json({ error: e?.message || 'store unavailable' });
+        }
+    });
+
+    // ---- dashboard (workshop admin token) --------------------------------
+    app.get(`${base}/admin/summary`, requireAdmin, (req, res) => {
+        try { res.json({ ok: true, store: getAccProStore().mode, ...getAccProStore().summary() }); }
+        catch (e) { res.status(503).json({ error: e?.message || 'store unavailable' }); }
+    });
+
+    app.get(`${base}/admin/companies`, requireAdmin, (req, res) => {
+        try { res.json({ companies: getAccProStore().listCompanies().map(adminCompany) }); }
+        catch (e) { res.status(503).json({ error: e?.message || 'store unavailable' }); }
+    });
+
+    app.get(`${base}/admin/company/:companyId/backup`, requireAdmin, (req, res) => {
+        try {
+            const backup = getAccProStore().backup(String(req.params.companyId));
+            if (!backup.company) return res.status(404).json({ error: 'Unknown company' });
+            res.setHeader('Content-Disposition',
+                `attachment; filename="accpro-${String(backup.company.name || req.params.companyId).replace(/[^\w.-]+/g, '_')}.json"`);
+            res.json({ exportedAt: new Date().toISOString(), ...backup });
+        } catch (e) {
+            res.status(503).json({ error: e?.message || 'store unavailable' });
+        }
+    });
+
+    app.delete(`${base}/admin/company/:companyId`, requireAdmin, (req, res) => {
+        try {
+            getAccProStore().deleteCompany(String(req.params.companyId));
+            res.json({ ok: true });
+        } catch (e) {
+            res.status(503).json({ error: e?.message || 'store unavailable' });
+        }
+    });
+
+    console.log(`[ACCPRO] data centre routes ready (${getAccProStore().mode} store)`);
+}
+
+export default registerAccProRoutes;

@@ -58,6 +58,7 @@ try {
 import { registerCatalogRoutes } from './cosmeticsCatalog.mjs';
 // 📦 OTACCOUNT — inventory/accounts workspace per website, stored on this VPS
 import { registerOtAccountRoutes, sitePwaProfile } from './otaccount.mjs';
+import { registerAccProRoutes } from './accpro.mjs';
 import { injectOtaccountShell } from './otaccountShell.mjs';
 import { namesFor } from './appNames.mjs';
 import { registerEcommercePwaRoutes } from './ecommercePwa.mjs';
@@ -257,6 +258,9 @@ registerCatalogRoutes(app);
 // 📦 OTACCOUNT — stock + accounts for every shop in the Workshop. Files live in
 // data/otaccount/<site>.json, so a read/write is a local disk hit, not a trip to Firebase.
 registerOtAccountRoutes(app);
+// \U0001F3E2 ACCPRO DATA CENTRE — company records synced from the ACCPRO app to this VPS.
+// Storage: data/accpro/accpro.db (SQLite when node:sqlite exists, JSON fallback otherwise).
+registerAccProRoutes(app);
 // Ã°Å¸Å½Â¯ AlignTasks: name-based staff login, team unlock gate, stamped task writes
 registerAlignRoutes(app);
 // 🛍️ OhhWowGo — the WordPress classifieds theme calls this server-side for AI drafts;
