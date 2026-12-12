@@ -456,6 +456,17 @@ const adminCompany = (company) => ({
 export function registerAccProRoutes(app) {
     const base = '/api/accpro';
 
+    // CORS: the ACCPRO app runs on cashshams.web.app / localhost, not on this host.
+    // Bearer tokens (not cookies) are used, so a wildcard origin is safe here.
+    app.use(base, (req, res, next) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization, x-admin-token');
+        res.setHeader('Access-Control-Max-Age', '86400');
+        if (req.method === 'OPTIONS') return res.status(204).end();
+        return next();
+    });
+
     app.get(`${base}/health`, (req, res) => {
         const s = getAccProStore();
         res.json({ ok: true, version: VERSION, time: Date.now(), store: s.mode });
