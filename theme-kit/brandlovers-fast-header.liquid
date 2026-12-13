@@ -1232,10 +1232,24 @@
 </script>
 
 {% comment %} Product video — rendered from the custom.video_url metafield so it shows on
-   every product page even when the base template only renders images. Falls back to
-   the product's Shopify media if the metafield is unavailable. {% endcomment %}
+   every product page even when the base template only renders images. Resolves the product
+   from the URL because rendered snippets do not inherit `product`. Falls back to the
+   product's Shopify media if the metafield is unavailable. {% endcomment %}
+{%- assign bl_video_url = '' -%}
+{%- if product and product.metafields.custom.video_url.value -%}
+  {%- assign bl_video_url = product.metafields.custom.video_url.value -%}
+{%- else -%}
+  {%- assign bl_after_products = request.path | split: '/products/' -%}
+  {%- if bl_after_products.size > 1 -%}
+    {%- assign bl_video_handle = bl_after_products[1] | split: '/' | first | split: '?' | first -%}
+    {%- assign bl_video_product = all_products[bl_video_handle] -%}
+    {%- if bl_video_product and bl_video_product.metafields.custom.video_url.value -%}
+      {%- assign bl_video_url = bl_video_product.metafields.custom.video_url.value -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endif -%}
 <script>
-  window.BL_PRODUCT_VIDEO_URL = {% if product and product.metafields.custom.video_url.value %}{{ product.metafields.custom.video_url.value | json }}{% else %}""{% endif %};
+  window.BL_PRODUCT_VIDEO_URL = {{ bl_video_url | json }};
 </script>
 <script>
   (function () {
@@ -1304,8 +1318,11 @@
     }
 
     function attempt() {
-      // Do not duplicate a video the theme already rendered itself.
-      if (document.querySelector('video, iframe[src*="youtube"], iframe[src*="vimeo"], .bl-product-video')) return;
+      if (document.querySelector('.bl-product-video')) return;
+      // Skip only if the product area itself already has a video; ignore page banners.
+      var gallery = document.querySelector('.bl-product-main-media') ||
+        document.querySelector('.product-single, .br-product-detail, .product__info-container, .product-info, main');
+      if (gallery && gallery.querySelector('video, iframe[src*="youtube"], iframe[src*="vimeo"]')) return;
       resolveUrl().then(build);
     }
 
