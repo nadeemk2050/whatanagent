@@ -37,6 +37,9 @@ try { ({ DatabaseSync } = require('node:sqlite')); } catch (_e) { DatabaseSync =
 
 let store = null;
 let lastUpdatedAt = 0;
+let lastSeq = 0;              // strictly increasing, survives restarts (see migration)
+
+const nextSeq = () => ++lastSeq;
 
 const nowMonotonic = () => {
     const now = Date.now();
@@ -54,6 +57,7 @@ function createSqliteStore() {
     const db = new DatabaseSync(DB_FILE);
     db.exec('PRAGMA journal_mode = WAL;');
     db.exec('PRAGMA synchronous = NORMAL;');
+    db.exec('PRAGMA busy_timeout = 5000;');
     db.exec(`
         CREATE TABLE IF NOT EXISTS accpro_company (
             company_id     TEXT PRIMARY KEY,
@@ -80,6 +84,21 @@ function createSqliteStore() {
         CREATE INDEX IF NOT EXISTS idx_accpro_record_updated
             ON accpro_record (company_id, updated_at);
     `);
+
+    // A monotonic sequence beats a timestamp as a cursor: millisecond collisions and
+    // clock changes cannot make a client miss records.
+    try { db.exec('ALTER TABLE accpro_record ADD COLUMN seq INTEGER NOT NULL DEFAULT 0'); } catch (_e) { /* exists */ }
+    try {
+        db.exec('CREATE INDEX IF NOT EXISTS idx_accpro_record_seq ON accpro_record (company_id, seq)');
+        const legacy = db.prepare('SELECT COUNT(*) AS c FROM accpro_record WHERE seq = 0').get();
+        if (legacy && Number(legacy.c) > 0) {
+            db.exec('UPDATE accpro_record SET seq = rowid WHERE seq = 0');
+        }
+        const maxSeq = db.prepare('SELECT MAX(seq) AS m FROM accpro_record').get();
+        lastSeq = Number(maxSeq?.m) || 0;
+    } catch (e) {
+        console.warn('[ACCPRO] seq migration:', e?.message || e);
+    }
 
     try {
         const row = db.prepare('SELECT MAX(updated_at) AS m FROM accpro_record').get();
@@ -145,25 +164,27 @@ function createSqliteStore() {
             let upserted = 0;
             let cursor = 0;
             const insert = db.prepare(`INSERT INTO accpro_record
-                (company_id, id, collection_name, body, doc_ts, updated_at, deleted)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (company_id, id, collection_name, body, doc_ts, updated_at, deleted, seq)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(company_id, id) DO UPDATE SET
                     collection_name = excluded.collection_name,
                     body = excluded.body,
                     doc_ts = excluded.doc_ts,
                     updated_at = excluded.updated_at,
-                    deleted = excluded.deleted`);
+                    deleted = excluded.deleted,
+                    seq = excluded.seq`);
             // One transaction per batch: without it SQLite commits (and fsyncs) 1500 times.
             db.exec('BEGIN');
             try {
                 for (const record of records) {
                     if (!record || !record.id) continue;
                     const at = nowMonotonic();
+                    const seq = nextSeq();
                     insert.run(String(companyId), String(record.id), String(record.collectionName || ''),
                         JSON.stringify(record.data === undefined ? {} : record.data),
-                        Number(record.timestamp) || at, at, record.deleted ? 1 : 0);
+                        Number(record.timestamp) || at, at, record.deleted ? 1 : 0, seq);
                     upserted++;
-                    cursor = at;
+                    cursor = seq;
                 }
                 db.exec('COMMIT');
             } catch (batchErr) {
@@ -178,8 +199,8 @@ function createSqliteStore() {
 
         pullRecords(companyId, since, limit) {
             const rows = db.prepare(`SELECT * FROM accpro_record
-                WHERE company_id = ? AND updated_at > ?
-                ORDER BY updated_at ASC LIMIT ?`)
+                WHERE company_id = ? AND seq > ?
+                ORDER BY seq ASC LIMIT ?`)
                 .all(String(companyId), Number(since) || 0, limit);
             return decodePage(rows, since);
         },
@@ -360,8 +381,8 @@ function decodePage(rows, since) {
         timestamp: Number(row.doc_ts !== undefined ? row.doc_ts : row.timestamp) || 0,
         deleted: Number(row.deleted) === 1 || row.deleted === true
     }));
-    const cursor = records.length
-        ? Math.max(...rows.map((row) => Number(row.updated_at !== undefined ? row.updated_at : row.updatedAt) || 0))
+    const cursor = rows.length
+        ? Math.max(...rows.map((row) => Number(row.seq) || 0))
         : Number(since) || 0;
     return { records, cursor, hasMore: rows.length > 0 && rows.length >= MAX_PULL_LIMIT };
 }
@@ -582,10 +603,10 @@ const adminCompany = (company) => ({
 // other devices immediately, instead of waiting for their 45s poll.
 const streamClients = new Map(); // companyId -> Set<res>
 
-const publishRecordChange = (companyId, cursor) => {
+const publishRecordChange = (companyId, cursor, origin = '') => {
     const clients = streamClients.get(String(companyId));
     if (!clients || clients.size === 0) return;
-    const payload = `data: ${JSON.stringify({ companyId, cursor })}\n\n`;
+    const payload = `data: ${JSON.stringify({ companyId, cursor, origin })}\n\n`;
     for (const res of clients) {
         try { res.write(payload); } catch (_e) { clients.delete(res); }
     }
@@ -757,7 +778,7 @@ export function registerAccProRoutes(app) {
             }
 
             const result = s.pushRecords(company.id, records);
-            publishRecordChange(company.id, result.cursor);
+            publishRecordChange(company.id, result.cursor, String(req.headers['x-accpro-device'] || ''));
             res.json({ ok: true, ...result });
         } catch (e) {
             res.status(503).json({ error: e?.message || 'store unavailable' });
