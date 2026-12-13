@@ -58,7 +58,7 @@ try {
 import { registerCatalogRoutes } from './cosmeticsCatalog.mjs';
 // 📦 OTACCOUNT — inventory/accounts workspace per website, stored on this VPS
 import { registerOtAccountRoutes, sitePwaProfile } from './otaccount.mjs';
-import { registerAccProRoutes } from './accpro.mjs';
+import { registerAccProRoutes, attachAccProWebSocket } from './accpro.mjs';
 import { injectOtaccountShell } from './otaccountShell.mjs';
 import { namesFor } from './appNames.mjs';
 import { registerEcommercePwaRoutes } from './ecommercePwa.mjs';
@@ -5348,6 +5348,7 @@ const server = app.listen(PORT, () => {
   console.log(`WhatsApp AI Agent running on port ${PORT}${STAGING_MODE ? ' [STAGING MODE - schedulers off]' : ''}${DRY_RUN ? ' [DRY RUN - outbound sends blocked]' : ''}`);
   startFollowUpScheduler();
 });
+attachAccProWebSocket(server);
 
 import('./antigravityWorker.mjs').then(w => w.startAntigravityWorker(db)).catch(e => console.warn('[AG WORKER INIT]', e.message));
 

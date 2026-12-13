@@ -21,6 +21,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { WebSocketServer, WebSocket } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.ACCPRO_DATA_DIR || path.join(__dirname, 'data', 'accpro');
@@ -616,18 +617,87 @@ const adminCompany = (company) => ({
 // One long-lived response per connected desktop app. Pushing a batch notifies the
 // other devices immediately, instead of waiting for their 45s poll.
 const streamClients = new Map(); // companyId -> Set<res>
+const socketClients = new Map(); // companyId -> Set<WebSocket>
 
-const publishRecordChange = (companyId, cursor, origin = '') => {
+const publishRecordChange = (companyId, cursor, origin = '', records = null) => {
     const clients = streamClients.get(String(companyId));
-    if (!clients || clients.size === 0) return;
-    const payload = `data: ${JSON.stringify({ companyId, cursor, origin })}\n\n`;
-    for (const res of clients) {
-        try {
-            res.write(payload);
-            if (typeof res.flush === 'function') res.flush();
-        } catch (_e) { clients.delete(res); }
+    const payload = { companyId, cursor, origin, ...(records ? { records } : {}) };
+    if (clients && clients.size > 0) {
+        const ssePayload = `data: ${JSON.stringify(payload)}\n\n`;
+        for (const res of clients) {
+            try {
+                res.write(ssePayload);
+                if (typeof res.flush === 'function') res.flush();
+            } catch (_e) { clients.delete(res); }
+        }
+    }
+
+    const sockets = socketClients.get(String(companyId));
+    if (sockets && sockets.size > 0) {
+        const socketPayload = JSON.stringify(payload);
+        for (const socket of sockets) {
+            try {
+                if (socket.readyState === WebSocket.OPEN) socket.send(socketPayload);
+            } catch (_e) { sockets.delete(socket); }
+        }
     }
 };
+
+export function attachAccProWebSocket(server) {
+    const wss = new WebSocketServer({ noServer: true });
+
+    server.on('upgrade', (req, socket, head) => {
+        const url = new URL(req.url || '/', 'http://localhost');
+        const match = /^\/api\/accpro\/ws\/([^/?]+)$/.exec(url.pathname);
+        if (!match) return;
+
+        wss.handleUpgrade(req, socket, head, (ws) => {
+            wss.emit('connection', ws, req, decodeURIComponent(match[1]), url);
+        });
+    });
+
+    wss.on('connection', async (socket, req, companyId, url) => {
+        const token = String(url.searchParams.get('token') || '');
+        if (!token) { socket.close(1008, 'Missing Firebase ID token'); return; }
+
+        try {
+            const user = await verifyAnyIdToken(token);
+            if (!user) { socket.close(1008, 'Invalid Firebase ID token'); return; }
+
+            const company = getAccProStore().getCompany(companyId);
+            const licence = {
+                email: String(url.searchParams.get('licenseEmail') || '').toLowerCase(),
+                key: String(url.searchParams.get('licenseKey') || '')
+            };
+            if (company && !ownsCompany(company, { ...user, licence })) {
+                socket.close(1008, 'Not your company');
+                return;
+            }
+
+            const clients = socketClients.get(companyId) || new Set();
+            socketClients.set(companyId, clients);
+            clients.add(socket);
+
+            socket.send(JSON.stringify({ companyId, connected: true }));
+            const heartbeat = setInterval(() => {
+                if (socket.readyState === WebSocket.OPEN) {
+                    socket.ping();
+                }
+            }, 15000);
+
+            socket.on('close', () => {
+                clearInterval(heartbeat);
+                clients.delete(socket);
+                if (clients.size === 0) socketClients.delete(companyId);
+            });
+            socket.on('error', () => socket.close());
+        } catch (e) {
+            socket.close(1011, e?.message || 'ACCPRO WebSocket unavailable');
+        }
+    });
+
+    return wss;
+}
 
 // ──────────────────────────────────────────────────────────────── routes
 
@@ -795,7 +865,12 @@ export function registerAccProRoutes(app) {
             }
 
             const result = s.pushRecords(company.id, records);
-            publishRecordChange(company.id, result.cursor, String(req.headers['x-accpro-device'] || ''));
+            publishRecordChange(
+                company.id,
+                result.cursor,
+                String(req.headers['x-accpro-device'] || ''),
+                records
+            );
             res.json({ ok: true, ...result });
         } catch (e) {
             res.status(503).json({ error: e?.message || 'store unavailable' });
