@@ -1253,24 +1253,40 @@
 </script>
 <script>
   (function () {
-    if (!/^\/products\//.test(window.location.pathname)) return;
+    if (window.location.pathname.indexOf('/products/') === -1) return;
     if (document.querySelector('.bl-product-video')) return;
 
+    function mediaUrlFromProduct(data) {
+      var list = (data && data.media) || [];
+      for (var i = 0; i < list.length; i++) {
+        var m = list[i] || {};
+        var type = m.media_type || m.mediaType;
+        if (type === 'external_video' && m.external_video_url) return m.external_video_url;
+        if (type === 'video') {
+          var sources = m.sources || [];
+          var chosen = null;
+          for (var j = 0; j < sources.length; j++) {
+            if (/\.mp4/i.test(sources[j].url || '')) { chosen = sources[j]; break; }
+          }
+          chosen = chosen || sources[0];
+          if (chosen && chosen.url) return chosen.url;
+        }
+      }
+      return '';
+    }
+
     function resolveUrl() {
-      if (window.BL_PRODUCT_VIDEO_URL) return Promise.resolve(window.BL_PRODUCT_VIDEO_URL);
       var match = window.location.pathname.match(/\/products\/([^\/?#]+)/);
-      if (!match) return Promise.resolve('');
-      return fetch('/products/' + match[1] + '.js')
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (p) {
-          var media = ((p && p.media) || []).filter(function (m) { return m.media_type === 'video'; })[0];
-          if (!media) return '';
-          if (media.external_video_url) return media.external_video_url;
-          var sources = media.sources || [];
-          var mp4 = sources.filter(function (s) { return /\.mp4/i.test(s.url || ''); })[0] || sources[0];
-          return (mp4 && mp4.url) || '';
-        })
-        .catch(function () { return ''; });
+      var handle = match ? match[1] : '';
+      var fromShopify = handle
+        ? fetch('/products/' + handle + '.js', { credentials: 'same-origin' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(mediaUrlFromProduct)
+            .catch(function () { return ''; })
+        : Promise.resolve('');
+      return fromShopify.then(function (url) {
+        return url || window.BL_PRODUCT_VIDEO_URL || '';
+      });
     }
 
     function build(url) {
@@ -1319,17 +1335,14 @@
 
     function attempt() {
       if (document.querySelector('.bl-product-video')) return;
-      // Skip only if the product area itself already has a video; ignore page banners.
-      var gallery = document.querySelector('.bl-product-main-media') ||
-        document.querySelector('.product-single, .br-product-detail, .product__info-container, .product-info, main');
-      if (gallery && gallery.querySelector('video, iframe[src*="youtube"], iframe[src*="vimeo"]')) return;
-      resolveUrl().then(build);
+      resolveUrl().then(function (url) {
+        if (!url) return;
+        if (!build(url)) setTimeout(function () { build(url); }, 1200);
+      });
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attempt, { once: true });
     else attempt();
-    setTimeout(attempt, 500);
-    setTimeout(attempt, 1500);
-    setTimeout(attempt, 3000);
+    [400, 1200, 2400, 4000, 7000, 10000].forEach(function (t) { setTimeout(attempt, t); });
   })();
 </script>
