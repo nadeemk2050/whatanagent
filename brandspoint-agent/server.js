@@ -7962,6 +7962,25 @@ async function readProductVideo(config, productId) {
   };
 }
 
+async function readProductMediaNodes(config, productId) {
+  const data = await shopifyGraphQL(config, `query ProductMediaNodes($id: ID!) {
+    product(id: $id) {
+      media(first: 30) { nodes { id mediaContentType status } }
+    }
+  }`, { id: `gid://shopify/Product/${productId}` });
+  return data.product?.media?.nodes || [];
+}
+
+async function readMediaStatus(config, productId, mediaId) {
+  if (!mediaId) return '';
+  try {
+    const nodes = await readProductMediaNodes(config, productId);
+    return (nodes.find((n) => String(n.id) === String(mediaId)) || {}).status || '';
+  } catch (e) {
+    return '';
+  }
+}
+
 async function setProductVideoMetafields(config, productId, fields) {
   const metafields = Object.entries(fields).map(([key, value]) => ({
     ownerId: `gid://shopify/Product/${productId}`,
@@ -8089,6 +8108,7 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
     const productId = String(req.query.productId || '').trim();
     const makeFeatured = String(req.query.makeFeatured || '1') !== '0';
     let mediaId = '';
+    let mediaStatus = '';
     let warning = '';
     if (productId) {
       try {
@@ -8122,12 +8142,16 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
           [VIDEO_METAFIELD_KEY]: url,
           [VIDEO_MEDIA_METAFIELD_KEY]: mediaId,
         });
+        mediaStatus = await readMediaStatus(config, productId, mediaId);
+        if (mediaStatus === 'FAILED') {
+          warning = 'Shopify could not process this video. Try an MP4 (H.264) file or a YouTube link.';
+        }
       } catch (e) {
         warning = e.message || 'Could not attach the video to the product.';
       }
     }
 
-    res.json({ ok: true, url, filename: fileName, bytes: buffer.length, mediaId, attached: !!mediaId, warning });
+    res.json({ ok: true, url, filename: fileName, bytes: buffer.length, mediaId, mediaStatus, attached: !!mediaId, warning });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Could not save the video.' });
   }
@@ -8144,7 +8168,8 @@ app.get('/api/product-video', async (req, res) => {
   if (!productId) return res.status(400).json({ error: 'Missing productId.' });
   try {
     const video = await readProductVideo(config, productId);
-    res.json({ videoUrl: video.url, mediaId: video.mediaId });
+    const mediaStatus = await readMediaStatus(config, productId, video.mediaId);
+    res.json({ videoUrl: video.url, mediaId: video.mediaId, mediaStatus });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -2354,6 +2354,29 @@ function App() {
     }
   };
 
+  // Poll Shopify until the uploaded video finishes processing.
+  const pollVideoStatus = async (productId) => {
+    for (let attempt = 0; attempt < 18; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      try {
+        const res = await fetch(`/api/product-video?productId=${encodeURIComponent(productId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.mediaStatus === 'READY') {
+          setStockVideoUploadMsg(`Video is ready — refresh the product page to see it. Reusable link: ${data.videoUrl || ''}`);
+          return;
+        }
+        if (data.mediaStatus === 'FAILED') {
+          setStockVideoUploadMsg('Shopify could not process this video. Try an MP4 (H.264) file or a YouTube link.');
+          return;
+        }
+      } catch (e) {
+        return;
+      }
+    }
+    setStockVideoUploadMsg('The video is still processing. Check the product page again in a few minutes.');
+  };
+
   // Upload a clip to the server and drop its reusable link into the video field.
   const uploadStockVideo = async (file) => {
     if (!file) return;
@@ -2384,7 +2407,15 @@ function App() {
       setStockEditForm((prev) => (prev ? { ...prev, videoUrl: data.url } : prev));
       if (data.attached) {
         setStockEditProduct((prev) => (prev ? { ...prev, videoUrl: data.url } : prev));
-        setStockVideoUploadMsg(`Uploaded and attached to the product — copy this link to reuse it on other websites: ${data.url}`);
+        const statusNote = data.mediaStatus === 'READY'
+          ? 'Shopify has processed it — it should appear on the product page now.'
+          : data.mediaStatus === 'FAILED'
+            ? 'Shopify could not process this video — try an MP4 (H.264) or a YouTube link.'
+            : 'Shopify is still processing the video — it appears in about a minute.';
+        setStockVideoUploadMsg(`Uploaded and attached. ${statusNote} Reusable link: ${data.url}`);
+        if (data.mediaId && stockEditProduct && stockEditProduct.id && data.mediaStatus !== 'READY' && data.mediaStatus !== 'FAILED') {
+          pollVideoStatus(String(stockEditProduct.id));
+        }
       } else if (data.warning) {
         setStockVideoUploadMsg(`Uploaded, but not attached yet: ${data.warning} — link: ${data.url}`);
       } else {
@@ -2449,6 +2480,10 @@ function App() {
     }
 
     if (Object.keys(payload).length === 2) {
+      const hasVideo = String(stockEditProduct.videoUrl || '').trim();
+      showToast(hasVideo
+        ? 'No changes to save — the video is already attached to the product.'
+        : 'No changes to save.', 'success');
       closeStockEdit();
       return;
     }
