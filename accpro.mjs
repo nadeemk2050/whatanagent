@@ -577,6 +577,20 @@ const adminCompany = (company) => ({
     bytes: (() => { try { return getAccProStore().companyBytes(company.id); } catch (_e) { return 0; } })()
 });
 
+// ─────────────────────────────────────────────────────────── live stream
+// One long-lived response per connected desktop app. Pushing a batch notifies the
+// other devices immediately, instead of waiting for their 45s poll.
+const streamClients = new Map(); // companyId -> Set<res>
+
+const publishRecordChange = (companyId, cursor) => {
+    const clients = streamClients.get(String(companyId));
+    if (!clients || clients.size === 0) return;
+    const payload = `data: ${JSON.stringify({ companyId, cursor })}\n\n`;
+    for (const res of clients) {
+        try { res.write(payload); } catch (_e) { clients.delete(res); }
+    }
+};
+
 // ──────────────────────────────────────────────────────────────── routes
 
 export function registerAccProRoutes(app) {
@@ -743,6 +757,7 @@ export function registerAccProRoutes(app) {
             }
 
             const result = s.pushRecords(company.id, records);
+            publishRecordChange(company.id, result.cursor);
             res.json({ ok: true, ...result });
         } catch (e) {
             res.status(503).json({ error: e?.message || 'store unavailable' });
@@ -761,6 +776,47 @@ export function registerAccProRoutes(app) {
             if (!ownsCompany(existing, user)) return res.status(403).json({ error: 'Not your company' });
             s.deleteCompany(id);
             res.json({ ok: true });
+        } catch (e) {
+            res.status(503).json({ error: e?.message || 'store unavailable' });
+        }
+    });
+
+    // ---- live change stream (desktop clients) ----------------------------
+    app.get(`${base}/company/:companyId/stream`, async (req, res) => {
+        const user = await requireUser(req, res);
+        if (!user) return;
+        try {
+            const companyId = String(req.params.companyId);
+            const company = getAccProStore().getCompany(companyId);
+            if (company && !ownsCompany(company, user)) {
+                return res.status(403).json({ error: 'Not your company' });
+            }
+
+            res.setHeader('Content-Type', 'text/event-stream');
+            res.setHeader('Cache-Control', 'no-cache, no-transform');
+            res.setHeader('Connection', 'keep-alive');
+            res.setHeader('X-Accel-Buffering', 'no');
+            if (typeof res.flushHeaders === 'function') res.flushHeaders();
+            res.write(': connected\n\n');
+
+            const clients = streamClients.get(companyId) || new Set();
+            streamClients.set(companyId, clients);
+            clients.add(res);
+
+            const heartbeat = setInterval(() => {
+                try { res.write(': ping\n\n'); } catch (_e) { /* closed */ }
+            }, 25000);
+
+            const cleanup = () => {
+                clearInterval(heartbeat);
+                const set = streamClients.get(companyId);
+                if (set) {
+                    set.delete(res);
+                    if (set.size === 0) streamClients.delete(companyId);
+                }
+            };
+            req.on('close', cleanup);
+            req.on('error', cleanup);
         } catch (e) {
             res.status(503).json({ error: e?.message || 'store unavailable' });
         }
