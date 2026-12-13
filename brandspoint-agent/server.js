@@ -7904,6 +7904,55 @@ const VIDEO_UPLOAD_DIR = path.join(process.cwd(), 'public', 'video');
 try { fs.mkdirSync(VIDEO_UPLOAD_DIR, { recursive: true }); } catch (e) { /* read-only disk: uploads just fail */ }
 const VIDEO_UPLOAD_EXT = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogv']);
 
+// ── Shopify staged upload ───────────────────────────────────────────────────
+// Shopify cannot download a video from a local/private/blocked host — that is
+// what "Invalid video url" means. For our own uploaded files we push the bytes
+// to Shopify with a staged upload instead, which always works.
+async function stagedUploadVideo(config, buffer, filename, mimeType) {
+  const data = await shopifyGraphQL(config, `mutation StagedUploadsCreate($input: [StagedUploadInput!]!) {
+    stagedUploadsCreate(input: $input) {
+      stagedTargets { url resourceUrl parameters { name value } }
+      userErrors { field message }
+    }
+  }`, {
+    input: [{ filename, mimeType: mimeType || 'video/mp4', resource: 'VIDEO', httpMethod: 'POST' }],
+  });
+  const errors = data.stagedUploadsCreate?.userErrors || [];
+  if (errors.length) throw new Error(errors.map((e) => e.message).join('; '));
+  const target = (data.stagedUploadsCreate?.stagedTargets || [])[0];
+  if (!target || !target.url || !target.resourceUrl) throw new Error('Shopify did not return an upload target.');
+
+  const form = new FormData();
+  for (const param of target.parameters || []) form.append(param.name, param.value);
+  form.append('file', new Blob([buffer], { type: mimeType || 'video/mp4' }), filename);
+  const upload = await globalThis.fetch(target.url, { method: 'POST', body: form });
+  if (!upload.ok) {
+    const detail = await upload.text().catch(() => '');
+    throw new Error(`Shopify upload failed (HTTP ${upload.status})${detail ? `: ${String(detail).replace(/\s+/g, ' ').slice(0, 140)}` : ''}`);
+  }
+  return target.resourceUrl;
+}
+
+function localVideoFileName(url) {
+  const raw = String(url || '');
+  try {
+    const parsed = new URL(raw);
+    const match = parsed.pathname.match(/\/video\/([A-Za-z0-9._-]+)$/);
+    if (match) return match[1];
+  } catch (e) { /* not an absolute URL */ }
+  const match = raw.match(/\/video\/([A-Za-z0-9._-]+)(?:[?#].*)?$/);
+  return match ? match[1] : '';
+}
+
+function mimeForVideoFile(name) {
+  const ext = path.extname(String(name || '')).toLowerCase();
+  if (ext === '.webm') return 'video/webm';
+  if (ext === '.mov') return 'video/quicktime';
+  if (ext === '.m4v') return 'video/x-m4v';
+  if (ext === '.ogv') return 'video/ogg';
+  return 'video/mp4';
+}
+
 async function readProductVideo(config, productId) {
   const res = await shopifyRest(config, 'GET', `products/${productId}/metafields.json?namespace=${VIDEO_METAFIELD_NAMESPACE}`);
   const all = res.json.metafields || [];
@@ -7965,6 +8014,20 @@ async function attachProductVideo(config, productId, videoUrl, options = {}) {
   }
 
   const contentType = videoMediaContentType(nextUrl);
+  let mediaInput = { originalSource: nextUrl, mediaContentType: contentType };
+
+  // Our own uploaded clips are pushed as bytes; letting Shopify fetch the URL
+  // fails for local/private hosts with "Invalid video url".
+  const localName = localVideoFileName(nextUrl);
+  if (localName) {
+    const filePath = path.join(VIDEO_UPLOAD_DIR, localName);
+    if (fs.existsSync(filePath)) {
+      const buffer = fs.readFileSync(filePath);
+      const resourceUrl = await stagedUploadVideo(config, buffer, localName, mimeForVideoFile(localName));
+      mediaInput = { originalSource: resourceUrl, mediaContentType: 'VIDEO' };
+    }
+  }
+
   const data = await shopifyGraphQL(config, `mutation ProductCreateMedia($productId: ID!, $media: [CreateMediaInput!]!) {
     productCreateMedia(productId: $productId, media: $media) {
       media { id mediaContentType status }
@@ -7972,7 +8035,7 @@ async function attachProductVideo(config, productId, videoUrl, options = {}) {
     }
   }`, {
     productId: `gid://shopify/Product/${productId}`,
-    media: [{ originalSource: nextUrl, mediaContentType: contentType }],
+    media: [mediaInput],
   });
 
   const errors = data.productCreateMedia?.mediaUserErrors || [];
@@ -8019,7 +8082,52 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
     const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
     const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
     const base = String(process.env.PUBLIC_BASE_URL || (host ? `${proto}://${host}` : '')).replace(/\/+$/, '');
-    res.json({ ok: true, url: `${base}/video/${fileName}`, filename: fileName, bytes: buffer.length });
+    const url = `${base}/video/${fileName}`;
+
+    // Attach to the open product immediately, so the clip lands on Shopify's CDN
+    // even before the form is saved.
+    const productId = String(req.query.productId || '').trim();
+    const makeFeatured = String(req.query.makeFeatured || '1') !== '0';
+    let mediaId = '';
+    let warning = '';
+    if (productId) {
+      try {
+        const config = requestConfig(req);
+        if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) throw new Error('Shopify credentials not configured.');
+        const current = await readProductVideo(config, productId);
+        await deleteProductMedia(config, productId, current.mediaId);
+        const resourceUrl = await stagedUploadVideo(config, buffer, fileName, mimeForVideoFile(fileName));
+        const mediaData = await shopifyGraphQL(config, `mutation ProductCreateMedia($productId: ID!, $media: [CreateMediaInput!]!) {
+          productCreateMedia(productId: $productId, media: $media) {
+            media { id mediaContentType status }
+            mediaUserErrors { field message code }
+          }
+        }`, { productId: `gid://shopify/Product/${productId}`, media: [{ originalSource: resourceUrl, mediaContentType: 'VIDEO' }] });
+        const mediaErrors = mediaData.productCreateMedia?.mediaUserErrors || [];
+        if (mediaErrors.length) throw new Error(mediaErrors.map((e) => e.message).join('; '));
+        mediaId = (mediaData.productCreateMedia?.media || [])[0]?.id || '';
+        if (makeFeatured && mediaId) {
+          try {
+            await shopifyGraphQL(config, `mutation ProductReorderMedia($productId: ID!, $moves: [MoveInput!]!) {
+              productReorderMedia(productId: $productId, moves: $moves) {
+                job { id }
+                mediaUserErrors { field message }
+              }
+            }`, { productId: `gid://shopify/Product/${productId}`, moves: [{ id: mediaId, newPosition: 0 }] });
+          } catch (e) {
+            console.warn('[Product Video] reorder skipped:', e.message);
+          }
+        }
+        await setProductVideoMetafields(config, productId, {
+          [VIDEO_METAFIELD_KEY]: url,
+          [VIDEO_MEDIA_METAFIELD_KEY]: mediaId,
+        });
+      } catch (e) {
+        warning = e.message || 'Could not attach the video to the product.';
+      }
+    }
+
+    res.json({ ok: true, url, filename: fileName, bytes: buffer.length, mediaId, attached: !!mediaId, warning });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Could not save the video.' });
   }

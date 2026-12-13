@@ -2364,7 +2364,10 @@ function App() {
     }
     setStockVideoUploading(true);
     try {
-      const res = await fetch(`/api/video/upload?filename=${encodeURIComponent(file.name || 'video.mp4')}`, {
+      const params = new URLSearchParams({ filename: file.name || 'video.mp4' });
+      if (stockEditProduct && stockEditProduct.id) params.set('productId', String(stockEditProduct.id));
+      params.set('makeFeatured', stockEditForm && stockEditForm.videoMakeFeatured === false ? '0' : '1');
+      const res = await fetch(`/api/video/upload?${params.toString()}`, {
         method: 'POST',
         headers: { 'Content-Type': file.type || 'application/octet-stream' },
         body: file,
@@ -2379,7 +2382,14 @@ function App() {
         throw new Error((data && data.error) || fallback);
       }
       setStockEditForm((prev) => (prev ? { ...prev, videoUrl: data.url } : prev));
-      setStockVideoUploadMsg(`Uploaded — copy this link to reuse it on other websites: ${data.url}`);
+      if (data.attached) {
+        setStockEditProduct((prev) => (prev ? { ...prev, videoUrl: data.url } : prev));
+        setStockVideoUploadMsg(`Uploaded and attached to the product — copy this link to reuse it on other websites: ${data.url}`);
+      } else if (data.warning) {
+        setStockVideoUploadMsg(`Uploaded, but not attached yet: ${data.warning} — link: ${data.url}`);
+      } else {
+        setStockVideoUploadMsg(`Uploaded — copy this link to reuse it on other websites: ${data.url}`);
+      }
     } catch (err) {
       setStockVideoUploadMsg(err.message || 'Could not upload the video.');
     } finally {
