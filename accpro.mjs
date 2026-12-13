@@ -622,7 +622,7 @@ export function registerAccProRoutes(app) {
     app.use(base, (req, res, next) => {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization, x-admin-token, x-accpro-license-email, x-accpro-license-key');
+        res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization, x-admin-token, x-accpro-license-email, x-accpro-license-key, x-accpro-device, content-encoding');
         res.setHeader('Access-Control-Max-Age', '86400');
         if (req.method === 'OPTIONS') return res.status(204).end();
         return next();
