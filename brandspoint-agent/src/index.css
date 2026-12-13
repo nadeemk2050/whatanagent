@@ -228,7 +228,7 @@ body {
 
 .stock-header-stats {
   display: grid;
-  grid-template-columns: 150px 140px minmax(175px, 1fr);
+  grid-template-columns: 142px 132px minmax(150px, 1fr) 128px;
   align-items: stretch;
   gap: 0.5rem;
   margin-left: 0.5rem;
@@ -290,7 +290,7 @@ body {
 }
 
 .stock-summary-table-wrap table {
-  min-width: 980px;
+  min-width: 1160px;
 }
 
 .stock-summary-table-wrap td {
@@ -387,7 +387,7 @@ body {
 
   .stock-header-stats {
     width: 100%;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     margin-left: 0;
   }
 

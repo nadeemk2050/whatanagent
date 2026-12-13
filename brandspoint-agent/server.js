@@ -4663,6 +4663,267 @@ app.get('/api/products', async (req, res) => {
   }
 });
 
+// ── Collections ───────────────────────────────────────────────────────────────
+// The Stock Inventory Summary shows each product's collection and lets the agent
+// move it between MANUAL (custom) collections. Smart collections are rule-based,
+// so their membership is automatic and read-only here; the Collections page lists
+// them anyway. Products are grouped in collections for the storefront navigation,
+// category tiles, collection pages, search/filters and Shopping feeds.
+const COLLECTIONS_CACHE = new Map();
+const SHOPIFY_API_VERSION = process.env.SHOPIFY_API_VERSION || '2024-04';
+
+async function shopifyRest(config, method, pathName, body) {
+  const res = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/${SHOPIFY_API_VERSION}/${pathName}`, {
+    method,
+    headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  let json = {};
+  try { json = text ? JSON.parse(text) : {}; } catch (e) { json = {}; }
+  if (!res.ok) {
+    throw new Error(`Shopify ${method} ${String(pathName).split('?')[0]} failed ${res.status}: ${text.replace(/\s+/g, ' ').slice(0, 200)}`);
+  }
+  return { json, headers: res.headers };
+}
+
+async function shopifyGraphQL(config, query, variables) {
+  const res = await fetch(`https://${config.SHOPIFY_STORE_URL}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
+    method: 'POST',
+    headers: { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, variables: variables || {} }),
+  });
+  const text = await res.text();
+  let json = {};
+  try { json = text ? JSON.parse(text) : {}; } catch (e) { json = {}; }
+  if (!res.ok || (Array.isArray(json.errors) && json.errors.length)) {
+    const detail = json.errors ? JSON.stringify(json.errors) : text;
+    throw new Error(`Shopify GraphQL failed ${res.status}: ${String(detail).replace(/\s+/g, ' ').slice(0, 200)}`);
+  }
+  return json.data || {};
+}
+
+function normalizeCollection(collection, type) {
+  const rules = Array.isArray(collection.rules)
+    ? collection.rules.map((r) => `${r.column} ${r.relation} ${r.condition}`).join(', ')
+    : '';
+  return {
+    id: String(collection.id),
+    title: collection.title || '',
+    handle: collection.handle || '',
+    type,
+    productsCount: collection.products_count || 0,
+    image: collection.image?.src || '',
+    updatedAt: collection.updated_at || '',
+    publishedAt: collection.published_at || '',
+    sortOrder: collection.sort_order || '',
+    ruleSummary: rules,
+  };
+}
+
+async function readCollections(config) {
+  const [customRes, smartRes] = await Promise.all([
+    shopifyRest(config, 'GET', 'custom_collections.json?limit=250'),
+    shopifyRest(config, 'GET', 'smart_collections.json?limit=250'),
+  ]);
+  const custom = (customRes.json.custom_collections || []).map((c) => normalizeCollection(c, 'custom'));
+  const smart = (smartRes.json.smart_collections || []).map((c) => normalizeCollection(c, 'smart'));
+  return [...custom, ...smart];
+}
+
+// Every collection, both manual and smart, with the counts and rule text the page needs.
+app.get('/api/collections', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+  const key = cacheKeyFor(req);
+  const now = Date.now();
+  const cached = COLLECTIONS_CACHE.get(key);
+  if (cached && now - cached.at < CACHE_DURATION && req.query.refresh !== 'true') {
+    return res.json({ ok: true, collections: cached.collections, cached: true });
+  }
+  try {
+    const collections = await readCollections(config);
+    collections.sort((a, b) => a.title.localeCompare(b.title));
+    COLLECTIONS_CACHE.set(key, { collections, at: now });
+    res.json({ ok: true, collections });
+  } catch (err) {
+    console.error('Error in /api/collections:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Which collections each product belongs to. GraphQL returns smart and manual
+// membership in one pass, which REST collects cannot (smart membership is computed).
+app.get('/api/product-collections', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+  try {
+    const byProduct = {};
+    let cursor = null;
+    for (;;) {
+      const data = await shopifyGraphQL(config, `
+        query ProductCollections($cursor: String) {
+          products(first: 100, after: $cursor) {
+            pageInfo { hasNextPage endCursor }
+            edges {
+              node {
+                id
+                collections(first: 20) { edges { node { id title handle } } }
+              }
+            }
+          }
+        }`, { cursor });
+      const conn = data.products;
+      if (!conn) break;
+      for (const edge of conn.edges) {
+        const numericId = String(edge.node.id).split('/').pop();
+        byProduct[numericId] = (edge.node.collections?.edges || []).map((c) => ({
+          id: String(c.node.id).split('/').pop(),
+          title: c.node.title,
+          handle: c.node.handle,
+        }));
+      }
+      if (!conn.pageInfo.hasNextPage) break;
+      cursor = conn.pageInfo.endCursor;
+    }
+    res.json({ ok: true, byProduct });
+  } catch (err) {
+    console.error('Error in /api/product-collections:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Add, remove or clear a product's MANUAL collection membership. Shopify only lets
+// products be moved between custom collections; smart collections follow their rules.
+app.post('/api/product-collection', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+  const { productId, collectionId, action } = req.body || {};
+  const pid = String(productId || '').trim();
+  if (!pid) return res.status(400).json({ error: 'Missing productId.' });
+  const mode = action === 'remove' || action === 'clear' ? action : 'add';
+  try {
+    const all = await readCollections(config);
+    const target = collectionId ? all.find((c) => String(c.id) === String(collectionId)) : null;
+    if (collectionId && !target) return res.status(404).json({ error: 'Collection not found.' });
+    if (target && target.type !== 'custom') {
+      return res.status(400).json({ error: `“${target.title}” is a smart (automatic) collection. Shopify builds it from rules — choose a manual collection to move a product.` });
+    }
+
+    // Current memberships straight from Shopify: GraphQL returns both manual and
+    // smart collections, and the mutations below add or remove a manual membership.
+    const currentData = await shopifyGraphQL(config, `
+      query ProductMembership($id: ID!) {
+        node(id: $id) {
+          ... on Product { collections(first: 50) { edges { node { id } } } }
+        }
+      }`, { id: `gid://shopify/Product/${pid}` });
+    const currentIds = new Set(((currentData.node?.collections?.edges) || []).map((e) => String(e.node.id).split('/').pop()));
+    const customIds = new Set(all.filter((c) => c.type === 'custom').map((c) => String(c.id)));
+    const productGid = `gid://shopify/Product/${pid}`;
+
+    const applyMembership = async (mutationField, collId) => {
+      const data = await shopifyGraphQL(config, `
+        mutation CollectionMembership($id: ID!, $productIds: [ID!]!) {
+          ${mutationField}(id: $id, productIds: $productIds) { userErrors { field message } }
+        }`, { id: `gid://shopify/Collection/${collId}`, productIds: [productGid] });
+      const errors = data[mutationField]?.userErrors || [];
+      if (errors.length) throw new Error(errors.map((e) => e.message).join('; '));
+    };
+
+    if (mode === 'clear') {
+      for (const collId of currentIds) {
+        if (customIds.has(collId)) await applyMembership('collectionRemoveProducts', collId);
+      }
+    } else if (mode === 'remove') {
+      if (currentIds.has(String(collectionId)) && customIds.has(String(collectionId))) {
+        await applyMembership('collectionRemoveProducts', collectionId);
+      }
+    } else if (!currentIds.has(String(collectionId))) {
+      await applyMembership('collectionAddProducts', collectionId);
+    }
+
+    // Read the product back so the row shows exactly what Shopify now holds.
+    const afterData = await shopifyGraphQL(config, `
+      query ProductMembership($id: ID!) {
+        node(id: $id) {
+          ... on Product { collections(first: 50) { edges { node { id } } } }
+        }
+      }`, { id: productGid });
+    const byId = new Map(all.map((c) => [String(c.id), c]));
+    const manualCollections = ((afterData.node?.collections?.edges) || [])
+      .map((e) => byId.get(String(e.node.id).split('/').pop()))
+      .filter((c) => c && c.type === 'custom')
+      .map((c) => ({ id: String(c.id), title: c.title, handle: c.handle, type: c.type }));
+
+    COLLECTIONS_CACHE.delete(cacheKeyFor(req));
+    PRODUCT_CACHE.delete(cacheKeyFor(req));
+    res.json({ ok: true, manualCollections });
+  } catch (err) {
+    console.error('Error in /api/product-collection:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Rename a collection (manual or smart). Smart rules are left untouched.
+app.post('/api/collection-update', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+  const { id, type, title } = req.body || {};
+  const cleanTitle = String(title || '').trim();
+  if (!id || !cleanTitle) return res.status(400).json({ error: 'Collection id and title are required.' });
+  const isSmart = type === 'smart';
+  try {
+    const path = isSmart ? `smart_collections/${id}.json` : `custom_collections/${id}.json`;
+    const payload = isSmart
+      ? { smart_collection: { id: Number(id), title: cleanTitle } }
+      : { custom_collection: { id: Number(id), title: cleanTitle } };
+    const { json } = await shopifyRest(config, 'PUT', path, payload);
+    const updated = json.smart_collection || json.custom_collection || {};
+    COLLECTIONS_CACHE.delete(cacheKeyFor(req));
+    res.json({
+      ok: true,
+      collection: {
+        id: String(updated.id || id),
+        title: updated.title || cleanTitle,
+        handle: updated.handle || '',
+        type: isSmart ? 'smart' : 'custom',
+      },
+    });
+  } catch (err) {
+    console.error('Error in /api/collection-update:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Delete a collection. Products are not deleted; only the grouping goes away.
+app.post('/api/collection-delete', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+  const { id, type } = req.body || {};
+  if (!id) return res.status(400).json({ error: 'Collection id is required.' });
+  const isSmart = type === 'smart';
+  try {
+    await shopifyRest(config, 'DELETE', isSmart ? `smart_collections/${id}.json` : `custom_collections/${id}.json`, undefined);
+    COLLECTIONS_CACHE.delete(cacheKeyFor(req));
+    PRODUCT_CACHE.delete(cacheKeyFor(req));
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error in /api/collection-delete:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // GET Abandoned Checkouts (for cart recovery)
 app.get('/api/abandoned-checkouts', async (req, res) => {
   const config = requestConfig(req);
