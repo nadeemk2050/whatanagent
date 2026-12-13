@@ -7274,6 +7274,8 @@ Do not invent ingredients, certifications, medical claims, shade data, or packag
 Do not change price or inventory.
 Generate 8-12 true search aliases (common short names and category synonyms). Mention only 2-3 naturally; do not force city names or unrelated variants into the copy.
 Use a direct introductory answer, a short Quick Facts list, and semantic H2/H3 sections. Keep paragraphs short and useful.
+Word budget (aim inside these ranges so the total reaches the minimum): answer summary 80-120, Quick Facts 80-120, benefits 150-200, suitable-for 100-150, how-to-use 120-180, ingredients/formulation 100-150 (only when known), care and storage 80-120, authenticity 80-120, conclusion 60-100. If the product facts are limited, add general, truthful category guidance instead of inventing specifics.
+The full description must reach at least ${minEnglishWords} English words.
 Do not generate generic filler, repeated headings, unsupported benefit claims, or invented usage instructions.
 The response must be strict JSON only, with no markdown.
 
@@ -7313,13 +7315,33 @@ FAQ count: ${faqCount}`;
           throw new Error(`AI JSON parse failed: ${parseError.message}`);
         }
 
-        const baseDescription = String(seo.optimizedDescription || '').trim();
+        let baseDescription = String(seo.optimizedDescription || '').trim();
         if (!baseDescription) throw new Error('AI did not return an optimized description.');
-        const plainDescriptionWords = baseDescription.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().split(/\s+/).filter(Boolean);
-        // A short-by-a-few-words reply is still a usable optimisation; only fail
-        // when the model clearly ignored the length target.
-        if (plainDescriptionWords.length < Math.floor(minEnglishWords * 0.9)) {
-          throw new Error(`AI description has ${plainDescriptionWords.length} words; ${minEnglishWords} required.`);
+        const countWords = (html) => String(html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+        let plainDescriptionWords = countWords(baseDescription);
+        const requiredWords = Math.floor(minEnglishWords * 0.9);
+        // A short reply is common on sparse products (the model refuses to invent facts).
+        // Make one targeted expansion call before giving up, so the product still gets
+        // the requested length instead of being skipped.
+        if (plainDescriptionWords < requiredWords) {
+          try {
+            const expandPrompt = `Rewrite the HTML product description below so it is at least ${minEnglishWords} English words. Keep every factual detail. If the product facts are limited, add general, truthful category guidance (how to use, who it suits, what to expect, care, authenticity) — do not invent ingredients, sizes, shades, certifications or medical claims. Return strict JSON only: {"optimizedDescription":"<full HTML>"}.\n\nDescription to expand:\n${baseDescription}`;
+            const expandOut = await generateSeoWithFallback({
+              prompt: expandPrompt,
+              system: 'Return strict JSON only. Use English text only. Never invent product facts.',
+              config,
+              json: true,
+            });
+            const cleanedExpand = String(expandOut.text || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+            const expanded = String(JSON.parse(cleanedExpand).optimizedDescription || '').trim();
+            if (expanded && countWords(expanded) > plainDescriptionWords) {
+              baseDescription = expanded;
+              plainDescriptionWords = countWords(expanded);
+            }
+          } catch (e) { /* keep the shorter description; the check below decides */ }
+        }
+        if (plainDescriptionWords < requiredWords) {
+          throw new Error(`AI description has ${plainDescriptionWords} words; ${minEnglishWords} required.`);
         }
         const usefulFaqs = Array.isArray(seo.faqs)
           ? seo.faqs.filter((faq) => {
@@ -7529,8 +7551,22 @@ app.post('/api/seo/optimize-all/start', async (req, res) => {
   try {
     const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
     const headers = { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN, 'Content-Type': 'application/json' };
-    const all = await fetchAllShopifyProducts({ baseUrl, headers, fields: 'id,title,status' });
+    const skipOptimized = req.body?.skipOptimized !== false;
+    const all = await fetchAllShopifyProducts({
+      baseUrl,
+      headers,
+      fields: skipOptimized ? 'id,title,status,body_html' : 'id,title,status',
+    });
     let targets = includeDrafts ? all : all.filter((p) => p.status === 'active');
+    if (skipOptimized) {
+      // Do not pay twice: a product that already has an FAQ block and ~800+ words is done.
+      targets = targets.filter((p) => {
+        const html = String(p.body_html || '');
+        if (!html.includes('data-ai-faq')) return true;
+        const words = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+        return words < 800;
+      });
+    }
     if (maxProducts) targets = targets.slice(0, maxProducts);
     const ids = targets.map((p) => String(p.id));
     if (!ids.length) return res.status(400).json({ error: 'No products matched the requested scope.' });
@@ -7551,6 +7587,7 @@ app.post('/api/seo/optimize-all/start', async (req, res) => {
       faqCount,
       optimizeImages,
       includeDrafts,
+      skipOptimized,
     };
 
     const job = SEO_ALL_JOB;

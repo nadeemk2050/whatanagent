@@ -1728,12 +1728,12 @@ function App() {
   };
 
   const startSeoAll = async () => {
-    if (!window.confirm('Optimize EVERY active product with a 1000-word description and 12 FAQs?\n\nThis runs in the background on the server and may take several hours and real AI cost. You can close this tab.')) return;
+    if (!window.confirm('Optimize EVERY product (active + draft) with a 1000-word description and 12 FAQs?\n\nAlready-optimized products are skipped. This runs in the background on the server and may take several hours and real AI cost. You can close this tab.')) return;
     try {
       const res = await fetch('/api/seo/optimize-all/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ minEnglishWords: 1000, faqCount: 12, optimizeImages: false, includeDrafts: false }),
+        body: JSON.stringify({ minEnglishWords: 1000, faqCount: 12, optimizeImages: false, includeDrafts: true, skipOptimized: true }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not start the job.');
