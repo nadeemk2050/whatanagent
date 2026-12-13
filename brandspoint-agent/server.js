@@ -7277,7 +7277,7 @@ Use a direct introductory answer, a short Quick Facts list, and semantic H2/H3 s
 Do not generate generic filler, repeated headings, unsupported benefit claims, or invented usage instructions.
 The response must be strict JSON only, with no markdown.
 
-Generate exactly ${faqCount} FAQs and these fields:
+Generate ${faqCount + 2} FAQs (the first ${faqCount} usable ones are kept) and these fields:
 {
   "seoTitle": "under 60 characters",
   "seoDescription": "120-160 characters",
@@ -7321,14 +7321,15 @@ FAQ count: ${faqCount}`;
         if (plainDescriptionWords.length < Math.floor(minEnglishWords * 0.9)) {
           throw new Error(`AI description has ${plainDescriptionWords.length} words; ${minEnglishWords} required.`);
         }
-        const faqList = faqCount > 0 && Array.isArray(seo.faqs)
-          ? seo.faqs.slice(0, faqCount).filter((faq) => {
+        const usefulFaqs = Array.isArray(seo.faqs)
+          ? seo.faqs.filter((faq) => {
             const question = String(faq?.question || '').trim();
             const answer = String(faq?.answer || '').trim();
             return question.length >= 8 && answer.length >= 20;
           })
           : [];
-        if (faqCount > 0 && faqList.length !== faqCount) throw new Error(`AI returned ${faqList.length} useful FAQs; exactly ${faqCount} useful FAQs are required.`);
+        const faqList = faqCount > 0 ? usefulFaqs.slice(0, faqCount) : [];
+        if (faqCount > 0 && faqList.length !== faqCount) throw new Error(`AI returned ${faqList.length} usable FAQs; ${faqCount} are required.`);
         const descriptionWithFaq = faqList.length
           ? baseDescription.replace(/\s*<div[^>]*data-ai-faq="true"[\s\S]*?<\/div>\s*$/i, '') + buildFaqHtml(faqList)
           : baseDescription;
