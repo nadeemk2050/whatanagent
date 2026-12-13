@@ -1230,3 +1230,89 @@
     }
   })();
 </script>
+
+{% comment %} Product video — rendered from the custom.video_url metafield so it shows on
+   every product page even when the base template only renders images. Falls back to
+   the product's Shopify media if the metafield is unavailable. {% endcomment %}
+<script>
+  window.BL_PRODUCT_VIDEO_URL = {% if product and product.metafields.custom.video_url.value %}{{ product.metafields.custom.video_url.value | json }}{% else %}""{% endif %};
+</script>
+<script>
+  (function () {
+    if (!/^\/products\//.test(window.location.pathname)) return;
+    if (document.querySelector('.bl-product-video')) return;
+
+    function resolveUrl() {
+      if (window.BL_PRODUCT_VIDEO_URL) return Promise.resolve(window.BL_PRODUCT_VIDEO_URL);
+      var match = window.location.pathname.match(/\/products\/([^\/?#]+)/);
+      if (!match) return Promise.resolve('');
+      return fetch('/products/' + match[1] + '.js')
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (p) {
+          var media = ((p && p.media) || []).filter(function (m) { return m.media_type === 'video'; })[0];
+          if (!media) return '';
+          if (media.external_video_url) return media.external_video_url;
+          var sources = media.sources || [];
+          var mp4 = sources.filter(function (s) { return /\.mp4/i.test(s.url || ''); })[0] || sources[0];
+          return (mp4 && mp4.url) || '';
+        })
+        .catch(function () { return ''; });
+    }
+
+    function build(url) {
+      if (!url || document.querySelector('.bl-product-video')) return true;
+      var box = document.createElement('div');
+      box.className = 'bl-product-video';
+      box.style.cssText = 'max-width:520px;margin:16px auto;border:1px solid #F3DCE5;border-radius:12px;overflow:hidden;background:#000;';
+
+      var yt = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
+      var vimeo = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+      var media;
+      if (yt) {
+        media = document.createElement('iframe');
+        media.src = 'https://www.youtube.com/embed/' + yt[1] + '?rel=0';
+        media.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+        media.allowFullscreen = true;
+        media.style.cssText = 'display:block;width:100%;aspect-ratio:16/9;border:0;';
+      } else if (vimeo) {
+        media = document.createElement('iframe');
+        media.src = 'https://player.vimeo.com/video/' + vimeo[1];
+        media.allow = 'autoplay; fullscreen; picture-in-picture';
+        media.allowFullscreen = true;
+        media.style.cssText = 'display:block;width:100%;aspect-ratio:16/9;border:0;';
+      } else {
+        media = document.createElement('video');
+        media.src = url;
+        media.controls = true;
+        media.playsInline = true;
+        media.preload = 'metadata';
+        media.style.cssText = 'display:block;width:100%;max-height:80vh;background:#000;';
+      }
+      box.appendChild(media);
+
+      var anchor = document.querySelector('.bl-product-main-media');
+      if (anchor && anchor.parentNode) {
+        anchor.parentNode.insertBefore(box, anchor.nextSibling);
+        return true;
+      }
+      var info = document.querySelector('.br-product-detail, .product-single__meta, .product__info-container, .product-info, .product-single, main');
+      if (info) {
+        info.insertBefore(box, info.firstChild);
+        return true;
+      }
+      return false;
+    }
+
+    function attempt() {
+      // Do not duplicate a video the theme already rendered itself.
+      if (document.querySelector('video, iframe[src*="youtube"], iframe[src*="vimeo"], .bl-product-video')) return;
+      resolveUrl().then(build);
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attempt, { once: true });
+    else attempt();
+    setTimeout(attempt, 500);
+    setTimeout(attempt, 1500);
+    setTimeout(attempt, 3000);
+  })();
+</script>
