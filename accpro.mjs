@@ -244,6 +244,16 @@ function createJsonStore() {
         console.warn('[ACCPRO] ignoring unreadable store file:', e?.message || e);
     }
 
+    // The JSON fallback must use the same monotonically increasing cursor as SQLite.
+    let jsonLastSeq = 0;
+    for (const bucket of Object.values(data.records || {})) {
+        for (const record of Object.values(bucket || {})) {
+            if (!Number(record.seq) && Number(record.updatedAt)) record.seq = Number(record.updatedAt);
+            jsonLastSeq = Math.max(jsonLastSeq, Number(record.seq) || 0);
+        }
+    }
+    lastSeq = Math.max(lastSeq, jsonLastSeq);
+
     const flush = () => {
         try {
             const tmp = `${JSON_FILE}.tmp`;
@@ -316,16 +326,18 @@ function createJsonStore() {
             for (const record of records) {
                 if (!record || !record.id) continue;
                 const at = nowMonotonic();
+                const seq = nextSeq();
                 bucket[String(record.id)] = {
                     id: String(record.id),
                     collectionName: String(record.collectionName || ''),
                     data: record.data === undefined ? {} : record.data,
                     timestamp: Number(record.timestamp) || at,
                     updatedAt: at,
+                    seq,
                     deleted: !!record.deleted
                 };
                 upserted++;
-                cursor = at;
+                cursor = seq;
             }
             const company = data.companies[String(companyId)];
             if (company) {
@@ -338,8 +350,8 @@ function createJsonStore() {
 
         pullRecords(companyId, since, limit) {
             const rows = Object.values(listFor(companyId))
-                .filter((r) => Number(r.updatedAt) > Number(since || 0))
-                .sort((a, b) => a.updatedAt - b.updatedAt)
+                .filter((r) => Number(r.seq) > Number(since || 0))
+                .sort((a, b) => Number(a.seq) - Number(b.seq))
                 .slice(0, limit);
             return decodePage(rows, since);
         },
@@ -384,7 +396,9 @@ function decodePage(rows, since) {
     const cursor = rows.length
         ? Math.max(...rows.map((row) => Number(row.seq) || 0))
         : Number(since) || 0;
-    return { records, cursor, hasMore: rows.length > 0 && rows.length >= MAX_PULL_LIMIT };
+    // Pull until an empty page is returned. This keeps 500-record pages from
+    // stopping early when the server's maximum page size is larger.
+    return { records, cursor, hasMore: rows.length > 0 };
 }
 
 const safeParse = (text) => { try { return JSON.parse(text); } catch (_e) { return {}; } };
@@ -608,7 +622,10 @@ const publishRecordChange = (companyId, cursor, origin = '') => {
     if (!clients || clients.size === 0) return;
     const payload = `data: ${JSON.stringify({ companyId, cursor, origin })}\n\n`;
     for (const res of clients) {
-        try { res.write(payload); } catch (_e) { clients.delete(res); }
+        try {
+            res.write(payload);
+            if (typeof res.flush === 'function') res.flush();
+        } catch (_e) { clients.delete(res); }
     }
 };
 
@@ -826,7 +843,7 @@ export function registerAccProRoutes(app) {
 
             const heartbeat = setInterval(() => {
                 try { res.write(': ping\n\n'); } catch (_e) { /* closed */ }
-            }, 25000);
+            }, 15000);
 
             const cleanup = () => {
                 clearInterval(heartbeat);
