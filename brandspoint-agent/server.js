@@ -7355,13 +7355,28 @@ FAQ count: ${faqCount}`;
         const aiVendor = cleanVendorCandidate(seo.vendor);
         const titleBrand = String(product.title || '').trim().split(/\s+/).slice(0, 2).join(' ');
         const productVendor = existingVendor || aiVendor || titleBrand;
-        const rawSeoTitle = String(seo.seoTitle || '').trim();
-        const rawSeoDescription = String(seo.seoDescription || '').trim();
-        if (!rawSeoTitle || rawSeoTitle.length > 60) {
-          throw new Error(`AI SEO title is invalid (${rawSeoTitle.length} characters); it must contain 1-60 characters.`);
+        // The model often overshoots by a few characters. Trim and pad deterministically
+        // instead of discarding a perfectly good optimisation over 2-10 characters.
+        const clipTo = (value, max) => {
+          const text = String(value || '').replace(/\s+/g, ' ').trim();
+          if (text.length <= max) return text;
+          const cut = text.slice(0, max);
+          const space = cut.lastIndexOf(' ');
+          return (space > max * 0.6 ? cut.slice(0, space) : cut).trim();
+        };
+        let finalSeoTitle = clipTo(seo.seoTitle, 60);
+        if (!finalSeoTitle) finalSeoTitle = clipTo(product.title, 60);
+        let finalSeoDescription = clipTo(seo.seoDescription, 160);
+        if (finalSeoDescription.length < 120) {
+          const tail = [
+            productVendor,
+            String(seo.productType || product.product_type || '').trim(),
+            'available online at Brand Lovers PK with delivery across Pakistan.',
+          ].filter(Boolean).join(' ');
+          finalSeoDescription = clipTo(`${finalSeoDescription} ${tail}`.trim(), 160);
         }
-        if (rawSeoDescription.length < 120 || rawSeoDescription.length > 160) {
-          throw new Error(`AI meta description is invalid (${rawSeoDescription.length} characters); target 120-160 characters.`);
+        if (!finalSeoDescription) {
+          finalSeoDescription = clipTo(`${product.title || 'This product'} available online at Brand Lovers PK with delivery across Pakistan.`, 160);
         }
         const productPayload = {
           id: product.id,
@@ -7372,8 +7387,8 @@ FAQ count: ${faqCount}`;
           tags: Array.isArray(seo.optimizedTags) ? seo.optimizedTags.join(', ') : product.tags || '',
           product_type: String(seo.productType || product.product_type || '').trim(),
           vendor: productVendor,
-          metafields_global_title_tag: rawSeoTitle,
-          metafields_global_description_tag: rawSeoDescription,
+          metafields_global_title_tag: finalSeoTitle,
+          metafields_global_description_tag: finalSeoDescription,
         };
 
         const updateRes = await fetch(`${baseUrl}/products/${product.id}.json`, {
