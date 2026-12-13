@@ -1007,6 +1007,9 @@ function App() {
   const [collectionPickerBusy, setCollectionPickerBusy] = useState(false);
   const [collectionAction, setCollectionAction] = useState(null);
   const collectionLongPressRef = useRef(null);
+  // Server-side "optimize every product" job progress.
+  const [seoAllJob, setSeoAllJob] = useState(null);
+  const seoAllPollRef = useRef(null);
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1694,6 +1697,69 @@ function App() {
       showToast(e.message || 'Delete failed.', 'error');
     }
   };
+
+  // ── Optimize every product (server-side background job) ─────────────────
+  const refreshSeoAllStatus = async () => {
+    try {
+      const res = await fetch('/api/seo/optimize-all/status');
+      const data = await res.json();
+      if (data && data.job) setSeoAllJob(data.job);
+      return data ? data.job : null;
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const pollSeoAll = () => {
+    if (seoAllPollRef.current) clearInterval(seoAllPollRef.current);
+    seoAllPollRef.current = setInterval(async () => {
+      const job = await refreshSeoAllStatus();
+      if (!job || !job.running) {
+        if (seoAllPollRef.current) {
+          clearInterval(seoAllPollRef.current);
+          seoAllPollRef.current = null;
+        }
+        if (job && job.finishedAt) {
+          showToast(`SEO finished: ${job.successes} updated, ${job.failures} failed.`, job.failures ? 'error' : 'success');
+          fetchProducts();
+        }
+      }
+    }, 5000);
+  };
+
+  const startSeoAll = async () => {
+    if (!window.confirm('Optimize EVERY active product with a 1000-word description and 12 FAQs?\n\nThis runs in the background on the server and may take several hours and real AI cost. You can close this tab.')) return;
+    try {
+      const res = await fetch('/api/seo/optimize-all/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minEnglishWords: 1000, faqCount: 12, optimizeImages: false, includeDrafts: false }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not start the job.');
+      setSeoAllJob(data.job || null);
+      showToast('SEO optimization started on the server. You can close this tab.', 'success');
+      pollSeoAll();
+    } catch (e) {
+      showToast(e.message || 'Could not start the job.', 'error');
+    }
+  };
+
+  const stopSeoAll = async () => {
+    try {
+      await fetch('/api/seo/optimize-all/stop', { method: 'POST' });
+      showToast('Stopping after the current product…', 'success');
+      refreshSeoAllStatus();
+    } catch (e) {
+      showToast('Could not stop the job.', 'error');
+    }
+  };
+
+  useEffect(() => {
+    refreshSeoAllStatus().then((job) => { if (job && job.running) pollSeoAll(); });
+    return () => { if (seoAllPollRef.current) clearInterval(seoAllPollRef.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const openStockActionMenu = (product) => {
     setStockActionProduct(product);
@@ -6201,6 +6267,10 @@ setSuggestedTags(data.optimizedTags ? data.optimizedTags.join(', ') : selectedPr
                       onClick={() => { setStockActionsOpen(false); toggleBulkOptimizeMode(); }}>
                       <span aria-hidden="true">✨</span> Bulk Optimization
                       {bulkOptimizeMode && <span className="stock-actions-check" aria-hidden="true">✓</span>}
+                    </button>
+                    <button type="button" role="menuitem" className="stock-actions-item"
+                      onClick={() => { setStockActionsOpen(false); startSeoAll(); }}>
+                      <span aria-hidden="true">🚀</span> Optimize all SEO (1000w / 12 FAQ)
                     </button>
                     <button type="button" role="menuitem" className="stock-actions-item"
                       onClick={() => { setStockActionsOpen(false); openOptimizationHistory(); }}>
@@ -13778,6 +13848,29 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             </span>
                           )}
                         </div>
+
+                        {seoAllJob && (
+                          <div style={{ marginBottom: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: '8px', border: `1px solid ${seoAllJob.running ? 'rgba(16,185,129,0.35)' : (seoAllJob.failures ? 'rgba(239,68,68,0.4)' : 'rgba(16,185,129,0.35)')}`, background: seoAllJob.running ? 'rgba(16,185,129,0.07)' : 'rgba(255,255,255,0.03)', fontSize: '0.78rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                              <strong>{seoAllJob.running ? '🚀 Optimizing every product (SEO)' : '✅ SEO optimization finished'}</strong>
+                              <span style={{ color: 'var(--text-secondary)' }}>
+                                {seoAllJob.done}/{seoAllJob.total} · {seoAllJob.successes} updated · {seoAllJob.failures} failed
+                                {seoAllJob.running && seoAllJob.current ? ` · current #${seoAllJob.current}` : ''}
+                              </span>
+                              {seoAllJob.running ? (
+                                <button type="button" onClick={stopSeoAll} style={{ padding: '0.25rem 0.6rem', borderRadius: '6px', border: '1px solid rgba(239,68,68,0.45)', background: 'rgba(239,68,68,0.12)', color: '#ef4444', cursor: 'pointer', fontWeight: 700 }}>Stop</button>
+                              ) : (
+                                <button type="button" onClick={() => setSeoAllJob(null)} style={{ padding: '0.25rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}>Dismiss</button>
+                              )}
+                            </div>
+                            <div style={{ marginTop: '0.45rem', height: '7px', borderRadius: '999px', background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+                              <div style={{ height: '100%', width: `${seoAllJob.total ? Math.round((seoAllJob.done / seoAllJob.total) * 100) : 0}%`, background: 'linear-gradient(90deg,#10b981,#3b82f6)', transition: 'width 0.4s ease' }} />
+                            </div>
+                            <div style={{ marginTop: '0.3rem', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                              1000-word descriptions · {seoAllJob.faqCount || 12} FAQs · {seoAllJob.includeDrafts ? 'active + draft' : 'active products only'}. Runs on the server; closing this tab does not stop it.
+                            </div>
+                          </div>
+                        )}
 
                         {/* Sort indicator */}
                         <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>

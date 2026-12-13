@@ -7217,6 +7217,11 @@ app.get('/api/products/optimization-history', (req, res) => {
   res.json({ entries });
 });
 
+// Runs "optimize every product" on the server, one product at a time, by calling
+// the bulk route above over loopback. A browser tab would stop on sleep/reload and
+// lose progress; this keeps going and reports through the status route.
+let SEO_ALL_JOB = null;
+
 app.post('/api/products/bulk-optimize-seo', async (req, res) => {
   const config = requestConfig(req);
   if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
@@ -7226,7 +7231,7 @@ app.post('/api/products/bulk-optimize-seo', async (req, res) => {
   const offset = Math.max(0, parseInt(req.body?.offset, 10) || 0);
   const limit = Math.min(25, Math.max(1, parseInt(req.body?.limit, 10) || 5));
   const minEnglishWords = Math.min(1000, Math.max(300, parseInt(req.body?.minEnglishWords, 10) || 300));
-  const faqCount = Math.min(8, Math.max(0, parseInt(req.body?.faqCount, 10) || 5));
+  const faqCount = Math.min(15, Math.max(0, parseInt(req.body?.faqCount, 10) || 5));
   const optimizeImages = req.body?.optimizeImages === true;
   const requestedIds = Array.isArray(req.body?.ids) ? req.body.ids.map((id) => String(id)).filter(Boolean) : [];
   const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
@@ -7485,6 +7490,120 @@ FAQ count: ${faqCount}`;
     console.error('[Bulk SEO Optimization] error:', err);
     res.status(500).json({ error: err.message });
   }
+});
+
+// ── Optimize every product in the background ────────────────────────────────
+app.post('/api/seo/optimize-all/start', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+  if (SEO_ALL_JOB && SEO_ALL_JOB.running) {
+    return res.status(409).json({ error: 'An optimization run is already in progress.', job: SEO_ALL_JOB });
+  }
+
+  const store = resolveStore(req);
+  const minEnglishWords = Math.min(1000, Math.max(300, parseInt(req.body?.minEnglishWords, 10) || 1000));
+  const faqCount = Math.min(15, Math.max(0, parseInt(req.body?.faqCount, 10) || 12));
+  const optimizeImages = req.body?.optimizeImages === true;
+  const includeDrafts = req.body?.includeDrafts === true;
+  const limitParam = parseInt(req.body?.limit, 10);
+  const maxProducts = Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 0;
+
+  try {
+    const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+    const headers = { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN, 'Content-Type': 'application/json' };
+    const all = await fetchAllShopifyProducts({ baseUrl, headers, fields: 'id,title,status' });
+    let targets = includeDrafts ? all : all.filter((p) => p.status === 'active');
+    if (maxProducts) targets = targets.slice(0, maxProducts);
+    const ids = targets.map((p) => String(p.id));
+    if (!ids.length) return res.status(400).json({ error: 'No products matched the requested scope.' });
+
+    SEO_ALL_JOB = {
+      running: true,
+      stopping: false,
+      total: ids.length,
+      done: 0,
+      successes: 0,
+      failures: 0,
+      current: '',
+      errors: [],
+      startedAt: Date.now(),
+      finishedAt: null,
+      store: store ? store.key : '',
+      minEnglishWords,
+      faqCount,
+      optimizeImages,
+      includeDrafts,
+    };
+
+    const job = SEO_ALL_JOB;
+    const internalBase = `http://127.0.0.1:${process.env.PORT || 3000}`;
+    const adminToken = process.env.ADMIN_TOKEN || '';
+    const storeKey = store ? store.key : '';
+
+    (async () => {
+      for (const id of ids) {
+        if (!job.running || job.stopping) break;
+        job.current = id;
+        try {
+          const r = await fetch(`${internalBase}/ecommerce/api/products/bulk-optimize-seo`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(adminToken ? { 'x-admin-token': adminToken } : {}),
+              ...(storeKey ? { 'x-shopify-store': storeKey } : {}),
+            },
+            body: JSON.stringify({ ids: [id], limit: 1, minEnglishWords, faqCount, optimizeImages }),
+          });
+          if (r.status === 401 || r.status === 403) {
+            job.errors.push({ id, error: 'The server could not authenticate its own admin call (ADMIN_TOKEN).' });
+            job.running = false;
+            break;
+          }
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            job.failures += 1;
+            job.errors.push({ id, error: data.error || `HTTP ${r.status}` });
+          } else {
+            const ok = Number(data.successes) || 0;
+            const bad = Number(data.failures) || 0;
+            job.successes += ok;
+            job.failures += bad;
+            if (Array.isArray(data.errors) && data.errors.length) job.errors.push(...data.errors);
+            if (!ok && !bad) job.failures += 1;
+          }
+        } catch (e) {
+          job.failures += 1;
+          job.errors.push({ id, error: e.message });
+        }
+        job.done += 1;
+        if (job.errors.length > 300) job.errors.length = 300;
+      }
+      job.running = false;
+      job.stopping = false;
+      job.current = '';
+      job.finishedAt = Date.now();
+    })();
+
+    res.json({ ok: true, job: SEO_ALL_JOB });
+  } catch (err) {
+    console.error('Error in /api/seo/optimize-all/start:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/seo/optimize-all/status', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true, job: SEO_ALL_JOB });
+});
+
+app.post('/api/seo/optimize-all/stop', (req, res) => {
+  if (SEO_ALL_JOB && SEO_ALL_JOB.running) {
+    SEO_ALL_JOB.stopping = true;
+    SEO_ALL_JOB.current = '';
+  }
+  res.json({ ok: true, job: SEO_ALL_JOB });
 });
 
 async function fetchAllShopifyProducts({ baseUrl, headers, fields = 'id,title,variants,status' }) {
