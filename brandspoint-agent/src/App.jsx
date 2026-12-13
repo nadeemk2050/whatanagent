@@ -1089,6 +1089,8 @@ function App() {
   const [stockEditProduct, setStockEditProduct] = useState(null);
   const [stockEditForm, setStockEditForm] = useState(null);
   const [stockEditSaving, setStockEditSaving] = useState(false);
+  const [stockVideoUploading, setStockVideoUploading] = useState(false);
+  const [stockVideoUploadMsg, setStockVideoUploadMsg] = useState('');
   const [nameReconcileLoading, setNameReconcileLoading] = useState(false);
   const [nameReconcileResults, setNameReconcileResults] = useState(null);
   const [stockActionProduct, setStockActionProduct] = useState(null);
@@ -1816,6 +1818,7 @@ function App() {
     const variant = variants[0] || {};
     setNameReconcileResults(null);
     setNameReconcileLoading(false);
+    setStockVideoUploadMsg('');
     setStockEditProduct(product);
     setStockEditForm({
       title: product.title || '',
@@ -2314,6 +2317,7 @@ function App() {
     setStockEditForm(null);
     setNameReconcileResults(null);
     setNameReconcileLoading(false);
+    setStockVideoUploadMsg('');
   };
 
   const reconcileProductName = async (product, applyBest = false) => {
@@ -2347,6 +2351,39 @@ function App() {
       return null;
     } finally {
       setNameReconcileLoading(false);
+    }
+  };
+
+  // Upload a clip to the server and drop its reusable link into the video field.
+  const uploadStockVideo = async (file) => {
+    if (!file) return;
+    setStockVideoUploadMsg('');
+    if (file.size > 250 * 1024 * 1024) {
+      setStockVideoUploadMsg('That video is larger than 250 MB.');
+      return;
+    }
+    setStockVideoUploading(true);
+    try {
+      const res = await fetch(`/api/video/upload?filename=${encodeURIComponent(file.name || 'video.mp4')}`, {
+        method: 'POST',
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        body: file,
+      });
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+      if (!res.ok || !data || !data.url) {
+        const fallback = res.status === 413
+          ? 'Upload too large for the server (try a clip under ~30 MB, or use a YouTube/Vimeo link).'
+          : `Upload failed (HTTP ${res.status}).`;
+        throw new Error((data && data.error) || fallback);
+      }
+      setStockEditForm((prev) => (prev ? { ...prev, videoUrl: data.url } : prev));
+      setStockVideoUploadMsg(`Uploaded — copy this link to reuse it on other websites: ${data.url}`);
+    } catch (err) {
+      setStockVideoUploadMsg(err.message || 'Could not upload the video.');
+    } finally {
+      setStockVideoUploading(false);
     }
   };
 
@@ -14696,8 +14733,36 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                   onChange={(e) => setStockEditForm((prev) => ({ ...prev, videoUrl: e.target.value }))}
                                   style={{ width: '100%' }}
                                 />
+                                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.5rem' }}>
+                                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(99,102,241,0.12)', fontSize: '0.8rem', fontWeight: 600, cursor: stockVideoUploading ? 'wait' : 'pointer' }}>
+                                    {stockVideoUploading ? 'Uploading…' : '⬆ Upload video'}
+                                    <input
+                                      type="file"
+                                      accept="video/*"
+                                      disabled={stockVideoUploading}
+                                      onChange={(e) => {
+                                        const file = e.target.files && e.target.files[0];
+                                        e.target.value = '';
+                                        if (file) uploadStockVideo(file);
+                                      }}
+                                      style={{ display: 'none' }}
+                                    />
+                                  </label>
+                                  {String(stockEditForm.videoUrl || '').trim() ? (
+                                    <button type="button"
+                                      onClick={() => { try { navigator.clipboard.writeText(stockEditForm.videoUrl); showToast('Video link copied.', 'success'); } catch (e) { /* clipboard blocked */ } }}
+                                      style={{ padding: '0.45rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-secondary)', fontSize: '0.8rem', cursor: 'pointer' }}>
+                                      📋 Copy link
+                                    </button>
+                                  ) : null}
+                                </div>
+                                {stockVideoUploadMsg && (
+                                  <p style={{ margin: '0.4rem 0 0', fontSize: '0.7rem', lineHeight: 1.45, wordBreak: 'break-all', color: /^Uploaded/.test(stockVideoUploadMsg) ? 'var(--accent-success)' : 'var(--accent-error)' }}>
+                                    {stockVideoUploadMsg}
+                                  </p>
+                                )}
                                 <p style={{ margin: '0.4rem 0 0.5rem', fontSize: '0.7rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                                  Paste a YouTube/Vimeo link, or a direct MP4 link. Shopify adds it to the product's media so it plays on the product page and the small product thumbnail.
+                                  Paste a YouTube/Vimeo link or a direct MP4 link, or upload a clip. Google Drive links are not supported. Shopify copies the video to its own CDN, so it plays on the product page and the product thumbnail.
                                 </p>
                                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.8rem' }}>
                                   <input

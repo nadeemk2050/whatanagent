@@ -7847,17 +7847,62 @@ const VIDEO_METAFIELD_NAMESPACE = 'custom';
 const VIDEO_METAFIELD_KEY = 'video_url';
 const VIDEO_MEDIA_METAFIELD_KEY = 'video_media_id';
 
-function normaliseVideoUrl(value) {
+// Normalise the many YouTube/Vimeo link forms to the canonical URL Shopify accepts,
+// strip tracking params (e.g. ?si=), and reject hosts that cannot be attached.
+function canonicalVideoUrl(value) {
   const raw = String(value == null ? '' : value).trim();
   if (!raw) return '';
   if (!/^https?:\/\//i.test(raw)) throw new Error('Video link must start with http:// or https://');
   if (raw.length > 2048) throw new Error('Video link is too long.');
+
+  let host = '';
+  let pathname = '';
+  let parsed;
+  try {
+    parsed = new URL(raw);
+    host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+    pathname = parsed.pathname || '';
+  } catch (e) {
+    throw new Error('That is not a valid video URL.');
+  }
+
+  if (/(^|\.)(drive|docs)\.google\.com$/.test(host)) {
+    throw new Error('Google Drive links cannot be added directly. Upload the video below, or paste a YouTube/Vimeo link.');
+  }
+
+  // youtu.be/ID, youtube.com/watch?v=ID, /shorts/ID, /embed/ID, /live/ID -> watch?v=ID
+  let youtubeId = '';
+  if (host === 'youtu.be') {
+    youtubeId = pathname.split('/').filter(Boolean)[0] || '';
+  } else if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
+    youtubeId = parsed.searchParams.get('v') || '';
+    if (!youtubeId) {
+      const parts = pathname.split('/').filter(Boolean);
+      if (parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live' || parts[0] === 'v') youtubeId = parts[1] || '';
+    }
+  }
+  if (youtubeId && /^[A-Za-z0-9_-]{6,}$/.test(youtubeId)) {
+    return `https://www.youtube.com/watch?v=${youtubeId}`;
+  }
+
+  // vimeo.com/ID and player.vimeo.com/video/ID -> vimeo.com/ID
+  if (host === 'vimeo.com' || host === 'player.vimeo.com') {
+    const match = pathname.match(/\/video\/(\d+)|\/(\d+)/);
+    const vimeoId = match ? (match[1] || match[2]) : '';
+    if (vimeoId) return `https://vimeo.com/${vimeoId}`;
+  }
+
   return raw;
 }
 
 function videoMediaContentType(url) {
   return /(?:youtube\.com|youtu\.be|vimeo\.com)/i.test(url) ? 'EXTERNAL_VIDEO' : 'VIDEO';
 }
+
+// Uploaded clips live under public/video so one link can be reused across sites.
+const VIDEO_UPLOAD_DIR = path.join(process.cwd(), 'public', 'video');
+try { fs.mkdirSync(VIDEO_UPLOAD_DIR, { recursive: true }); } catch (e) { /* read-only disk: uploads just fail */ }
+const VIDEO_UPLOAD_EXT = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogv']);
 
 async function readProductVideo(config, productId) {
   const res = await shopifyRest(config, 'GET', `products/${productId}/metafields.json?namespace=${VIDEO_METAFIELD_NAMESPACE}`);
@@ -7903,7 +7948,7 @@ async function deleteProductMedia(config, productId, mediaId) {
 
 async function attachProductVideo(config, productId, videoUrl, options = {}) {
   const makeFeatured = options.makeFeatured !== false;
-  const nextUrl = normaliseVideoUrl(videoUrl);
+  const nextUrl = canonicalVideoUrl(videoUrl);
   const current = await readProductVideo(config, productId);
   if (current.url === nextUrl) {
     return { url: nextUrl, mediaId: current.mediaId, changed: false };
@@ -7953,6 +7998,33 @@ async function attachProductVideo(config, productId, videoUrl, options = {}) {
   });
   return { url: nextUrl, mediaId, changed: true, contentType };
 }
+
+// Upload a video clip to public/video and return a stable public link.
+// The same link can be reused on any website; when it is attached to a product
+// Shopify copies it to its own CDN, so storefronts do not stream from this server.
+app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet-stream'], limit: '250mb' }), async (req, res) => {
+  try {
+    const buffer = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buffer || !buffer.length) return res.status(400).json({ error: 'No video data received.' });
+    if (buffer.length > 250 * 1024 * 1024) return res.status(413).json({ error: 'Video is larger than 250 MB.' });
+
+    const originalName = String(req.query.filename || req.get('x-filename') || 'video.mp4');
+    const ext = path.extname(originalName).toLowerCase();
+    const safeExt = VIDEO_UPLOAD_EXT.has(ext) ? ext : '.mp4';
+    const slug = String(path.basename(originalName, path.extname(originalName)))
+      .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'video';
+    const fileName = `${slug}-${crypto.randomBytes(4).toString('hex')}${safeExt}`;
+    fs.writeFileSync(path.join(VIDEO_UPLOAD_DIR, fileName), buffer);
+
+    const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+    const base = String(process.env.PUBLIC_BASE_URL || (host ? `${proto}://${host}` : '')).replace(/\/+$/, '');
+    res.json({ ok: true, url: `${base}/video/${fileName}`, filename: fileName, bytes: buffer.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Could not save the video.' });
+  }
+});
+app.use('/video', express.static(VIDEO_UPLOAD_DIR, { maxAge: '365d', immutable: true, fallthrough: true }));
 
 // The Edit Product modal pre-fills the stored video link from here.
 app.get('/api/product-video', async (req, res) => {
