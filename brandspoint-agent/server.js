@@ -7915,7 +7915,7 @@ async function stagedUploadVideo(config, buffer, filename, mimeType) {
       userErrors { field message }
     }
   }`, {
-    input: [{ filename, mimeType: mimeType || 'video/mp4', resource: 'VIDEO', httpMethod: 'POST' }],
+    input: [{ filename, mimeType: mimeType || 'video/mp4', resource: 'VIDEO', httpMethod: 'POST', fileSize: buffer.length }],
   });
   const errors = data.stagedUploadsCreate?.userErrors || [];
   if (errors.length) throw new Error(errors.map((e) => e.message).join('; '));
