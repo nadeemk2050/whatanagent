@@ -1,8 +1,16 @@
 <article class="bl-fast-product-card">
+  {%- assign bl_media = product.featured_media -%}
+  {%- assign bl_card_image = product.featured_image -%}
+  {%- if bl_card_image == blank and bl_media.preview_image != blank -%}
+    {%- assign bl_card_image = bl_media.preview_image -%}
+  {%- endif -%}
   <div class="bl-fast-product-media">
     <a class="bl-fast-product" href="{{ product.url }}">
-      {% if product.featured_image != blank %}
-        <img src="{{ product.featured_image | image_url: width: 700 }}" alt="{{ product.featured_image.alt | default: product.title | escape }}" loading="lazy" width="700" height="700">
+      {% if bl_card_image != blank %}
+        <img src="{{ bl_card_image | image_url: width: 700 }}" alt="{{ bl_card_image.alt | default: product.title | escape }}" loading="lazy" width="700" height="700">
+      {% endif %}
+      {% if bl_media.media_type == 'video' or bl_media.media_type == 'external_video' %}
+        <span class="bl-fast-video-badge" aria-hidden="true" style="position:absolute;right:10px;bottom:10px;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:999px;background:rgba(17,24,39,.72);color:#fff;font-size:13px;line-height:1;pointer-events:none;box-shadow:0 4px 12px rgba(0,0,0,.25)">&#9654;</span>
       {% endif %}
     </a>
     {% if product.available %}

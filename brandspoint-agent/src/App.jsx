@@ -1824,7 +1824,20 @@ function App() {
       compareAtPrice: String(variant.compare_at_price ?? ''),
       taxable: variant.taxable !== false,
       variantQuantities: Object.fromEntries(variants.map((v) => [String(v.id), String(variantQty(v))])),
+      videoUrl: '',
+      videoMakeFeatured: true,
     });
+    // Load the stored video link (metafield) without blocking the modal.
+    if (product?.id) {
+      fetch(`/api/product-video?productId=${encodeURIComponent(product.id)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data) return;
+          setStockEditProduct((prev) => (prev && String(prev.id) === String(product.id) ? { ...prev, videoUrl: data.videoUrl || '' } : prev));
+          setStockEditForm((prev) => (prev && !String(prev.videoUrl || '').trim() ? { ...prev, videoUrl: data.videoUrl || '' } : prev));
+        })
+        .catch(() => {});
+    }
   };
 
   const toggleBulkEditMode = () => {
@@ -2359,6 +2372,16 @@ function App() {
       payload.taxable = stockEditForm.taxable;
     }
 
+    const nextVideoUrl = String(stockEditForm.videoUrl || '').trim();
+    if (nextVideoUrl !== String(stockEditProduct.videoUrl || '').trim()) {
+      if (nextVideoUrl && !/^https?:\/\//i.test(nextVideoUrl)) {
+        showToast('Video link must start with http:// or https://', 'error');
+        return;
+      }
+      payload.videoUrl = nextVideoUrl;
+      payload.videoMakeFeatured = stockEditForm.videoMakeFeatured !== false;
+    }
+
     if (variants.length > 1) {
       // Multi-variant product: send one stock update per changed variant so every
       // shade is edited independently, not just variants[0].
@@ -2417,7 +2440,10 @@ function App() {
         const updated = refreshedData.products.find((p) => String(p.id) === String(stockEditProduct.id));
         if (updated) setSelectedProduct(updated);
       }
-      showToast('✅ Product updated directly on Shopify!', 'success');
+      showToast(data.videoWarning
+        ? `⚠️ Product saved, but the video was not attached: ${data.videoWarning}`
+        : '✅ Product updated directly on Shopify!',
+        data.videoWarning ? 'error' : 'success');
       setStockEditProduct(null);
       setStockEditForm(null);
     } catch (err) {
@@ -14659,6 +14685,29 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                   </fieldset>
                                 </>
                               )}
+
+                              <fieldset style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.75rem', margin: '0 0 1rem' }}>
+                                <legend style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', padding: '0 0.35rem' }}>Product video (optional)</legend>
+                                <input
+                                  type="url"
+                                  className="form-input"
+                                  placeholder="https://www.youtube.com/watch?v=... or an MP4 link"
+                                  value={stockEditForm.videoUrl || ''}
+                                  onChange={(e) => setStockEditForm((prev) => ({ ...prev, videoUrl: e.target.value }))}
+                                  style={{ width: '100%' }}
+                                />
+                                <p style={{ margin: '0.4rem 0 0.5rem', fontSize: '0.7rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                                  Paste a YouTube/Vimeo link, or a direct MP4 link. Shopify adds it to the product's media so it plays on the product page and the small product thumbnail.
+                                </p>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.8rem' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={stockEditForm.videoMakeFeatured !== false}
+                                    onChange={(e) => setStockEditForm((prev) => ({ ...prev, videoMakeFeatured: e.target.checked }))}
+                                  />
+                                  Make the video the main product image
+                                </label>
+                              </fieldset>
 
                               <button type="button" className="btn btn-primary" onClick={saveStockEdit} disabled={stockEditSaving}
                                 style={{ width: '100%', padding: '0.75rem', fontWeight: 700 }}>

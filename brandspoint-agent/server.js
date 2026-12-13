@@ -7836,6 +7836,140 @@ app.post('/api/products/bulk-import', async (req, res) => {
   }
 });
 
+// ── Product video ───────────────────────────────────────────────────────────
+// A video is attached as real Shopify product media, so the storefront shows it
+// in the product gallery and, when it is moved first, as the product thumbnail —
+// no theme edit needed. YouTube/Vimeo links become EXTERNAL_VIDEO; any other
+// https file (e.g. an MP4) is fetched and processed by Shopify as a normal VIDEO.
+// The link and the created media id are mirrored into metafields so the Edit form
+// can prefill and a changed link can replace the old media cleanly.
+const VIDEO_METAFIELD_NAMESPACE = 'custom';
+const VIDEO_METAFIELD_KEY = 'video_url';
+const VIDEO_MEDIA_METAFIELD_KEY = 'video_media_id';
+
+function normaliseVideoUrl(value) {
+  const raw = String(value == null ? '' : value).trim();
+  if (!raw) return '';
+  if (!/^https?:\/\//i.test(raw)) throw new Error('Video link must start with http:// or https://');
+  if (raw.length > 2048) throw new Error('Video link is too long.');
+  return raw;
+}
+
+function videoMediaContentType(url) {
+  return /(?:youtube\.com|youtu\.be|vimeo\.com)/i.test(url) ? 'EXTERNAL_VIDEO' : 'VIDEO';
+}
+
+async function readProductVideo(config, productId) {
+  const res = await shopifyRest(config, 'GET', `products/${productId}/metafields.json?namespace=${VIDEO_METAFIELD_NAMESPACE}`);
+  const all = res.json.metafields || [];
+  return {
+    url: all.find((m) => m.key === VIDEO_METAFIELD_KEY)?.value || '',
+    mediaId: all.find((m) => m.key === VIDEO_MEDIA_METAFIELD_KEY)?.value || '',
+  };
+}
+
+async function setProductVideoMetafields(config, productId, fields) {
+  const metafields = Object.entries(fields).map(([key, value]) => ({
+    ownerId: `gid://shopify/Product/${productId}`,
+    namespace: VIDEO_METAFIELD_NAMESPACE,
+    key,
+    type: key === VIDEO_METAFIELD_KEY ? 'url' : 'single_line_text_field',
+    value: String(value || ''),
+  }));
+  if (!metafields.length) return;
+  const data = await shopifyGraphQL(config, `mutation ProductVideoMetafields($metafields: [MetafieldInput!]!) {
+    metafieldsSet(metafields: $metafields) {
+      metafields { id key namespace value }
+      userErrors { field message }
+    }
+  }`, { metafields });
+  const errors = data.metafieldsSet?.userErrors || [];
+  if (errors.length) throw new Error(errors.map((e) => e.message).join('; '));
+}
+
+async function deleteProductMedia(config, productId, mediaId) {
+  if (!mediaId) return;
+  try {
+    await shopifyGraphQL(config, `mutation ProductDeleteMedia($productId: ID!, $mediaIds: [ID!]!) {
+      productDeleteMedia(productId: $productId, mediaIds: $mediaIds) {
+        deletedMediaIds
+        mediaUserErrors { field message }
+      }
+    }`, { productId: `gid://shopify/Product/${productId}`, mediaIds: [mediaId] });
+  } catch (err) {
+    console.warn('[Product Video] could not delete previous media:', err.message);
+  }
+}
+
+async function attachProductVideo(config, productId, videoUrl, options = {}) {
+  const makeFeatured = options.makeFeatured !== false;
+  const nextUrl = normaliseVideoUrl(videoUrl);
+  const current = await readProductVideo(config, productId);
+  if (current.url === nextUrl) {
+    return { url: nextUrl, mediaId: current.mediaId, changed: false };
+  }
+
+  await deleteProductMedia(config, productId, current.mediaId);
+
+  if (!nextUrl) {
+    await setProductVideoMetafields(config, productId, {
+      [VIDEO_METAFIELD_KEY]: '',
+      [VIDEO_MEDIA_METAFIELD_KEY]: '',
+    });
+    return { url: '', mediaId: '', changed: true };
+  }
+
+  const contentType = videoMediaContentType(nextUrl);
+  const data = await shopifyGraphQL(config, `mutation ProductCreateMedia($productId: ID!, $media: [CreateMediaInput!]!) {
+    productCreateMedia(productId: $productId, media: $media) {
+      media { id mediaContentType status }
+      mediaUserErrors { field message code }
+    }
+  }`, {
+    productId: `gid://shopify/Product/${productId}`,
+    media: [{ originalSource: nextUrl, mediaContentType: contentType }],
+  });
+
+  const errors = data.productCreateMedia?.mediaUserErrors || [];
+  if (errors.length) throw new Error(errors.map((e) => e.message).join('; '));
+  const mediaId = (data.productCreateMedia?.media || [])[0]?.id || '';
+
+  if (makeFeatured && mediaId) {
+    try {
+      await shopifyGraphQL(config, `mutation ProductReorderMedia($productId: ID!, $moves: [MoveInput!]!) {
+        productReorderMedia(productId: $productId, moves: $moves) {
+          job { id }
+          mediaUserErrors { field message }
+        }
+      }`, { productId: `gid://shopify/Product/${productId}`, moves: [{ id: mediaId, newPosition: 0 }] });
+    } catch (err) {
+      console.warn('[Product Video] reorder skipped:', err.message);
+    }
+  }
+
+  await setProductVideoMetafields(config, productId, {
+    [VIDEO_METAFIELD_KEY]: nextUrl,
+    [VIDEO_MEDIA_METAFIELD_KEY]: mediaId,
+  });
+  return { url: nextUrl, mediaId, changed: true, contentType };
+}
+
+// The Edit Product modal pre-fills the stored video link from here.
+app.get('/api/product-video', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+  const productId = String(req.query.productId || '').trim();
+  if (!productId) return res.status(400).json({ error: 'Missing productId.' });
+  try {
+    const video = await readProductVideo(config, productId);
+    res.json({ videoUrl: video.url, mediaId: video.mediaId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Update editable Stock Inventory Summary fields only. Untouched fields are omitted
 // from Shopify requests so a partial edit never overwrites unrelated values.
 app.post('/api/update-stock-fields', async (req, res) => {
@@ -7844,7 +7978,7 @@ app.post('/api/update-stock-fields', async (req, res) => {
     return res.status(400).json({ error: 'Shopify credentials not configured.' });
   }
 
-  const { productId, variantId, title, status, quantity, price, compareAtPrice, taxable, variantStock } = req.body;
+  const { productId, variantId, title, status, quantity, price, compareAtPrice, taxable, variantStock, videoUrl, videoMakeFeatured } = req.body;
   const variantStockUpdates = Array.isArray(variantStock) ? variantStock.filter(v => v && v.variantId !== undefined && v.quantity !== undefined) : [];
   if (!productId || (!variantId && variantStockUpdates.length === 0)) {
     return res.status(400).json({ error: 'Missing productId or variantId.' });
@@ -7909,8 +8043,19 @@ app.post('/api/update-stock-fields', async (req, res) => {
       return res.status(500).json({ error: 'Some Shopify updates failed.', errors });
     }
 
+    // Attach or replace the product video. A bad link must not discard the stock
+    // or price changes that already succeeded, so report it as a warning.
+    let videoWarning = '';
+    if (videoUrl !== undefined) {
+      try {
+        await attachProductVideo(config, productId, videoUrl, { makeFeatured: videoMakeFeatured !== false });
+      } catch (e) {
+        videoWarning = e.message || 'Could not attach the video.';
+      }
+    }
+
     PRODUCT_CACHE.delete(cacheKeyFor(req));
-    res.json({ success: true, message: 'Product updated successfully.' });
+    res.json({ success: true, message: 'Product updated successfully.', videoWarning });
   } catch (err) {
     console.error('[Update Stock Fields] error:', err);
     res.status(500).json({ error: err.message });
