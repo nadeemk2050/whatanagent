@@ -43,6 +43,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data', 'banner');
 const OUT_DIR = path.join(DATA_DIR, 'output');
 const TEMPLATES_FILE = path.join(DATA_DIR, 'templates.json');
+const BG_DIR = path.join(DATA_DIR, 'backgrounds');
+const BG_THUMB_DIR = path.join(BG_DIR, 'thumbs');
+const BG_INDEX_FILE = path.join(DATA_DIR, 'backgrounds.json');
+const MAX_BACKGROUNDS = 200;
 
 const VERTICALS = ['cosmetics', 'grocery', 'property', 'cars'];
 const SIZES = ['square', 'story', 'hero'];
@@ -56,6 +60,7 @@ const bad = (res, msg, code = 400) => res.status(code).json({ ok: false, error: 
 const oneOf = (v, list, fallback) => (list.indexOf(String(v)) >= 0 ? String(v) : fallback);
 
 try { fs.mkdirSync(OUT_DIR, { recursive: true }); } catch (_) { /* created lazily */ }
+try { fs.mkdirSync(BG_THUMB_DIR, { recursive: true }); } catch (_) { /* created lazily */ }
 
 // ---------------------------------------------------------------------------
 // Templates (small JSON presets — no image bytes, so the file stays tiny)
@@ -75,6 +80,33 @@ async function writeTemplates(list) {
   const tmp = TEMPLATES_FILE + '.tmp';
   await fsp.writeFile(tmp, JSON.stringify({ templates: list }, null, 2), 'utf8');
   await fsp.rename(tmp, TEMPLATES_FILE);
+}
+
+// ---------------------------------------------------------------------------
+// Background image library (asset files + a small JSON index)
+// ---------------------------------------------------------------------------
+async function readBackgrounds() {
+  try {
+    const raw = await fsp.readFile(BG_INDEX_FILE, 'utf8');
+    const j = JSON.parse(raw);
+    return Array.isArray(j.backgrounds) ? j.backgrounds : [];
+  } catch (_) { return []; }
+}
+async function writeBackgrounds(list) {
+  await fsp.mkdir(DATA_DIR, { recursive: true });
+  const tmp = BG_INDEX_FILE + '.tmp';
+  await fsp.writeFile(tmp, JSON.stringify({ backgrounds: list }, null, 2), 'utf8');
+  await fsp.rename(tmp, BG_INDEX_FILE);
+}
+function serveBgFrom(res, dir, rawFile) {
+  const file = path.basename(sstr(rawFile, 160));
+  if (!/\.(webp|png|jpe?g)$/i.test(file)) return bad(res, 'Bad file name.');
+  const fp = path.join(dir, file);
+  if (!fp.startsWith(dir)) return bad(res, 'Bad path.');
+  if (!fs.existsSync(fp)) return res.status(404).json({ ok: false, error: 'Not found.' });
+  res.setHeader('Access-Control-Allow-Origin', '*');   // lets the canvas stay untainted cross-origin
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.sendFile(fp);
 }
 
 function cleanFields(f = {}) {
@@ -358,6 +390,66 @@ export function registerBannerRoutes(app /*, db */) {
       res.sendFile(fp);
     } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
   });
+
+  // ---- background image library -----------------------------------------
+  app.get(api + '/backgrounds', async (req, res) => {
+    try { res.json({ ok: true, backgrounds: await readBackgrounds() }); }
+    catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  });
+
+  app.post(api + '/backgrounds', async (req, res) => {
+    try {
+      const b = req.body || {};
+      let data = String(b.imageBase64 || '');
+      if (data.startsWith('data:')) data = data.slice(data.indexOf(',') + 1);
+      if (!data) return bad(res, 'Missing image data.');
+      let buf;
+      try { buf = Buffer.from(data, 'base64'); } catch (_) { return bad(res, 'Image data is not valid base64.'); }
+      if (!buf || buf.length < 100) return bad(res, 'Image data is empty.');
+      if (buf.length > MAX_IMAGE_BYTES) return bad(res, 'Image too large (max 25 MB).');
+
+      await fsp.mkdir(BG_THUMB_DIR, { recursive: true });
+      const name = sstr(b.name, 60).replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'background';
+      const stem = 'bg-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+      const sharp = await loadSharp();
+      let file, thumb;
+      if (sharp) {
+        file = stem + '.webp';
+        await sharp(buf).webp({ quality: 82, effort: 4 }).toFile(path.join(BG_DIR, file));
+        thumb = stem + '.webp';
+        await sharp(buf).resize({ width: 360, withoutEnlargement: true }).webp({ quality: 72 }).toFile(path.join(BG_THUMB_DIR, thumb));
+      } else {
+        file = stem + '.png';
+        await fsp.writeFile(path.join(BG_DIR, file), buf);
+        thumb = file;
+        await fsp.writeFile(path.join(BG_THUMB_DIR, thumb), buf);
+      }
+      const meta = { id: stem, name, file, thumb, createdAt: Date.now() };
+      const list = await readBackgrounds();
+      list.unshift(meta);
+      if (list.length > MAX_BACKGROUNDS) list.length = MAX_BACKGROUNDS;
+      await writeBackgrounds(list);
+      res.json({ ok: true, background: meta, backgrounds: list });
+    } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  });
+
+  app.delete(api + '/backgrounds/:id', async (req, res) => {
+    try {
+      const id = sstr(req.params.id, 80);
+      const list = await readBackgrounds();
+      const found = list.find(x => x.id === id);
+      if (found) {
+        try { await fsp.unlink(path.join(BG_DIR, found.file)); } catch (_) {}
+        try { await fsp.unlink(path.join(BG_THUMB_DIR, found.thumb)); } catch (_) {}
+      }
+      const next = list.filter(x => x.id !== id);
+      await writeBackgrounds(next);
+      res.json({ ok: true, backgrounds: next });
+    } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  });
+
+  app.get(api + '/backgrounds/file/:file', (req, res) => serveBgFrom(res, BG_DIR, req.params.file));
+  app.get(api + '/backgrounds/thumb/:file', (req, res) => serveBgFrom(res, BG_THUMB_DIR, req.params.file));
 
   console.log('[BANNER] 🎨 Banner Studio API registered (fail-closed admin guard)');
 }

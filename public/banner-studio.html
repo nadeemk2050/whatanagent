@@ -102,6 +102,12 @@
   .prow .pctl button:hover{border-color:var(--accent)}
   .prow .pctl button.on{background:var(--accent); color:#fff; border-color:transparent}
   input[type=range]{accent-color:var(--accent); background:transparent; padding:0}
+  .bg-gallery{display:grid; grid-template-columns:repeat(auto-fill,minmax(58px,1fr)); gap:6px; margin-top:8px; max-height:200px; overflow:auto}
+  .bg-tile{position:relative; border-radius:8px; overflow:hidden; border:1px solid var(--line); background:#000; cursor:pointer; aspect-ratio:1/1}
+  .bg-tile img{width:100%; height:100%; object-fit:cover; display:block}
+  .bg-tile.sel{outline:2px solid var(--accent); outline-offset:1px}
+  .bg-tile.none{display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:18px; background:var(--panel2)}
+  .bg-tile .x{position:absolute; top:1px; right:1px; width:16px; height:16px; border-radius:50%; border:none; background:rgba(15,23,42,0.8); color:#fff; font-size:10px; line-height:16px; cursor:pointer; padding:0}
   .ai-block{border:1px solid var(--line); border-radius:11px; padding:11px; margin-top:4px; background:rgba(124,58,237,0.06)}
   .ai-block .grid2{margin-bottom:8px}
   .ai-note{font-size:11px; color:var(--muted); margin-top:6px}
@@ -195,6 +201,16 @@
           <button class="btn ghost" id="removePhoto" title="Remove photo" type="button">✕</button>
         </div>
         <div class="hint">No photo → a clean gradient background is used.</div>
+      </div>
+
+      <div class="field">
+        <label>Background images (library)</label>
+        <div class="file-row">
+          <input type="file" id="bgUpload" accept="image/*" multiple>
+          <button class="btn ghost" id="bgRefresh" type="button" title="Refresh">⟳</button>
+        </div>
+        <div class="bg-gallery" id="bgGallery"><div class="empty" style="padding:4px 0;">Loading…</div></div>
+        <div class="hint">Upload pictures once, then tap any to use it as the background (your filter &amp; effects apply).</div>
       </div>
 
       <div class="field">
@@ -443,6 +459,8 @@
   const grainRange = $('grain'); const grainVal = $('grainVal');
   const vignetteRange = $('vignette'); const vignetteVal = $('vignetteVal');
   const autoCutout = $('autoCutout');
+  const bgUpload = $('bgUpload');
+  const bgGallery = $('bgGallery');
 
   let photoImg = null;
   let photoUrl = null;
@@ -643,7 +661,7 @@
         const img = new Image();
         img.onload = function () {
           const item = { img: img, url: rd.result, name: (file.name || 'product').replace(/\.[^.]+$/, ''), caption: '', rotate: 0, cutout: false, cutCanvas: null };
-          if (autoCutout && autoCutout.checked) { try { item.cutCanvas = computeCutout(img); item.cutout = true; } catch (_) {} }
+          if (autoCutout && autoCutout.checked) { try { const cc = computeCutout(img); if (cc) { item.cutCanvas = cc; item.cutout = true; } } catch (_) {} }
           productItems.push(item);
           renderProductThumbs();
           render();
@@ -1148,30 +1166,53 @@
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const cx = c.getContext('2d'); cx.drawImage(img, 0, 0, w, h);
     let im;
-    try { im = cx.getImageData(0, 0, w, h); } catch (e) { return c; }
+    try { im = cx.getImageData(0, 0, w, h); } catch (e) { return null; }
     const d = im.data;
     function at(x, y) { return (y * w + x) * 4; }
     const corners = [at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)];
     let br = 0, bg = 0, bb = 0;
     for (let k = 0; k < 4; k++) { const i = corners[k]; br += d[i]; bg += d[i + 1]; bb += d[i + 2]; }
     br /= 4; bg /= 4; bb /= 4;
+    // Safety: corners must be a consistent plain colour, else it is not a cut-out shot.
+    for (let k = 0; k < 4; k++) {
+      const i = corners[k];
+      if (Math.abs(d[i] - br) + Math.abs(d[i + 1] - bg) + Math.abs(d[i + 2] - bb) > 90) return null;
+    }
     const TOL = 58 * 58 * 3;
     const visited = new Uint8Array(w * h);
     const stack = [];
     for (let x = 0; x < w; x++) { stack.push(x); stack.push((h - 1) * w + x); }
     for (let y = 0; y < h; y++) { stack.push(y * w); stack.push(y * w + w - 1); }
+    let removed = 0;
     while (stack.length) {
       const idx = stack.pop();
       if (visited[idx]) continue; visited[idx] = 1;
       const i = idx * 4;
       const dr = d[i] - br, dg = d[i + 1] - bg, db = d[i + 2] - bb;
       if (dr * dr + dg * dg + db * db > TOL) continue;
-      d[i + 3] = 0;
+      d[i + 3] = 0; removed++;
       const x = idx % w, y = (idx - x) / w;
       if (x > 0) stack.push(idx - 1);
       if (x < w - 1) stack.push(idx + 1);
       if (y > 0) stack.push(idx - w);
       if (y < h - 1) stack.push(idx + w);
+    }
+    if (removed < w * h * 0.03) return null;   // barely anything removed -> not a plain background
+    // Feather the cut edge (1px alpha blur) to kill the hard halo.
+    const alpha = new Uint8ClampedArray(w * h);
+    for (let p2 = 0; p2 < w * h; p2++) alpha[p2] = d[p2 * 4 + 3];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let sum = 0, n = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = y + dy; if (yy < 0 || yy >= h) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = x + dx; if (xx < 0 || xx >= w) continue;
+            sum += alpha[yy * w + xx]; n++;
+          }
+        }
+        d[(y * w + x) * 4 + 3] = Math.round(sum / n);
+      }
     }
     cx.putImageData(im, 0, 0);
     return c;
@@ -1407,6 +1448,79 @@
     }
   }
 
+  // ---- background image library -----------------------------------------
+  function bgMediaUrl(kind, file) {
+    const base = (window.API_ORIGIN || '') + '/api/banner/backgrounds/' + kind + '/' + encodeURIComponent(file);
+    const t = adminToken();
+    return t ? base + '?token=' + encodeURIComponent(t) : base;
+  }
+  let bgSelectedId = null;
+  function markBgSelected(id) {
+    bgSelectedId = id;
+    const tiles = bgGallery.querySelectorAll('.bg-tile');
+    for (let k = 0; k < tiles.length; k++) tiles[k].classList.toggle('sel', tiles[k].getAttribute('data-bgid') === id);
+  }
+  function renderBackgrounds(list) {
+    bgGallery.innerHTML = '';
+    const none = document.createElement('div');
+    none.className = 'bg-tile none'; none.title = 'No background'; none.setAttribute('data-none', '1'); none.textContent = '∅';
+    bgGallery.appendChild(none);
+    list.forEach(function (bg) {
+      const d = document.createElement('div');
+      d.className = 'bg-tile';
+      d.setAttribute('data-bgid', bg.id); d.setAttribute('data-file', bg.file);
+      d.title = bg.name || 'background';
+      if (bg.id === bgSelectedId) d.classList.add('sel');
+      const im = document.createElement('img');
+      im.loading = 'lazy'; im.src = bgMediaUrl('thumb', bg.thumb); im.alt = bg.name || 'bg';
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'x'; x.textContent = '✕'; x.title = 'Delete';
+      x.setAttribute('data-delbg', bg.id);
+      d.appendChild(im); d.appendChild(x);
+      bgGallery.appendChild(d);
+    });
+  }
+  async function loadBackgrounds() {
+    try {
+      const j = await apiJson('/api/banner/backgrounds');
+      renderBackgrounds(j.backgrounds || []);
+    } catch (e) {
+      bgGallery.innerHTML = '<div class="empty" style="padding:4px 0;">Could not load: ' + esc(e.message) + '</div>';
+    }
+  }
+  function applyBackground(bg) {
+    const url = bgMediaUrl('file', bg.file);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = function () { photoImg = img; photoUrl = url; render(); markBgSelected(bg.id); toast('Background applied'); };
+    img.onerror = function () { toast('Could not load background', true); };
+    img.src = url;
+  }
+  async function uploadBackgrounds(fileList) {
+    const files = Array.prototype.slice.call(fileList || []);
+    if (!files.length) return;
+    let ok = 0;
+    for (let k = 0; k < files.length; k++) {
+      const file = files[k];
+      try {
+        const dataUrl = await new Promise(function (res, rej) {
+          const rd = new FileReader();
+          rd.onload = function () { res(rd.result); };
+          rd.onerror = function () { rej(new Error('read failed')); };
+          rd.readAsDataURL(file);
+        });
+        await apiJson('/api/banner/backgrounds', { method: 'POST', body: JSON.stringify({ name: file.name, imageBase64: dataUrl }) });
+        ok++;
+      } catch (e) { toast('Upload failed: ' + e.message, true); }
+    }
+    if (ok) { toast('Uploaded ' + ok + ' background(s)'); loadBackgrounds(); }
+  }
+  async function deleteBackground(id) {
+    if (!window.confirm('Delete this background?')) return;
+    try { await apiJson('/api/banner/backgrounds/' + encodeURIComponent(id), { method: 'DELETE' }); toast('Deleted'); loadBackgrounds(); }
+    catch (e) { toast('Delete failed: ' + e.message, true); }
+  }
+
   // ---- AI copy -----------------------------------------------------------
   async function suggestCopy() {
     const btn = $('suggestBtn');
@@ -1587,8 +1701,11 @@
         const idx = Number(b.getAttribute('data-cut'));
         const it = productItems[idx];
         if (it) {
-          if (!it.cutout) { if (!it.cutCanvas) { try { it.cutCanvas = computeCutout(it.img); } catch (_) {} } it.cutout = true; }
-          else { it.cutout = false; }
+          if (!it.cutout) {
+            if (!it.cutCanvas) { try { it.cutCanvas = computeCutout(it.img); } catch (_) { it.cutCanvas = null; } }
+            if (!it.cutCanvas) { toast('No plain background detected'); return; }
+            it.cutout = true;
+          } else { it.cutout = false; }
           renderProductThumbs(); render();
         }
         return;
@@ -1672,7 +1789,7 @@
       if (autoCutout.checked) {
         for (let k = 0; k < productItems.length; k++) {
           const it = productItems[k];
-          if (!it.cutout) { if (!it.cutCanvas) { try { it.cutCanvas = computeCutout(it.img); } catch (_) {} } it.cutout = true; }
+          if (!it.cutout) { if (!it.cutCanvas) { try { it.cutCanvas = computeCutout(it.img); } catch (_) {} } if (it.cutCanvas) it.cutout = true; }
         }
         renderProductThumbs();
       }
@@ -1687,6 +1804,16 @@
       const k = (e.key || '').toLowerCase();
       if (k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
       else if (k === 'y') { e.preventDefault(); redo(); }
+    });
+
+    if (bgUpload) bgUpload.addEventListener('change', function (e) { uploadBackgrounds(e.target.files); e.target.value = ''; });
+    if ($('bgRefresh')) $('bgRefresh').addEventListener('click', loadBackgrounds);
+    if (bgGallery) bgGallery.addEventListener('click', function (e) {
+      const del = e.target.closest('button[data-delbg]');
+      if (del) { e.stopPropagation(); deleteBackground(del.getAttribute('data-delbg')); return; }
+      if (e.target.closest('[data-none]')) { photoImg = null; photoUrl = null; render(); markBgSelected(null); return; }
+      const tile = e.target.closest('.bg-tile[data-file]');
+      if (tile) applyBackground({ id: tile.getAttribute('data-bgid'), file: tile.getAttribute('data-file') });
     });
 
     $('suggestBtn').addEventListener('click', suggestCopy);
@@ -1735,6 +1862,7 @@
     }
     loadTemplates();
     loadGallery();
+    loadBackgrounds();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
