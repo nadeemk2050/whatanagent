@@ -8066,21 +8066,35 @@ async function readMediaStatus(config, productId, mediaId) {
 
 // REST upsert. `metafieldsSet` rejected some values, which left the form empty even
 // though the video was attached; REST create/update/delete is predictable.
+async function setProductMetafieldValue(config, productId, namespace, key, value, defaultType) {
+  const wanted = String(value || '');
+  const existing = await shopifyRest(config, 'GET', `products/${productId}/metafields.json?namespace=${encodeURIComponent(namespace)}&key=${encodeURIComponent(key)}`);
+  const current = (existing.json.metafields || [])[0];
+  if (!current && !wanted) return;
+  if (current && String(current.value || '') === wanted) return;
+  if (current && !wanted) {
+    await shopifyRest(config, 'DELETE', `metafields/${current.id}.json`);
+  } else if (current) {
+    await shopifyRest(config, 'PUT', `metafields/${current.id}.json`, { metafield: { id: current.id, type: current.type || defaultType, value: wanted } });
+  } else {
+    await shopifyRest(config, 'POST', `products/${productId}/metafields.json`, { metafield: { namespace, key, type: defaultType, value: wanted } });
+  }
+}
+
+// This theme renders its own play button from engo_video.video_link, so the link
+// must live there as well as in custom.video_url.
+async function setEngoVideoLink(config, productId, url) {
+  try {
+    await setProductMetafieldValue(config, productId, 'engo_video', 'video_link', url, 'url');
+  } catch (e) {
+    console.warn('[Product Video] engo_video.video_link skipped:', e.message);
+  }
+}
+
 async function setProductVideoMetafields(config, productId, fields) {
   for (const [key, value] of Object.entries(fields)) {
     const type = key === VIDEO_METAFIELD_KEY ? 'url' : 'single_line_text_field';
-    const wanted = String(value || '');
-    const existing = await shopifyRest(config, 'GET', `products/${productId}/metafields.json?namespace=${VIDEO_METAFIELD_NAMESPACE}&key=${encodeURIComponent(key)}`);
-    const current = (existing.json.metafields || [])[0];
-    if (!current && !wanted) continue;
-    if (current && String(current.value || '') === wanted) continue;
-    if (current && !wanted) {
-      await shopifyRest(config, 'DELETE', `metafields/${current.id}.json`);
-    } else if (current) {
-      await shopifyRest(config, 'PUT', `metafields/${current.id}.json`, { metafield: { id: current.id, type, value: wanted } });
-    } else {
-      await shopifyRest(config, 'POST', `products/${productId}/metafields.json`, { metafield: { namespace: VIDEO_METAFIELD_NAMESPACE, key, type, value: wanted } });
-    }
+    await setProductMetafieldValue(config, productId, VIDEO_METAFIELD_NAMESPACE, key, value, type);
   }
 }
 
@@ -8103,8 +8117,9 @@ async function attachProductVideo(config, productId, videoUrl, options = {}) {
   const nextUrl = canonicalVideoUrl(videoUrl);
   const current = await readProductVideo(config, productId);
   if (current.url === nextUrl) {
-    // Keep the description block in step even when the media did not change.
+    // Keep the description block and the theme's own video button in step.
     try { await syncProductVideoDescription(config, productId, nextUrl); } catch (e) { console.warn('[Product Video] description sync skipped:', e.message); }
+    await setEngoVideoLink(config, productId, nextUrl);
     return { url: nextUrl, mediaId: current.mediaId, changed: false };
   }
 
@@ -8116,6 +8131,7 @@ async function attachProductVideo(config, productId, videoUrl, options = {}) {
       [VIDEO_MEDIA_METAFIELD_KEY]: '',
     });
     try { await syncProductVideoDescription(config, productId, ''); } catch (e) { console.warn('[Product Video] description cleanup skipped:', e.message); }
+    await setEngoVideoLink(config, productId, '');
     return { url: '', mediaId: '', changed: true };
   }
 
@@ -8166,6 +8182,7 @@ async function attachProductVideo(config, productId, videoUrl, options = {}) {
     [VIDEO_MEDIA_METAFIELD_KEY]: mediaId,
   });
   try { await syncProductVideoDescription(config, productId, nextUrl); } catch (e) { console.warn('[Product Video] description sync skipped:', e.message); }
+  await setEngoVideoLink(config, productId, nextUrl);
   return { url: nextUrl, mediaId, changed: true, contentType };
 }
 
@@ -8243,6 +8260,7 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
           [VIDEO_HASH_METAFIELD_KEY]: hash,
         });
         try { await syncProductVideoDescription(config, productId, url); } catch (e) { console.warn('[Product Video] description sync skipped:', e.message); }
+        await setEngoVideoLink(config, productId, url);
         mediaStatus = await readMediaStatus(config, productId, mediaId);
         if (mediaStatus === 'FAILED') {
           warning = 'Shopify could not process this video. Try an MP4 (H.264) file or a YouTube link.';
@@ -8397,6 +8415,13 @@ app.get('/repair-video', async (req, res) => {
     }
     let descriptionUpdated = false;
     if (video.url) descriptionUpdated = await syncProductVideoDescription(config, productId, video.url);
+    if (video.url) await setEngoVideoLink(config, productId, video.url);
+
+    let engoVideoLink = '';
+    try {
+      const em = await shopifyRest(config, 'GET', `products/${productId}/metafields.json?namespace=engo_video&key=video_link`);
+      engoVideoLink = (em.json.metafields || [])[0]?.value || '';
+    } catch (e) { /* report empty */ }
 
     // Optional: fetch the rendered storefront page and report whether the video block
     // is actually in the HTML, which separates "theme ignores description" from
@@ -8433,6 +8458,7 @@ app.get('/repair-video', async (req, res) => {
       mediaId: video.mediaId || '',
       adopted,
       descriptionUpdated,
+      engoVideoLink,
       page,
     });
   } catch (err) {
