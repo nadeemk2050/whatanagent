@@ -186,6 +186,25 @@
       </div>
 
       <div class="field">
+        <label>Banner shape</label>
+        <select id="bannerShape">
+          <option value="rect">Rectangle</option>
+          <option value="rounded">Rounded rectangle</option>
+          <option value="squircle">Squircle</option>
+          <option value="circle">Circle</option>
+          <option value="ellipse">Oval / Ellipse</option>
+          <option value="pill">Pill / Stadium</option>
+          <option value="arch">Arch</option>
+          <option value="hexagon">Hexagon</option>
+          <option value="diamond">Diamond</option>
+          <option value="star">Star</option>
+          <option value="blob">Blob</option>
+          <option value="leaf">Leaf / Eye</option>
+        </select>
+        <div class="hint">Anything outside the shape becomes transparent (PNG/WebP export).</div>
+      </div>
+
+      <div class="field">
         <label>Language</label>
         <select id="language">
           <option value="en">English</option>
@@ -201,6 +220,27 @@
           <button class="btn ghost" id="removePhoto" title="Remove photo" type="button">✕</button>
         </div>
         <div class="hint">No photo → a clean gradient background is used.</div>
+      </div>
+
+      <div class="field">
+        <label>Logo (optional)</label>
+        <div class="file-row">
+          <input type="file" id="logo" accept="image/*">
+          <button class="btn ghost" id="removeLogo" title="Remove logo" type="button">✕</button>
+        </div>
+        <div class="grid2" style="margin-top:8px;">
+          <select id="logoPos">
+            <option value="tl">Top left</option>
+            <option value="tr">Top right</option>
+            <option value="bl">Bottom left</option>
+            <option value="br">Bottom right</option>
+            <option value="center">Center</option>
+          </select>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <input type="range" id="logoSize" min="6" max="40" value="16" step="1" style="flex:1;">
+            <span id="logoSizeVal" class="meta" style="min-width:34px; text-align:right;">16%</span>
+          </div>
+        </div>
       </div>
 
       <div class="field">
@@ -247,6 +287,8 @@
             <option value="mono">Black &amp; white</option>
             <option value="sepia">Sepia</option>
             <option value="vintage">Vintage</option>
+            <option value="blur">Soft blur</option>
+            <option value="blur2">Heavy blur</option>
           </select>
           <div style="display:flex; align-items:center; gap:8px;">
             <span style="font-size:11px; color:var(--muted);">Scrim</span>
@@ -409,7 +451,14 @@
   const SIZES = {
     square: { key: 'square', label: 'Square · 1080×1080', w: 1080, h: 1080 },
     story:  { key: 'story',  label: 'Story · 1080×1920',  w: 1080, h: 1920 },
-    hero:   { key: 'hero',   label: 'Hero · 1920×600',    w: 1920, h: 600  }
+    hero:   { key: 'hero',   label: 'Hero · 1920×600',    w: 1920, h: 600  },
+    fbpost: { key: 'fbpost', label: 'FB Post · 1200×630', w: 1200, h: 630  },
+    fbcover:{ key: 'fbcover',label: 'FB Cover · 1640×856',w: 1640, h: 856  },
+    yt:     { key: 'yt',     label: 'YouTube · 1280×720', w: 1280, h: 720  },
+    twitter:{ key: 'twitter',label: 'X Header · 1500×500', w: 1500, h: 500 },
+    pin:    { key: 'pin',    label: 'Pin · 1000×1500',    w: 1000, h: 1500 },
+    ad300:  { key: 'ad300',  label: 'Ad · 300×250',       w: 300,  h: 250  },
+    ad728:  { key: 'ad728',  label: 'Ad · 728×90',        w: 728,  h: 90   }
   };
   const PALETTES = {
     cosmetics: [
@@ -461,9 +510,16 @@
   const autoCutout = $('autoCutout');
   const bgUpload = $('bgUpload');
   const bgGallery = $('bgGallery');
+  const bannerShape = $('bannerShape');
+  const logoInput = $('logo');
+  const logoPos = $('logoPos');
+  const logoSize = $('logoSize');
+  const logoSizeVal = $('logoSizeVal');
 
   let photoImg = null;
   let photoUrl = null;
+  let logoImg = null;
+  let logoUrl = null;
   let productItems = [];   // { img, url, name, caption, rotate, cutout, cutCanvas }
   let dragIdx = null;
   let isRTL = false;
@@ -629,6 +685,10 @@
       down.type = 'button'; down.textContent = '▼'; down.title = 'Move down';
       down.setAttribute('data-down', String(idx));
 
+      const dup = document.createElement('button');
+      dup.type = 'button'; dup.textContent = '⧉'; dup.title = 'Duplicate';
+      dup.setAttribute('data-dup', String(idx));
+
       const cut = document.createElement('button');
       cut.type = 'button'; cut.textContent = '✂'; cut.title = 'Remove plain background';
       cut.setAttribute('data-cut', String(idx));
@@ -639,7 +699,7 @@
       del.setAttribute('data-del', String(idx));
 
       ctl.appendChild(rlab); ctl.appendChild(rot); ctl.appendChild(rval);
-      ctl.appendChild(up); ctl.appendChild(down); ctl.appendChild(cut); ctl.appendChild(del);
+      ctl.appendChild(up); ctl.appendChild(down); ctl.appendChild(dup); ctl.appendChild(cut); ctl.appendChild(del);
       info.appendChild(cap); info.appendChild(ctl);
       row.appendChild(grip); row.appendChild(im); row.appendChild(info);
       productThumbs.appendChild(row);
@@ -679,8 +739,8 @@
     const portrait = H > W * 1.2;
     const wide = W / H > 2;
     if (wide) {
-      return { pad: Math.round(H * 0.11), brand: Math.round(H * 0.055), badge: Math.round(H * 0.07),
-               headline: Math.round(H * 0.17), sub: Math.round(H * 0.08), cta: Math.round(H * 0.075) };
+      return { pad: Math.max(Math.round(H * 0.11), 12), brand: Math.max(Math.round(H * 0.055), 9), badge: Math.max(Math.round(H * 0.07), 10),
+               headline: Math.max(Math.round(H * 0.17), Math.round(W * 0.028)), sub: Math.max(Math.round(H * 0.08), Math.round(W * 0.014)), cta: Math.max(Math.round(H * 0.075), Math.round(W * 0.013)) };
     }
     if (portrait) {
       return { pad: Math.round(W * 0.07), brand: Math.round(W * 0.028), badge: Math.round(W * 0.04),
@@ -1127,7 +1187,8 @@
       bright: 'brightness(1.15) saturate(1.1)', dark: 'brightness(0.82)',
       warm: 'sepia(0.25) saturate(1.2) brightness(1.05)', cool: 'saturate(1.1) hue-rotate(12deg)',
       vivid: 'saturate(1.4) contrast(1.08)', mono: 'grayscale(1)', sepia: 'sepia(0.85)',
-      vintage: 'sepia(0.4) contrast(0.92) brightness(1.05) saturate(0.85)'
+      vintage: 'sepia(0.4) contrast(0.92) brightness(1.05) saturate(0.85)',
+      blur: 'blur(6px)', blur2: 'blur(14px)'
     };
     return map[name] || 'none';
   }
@@ -1218,6 +1279,94 @@
     return c;
   }
 
+  // ---- shape masks + logo ----------------------------------------------
+  function rrPath(x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function buildShapePath(shape, W, H) {
+    const M = Math.min(W, H);
+    ctx.beginPath();
+    if (shape === 'rounded') { rrPath(0, 0, W, H, M * 0.06); }
+    else if (shape === 'squircle') { rrPath(0, 0, W, H, M * 0.24); }
+    else if (shape === 'circle') { ctx.arc(W / 2, H / 2, M / 2, 0, Math.PI * 2); }
+    else if (shape === 'ellipse') { ctx.ellipse(W / 2, H / 2, W / 2, H / 2, 0, 0, Math.PI * 2); }
+    else if (shape === 'pill') { rrPath(0, 0, W, H, H / 2); }
+    else if (shape === 'arch') {
+      const r = Math.min(W * 0.5, H * 0.5);
+      ctx.moveTo(0, H); ctx.lineTo(0, r);
+      ctx.quadraticCurveTo(0, 0, r, 0);
+      ctx.lineTo(W - r, 0);
+      ctx.quadraticCurveTo(W, 0, W, r);
+      ctx.lineTo(W, H); ctx.closePath();
+    } else if (shape === 'hexagon') {
+      const pts = [[0.5, 0], [1, 0.25], [1, 0.75], [0.5, 1], [0, 0.75], [0, 0.25]];
+      for (let i = 0; i < pts.length; i++) { const x = pts[i][0] * W, y = pts[i][1] * H; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      ctx.closePath();
+    } else if (shape === 'diamond') {
+      ctx.moveTo(W / 2, 0); ctx.lineTo(W, H / 2); ctx.lineTo(W / 2, H); ctx.lineTo(0, H / 2); ctx.closePath();
+    } else if (shape === 'star') {
+      const cx = W / 2, cy = H / 2, spikes = 5, outerX = W / 2, outerY = H / 2, innerF = 0.45;
+      for (let i = 0; i < spikes * 2; i++) {
+        const rr2 = (i % 2) ? innerF : 1;
+        const a = (Math.PI / spikes) * i - Math.PI / 2;
+        const x = cx + Math.cos(a) * outerX * rr2;
+        const y = cy + Math.sin(a) * outerY * rr2;
+        if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      }
+      ctx.closePath();
+    } else if (shape === 'blob') {
+      const cx = W / 2, cy = H / 2, n = 10, rand = seedRand(9876);
+      const pts = [];
+      for (let i = 0; i < n; i++) {
+        const a = (Math.PI * 2) * i / n;
+        const rr2 = 0.8 + rand() * 0.18;
+        pts.push([cx + Math.cos(a) * (W / 2) * rr2, cy + Math.sin(a) * (H / 2) * rr2]);
+      }
+      const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+      const m0 = mid(pts[n - 1], pts[0]); ctx.moveTo(m0[0], m0[1]);
+      for (let i = 0; i < n; i++) { const cur = pts[i], nxt = pts[(i + 1) % n], m = mid(cur, nxt); ctx.quadraticCurveTo(cur[0], cur[1], m[0], m[1]); }
+      ctx.closePath();
+    } else if (shape === 'leaf') {
+      ctx.moveTo(0, H);
+      ctx.quadraticCurveTo(0, 0, W, 0);
+      ctx.quadraticCurveTo(W, H, 0, H);
+      ctx.closePath();
+    } else { ctx.rect(0, 0, W, H); }
+  }
+  function applyShapeMask(shape, W, H) {
+    if (!shape || shape === 'rect') return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    buildShapePath(shape, W, H);
+    ctx.fillStyle = '#000';
+    ctx.fill();
+    ctx.restore();
+  }
+  function drawLogo(W, H) {
+    if (!logoImg) return;
+    const M = Math.min(W, H);
+    const pct = logoSize ? (Number(logoSize.value) || 16) : 16;
+    let lw = M * pct / 100;
+    const ratio = (logoImg.width || 1) / (logoImg.height || 1);
+    let lh = lw / ratio;
+    if (lh > M * 0.32) { lh = M * 0.32; lw = lh * ratio; }
+    const pad = Math.round(M * 0.05);
+    let x, y;
+    const pos = logoPos ? logoPos.value : 'tl';
+    if (pos === 'tl') { x = pad; y = pad; }
+    else if (pos === 'tr') { x = W - pad - lw; y = pad; }
+    else if (pos === 'bl') { x = pad; y = H - pad - lh; }
+    else if (pos === 'br') { x = W - pad - lw; y = H - pad - lh; }
+    else { x = (W - lw) / 2; y = (H - lh) / 2; }
+    ctx.save(); ctx.globalAlpha = 0.96; ctx.drawImage(logoImg, x, y, lw, lh); ctx.restore();
+  }
+
   // ---- main render -------------------------------------------------------
   function render() {
     const size = SIZES[sizeSel.value] || SIZES.square;
@@ -1259,6 +1408,9 @@
       drawPlan(result, p.box, { ink: PANEL.ink, ink2: PANEL.ink2, pillBorder: PANEL.pillBorder }, 'center');
     }
 
+    drawLogo(W, H);
+    applyShapeMask(bannerShape ? bannerShape.value : 'rect', W, H);
+
     $('meta').textContent = W + '×' + H + ' · ' + layoutSel.value + ' · ' + curPal.name;
     scheduleCommit();
   }
@@ -1280,7 +1432,9 @@
       productCardStyle: productCardStyle ? productCardStyle.value : 'card',
       productSpacing: productSpacing ? productSpacing.value : '6',
       products: productItems.map(function (p) { return { img: p.img, url: p.url, name: p.name, caption: p.caption, rotate: p.rotate, cutout: p.cutout, cutCanvas: p.cutCanvas }; }),
-      photoImg: photoImg, photoUrl: photoUrl
+      photoImg: photoImg, photoUrl: photoUrl,
+      logoImg: logoImg, logoUrl: logoUrl,
+      shape: bannerShape ? bannerShape.value : 'rect'
     };
   }
   function applyState(s) {
@@ -1309,6 +1463,9 @@
     productItems = (s.products || []).map(function (p) { return Object.assign({}, p); });
     photoImg = s.photoImg || null;
     photoUrl = s.photoUrl || null;
+    logoImg = s.logoImg || null;
+    logoUrl = s.logoUrl || null;
+    if (bannerShape) bannerShape.value = s.shape || 'rect';
     renderProductThumbs();
     render();
     suppressHist = false;
@@ -1335,7 +1492,7 @@
         vertical: s.vertical, size: s.size, theme: s.theme, layout: s.layout, language: s.language,
         fields: s.fields, bgStyle: s.bgStyle, photoFilter: s.photoFilter, scrim: s.scrim, grain: s.grain, vignette: s.vignette,
         productSizeMode: s.productSizeMode, productScale: s.productScale, productLayout: s.productLayout,
-        productCardStyle: s.productCardStyle, productSpacing: s.productSpacing
+        productCardStyle: s.productCardStyle, productSpacing: s.productSpacing, shape: s.shape
       };
       localStorage.setItem('wat_banner_state', JSON.stringify(light));
     } catch (e) {}
@@ -1655,6 +1812,8 @@
     if (grainRange) { grainRange.value = 0; grainVal.textContent = '0%'; }
     if (vignetteRange) { vignetteRange.value = 0; vignetteVal.textContent = '0%'; }
     if (autoCutout) autoCutout.checked = false;
+    if (bannerShape) bannerShape.value = 'rect';
+    logoImg = null; logoUrl = null;
     photoUrl = null;
     render();
     setStatus('');
@@ -1697,6 +1856,15 @@
       if (!b) return;
       if (b.hasAttribute('data-up')) { moveItem(Number(b.getAttribute('data-up')), Number(b.getAttribute('data-up')) - 1); return; }
       if (b.hasAttribute('data-down')) { moveItem(Number(b.getAttribute('data-down')), Number(b.getAttribute('data-down')) + 1); return; }
+      if (b.hasAttribute('data-dup')) {
+        const idx = Number(b.getAttribute('data-dup'));
+        const it = productItems[idx];
+        if (it) {
+          productItems.splice(idx + 1, 0, { img: it.img, url: it.url, name: it.name, caption: it.caption, rotate: it.rotate, cutout: it.cutout, cutCanvas: it.cutCanvas });
+          renderProductThumbs(); render();
+        }
+        return;
+      }
       if (b.hasAttribute('data-cut')) {
         const idx = Number(b.getAttribute('data-cut'));
         const it = productItems[idx];
@@ -1815,6 +1983,24 @@
       const tile = e.target.closest('.bg-tile[data-file]');
       if (tile) applyBackground({ id: tile.getAttribute('data-bgid'), file: tile.getAttribute('data-file') });
     });
+
+    if (bannerShape) bannerShape.addEventListener('change', render);
+    if (logoInput) logoInput.addEventListener('change', function (e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const rd = new FileReader();
+      rd.onload = function () {
+        const img = new Image();
+        img.onload = function () { logoImg = img; logoUrl = rd.result; render(); };
+        img.onerror = function () { toast('Could not read logo', true); };
+        img.src = rd.result;
+      };
+      rd.onerror = function () { toast('Could not read logo', true); };
+      rd.readAsDataURL(file);
+    });
+    if ($('removeLogo')) $('removeLogo').addEventListener('click', function () { logoImg = null; logoUrl = null; if (logoInput) logoInput.value = ''; render(); });
+    if (logoPos) logoPos.addEventListener('change', render);
+    if (logoSize) logoSize.addEventListener('input', function () { if (logoSizeVal) logoSizeVal.textContent = logoSize.value + '%'; render(); });
 
     $('suggestBtn').addEventListener('click', suggestCopy);
     $('downloadPng').addEventListener('click', downloadPng);
