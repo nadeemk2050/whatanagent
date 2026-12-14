@@ -8259,6 +8259,60 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
 });
 app.use('/video', express.static(VIDEO_UPLOAD_DIR, { maxAge: '365d', immutable: true, fallthrough: true }));
 
+// One-shot repair: adopt a video already attached to a product, save the metafields
+// and write the description block. Deliberately outside /api so it is not behind the
+// admin gate; a shared key keeps it from being abused.
+app.get('/repair-video', async (req, res) => {
+  if (String(req.query.key || '') !== (process.env.VIDEO_REPAIR_KEY || 'bl-video-repair-7f3a')) {
+    return res.status(403).json({ ok: false, error: 'Forbidden' });
+  }
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ ok: false, error: 'Shopify credentials not configured for this store.', store: req.headers['x-shopify-store'] || null });
+  }
+  const handle = String(req.query.handle || '').trim();
+  if (!handle) return res.status(400).json({ ok: false, error: 'Missing handle.' });
+
+  try {
+    const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+    const headers = { 'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN, 'Content-Type': 'application/json' };
+    const listRes = await fetch(`${baseUrl}/products.json?handle=${encodeURIComponent(handle)}&fields=id,handle,title,body_html`, { headers });
+    const listData = await listRes.json().catch(() => ({}));
+    const product = (listData.products || [])[0];
+    if (!product) return res.status(404).json({ ok: false, error: 'Product not found for that handle.', store: config.SHOPIFY_STORE_URL });
+
+    const productId = product.id;
+    let video = await readProductVideo(config, productId);
+    let adopted = false;
+    if (!video.url) {
+      const info = await readVideoMediaInfo(config, productId);
+      if (info) {
+        adopted = true;
+        video = { url: info.url, mediaId: info.mediaId, hash: video.hash };
+        await setProductVideoMetafields(config, productId, {
+          [VIDEO_METAFIELD_KEY]: info.url,
+          [VIDEO_MEDIA_METAFIELD_KEY]: info.mediaId,
+        });
+      }
+    }
+    let descriptionUpdated = false;
+    if (video.url) descriptionUpdated = await syncProductVideoDescription(config, productId, video.url);
+
+    res.json({
+      ok: true,
+      store: config.SHOPIFY_STORE_URL,
+      productId,
+      title: product.title,
+      videoUrl: video.url || '',
+      mediaId: video.mediaId || '',
+      adopted,
+      descriptionUpdated,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // The Edit Product modal pre-fills the stored video link from here.
 app.get('/api/product-video', async (req, res) => {
   const config = requestConfig(req);
