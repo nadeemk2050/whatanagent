@@ -2412,7 +2412,10 @@ function App() {
           : data.mediaStatus === 'FAILED'
             ? 'Shopify could not process this video — try an MP4 (H.264) or a YouTube link.'
             : 'Shopify is still processing the video — it appears in about a minute.';
-        setStockVideoUploadMsg(`Uploaded and attached. ${statusNote} Reusable link: ${data.url}`);
+        const lead = data.duplicate
+          ? 'This video is already attached — no duplicate was created.'
+          : 'Uploaded and attached.';
+        setStockVideoUploadMsg(`${lead} ${statusNote} Reusable link: ${data.url}`);
         if (data.mediaId && stockEditProduct && stockEditProduct.id && data.mediaStatus !== 'READY' && data.mediaStatus !== 'FAILED') {
           pollVideoStatus(String(stockEditProduct.id));
         }

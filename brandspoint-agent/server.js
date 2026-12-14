@@ -5642,6 +5642,25 @@ app.post('/api/products/add-image', async (req, res) => {
   if (!imageData && !imageUrl) return res.status(400).json({ error: 'Send imageData or imageUrl.' });
 
   try {
+    const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
+    const headers = {
+      'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
+      'Content-Type': 'application/json'
+    };
+
+    // Never add the same image URL twice to one product.
+    if (imageUrl) {
+      try {
+        const existingRes = await fetch(`${baseUrl}/products/${productId}.json?fields=id,images`, { headers });
+        if (existingRes.ok) {
+          const existing = (await existingRes.json()).product?.images || [];
+          if (existing.some((img) => String(img.src || '') === String(imageUrl))) {
+            return res.json({ success: true, duplicate: true, optimised: false, savedBytes: 0, image: null, images: existing });
+          }
+        }
+      } catch (e) { /* dedupe is best-effort */ }
+    }
+
     let raw;
     if (imageData) {
       const base64 = String(imageData).includes('base64,')
@@ -5669,11 +5688,6 @@ app.post('/api/products/add-image', async (req, res) => {
 
     const { buffer, optimised } = await optimiseImageBuffer(raw);
     const ext = optimised ? 'webp' : (guessImageExt(buffer) || sourceExt);
-    const baseUrl = `https://${config.SHOPIFY_STORE_URL}/admin/api/2024-04`;
-    const headers = {
-      'X-Shopify-Access-Token': config.SHOPIFY_ACCESS_TOKEN,
-      'Content-Type': 'application/json'
-    };
 
     const uploadRes = await fetch(`${baseUrl}/products/${productId}/images.json`, {
       method: 'POST',
@@ -7846,6 +7860,7 @@ app.post('/api/products/bulk-import', async (req, res) => {
 const VIDEO_METAFIELD_NAMESPACE = 'custom';
 const VIDEO_METAFIELD_KEY = 'video_url';
 const VIDEO_MEDIA_METAFIELD_KEY = 'video_media_id';
+const VIDEO_HASH_METAFIELD_KEY = 'video_hash';
 
 // Normalise the many YouTube/Vimeo link forms to the canonical URL Shopify accepts,
 // strip tracking params (e.g. ?si=), and reject hosts that cannot be attached.
@@ -7997,7 +8012,37 @@ async function readProductVideo(config, productId) {
   return {
     url: all.find((m) => m.key === VIDEO_METAFIELD_KEY)?.value || '',
     mediaId: all.find((m) => m.key === VIDEO_MEDIA_METAFIELD_KEY)?.value || '',
+    hash: all.find((m) => m.key === VIDEO_HASH_METAFIELD_KEY)?.value || '',
   };
+}
+
+// Pull the URL and id of a video already on the product (e.g. attached before the
+// metafield existed), so the Edit form can adopt it instead of showing an empty field.
+async function readVideoMediaInfo(config, productId) {
+  const data = await shopifyGraphQL(config, `query ProductVideoMedia($id: ID!) {
+    product(id: $id) {
+      media(first: 30) {
+        nodes {
+          id
+          mediaContentType
+          status
+          ... on Video { sources { url mimeType } }
+          ... on ExternalVideo { originUrl }
+        }
+      }
+    }
+  }`, { id: `gid://shopify/Product/${productId}` });
+  const nodes = data.product?.media?.nodes || [];
+  for (const node of nodes) {
+    if (node.mediaContentType === 'EXTERNAL_VIDEO' && node.originUrl) {
+      return { mediaId: node.id, url: node.originUrl, status: node.status || '' };
+    }
+    if (node.mediaContentType === 'VIDEO' && Array.isArray(node.sources) && node.sources.length) {
+      const mp4 = node.sources.find((s) => /mp4/i.test(s.mimeType || '') || /\.mp4/i.test(s.url || '')) || node.sources[0];
+      if (mp4 && mp4.url) return { mediaId: node.id, url: mp4.url, status: node.status || '' };
+    }
+  }
+  return null;
 }
 
 async function readProductMediaNodes(config, productId) {
@@ -8019,23 +8064,24 @@ async function readMediaStatus(config, productId, mediaId) {
   }
 }
 
+// REST upsert. `metafieldsSet` rejected some values, which left the form empty even
+// though the video was attached; REST create/update/delete is predictable.
 async function setProductVideoMetafields(config, productId, fields) {
-  const metafields = Object.entries(fields).map(([key, value]) => ({
-    ownerId: `gid://shopify/Product/${productId}`,
-    namespace: VIDEO_METAFIELD_NAMESPACE,
-    key,
-    type: key === VIDEO_METAFIELD_KEY ? 'url' : 'single_line_text_field',
-    value: String(value || ''),
-  }));
-  if (!metafields.length) return;
-  const data = await shopifyGraphQL(config, `mutation ProductVideoMetafields($metafields: [MetafieldInput!]!) {
-    metafieldsSet(metafields: $metafields) {
-      metafields { id key namespace value }
-      userErrors { field message }
+  for (const [key, value] of Object.entries(fields)) {
+    const type = key === VIDEO_METAFIELD_KEY ? 'url' : 'single_line_text_field';
+    const wanted = String(value || '');
+    const existing = await shopifyRest(config, 'GET', `products/${productId}/metafields.json?namespace=${VIDEO_METAFIELD_NAMESPACE}&key=${encodeURIComponent(key)}`);
+    const current = (existing.json.metafields || [])[0];
+    if (!current && !wanted) continue;
+    if (current && String(current.value || '') === wanted) continue;
+    if (current && !wanted) {
+      await shopifyRest(config, 'DELETE', `metafields/${current.id}.json`);
+    } else if (current) {
+      await shopifyRest(config, 'PUT', `metafields/${current.id}.json`, { metafield: { id: current.id, type, value: wanted } });
+    } else {
+      await shopifyRest(config, 'POST', `products/${productId}/metafields.json`, { metafield: { namespace: VIDEO_METAFIELD_NAMESPACE, key, type, value: wanted } });
     }
-  }`, { metafields });
-  const errors = data.metafieldsSet?.userErrors || [];
-  if (errors.length) throw new Error(errors.map((e) => e.message).join('; '));
+  }
 }
 
 async function deleteProductMedia(config, productId, mediaId) {
@@ -8137,8 +8183,12 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
     const safeExt = VIDEO_UPLOAD_EXT.has(ext) ? ext : '.mp4';
     const slug = String(path.basename(originalName, path.extname(originalName)))
       .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'video';
-    const fileName = `${slug}-${crypto.randomBytes(4).toString('hex')}${safeExt}`;
-    fs.writeFileSync(path.join(VIDEO_UPLOAD_DIR, fileName), buffer);
+    // Content hash: the same clip always maps to the same file name, so re-uploading
+    // it never adds a second copy on the server.
+    const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+    const fileName = `${slug}-${hash.slice(0, 10)}${safeExt}`;
+    const filePath = path.join(VIDEO_UPLOAD_DIR, fileName);
+    if (!fs.existsSync(filePath)) fs.writeFileSync(filePath, buffer);
 
     const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
     const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
@@ -8152,37 +8202,45 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
     let mediaId = '';
     let mediaStatus = '';
     let warning = '';
+    let duplicate = false;
     if (productId) {
       try {
         const config = requestConfig(req);
         if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) throw new Error('Shopify credentials not configured.');
         const current = await readProductVideo(config, productId);
-        await deleteProductMedia(config, productId, current.mediaId);
-        const resourceUrl = await stagedUploadVideo(config, buffer, fileName, mimeForVideoFile(fileName));
-        const mediaData = await shopifyGraphQL(config, `mutation ProductCreateMedia($productId: ID!, $media: [CreateMediaInput!]!) {
-          productCreateMedia(productId: $productId, media: $media) {
-            media { id mediaContentType status }
-            mediaUserErrors { field message code }
-          }
-        }`, { productId: `gid://shopify/Product/${productId}`, media: [{ originalSource: resourceUrl, mediaContentType: 'VIDEO' }] });
-        const mediaErrors = mediaData.productCreateMedia?.mediaUserErrors || [];
-        if (mediaErrors.length) throw new Error(mediaErrors.map((e) => e.message).join('; '));
-        mediaId = (mediaData.productCreateMedia?.media || [])[0]?.id || '';
-        if (makeFeatured && mediaId) {
-          try {
-            await shopifyGraphQL(config, `mutation ProductReorderMedia($productId: ID!, $moves: [MoveInput!]!) {
-              productReorderMedia(productId: $productId, moves: $moves) {
-                job { id }
-                mediaUserErrors { field message }
-              }
-            }`, { productId: `gid://shopify/Product/${productId}`, moves: [{ id: mediaId, newPosition: 0 }] });
-          } catch (e) {
-            console.warn('[Product Video] reorder skipped:', e.message);
+        if (current.mediaId && (current.url === url || current.hash === hash)) {
+          // Exact same clip is already attached — reuse it, do not add another media entry.
+          duplicate = true;
+          mediaId = current.mediaId;
+        } else {
+          await deleteProductMedia(config, productId, current.mediaId);
+          const resourceUrl = await stagedUploadVideo(config, buffer, fileName, mimeForVideoFile(fileName));
+          const mediaData = await shopifyGraphQL(config, `mutation ProductCreateMedia($productId: ID!, $media: [CreateMediaInput!]!) {
+            productCreateMedia(productId: $productId, media: $media) {
+              media { id mediaContentType status }
+              mediaUserErrors { field message code }
+            }
+          }`, { productId: `gid://shopify/Product/${productId}`, media: [{ originalSource: resourceUrl, mediaContentType: 'VIDEO' }] });
+          const mediaErrors = mediaData.productCreateMedia?.mediaUserErrors || [];
+          if (mediaErrors.length) throw new Error(mediaErrors.map((e) => e.message).join('; '));
+          mediaId = (mediaData.productCreateMedia?.media || [])[0]?.id || '';
+          if (makeFeatured && mediaId) {
+            try {
+              await shopifyGraphQL(config, `mutation ProductReorderMedia($productId: ID!, $moves: [MoveInput!]!) {
+                productReorderMedia(productId: $productId, moves: $moves) {
+                  job { id }
+                  mediaUserErrors { field message }
+                }
+              }`, { productId: `gid://shopify/Product/${productId}`, moves: [{ id: mediaId, newPosition: 0 }] });
+            } catch (e) {
+              console.warn('[Product Video] reorder skipped:', e.message);
+            }
           }
         }
         await setProductVideoMetafields(config, productId, {
           [VIDEO_METAFIELD_KEY]: url,
           [VIDEO_MEDIA_METAFIELD_KEY]: mediaId,
+          [VIDEO_HASH_METAFIELD_KEY]: hash,
         });
         try { await syncProductVideoDescription(config, productId, url); } catch (e) { console.warn('[Product Video] description sync skipped:', e.message); }
         mediaStatus = await readMediaStatus(config, productId, mediaId);
@@ -8194,7 +8252,7 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
       }
     }
 
-    res.json({ ok: true, url, filename: fileName, bytes: buffer.length, mediaId, mediaStatus, attached: !!mediaId, warning });
+    res.json({ ok: true, url, filename: fileName, bytes: buffer.length, mediaId, mediaStatus, duplicate, attached: !!mediaId, warning });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Could not save the video.' });
   }
@@ -8210,7 +8268,20 @@ app.get('/api/product-video', async (req, res) => {
   const productId = String(req.query.productId || '').trim();
   if (!productId) return res.status(400).json({ error: 'Missing productId.' });
   try {
-    const video = await readProductVideo(config, productId);
+    let video = await readProductVideo(config, productId);
+    if (!video.url) {
+      // Adopt a video that is already attached but was never recorded in a metafield.
+      const found = await readVideoMediaInfo(config, productId);
+      if (found) {
+        video = { url: found.url, mediaId: found.mediaId, hash: video.hash };
+        try {
+          await setProductVideoMetafields(config, productId, {
+            [VIDEO_METAFIELD_KEY]: found.url,
+            [VIDEO_MEDIA_METAFIELD_KEY]: found.mediaId,
+          });
+        } catch (e) { console.warn('[Product Video] metafield repair skipped:', e.message); }
+      }
+    }
     if (video.url) {
       try { await syncProductVideoDescription(config, productId, video.url); } catch (e) { console.warn('[Product Video] description sync skipped:', e.message); }
     }
