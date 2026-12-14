@@ -8302,6 +8302,7 @@ app.get('/inspect-theme', async (req, res) => {
         hasProductImages: /product\.images/.test(src),
         hasDescription: /product\.description/.test(src),
         hasMainProduct: /main-product/.test(src),
+        source: String(req.query.src || '') === '1' ? src.slice(0, 16000) : undefined,
       });
     }
 
