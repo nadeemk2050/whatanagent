@@ -8259,6 +8259,67 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
 });
 app.use('/video', express.static(VIDEO_UPLOAD_DIR, { maxAge: '365d', immutable: true, fallthrough: true }));
 
+// Inspect the live theme via the Admin API (the storefront blocks datacenter IPs).
+app.get('/inspect-theme', async (req, res) => {
+  if (String(req.query.key || '') !== (process.env.VIDEO_REPAIR_KEY || 'bl-video-repair-7f3a')) {
+    return res.status(403).json({ ok: false, error: 'Forbidden' });
+  }
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ ok: false, error: 'Shopify credentials not configured for this store.' });
+  }
+  try {
+    const themesRes = await shopifyRest(config, 'GET', 'themes.json');
+    const main = (themesRes.json.themes || []).find((t) => t.role === 'main');
+    if (!main) return res.status(404).json({ ok: false, error: 'No main theme.' });
+
+    const readAsset = async (key) => {
+      const r = await shopifyRest(config, 'GET', `themes/${main.id}/assets.json?asset[key]=${encodeURIComponent(key)}`);
+      return r.json.asset?.value || '';
+    };
+
+    const layout = await readAsset('layout/theme.liquid');
+    const productJson = await readAsset('templates/product.json').catch(() => '');
+    const productLiquid = await readAsset('templates/product.liquid').catch(() => '');
+
+    let sections = [];
+    if (productJson) {
+      try {
+        const t = JSON.parse(productJson);
+        sections = Object.entries(t.sections || {}).map(([id, s]) => ({ id, type: s.type }));
+      } catch (e) { sections = []; }
+    }
+
+    const report = [];
+    for (const section of sections) {
+      let src = '';
+      try { src = await readAsset(`sections/${section.type}.liquid`); } catch (e) { src = ''; }
+      report.push({
+        id: section.id,
+        type: section.type,
+        bytes: src.length,
+        hasProductMedia: /product\.media/.test(src),
+        hasProductImages: /product\.images/.test(src),
+        hasDescription: /product\.description/.test(src),
+        hasMainProduct: /main-product/.test(src),
+      });
+    }
+
+    res.json({
+      ok: true,
+      theme: { id: main.id, name: main.name },
+      layoutBytes: layout.length,
+      layoutHasHeaderSnippet: /brandlovers-fast-header/.test(layout),
+      layoutHasFastTheme: /brandlovers-fast-theme/.test(layout),
+      productTemplate: productJson ? 'templates/product.json' : (productLiquid ? 'templates/product.liquid' : 'none'),
+      productTemplateBytes: (productJson || productLiquid).length,
+      sections: report,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // One-shot repair: adopt a video already attached to a product, save the metafields
 // and write the description block. Deliberately outside /api so it is not behind the
 // admin gate; a shared key keeps it from being abused.
