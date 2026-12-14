@@ -100,6 +100,7 @@
   .prow .pctl .proval{font-size:11px; color:var(--muted); min-width:30px; text-align:right}
   .prow .pctl button{padding:3px 6px; font-size:11px; border-radius:6px; background:var(--panel); color:var(--text); border:1px solid var(--line); cursor:pointer}
   .prow .pctl button:hover{border-color:var(--accent)}
+  .prow .pctl button.on{background:var(--accent); color:#fff; border-color:transparent}
   input[type=range]{accent-color:var(--accent); background:transparent; padding:0}
   .ai-block{border:1px solid var(--line); border-radius:11px; padding:11px; margin-top:4px; background:rgba(124,58,237,0.06)}
   .ai-block .grid2{margin-bottom:8px}
@@ -197,6 +198,62 @@
       </div>
 
       <div class="field">
+        <label>Background style</label>
+        <select id="bgStyle">
+          <option value="gradient">Gradient</option>
+          <option value="mesh">Mesh glow</option>
+          <option value="spotlight">Spotlight</option>
+          <option value="stripes">Diagonal stripes</option>
+          <option value="dots">Polka dots</option>
+          <option value="confetti">Confetti</option>
+          <option value="blobs">Soft blobs</option>
+          <option value="waves">Waves</option>
+          <option value="grid">Grid</option>
+          <option value="bokeh">Bokeh</option>
+          <option value="sunset">Sunset glow</option>
+          <option value="neon">Neon glow</option>
+          <option value="duotone">Duotone split</option>
+          <option value="paper">Paper texture</option>
+        </select>
+        <div class="hint">Tinted by the theme. Used when no photo is set.</div>
+      </div>
+
+      <div class="field">
+        <label>Photo filter &amp; effects</label>
+        <div class="grid2">
+          <select id="photoFilter">
+            <option value="none">No filter</option>
+            <option value="bright">Bright</option>
+            <option value="dark">Dark</option>
+            <option value="warm">Warm</option>
+            <option value="cool">Cool</option>
+            <option value="vivid">Vivid</option>
+            <option value="mono">Black &amp; white</option>
+            <option value="sepia">Sepia</option>
+            <option value="vintage">Vintage</option>
+          </select>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="font-size:11px; color:var(--muted);">Scrim</span>
+            <input type="range" id="scrim" min="0" max="100" value="0" step="5" style="flex:1;">
+            <span id="scrimVal" class="meta" style="min-width:34px; text-align:right;">0%</span>
+          </div>
+        </div>
+        <div class="grid2" style="margin-top:10px;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="font-size:11px; color:var(--muted);">Grain</span>
+            <input type="range" id="grain" min="0" max="100" value="0" step="5" style="flex:1;">
+            <span id="grainVal" class="meta" style="min-width:34px; text-align:right;">0%</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="font-size:11px; color:var(--muted);">Vignette</span>
+            <input type="range" id="vignette" min="0" max="100" value="0" step="5" style="flex:1;">
+            <span id="vignetteVal" class="meta" style="min-width:34px; text-align:right;">0%</span>
+          </div>
+        </div>
+        <div class="hint">Filters style the background photo; scrim darkens it behind text; grain adds texture; vignette darkens edges.</div>
+      </div>
+
+      <div class="field">
         <label>Product images (multiple)</label>
         <div class="file-row">
           <input type="file" id="products" accept="image/*" multiple>
@@ -204,6 +261,10 @@
         </div>
         <div class="prod-thumbs" id="productThumbs"></div>
         <div class="hint">Add one or many product shots — they are arranged automatically as cards.</div>
+        <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
+          <input type="checkbox" id="autoCutout" style="width:auto;">
+          <label for="autoCutout" style="margin:0; text-transform:none; letter-spacing:0; font-size:12px; color:var(--text); font-weight:600;">Auto remove plain background</label>
+        </div>
       </div>
 
       <div class="field">
@@ -288,9 +349,12 @@
       <div class="actions">
         <button class="btn wide" id="downloadPng" type="button">⬇ Download PNG</button>
         <button class="btn" id="downloadWebp" type="button">⬇ WebP</button>
+        <button class="btn wide" id="downloadAll" type="button">🖼 Export all sizes</button>
         <button class="btn primary" id="saveVps" type="button">☁ Save to server</button>
         <button class="btn" id="saveTpl" type="button">💾 Save template</button>
-        <button class="btn ghost" id="resetBtn" type="button">↺ Reset</button>
+        <button class="btn" id="undoBtn" type="button">↶ Undo</button>
+        <button class="btn" id="redoBtn" type="button">↷ Redo</button>
+        <button class="btn ghost wide" id="resetBtn" type="button">↺ Reset</button>
       </div>
     </section>
 
@@ -373,9 +437,16 @@
   const productCardStyle = $('productCardStyle');
   const productSpacing = $('productSpacing');
   const productSpacingVal = $('productSpacingVal');
+  const bgStyleSel = $('bgStyle');
+  const photoFilterSel = $('photoFilter');
+  const scrimRange = $('scrim'); const scrimVal = $('scrimVal');
+  const grainRange = $('grain'); const grainVal = $('grainVal');
+  const vignetteRange = $('vignette'); const vignetteVal = $('vignetteVal');
+  const autoCutout = $('autoCutout');
 
   let photoImg = null;
-  let productItems = [];   // { img, url, name, caption } — the product collage
+  let photoUrl = null;
+  let productItems = [];   // { img, url, name, caption, rotate, cutout, cutCanvas }
   let dragIdx = null;
   let isRTL = false;
   let fields = { brand: '', headline: '', subheadline: '', badge: '', cta: '', language: 'en' };
@@ -540,12 +611,17 @@
       down.type = 'button'; down.textContent = '▼'; down.title = 'Move down';
       down.setAttribute('data-down', String(idx));
 
+      const cut = document.createElement('button');
+      cut.type = 'button'; cut.textContent = '✂'; cut.title = 'Remove plain background';
+      cut.setAttribute('data-cut', String(idx));
+      if (it.cutout) cut.classList.add('on');
+
       const del = document.createElement('button');
       del.type = 'button'; del.textContent = '✕'; del.title = 'Remove';
       del.setAttribute('data-del', String(idx));
 
       ctl.appendChild(rlab); ctl.appendChild(rot); ctl.appendChild(rval);
-      ctl.appendChild(up); ctl.appendChild(down); ctl.appendChild(del);
+      ctl.appendChild(up); ctl.appendChild(down); ctl.appendChild(cut); ctl.appendChild(del);
       info.appendChild(cap); info.appendChild(ctl);
       row.appendChild(grip); row.appendChild(im); row.appendChild(info);
       productThumbs.appendChild(row);
@@ -566,7 +642,9 @@
       rd.onload = function () {
         const img = new Image();
         img.onload = function () {
-          productItems.push({ img: img, url: rd.result, name: (file.name || 'product').replace(/\.[^.]+$/, ''), caption: '', rotate: 0 });
+          const item = { img: img, url: rd.result, name: (file.name || 'product').replace(/\.[^.]+$/, ''), caption: '', rotate: 0, cutout: false, cutCanvas: null };
+          if (autoCutout && autoCutout.checked) { try { item.cutCanvas = computeCutout(img); item.cutout = true; } catch (_) {} }
+          productItems.push(item);
           renderProductThumbs();
           render();
         };
@@ -910,10 +988,193 @@
       for (let c = 0; c < cols; c++) {
         if (i >= n) break;
         const it = productItems[i];
-        drawProductTile(it.img, it.caption || '', Number(it.rotate) || 0, style, startX + c * step, startY + r * step, cell, cell);
+        const src = (it.cutout && it.cutCanvas) ? it.cutCanvas : it.img;
+        drawProductTile(src, it.caption || '', Number(it.rotate) || 0, style, startX + c * step, startY + r * step, cell, cell);
         i++;
       }
     }
+  }
+
+  // ---- colour helpers / procedural backgrounds --------------------------
+  function hexRgb(hex) {
+    hex = String(hex || '#000').replace('#', '');
+    if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+    const n = parseInt(hex, 16) || 0;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function rgba(hex, a) { const c = hexRgb(hex); return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')'; }
+  function seedRand(seed) { let s = (seed >>> 0) || 1; return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+  function hashStr(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+
+  function drawBackground(W, H) {
+    const pal = curPal;
+    const style = bgStyleSel ? bgStyleSel.value : 'gradient';
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, pal.from); g.addColorStop(1, pal.to);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    const rand = seedRand(hashStr(style + pal.id) + 7);
+    const M = Math.max(W, H);
+    ctx.save();
+    if (style === 'mesh') {
+      for (let k = 0; k < 4; k++) {
+        const x = rand() * W, y = rand() * H, r = M * (0.3 + rand() * 0.4);
+        const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
+        rg.addColorStop(0, rgba(k % 2 ? pal.accent : '#ffffff', 0.28)); rg.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+      }
+    } else if (style === 'spotlight') {
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+      const rg = ctx.createRadialGradient(W * 0.5, H * 0.25, 0, W * 0.5, H * 0.25, M * 0.8);
+      rg.addColorStop(0, rgba(pal.accent, 0.85)); rg.addColorStop(0.5, rgba(pal.from, 0.4)); rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+    } else if (style === 'stripes') {
+      ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(-Math.PI / 4); ctx.translate(-W, -H);
+      const bw = Math.max(18, Math.round(M * 0.05));
+      for (let x = -W; x < 2 * W; x += bw * 2) { ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fillRect(x, 0, bw, 3 * H); }
+      ctx.restore();
+    } else if (style === 'dots') {
+      const step = Math.max(28, Math.round(M * 0.06)), r = Math.max(3, Math.round(step * 0.12));
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      for (let y = step / 2; y < H; y += step) for (let x = step / 2; x < W; x += step) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+    } else if (style === 'confetti') {
+      const n = Math.round((W * H) / (M * M) * 60) + 40;
+      for (let i = 0; i < n; i++) {
+        const x = rand() * W, y = rand() * H, s = M * (0.006 + rand() * 0.014);
+        ctx.save(); ctx.translate(x, y); ctx.rotate(rand() * Math.PI);
+        ctx.fillStyle = rgba(i % 3 === 0 ? pal.accent : (i % 3 === 1 ? '#ffffff' : pal.to), 0.5 + rand() * 0.4);
+        ctx.fillRect(-s / 2, -s / 4, s, s / 2); ctx.restore();
+      }
+    } else if (style === 'blobs') {
+      for (let k = 0; k < 5; k++) {
+        const x = rand() * W, y = rand() * H, r = M * (0.12 + rand() * 0.22);
+        const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
+        rg.addColorStop(0, rgba(k % 2 ? '#ffffff' : pal.accent, 0.18)); rg.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+      }
+    } else if (style === 'waves') {
+      for (let k = 0; k < 3; k++) {
+        const amp = M * 0.05, base = H * (0.3 + k * 0.22), phase = rand() * Math.PI * 2;
+        ctx.beginPath(); ctx.moveTo(0, H);
+        for (let x = 0; x <= W; x += Math.max(8, W / 40)) ctx.lineTo(x, base + Math.sin(x / W * Math.PI * 3 + phase) * amp);
+        ctx.lineTo(W, H); ctx.closePath(); ctx.fillStyle = rgba(k % 2 ? '#ffffff' : pal.accent, 0.10); ctx.fill();
+      }
+    } else if (style === 'grid') {
+      const step = Math.max(30, Math.round(M * 0.07));
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = Math.max(1, M * 0.002);
+      for (let x = 0; x <= W; x += step) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = 0; y <= H; y += step) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    } else if (style === 'bokeh') {
+      const n = Math.round(30 + (W * H) / (M * M) * 20);
+      for (let i = 0; i < n; i++) {
+        const x = rand() * W, y = rand() * H, r = M * (0.02 + rand() * 0.09);
+        const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
+        rg.addColorStop(0, 'rgba(255,255,255,0.12)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (style === 'sunset') {
+      const sg = ctx.createLinearGradient(0, 0, 0, H);
+      sg.addColorStop(0, pal.to); sg.addColorStop(0.6, pal.from); sg.addColorStop(1, '#ffd08a');
+      ctx.fillStyle = sg; ctx.fillRect(0, 0, W, H);
+      const rg = ctx.createRadialGradient(W * 0.5, H * 0.85, 0, W * 0.5, H * 0.85, M * 0.6);
+      rg.addColorStop(0, 'rgba(255,220,150,0.7)'); rg.addColorStop(1, 'rgba(255,220,150,0)');
+      ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+    } else if (style === 'neon') {
+      ctx.fillStyle = 'rgba(0,0,0,0.62)'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = rgba(pal.accent, 0.8); ctx.lineWidth = Math.max(2, M * 0.006);
+      ctx.shadowColor = rgba(pal.accent, 0.9); ctx.shadowBlur = M * 0.04;
+      for (let k = 0; k < 3; k++) {
+        ctx.beginPath(); const y = H * (0.3 + k * 0.2);
+        for (let x = 0; x <= W; x += Math.max(10, W / 30)) ctx.lineTo(x, y + Math.sin(x / W * 6 + k) * M * 0.03);
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+    } else if (style === 'duotone') {
+      ctx.fillStyle = pal.from; ctx.fillRect(0, 0, W / 2, H);
+      ctx.fillStyle = pal.to; ctx.fillRect(W / 2, 0, W / 2, H);
+      ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fillRect(0, 0, W, H);
+    } else if (style === 'paper') {
+      ctx.fillStyle = 'rgba(255,255,255,0.10)'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(0,0,0,0.03)'; const step = Math.max(6, Math.round(M * 0.012));
+      for (let y = 0; y < H; y += step) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    } else {
+      const rg = ctx.createRadialGradient(W * 0.2, H * 0.15, 0, W * 0.2, H * 0.15, M * 0.9);
+      rg.addColorStop(0, 'rgba(255,255,255,0.18)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+    }
+    ctx.restore();
+  }
+
+  function filterCSS(name) {
+    const map = {
+      bright: 'brightness(1.15) saturate(1.1)', dark: 'brightness(0.82)',
+      warm: 'sepia(0.25) saturate(1.2) brightness(1.05)', cool: 'saturate(1.1) hue-rotate(12deg)',
+      vivid: 'saturate(1.4) contrast(1.08)', mono: 'grayscale(1)', sepia: 'sepia(0.85)',
+      vintage: 'sepia(0.4) contrast(0.92) brightness(1.05) saturate(0.85)'
+    };
+    return map[name] || 'none';
+  }
+  function applyScrim(W, H) {
+    const s = scrimRange ? (Number(scrimRange.value) || 0) / 100 : 0; if (s <= 0) return;
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, 'rgba(0,0,0,' + (s * 0.5) + ')'); g.addColorStop(1, 'rgba(0,0,0,' + (s * 0.85) + ')');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  function applyVignette(W, H) {
+    const v = vignetteRange ? (Number(vignetteRange.value) || 0) / 100 : 0; if (v <= 0) return;
+    const rg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+    rg.addColorStop(0, 'rgba(0,0,0,0)'); rg.addColorStop(1, 'rgba(0,0,0,' + (v * 0.8) + ')');
+    ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+  }
+  let noiseTile = null;
+  function getNoiseTile() {
+    if (noiseTile) return noiseTile;
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const x = c.getContext('2d'); const id = x.createImageData(128, 128);
+    for (let i = 0; i < id.data.length; i += 4) { const v = (Math.random() * 255) | 0; id.data[i] = v; id.data[i + 1] = v; id.data[i + 2] = v; id.data[i + 3] = 255; }
+    x.putImageData(id, 0, 0); noiseTile = c; return c;
+  }
+  function applyGrain(W, H) {
+    const g = grainRange ? (Number(grainRange.value) || 0) / 100 : 0; if (g <= 0) return;
+    ctx.save(); ctx.globalAlpha = g * 0.5; ctx.globalCompositeOperation = 'overlay';
+    ctx.fillStyle = ctx.createPattern(getNoiseTile(), 'repeat'); ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+
+  // ---- cut-out (remove plain background) --------------------------------
+  function computeCutout(img) {
+    const MAXD = 800;
+    const sc = Math.min(1, MAXD / Math.max(img.width || 1, img.height || 1));
+    const w = Math.max(1, Math.round((img.width || 1) * sc));
+    const h = Math.max(1, Math.round((img.height || 1) * sc));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const cx = c.getContext('2d'); cx.drawImage(img, 0, 0, w, h);
+    let im;
+    try { im = cx.getImageData(0, 0, w, h); } catch (e) { return c; }
+    const d = im.data;
+    function at(x, y) { return (y * w + x) * 4; }
+    const corners = [at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)];
+    let br = 0, bg = 0, bb = 0;
+    for (let k = 0; k < 4; k++) { const i = corners[k]; br += d[i]; bg += d[i + 1]; bb += d[i + 2]; }
+    br /= 4; bg /= 4; bb /= 4;
+    const TOL = 58 * 58 * 3;
+    const visited = new Uint8Array(w * h);
+    const stack = [];
+    for (let x = 0; x < w; x++) { stack.push(x); stack.push((h - 1) * w + x); }
+    for (let y = 0; y < h; y++) { stack.push(y * w); stack.push(y * w + w - 1); }
+    while (stack.length) {
+      const idx = stack.pop();
+      if (visited[idx]) continue; visited[idx] = 1;
+      const i = idx * 4;
+      const dr = d[i] - br, dg = d[i + 1] - bg, db = d[i + 2] - bb;
+      if (dr * dr + dg * dg + db * db > TOL) continue;
+      d[i + 3] = 0;
+      const x = idx % w, y = (idx - x) / w;
+      if (x > 0) stack.push(idx - 1);
+      if (x < w - 1) stack.push(idx + 1);
+      if (y > 0) stack.push(idx - w);
+      if (y < h - 1) stack.push(idx + w);
+    }
+    cx.putImageData(im, 0, 0);
+    return c;
   }
 
   // ---- main render -------------------------------------------------------
@@ -927,17 +1188,20 @@
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     ctx.clearRect(0, 0, W, H);
 
-    if (photoImg) { drawCover(photoImg, W, H); }
-    else {
-      const g = ctx.createLinearGradient(0, 0, W, H);
-      g.addColorStop(0, curPal.from);
-      g.addColorStop(1, curPal.to);
-      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-      const rg = ctx.createRadialGradient(W * 0.2, H * 0.15, 0, W * 0.2, H * 0.15, Math.max(W, H) * 0.9);
-      rg.addColorStop(0, 'rgba(255,255,255,0.18)');
-      rg.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+    if (photoImg) {
+      const f = photoFilterSel ? filterCSS(photoFilterSel.value) : 'none';
+      ctx.save();
+      try { ctx.filter = f; } catch (_) {}
+      drawCover(photoImg, W, H);
+      try { ctx.filter = 'none'; } catch (_) {}
+      ctx.restore();
+    } else {
+      drawBackground(W, H);
     }
+
+    applyScrim(W, H);
+    applyVignette(W, H);
+    applyGrain(W, H);
 
     const m = metrics(W, H);
     if (layoutSel.value === 'full') {
@@ -955,6 +1219,92 @@
     }
 
     $('meta').textContent = W + '×' + H + ' · ' + layoutSel.value + ' · ' + curPal.name;
+    scheduleCommit();
+  }
+
+  // ---- history / autosave -----------------------------------------------
+  let historyStack = [], histIndex = -1, suppressHist = false, commitTimer = null;
+  function captureState() {
+    return {
+      vertical: verticalSel.value, size: sizeSel.value, theme: themeSel.value,
+      layout: layoutSel.value, language: languageSel.value,
+      fields: Object.assign({}, readFields()),
+      bgStyle: bgStyleSel ? bgStyleSel.value : 'gradient',
+      photoFilter: photoFilterSel ? photoFilterSel.value : 'none',
+      scrim: scrimRange ? scrimRange.value : '0',
+      grain: grainRange ? grainRange.value : '0',
+      vignette: vignetteRange ? vignetteRange.value : '0',
+      productSizeMode: productSizeMode.value, productScale: productScale.value,
+      productLayout: productLayout ? productLayout.value : 'auto',
+      productCardStyle: productCardStyle ? productCardStyle.value : 'card',
+      productSpacing: productSpacing ? productSpacing.value : '6',
+      products: productItems.map(function (p) { return { img: p.img, url: p.url, name: p.name, caption: p.caption, rotate: p.rotate, cutout: p.cutout, cutCanvas: p.cutCanvas }; }),
+      photoImg: photoImg, photoUrl: photoUrl
+    };
+  }
+  function applyState(s) {
+    suppressHist = true;
+    verticalSel.value = s.vertical || 'cosmetics';
+    populateThemes();
+    if (s.theme) themeSel.value = s.theme;
+    sizeSel.value = s.size || 'square';
+    layoutSel.value = s.layout || 'panel';
+    languageSel.value = s.language || 'en';
+    const f = s.fields || {};
+    $('brand').value = f.brand || ''; $('headline').value = f.headline || ''; $('subheadline').value = f.subheadline || '';
+    $('badge').value = f.badge || ''; $('cta').value = f.cta || ''; $('target').value = f.target || '';
+    if (bgStyleSel) bgStyleSel.value = s.bgStyle || 'gradient';
+    if (photoFilterSel) photoFilterSel.value = s.photoFilter || 'none';
+    if (scrimRange) { scrimRange.value = s.scrim || 0; scrimVal.textContent = (s.scrim || 0) + '%'; }
+    if (grainRange) { grainRange.value = s.grain || 0; grainVal.textContent = (s.grain || 0) + '%'; }
+    if (vignetteRange) { vignetteRange.value = s.vignette || 0; vignetteVal.textContent = (s.vignette || 0) + '%'; }
+    productSizeMode.value = s.productSizeMode || 'auto';
+    productScale.value = s.productScale || 100;
+    productScale.disabled = productSizeMode.value !== 'manual';
+    productScaleVal.textContent = productSizeMode.value === 'manual' ? (productScale.value + '%') : 'Auto';
+    if (productLayout) productLayout.value = s.productLayout || 'auto';
+    if (productCardStyle) productCardStyle.value = s.productCardStyle || 'card';
+    if (productSpacing) { productSpacing.value = s.productSpacing || 6; productSpacingVal.textContent = (s.productSpacing || 6) + '%'; }
+    productItems = (s.products || []).map(function (p) { return Object.assign({}, p); });
+    photoImg = s.photoImg || null;
+    photoUrl = s.photoUrl || null;
+    renderProductThumbs();
+    render();
+    suppressHist = false;
+  }
+  function commitHistory() {
+    if (suppressHist) return;
+    historyStack = historyStack.slice(0, histIndex + 1);
+    historyStack.push(captureState());
+    histIndex = historyStack.length - 1;
+    if (historyStack.length > 60) { historyStack.shift(); histIndex--; }
+    autosave();
+  }
+  function scheduleCommit() {
+    if (suppressHist) return;
+    clearTimeout(commitTimer);
+    commitTimer = setTimeout(commitHistory, 450);
+  }
+  function undo() { if (histIndex <= 0) return; histIndex--; applyState(historyStack[histIndex]); toast('Undo'); }
+  function redo() { if (histIndex >= historyStack.length - 1) return; histIndex++; applyState(historyStack[histIndex]); toast('Redo'); }
+  function autosave() {
+    try {
+      const s = captureState();
+      const light = {
+        vertical: s.vertical, size: s.size, theme: s.theme, layout: s.layout, language: s.language,
+        fields: s.fields, bgStyle: s.bgStyle, photoFilter: s.photoFilter, scrim: s.scrim, grain: s.grain, vignette: s.vignette,
+        productSizeMode: s.productSizeMode, productScale: s.productScale, productLayout: s.productLayout,
+        productCardStyle: s.productCardStyle, productSpacing: s.productSpacing
+      };
+      localStorage.setItem('wat_banner_state', JSON.stringify(light));
+    } catch (e) {}
+  }
+  function restoreAutosave() {
+    try {
+      const raw = localStorage.getItem('wat_banner_state'); if (!raw) return;
+      const s = JSON.parse(raw);
+      applyState(Object.assign({ products: [], photoImg: null, photoUrl: null }, s));
+    } catch (e) {}
   }
 
   // ---- template library --------------------------------------------------
@@ -1097,8 +1447,8 @@
   }
 
   // ---- export ------------------------------------------------------------
-  function fileName(ext) {
-    return slug($('brand').value || $('headline').value) + '-' + sizeSel.value + '.' + ext;
+  function fileName(ext, sizeKey) {
+    return slug($('brand').value || $('headline').value) + '-' + (sizeKey || sizeSel.value) + '.' + ext;
   }
   function downloadPng() {
     render();
@@ -1119,6 +1469,29 @@
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 3000);
     }, 'image/webp', 0.92);
+  }
+  async function downloadAllSizes() {
+    const order = ['square', 'story', 'hero'];
+    const original = sizeSel.value;
+    for (let k = 0; k < order.length; k++) {
+      const sz = order[k];
+      sizeSel.value = sz;
+      render();
+      await new Promise(function (res) {
+        canvas.toBlob(function (blob) {
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = fileName('png', sz);
+          a.click();
+          setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+          res();
+        }, 'image/png');
+      });
+      await new Promise(function (r) { setTimeout(r, 400); });
+    }
+    sizeSel.value = original;
+    render();
+    toast('Exported ' + order.length + ' sizes');
   }
   async function saveToServer() {
     render();
@@ -1162,6 +1535,13 @@
     if (productLayout) productLayout.value = 'auto';
     if (productCardStyle) productCardStyle.value = 'card';
     if (productSpacing) { productSpacing.value = 6; productSpacingVal.textContent = '6%'; }
+    if (bgStyleSel) bgStyleSel.value = 'gradient';
+    if (photoFilterSel) photoFilterSel.value = 'none';
+    if (scrimRange) { scrimRange.value = 0; scrimVal.textContent = '0%'; }
+    if (grainRange) { grainRange.value = 0; grainVal.textContent = '0%'; }
+    if (vignetteRange) { vignetteRange.value = 0; vignetteVal.textContent = '0%'; }
+    if (autoCutout) autoCutout.checked = false;
+    photoUrl = null;
     render();
     setStatus('');
   }
@@ -1183,7 +1563,7 @@
       const rd = new FileReader();
       rd.onload = function () {
         const img = new Image();
-        img.onload = function () { photoImg = img; render(); };
+        img.onload = function () { photoImg = img; photoUrl = rd.result; render(); };
         img.onerror = function () { toast('Could not read that image', true); };
         img.src = rd.result;
       };
@@ -1191,7 +1571,7 @@
       rd.readAsDataURL(file);
     });
     $('removePhoto').addEventListener('click', function () {
-      photoImg = null; $('photo').value = ''; render();
+      photoImg = null; photoUrl = null; $('photo').value = ''; render();
     });
 
     productsInput.addEventListener('change', function (e) {
@@ -1203,6 +1583,16 @@
       if (!b) return;
       if (b.hasAttribute('data-up')) { moveItem(Number(b.getAttribute('data-up')), Number(b.getAttribute('data-up')) - 1); return; }
       if (b.hasAttribute('data-down')) { moveItem(Number(b.getAttribute('data-down')), Number(b.getAttribute('data-down')) + 1); return; }
+      if (b.hasAttribute('data-cut')) {
+        const idx = Number(b.getAttribute('data-cut'));
+        const it = productItems[idx];
+        if (it) {
+          if (!it.cutout) { if (!it.cutCanvas) { try { it.cutCanvas = computeCutout(it.img); } catch (_) {} } it.cutout = true; }
+          else { it.cutout = false; }
+          renderProductThumbs(); render();
+        }
+        return;
+      }
       if (b.hasAttribute('data-del')) {
         productItems.splice(Number(b.getAttribute('data-del')), 1);
         renderProductThumbs(); render();
@@ -1273,6 +1663,32 @@
       render();
     });
 
+    if (bgStyleSel) bgStyleSel.addEventListener('change', render);
+    if (photoFilterSel) photoFilterSel.addEventListener('change', render);
+    if (scrimRange) scrimRange.addEventListener('input', function () { scrimVal.textContent = scrimRange.value + '%'; render(); });
+    if (grainRange) grainRange.addEventListener('input', function () { grainVal.textContent = grainRange.value + '%'; render(); });
+    if (vignetteRange) vignetteRange.addEventListener('input', function () { vignetteVal.textContent = vignetteRange.value + '%'; render(); });
+    if (autoCutout) autoCutout.addEventListener('change', function () {
+      if (autoCutout.checked) {
+        for (let k = 0; k < productItems.length; k++) {
+          const it = productItems[k];
+          if (!it.cutout) { if (!it.cutCanvas) { try { it.cutCanvas = computeCutout(it.img); } catch (_) {} } it.cutout = true; }
+        }
+        renderProductThumbs();
+      }
+      render();
+    });
+    $('downloadAll').addEventListener('click', downloadAllSizes);
+    $('undoBtn').addEventListener('click', undo);
+    $('redoBtn').addEventListener('click', redo);
+    document.addEventListener('keydown', function (e) {
+      const meta = e.ctrlKey || e.metaKey;
+      if (!meta) return;
+      const k = (e.key || '').toLowerCase();
+      if (k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+      else if (k === 'y') { e.preventDefault(); redo(); }
+    });
+
     $('suggestBtn').addEventListener('click', suggestCopy);
     $('downloadPng').addEventListener('click', downloadPng);
     $('downloadWebp').addEventListener('click', downloadWebp);
@@ -1308,7 +1724,11 @@
     sizeSel.value = 'square';
     populateThemes();
     bindEvents();
+    restoreAutosave();
+    suppressHist = true;
     render();
+    suppressHist = false;
+    commitHistory();
     // Re-measure once the Outfit webfont is available so on-screen == exported.
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(function () { render(); }).catch(function () {});
