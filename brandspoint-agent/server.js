@@ -9,9 +9,10 @@ import sharp from 'sharp';
 import { createStoreApi } from './storeApi.mjs';
 import { normaliseProductName } from '../otaccount-ui/src/utils/productName.js';
 import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, DEEPSEEK_DASHSCOPE_MODEL, DEEPSEEK_DIRECT_MODEL, deepSeekViaDashScope } from '../aiProviders.mjs';
-import { sourceList, findCatalogueMatches, queryCatalog, lookupBarcodeImage } from '../cosmeticsCatalog.mjs';
+import { sourceList, findCatalogueMatches, queryCatalog, lookupBarcodeImage, hasImportProxy, proxyFetch } from '../cosmeticsCatalog.mjs';
 import { MAX_IMAGE_BYTES, optimiseImageBuffer, guessImageExt } from './imageOptimise.mjs';
 import { normalizeHeaderSettings, messageText, normalizeSoldOut, applySoldOutToProductCard, applySocialConfigToHeader } from './themeHeaderSettings.js';
+import { buildAdminThemePreview } from './themePreviewFallback.js';
 
 dotenv.config();
 
@@ -3572,45 +3573,76 @@ app.get('/api/shopify/theme/brandlovers/preview', async (req, res) => {
     'accept-language': 'en-PK,en-US;q=0.9,en;q=0.8',
     'cache-control': 'no-cache',
     pragma: 'no-cache',
+    'sec-ch-ua': '"Chromium";v="131", "Not_A Brand";v="24"',
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': '"Windows"',
     'sec-fetch-dest': 'document',
     'sec-fetch-mode': 'navigate',
     'sec-fetch-site': 'none',
+    'sec-fetch-user': '?1',
     'upgrade-insecure-requests': '1',
+    priority: 'u=0, i',
   };
 
   let html = '';
   let usedDomain = '';
-  let lastError = '';
-  for (const candidate of candidates) {
-    try {
-      const upstream = await fetch(`https://${candidate}${rawPath}`, {
-        headers,
-        redirect: 'follow',
-        signal: AbortSignal.timeout(15000),
-      });
-      const body = await upstream.text();
-      if (!upstream.ok) {
-        lastError = `${candidate} returned HTTP ${upstream.status}`;
-        continue;
+  const errors = [];
+  // Cloudflare WAF blocks the VPS IP on the custom domain. Try the configured
+  // outbound proxy first, then the VPS's direct connection.
+  const transports = hasImportProxy() ? ['proxy', 'direct'] : ['direct'];
+  for (const transport of transports) {
+    for (const candidate of candidates) {
+      const url = `https://${candidate}${rawPath}`;
+      try {
+        const requestOptions = { headers, redirect: 'follow', signal: AbortSignal.timeout(15000) };
+        const upstream = transport === 'proxy' ? await proxyFetch(url, requestOptions) : await fetch(url, requestOptions);
+        if (!upstream) continue;
+        const body = await upstream.text();
+        if (!upstream.ok) {
+          errors.push(`${transport}:${candidate} HTTP ${upstream.status}`);
+          continue;
+        }
+        if (!/<html[\s>]/i.test(body) || body.length < 500) {
+          errors.push(`${transport}:${candidate} unexpected page`);
+          continue;
+        }
+        if (/cf-challenge|captcha|access denied|request blocked/i.test(body) && body.length < 8000) {
+          errors.push(`${transport}:${candidate} bot challenge`);
+          continue;
+        }
+        html = body;
+        try { usedDomain = new URL(upstream.url || url).hostname; } catch { usedDomain = candidate; }
+        break;
+      } catch (error) {
+        errors.push(`${transport}:${candidate}: ${error.message}`);
       }
-      if (!/<html[\s>]/i.test(body) || body.length < 500) {
-        lastError = `${candidate} returned an unexpected page`;
-        continue;
-      }
-      if (/cf-challenge|captcha|access denied|request blocked/i.test(body) && body.length < 8000) {
-        lastError = `${candidate} returned a bot challenge`;
-        continue;
-      }
-      html = body;
-      usedDomain = candidate;
-      break;
-    } catch (error) {
-      lastError = `${candidate}: ${error.message}`;
     }
+    if (html) break;
   }
 
   if (!html) {
-    console.warn('[Theme Preview] all fetch attempts failed:', lastError);
+    console.warn('[Theme Preview] live fetch failed, rendering Admin API fallback:', errors.join(' | '));
+    if (store) {
+      try {
+        const fallback = await buildAdminThemePreview({
+          store,
+          rawPath,
+          shopifyAdmin,
+          homepageLayout,
+          publicDomain: publicStoreDomain(store),
+        });
+        if (fallback && fallback.html) {
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('X-Preview-Domain', publicStoreDomain(store));
+          res.setHeader('X-Preview-Mode', 'admin-fallback');
+          return res.type('html').send(fallback.html);
+        }
+      } catch (error) {
+        errors.push(`fallback: ${error.message}`);
+        console.warn('[Theme Preview] Admin API fallback failed:', error.message);
+      }
+    }
+    const lastError = errors.slice(-4).join(' | ');
     return res.status(502).json({ ok: false, error: `Could not fetch the live storefront. ${lastError}` });
   }
 
@@ -3634,6 +3666,7 @@ app.get('/api/shopify/theme/brandlovers/preview', async (req, res) => {
   html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${helper}</body>`) : html + helper;
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Preview-Domain', usedDomain);
+  res.setHeader('X-Preview-Mode', 'live');
   res.type('html').send(html);
 });
 

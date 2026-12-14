@@ -110,6 +110,32 @@ async function sourceFetch(url, opts) {
   }
 }
 
+// Route a single request through the optional outbound proxy even when the target
+// host is not in CATALOG_IMPORT_PROXY_HOSTS. Used by the storefront preview so
+// Cloudflare-WAF sites remain reachable from the VPS. Returns null when no proxy
+// is configured or the request fails, letting the caller try a direct fetch.
+export function hasImportProxy() {
+  return !!IMPORT_PROXY;
+}
+
+export async function proxyFetch(url, opts = {}) {
+  if (!IMPORT_PROXY) return null;
+  if (!importProxyModPromise) {
+    importProxyModPromise = import('undici')
+      .then((m) => { importProxyMod = m; return m; })
+      .catch((e) => { warnProxy('undici unavailable: ' + ((e && e.message) || e)); return null; });
+  }
+  await importProxyModPromise;
+  if (!importProxyMod) return null;
+  try {
+    if (!importProxyAgent) importProxyAgent = new importProxyMod.ProxyAgent(IMPORT_PROXY);
+    return await importProxyMod.fetch(url, { ...opts, dispatcher: importProxyAgent });
+  } catch (e) {
+    warnProxy('preview proxy request failed: ' + ((e && e.message) || e));
+    return null;
+  }
+}
+
 export function proxyStatus() {
   return { enabled: !!IMPORT_PROXY, hosts: IMPORT_PROXY_HOSTS };
 }

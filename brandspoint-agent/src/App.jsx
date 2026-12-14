@@ -4210,7 +4210,12 @@ Brands Point AE
     if (themePreviewInteractive) return themePreviewHtml;
     // Strip <script> tags in static preview mode so sandbox="" does not log
     // "Blocked script execution in 'about:srcdoc'" for every script in the page.
-    const staticHtml = themePreviewHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    const staticHtml = themePreviewHtml
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+      // Inline handlers also log blocked-script warnings in a sandbox="" iframe.
+      .replace(/<[^>]+>/g, (tag) => tag
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/\s(href|src|action)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1=$2#$2'));
     return applyThemePreviewOverrides(staticHtml, homepageLayout?.theme);
   }, [themePreviewHtml, themePreviewInteractive, homepageLayout?.theme]);
 
