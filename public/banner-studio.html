@@ -87,10 +87,14 @@
   .btn.ghost{background:transparent; color:var(--muted)}
   .file-row{display:flex; gap:8px}
   .file-row input{flex:1}
-  .prod-thumbs{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
-  .prod-thumbs .pt{position:relative; width:46px; height:46px; border-radius:8px; overflow:hidden; border:1px solid var(--line); background:#fff}
-  .prod-thumbs .pt img{width:100%; height:100%; object-fit:contain; display:block}
-  .prod-thumbs .pt button{position:absolute; top:1px; right:1px; width:16px; height:16px; padding:0; border:none; border-radius:50%; background:rgba(15,23,42,0.75); color:#fff; font-size:10px; line-height:16px; cursor:pointer}
+  .prod-thumbs{display:flex; flex-direction:column; gap:6px; margin-top:8px}
+  .prow{display:flex; align-items:center; gap:6px; background:var(--panel2); border:1px solid var(--line); border-radius:9px; padding:5px 6px}
+  .prow.drag{outline:2px dashed var(--accent); opacity:0.55}
+  .prow .grip{cursor:grab; color:var(--muted); font-size:14px; line-height:1; user-select:none; padding:0 1px}
+  .prow img{width:36px; height:36px; object-fit:contain; background:#fff; border-radius:7px; border:1px solid var(--line); flex:0 0 auto}
+  .prow input.pcap{flex:1; min-width:0; padding:5px 8px; font-size:12px; border-radius:7px}
+  .prow button{padding:4px 7px; font-size:11px; border-radius:7px; background:var(--panel); color:var(--text); border:1px solid var(--line); cursor:pointer}
+  .prow button:hover{border-color:var(--accent)}
   input[type=range]{accent-color:var(--accent); background:transparent; padding:0}
   .ai-block{border:1px solid var(--line); border-radius:11px; padding:11px; margin-top:4px; background:rgba(124,58,237,0.06)}
   .ai-block .grid2{margin-bottom:8px}
@@ -337,7 +341,8 @@
   const productScaleVal = $('productScaleVal');
 
   let photoImg = null;
-  let productItems = [];   // { img, url, name } — the product collage
+  let productItems = [];   // { img, url, name, caption } — the product collage
+  let dragIdx = null;
   let isRTL = false;
   let fields = { brand: '', headline: '', subheadline: '', badge: '', cta: '', language: 'en' };
   let curPal = PALETTES.cosmetics[0];
@@ -455,17 +460,47 @@
   function renderProductThumbs() {
     productThumbs.innerHTML = '';
     productItems.forEach(function (it, idx) {
-      const d = document.createElement('div');
-      d.className = 'pt';
+      const row = document.createElement('div');
+      row.className = 'prow';
+      row.draggable = true;
+      row.setAttribute('data-idx', String(idx));
+
+      const grip = document.createElement('span');
+      grip.className = 'grip'; grip.textContent = '⠿'; grip.title = 'Drag to reorder';
+
       const im = document.createElement('img');
-      im.src = it.url; im.alt = it.name;
-      const b = document.createElement('button');
-      b.type = 'button'; b.textContent = '✕';
-      b.setAttribute('data-idx', String(idx));
-      b.title = 'Remove';
-      d.appendChild(im); d.appendChild(b);
-      productThumbs.appendChild(d);
+      im.src = it.url; im.alt = it.name || 'product';
+
+      const cap = document.createElement('input');
+      cap.type = 'text'; cap.className = 'pcap';
+      cap.value = it.caption || '';
+      cap.placeholder = it.name || 'Caption';
+      cap.maxLength = 40;
+      cap.setAttribute('data-cap', String(idx));
+
+      const up = document.createElement('button');
+      up.type = 'button'; up.textContent = '▲'; up.title = 'Move up';
+      up.setAttribute('data-up', String(idx));
+
+      const down = document.createElement('button');
+      down.type = 'button'; down.textContent = '▼'; down.title = 'Move down';
+      down.setAttribute('data-down', String(idx));
+
+      const del = document.createElement('button');
+      del.type = 'button'; del.textContent = '✕'; del.title = 'Remove';
+      del.setAttribute('data-del', String(idx));
+
+      row.appendChild(grip); row.appendChild(im); row.appendChild(cap);
+      row.appendChild(up); row.appendChild(down); row.appendChild(del);
+      productThumbs.appendChild(row);
     });
+  }
+  function moveItem(from, to) {
+    if (to < 0 || to >= productItems.length || from === to) return;
+    const it = productItems.splice(from, 1)[0];
+    productItems.splice(to, 0, it);
+    renderProductThumbs();
+    render();
   }
   function addProductFiles(fileList) {
     const files = Array.prototype.slice.call(fileList || []);
@@ -475,7 +510,7 @@
       rd.onload = function () {
         const img = new Image();
         img.onload = function () {
-          productItems.push({ img: img, url: rd.result, name: (file.name || 'product').replace(/\.[^.]+$/, '') });
+          productItems.push({ img: img, url: rd.result, name: (file.name || 'product').replace(/\.[^.]+$/, ''), caption: '' });
           renderProductThumbs();
           render();
         };
@@ -711,7 +746,7 @@
     if (portrait) return { x: m.pad, y: m.pad, w: W - 2 * m.pad, h: Math.round(H * 0.46) };
     return { x: m.pad, y: m.pad, w: W - 2 * m.pad, h: Math.round(H * 0.42) };
   }
-  function drawProductTile(img, x, y, w, h) {
+  function drawProductTile(img, caption, x, y, w, h) {
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.25)';
     ctx.shadowBlur = Math.max(4, w * 0.06);
@@ -720,17 +755,36 @@
     ctx.fillStyle = 'rgba(255,255,255,0.96)';
     ctx.fill();
     ctx.restore();
-    const pad = Math.min(w, h) * 0.08;
-    const iw = w - 2 * pad, ih = h - 2 * pad;
-    if (iw <= 0 || ih <= 0) return;
-    ctx.save();
-    rr(x + pad, y + pad, iw, ih, Math.min(iw, ih) * 0.10);
-    ctx.clip();
-    const ir = img.width / img.height, cr = iw / ih;
-    let dw, dh;
-    if (ir > cr) { dw = iw; dh = iw / ir; } else { dh = ih; dw = ih * ir; }
-    ctx.drawImage(img, x + pad + (iw - dw) / 2, y + pad + (ih - dh) / 2, dw, dh);
-    ctx.restore();
+    const pad = Math.min(w, h) * 0.07;
+    const hasCap = !!(caption && caption.trim());
+    const capH = hasCap ? Math.round(h * 0.20) : 0;
+    const iw = w - 2 * pad, ih = h - 2 * pad - capH;
+    if (iw > 0 && ih > 0) {
+      ctx.save();
+      rr(x + pad, y + pad, iw, ih, Math.min(iw, ih) * 0.10);
+      ctx.clip();
+      const ir = img.width / img.height, cr = iw / ih;
+      let dw, dh;
+      if (ir > cr) { dw = iw; dh = iw / ir; } else { dh = ih; dw = ih * ir; }
+      ctx.drawImage(img, x + pad + (iw - dw) / 2, y + pad + (ih - dh) / 2, dw, dh);
+      ctx.restore();
+    }
+    if (capH) {
+      const fs = Math.max(9, Math.round(h * 0.09));
+      ctx.font = '700 ' + fs + 'px Outfit, sans-serif';
+      ctx.fillStyle = '#0f172a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      let t = caption.trim();
+      const maxw = w - 2 * pad;
+      if (ctx.measureText(t).width > maxw) {
+        while (t.length > 1 && ctx.measureText(t + '…').width > maxw) t = t.slice(0, -1);
+        t += '…';
+      }
+      ctx.fillText(t, x + w / 2, y + h - capH / 2);
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
+    }
   }
   function drawProducts(band, W, H) {
     const n = productItems.length;
@@ -756,7 +810,7 @@
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (i >= n) break;
-        drawProductTile(productItems[i].img, startX + c * (cell + gap), startY + r * (cell + gap), cell, cell);
+        drawProductTile(productItems[i].img, productItems[i].caption || '', startX + c * (cell + gap), startY + r * (cell + gap), cell, cell);
         i++;
       }
     }
@@ -922,7 +976,7 @@
           subheadline: $('subheadline').value,
           badge: $('badge').value,
           cta: $('cta').value,
-          products: productItems.map(function (p) { return p.name; })
+          products: productItems.map(function (p) { return (p.caption && p.caption.trim()) ? p.caption.trim() : p.name; })
         })
       });
       const c = j.copy || {};
@@ -1042,11 +1096,44 @@
       e.target.value = '';
     });
     productThumbs.addEventListener('click', function (e) {
-      const b = e.target.closest('button[data-idx]');
+      const b = e.target.closest('button');
       if (!b) return;
-      productItems.splice(Number(b.getAttribute('data-idx')), 1);
-      renderProductThumbs();
-      render();
+      if (b.hasAttribute('data-up')) { moveItem(Number(b.getAttribute('data-up')), Number(b.getAttribute('data-up')) - 1); return; }
+      if (b.hasAttribute('data-down')) { moveItem(Number(b.getAttribute('data-down')), Number(b.getAttribute('data-down')) + 1); return; }
+      if (b.hasAttribute('data-del')) {
+        productItems.splice(Number(b.getAttribute('data-del')), 1);
+        renderProductThumbs(); render();
+      }
+    });
+    productThumbs.addEventListener('input', function (e) {
+      const inp = e.target.closest('input[data-cap]');
+      if (!inp) return;
+      const idx = Number(inp.getAttribute('data-cap'));
+      if (productItems[idx]) { productItems[idx].caption = inp.value; render(); }
+    });
+    productThumbs.addEventListener('dragstart', function (e) {
+      const row = e.target.closest('.prow');
+      if (!row) return;
+      dragIdx = Number(row.getAttribute('data-idx'));
+      row.classList.add('drag');
+      try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragIdx)); } catch (_) {}
+    });
+    productThumbs.addEventListener('dragend', function (e) {
+      const row = e.target.closest('.prow');
+      if (row) row.classList.remove('drag');
+      dragIdx = null;
+    });
+    productThumbs.addEventListener('dragover', function (e) {
+      if (dragIdx == null) return;
+      e.preventDefault();
+      try { e.dataTransfer.dropEffect = 'move'; } catch (_) {}
+    });
+    productThumbs.addEventListener('drop', function (e) {
+      const row = e.target.closest('.prow');
+      if (!row || dragIdx == null) return;
+      e.preventDefault();
+      moveItem(dragIdx, Number(row.getAttribute('data-idx')));
+      dragIdx = null;
     });
     $('clearProducts').addEventListener('click', function () {
       productItems = [];
