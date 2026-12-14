@@ -84,6 +84,7 @@ function cleanFields(f = {}) {
     subheadline: sstr(f.subheadline, 220),
     badge: sstr(f.badge, 40),
     cta: sstr(f.cta, 60),
+    target: sstr(f.target, 300),   // banner goal / target the AI writes toward
     language: oneOf(f.language, LANGS, 'en')
   };
 }
@@ -250,18 +251,35 @@ export function registerBannerRoutes(app /*, db */) {
       const vertical = oneOf(b.vertical, VERTICALS, 'cosmetics');
       const offer = sstr(b.offer, 200);
       const price = sstr(b.price, 40);
+      const target = sstr(b.target, 300);
+      const brand = sstr(b.brand, 60);
+      const curHeadline = sstr(b.headline, 160);
+      const curSub = sstr(b.subheadline, 220);
+      const curBadge = sstr(b.badge, 40);
+      const curCta = sstr(b.cta, 60);
+      const products = Array.isArray(b.products) ? b.products.slice(0, 12).map(p => sstr(p, 60)) : [];
       const language = oneOf(b.language, LANGS, 'en');
       const langName = language === 'ar' ? 'Arabic' : (language === 'ur' ? 'Urdu' : 'English');
 
       const system =
-        'You are a senior retail advertising copywriter. ' +
+        'You are a senior retail advertising copywriter and banner designer. ' +
+        'You receive a banner GOAL plus the merchant\'s existing data (brand, product names, offer, price, current copy). ' +
+        'Write a complete, persuasive banner copy that fulfils the goal, REUSING the merchant data where it helps and staying consistent with it. ' +
+        'Never invent a brand or a price the merchant did not provide. ' +
         'Return ONLY a compact JSON object with these keys: ' +
-        'headline (max 6 words), subheadline (max 14 words), badge (max 3 words like "30% OFF" or "AED 49"), cta (max 3 words like "Shop Now"). ' +
+        'headline (max 6 words, punchy), subheadline (max 14 words), badge (max 3 words like "30% OFF" or "AED 49"), cta (max 3 words like "Shop Now"). ' +
         'Write in the requested language. No markdown, no code fences, JSON only.';
       const user =
         'Vertical: ' + vertical + '\n' +
-        'Offer: ' + (offer || '(not given)') + '\n' +
+        'Banner goal / target: ' + (target || '(not given)') + '\n' +
+        'Brand: ' + (brand || '(not given)') + '\n' +
+        'Product names: ' + (products.length ? products.join(', ') : '(none)') + '\n' +
+        'Current offer: ' + (offer || '(not given)') + '\n' +
         'Price / discount: ' + (price || '(not given)') + '\n' +
+        'Existing headline: ' + (curHeadline || '(none)') + '\n' +
+        'Existing subheadline: ' + (curSub || '(none)') + '\n' +
+        'Existing badge: ' + (curBadge || '(none)') + '\n' +
+        'Existing CTA: ' + (curCta || '(none)') + '\n' +
         'Language: ' + langName + '\n' +
         'Return JSON only.';
 

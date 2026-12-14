@@ -87,6 +87,11 @@
   .btn.ghost{background:transparent; color:var(--muted)}
   .file-row{display:flex; gap:8px}
   .file-row input{flex:1}
+  .prod-thumbs{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+  .prod-thumbs .pt{position:relative; width:46px; height:46px; border-radius:8px; overflow:hidden; border:1px solid var(--line); background:#fff}
+  .prod-thumbs .pt img{width:100%; height:100%; object-fit:contain; display:block}
+  .prod-thumbs .pt button{position:absolute; top:1px; right:1px; width:16px; height:16px; padding:0; border:none; border-radius:50%; background:rgba(15,23,42,0.75); color:#fff; font-size:10px; line-height:16px; cursor:pointer}
+  input[type=range]{accent-color:var(--accent); background:transparent; padding:0}
   .ai-block{border:1px solid var(--line); border-radius:11px; padding:11px; margin-top:4px; background:rgba(124,58,237,0.06)}
   .ai-block .grid2{margin-bottom:8px}
   .ai-note{font-size:11px; color:var(--muted); margin-top:6px}
@@ -183,6 +188,31 @@
       </div>
 
       <div class="field">
+        <label>Product images (multiple)</label>
+        <div class="file-row">
+          <input type="file" id="products" accept="image/*" multiple>
+          <button class="btn ghost" id="clearProducts" title="Clear all products" type="button">✕</button>
+        </div>
+        <div class="prod-thumbs" id="productThumbs"></div>
+        <div class="hint">Add one or many product shots — they are arranged automatically as cards.</div>
+      </div>
+
+      <div class="field">
+        <label>Product size</label>
+        <div class="grid2">
+          <select id="productSizeMode">
+            <option value="auto">Auto fit</option>
+            <option value="manual">Manual</option>
+          </select>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <input type="range" id="productScale" min="30" max="200" value="100" step="5" disabled style="flex:1;">
+            <span id="productScaleVal" class="meta" style="min-width:40px; text-align:right;">Auto</span>
+          </div>
+        </div>
+        <div class="hint">Auto fits every image inside the banner. Manual lets you grow/shrink and watch the live preview.</div>
+      </div>
+
+      <div class="field">
         <label>Brand</label>
         <input type="text" id="brand" placeholder="e.g. Glow Beauty" maxlength="60">
       </div>
@@ -201,6 +231,12 @@
       <div class="field">
         <label>Call to action</label>
         <input type="text" id="cta" placeholder="Shop Now" maxlength="60">
+      </div>
+
+      <div class="field">
+        <label>Banner goal / target (for AI)</label>
+        <textarea id="target" placeholder="e.g. Ramadan grocery sale targeting families — highlight fresh produce and 30% off" maxlength="300"></textarea>
+        <div class="hint">AI uses this goal + your filled data (brand, products, offer) to write the full banner copy.</div>
       </div>
 
       <div class="field">
@@ -294,8 +330,14 @@
   const themeSel = $('theme');
   const layoutSel = $('layout');
   const languageSel = $('language');
+  const productsInput = $('products');
+  const productThumbs = $('productThumbs');
+  const productSizeMode = $('productSizeMode');
+  const productScale = $('productScale');
+  const productScaleVal = $('productScaleVal');
 
   let photoImg = null;
+  let productItems = [];   // { img, url, name } — the product collage
   let isRTL = false;
   let fields = { brand: '', headline: '', subheadline: '', badge: '', cta: '', language: 'en' };
   let curPal = PALETTES.cosmetics[0];
@@ -377,6 +419,7 @@
       subheadline: $('subheadline').value,
       badge: $('badge').value,
       cta: $('cta').value,
+      target: $('target').value,
       language: languageSel.value
     };
   }
@@ -405,6 +448,42 @@
       const o = document.createElement('option');
       o.value = k; o.textContent = SIZES[k].label;
       sizeSel.appendChild(o);
+    });
+  }
+
+  // ---- product thumbnails ------------------------------------------------
+  function renderProductThumbs() {
+    productThumbs.innerHTML = '';
+    productItems.forEach(function (it, idx) {
+      const d = document.createElement('div');
+      d.className = 'pt';
+      const im = document.createElement('img');
+      im.src = it.url; im.alt = it.name;
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = '✕';
+      b.setAttribute('data-idx', String(idx));
+      b.title = 'Remove';
+      d.appendChild(im); d.appendChild(b);
+      productThumbs.appendChild(d);
+    });
+  }
+  function addProductFiles(fileList) {
+    const files = Array.prototype.slice.call(fileList || []);
+    files.forEach(function (file) {
+      if (productItems.length >= 12) return;
+      const rd = new FileReader();
+      rd.onload = function () {
+        const img = new Image();
+        img.onload = function () {
+          productItems.push({ img: img, url: rd.result, name: (file.name || 'product').replace(/\.[^.]+$/, '') });
+          renderProductThumbs();
+          render();
+        };
+        img.onerror = function () { toast('Could not read ' + file.name, true); };
+        img.src = rd.result;
+      };
+      rd.onerror = function () { toast('Could not read ' + file.name, true); };
+      rd.readAsDataURL(file);
     });
   }
 
@@ -559,20 +638,26 @@
     ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
   }
 
-  function drawPanelLayout(m, W, H) {
+  // ---- layouts -----------------------------------------------------------
+  function computePanel(W, H, m) {
     const wide = W / H > 2;
     const portrait = H > W * 1.2;
     let panelRect;
     if (wide) {
-      const ph = H - 2 * m.pad;
-      panelRect = { x: m.pad, y: m.pad, w: Math.round(W * 0.52), h: ph, r: Math.min(ph * 0.06, 42) };
+      const ph2 = H - 2 * m.pad;
+      panelRect = { x: m.pad, y: m.pad, w: Math.round(W * 0.52), h: ph2, r: Math.min(ph2 * 0.06, 42) };
     } else if (portrait) {
-      const ph = Math.round(H * 0.40);
-      panelRect = { x: m.pad, y: H - m.pad - ph, w: W - 2 * m.pad, h: ph, r: 36 };
+      const ph2 = Math.round(H * 0.40);
+      panelRect = { x: m.pad, y: H - m.pad - ph2, w: W - 2 * m.pad, h: ph2, r: 36 };
     } else {
-      const ph = Math.round(H * 0.46);
-      panelRect = { x: m.pad, y: H - m.pad - ph, w: W - 2 * m.pad, h: ph, r: 36 };
+      const ph2 = Math.round(H * 0.46);
+      panelRect = { x: m.pad, y: H - m.pad - ph2, w: W - 2 * m.pad, h: ph2, r: 36 };
     }
+    const inner = Math.round(Math.min(panelRect.w, panelRect.h) * 0.085);
+    const box = { x: panelRect.x + inner, y: panelRect.y + inner, w: panelRect.w - 2 * inner, h: panelRect.h - 2 * inner };
+    return { panelRect: panelRect, box: box, maxLines: wide ? 2 : (portrait ? 4 : 3) };
+  }
+  function drawPanelBg(panelRect, W) {
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.35)';
     ctx.shadowBlur = W * 0.03;
@@ -581,17 +666,20 @@
     ctx.fillStyle = PANEL.bg;
     ctx.fill();
     ctx.restore();
-
-    const inner = Math.round(Math.min(panelRect.w, panelRect.h) * 0.085);
-    const box = { x: panelRect.x + inner, y: panelRect.y + inner, w: panelRect.w - 2 * inner, h: panelRect.h - 2 * inner };
-    const maxLines = wide ? 2 : (portrait ? 4 : 3);
-    const result = fitPlan(box, m, maxLines);
-    drawPlan(result, box, { ink: PANEL.ink, ink2: PANEL.ink2, pillBorder: PANEL.pillBorder }, 'center');
   }
-
-  function drawFullLayout(m, W, H) {
+  function computeFull(W, H, m) {
     const wide = W / H > 2;
     const portrait = H > W * 1.2;
+    if (wide) {
+      return { box: { x: m.pad, y: m.pad, w: Math.round(W * 0.56), h: H - 2 * m.pad }, valign: 'center', maxLines: 2 };
+    }
+    if (portrait) {
+      return { box: { x: m.pad, y: Math.round(H * 0.52), w: W - 2 * m.pad, h: Math.round(H * 0.48) - m.pad }, valign: 'bottom', maxLines: 4 };
+    }
+    return { box: { x: m.pad, y: Math.round(H * 0.50), w: W - 2 * m.pad, h: Math.round(H * 0.50) - m.pad }, valign: 'bottom', maxLines: 3 };
+  }
+  function drawFullScrim(W, H) {
+    const wide = W / H > 2;
     let grad;
     if (wide) {
       grad = ctx.createLinearGradient(0, 0, W * 0.72, 0);
@@ -605,20 +693,73 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
     if (!photoImg) { ctx.fillStyle = 'rgba(0,0,0,0.10)'; ctx.fillRect(0, 0, W, H); }
+  }
 
-    let box, valign, maxLines;
-    if (wide) {
-      box = { x: m.pad, y: m.pad, w: Math.round(W * 0.60), h: H - 2 * m.pad };
-      valign = 'center'; maxLines = 2;
-    } else if (portrait) {
-      box = { x: m.pad, y: Math.round(H * 0.52), w: W - 2 * m.pad, h: Math.round(H * 0.48) - m.pad };
-      valign = 'bottom'; maxLines = 4;
-    } else {
-      box = { x: m.pad, y: Math.round(H * 0.50), w: W - 2 * m.pad, h: Math.round(H * 0.50) - m.pad };
-      valign = 'bottom'; maxLines = 3;
+  // ---- product images (collage) -----------------------------------------
+  function productBand(m, W, H, layout, panelRect) {
+    const wide = W / H > 2;
+    const portrait = H > W * 1.2;
+    if (layout === 'panel') {
+      if (wide && panelRect) {
+        const x = panelRect.x + panelRect.w + m.pad;
+        return { x: x, y: m.pad, w: W - x - m.pad, h: H - 2 * m.pad };
+      }
+      const panelTop = panelRect ? panelRect.y : Math.round(H * 0.54);
+      return { x: m.pad, y: m.pad, w: W - 2 * m.pad, h: Math.max(100, panelTop - m.pad - Math.round(m.pad * 0.7)) };
     }
-    const result = fitPlan(box, m, maxLines);
-    drawPlan(result, box, { ink: '#ffffff', ink2: 'rgba(255,255,255,0.86)', pillBorder: 'rgba(255,255,255,0.6)' }, valign);
+    if (wide) { const x = Math.round(W * 0.62); return { x: x, y: m.pad, w: W - x - m.pad, h: H - 2 * m.pad }; }
+    if (portrait) return { x: m.pad, y: m.pad, w: W - 2 * m.pad, h: Math.round(H * 0.46) };
+    return { x: m.pad, y: m.pad, w: W - 2 * m.pad, h: Math.round(H * 0.42) };
+  }
+  function drawProductTile(img, x, y, w, h) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.25)';
+    ctx.shadowBlur = Math.max(4, w * 0.06);
+    ctx.shadowOffsetY = Math.max(2, w * 0.02);
+    rr(x, y, w, h, Math.min(w, h) * 0.12);
+    ctx.fillStyle = 'rgba(255,255,255,0.96)';
+    ctx.fill();
+    ctx.restore();
+    const pad = Math.min(w, h) * 0.08;
+    const iw = w - 2 * pad, ih = h - 2 * pad;
+    if (iw <= 0 || ih <= 0) return;
+    ctx.save();
+    rr(x + pad, y + pad, iw, ih, Math.min(iw, ih) * 0.10);
+    ctx.clip();
+    const ir = img.width / img.height, cr = iw / ih;
+    let dw, dh;
+    if (ir > cr) { dw = iw; dh = iw / ir; } else { dh = ih; dw = ih * ir; }
+    ctx.drawImage(img, x + pad + (iw - dw) / 2, y + pad + (ih - dh) / 2, dw, dh);
+    ctx.restore();
+  }
+  function drawProducts(band, W, H) {
+    const n = productItems.length;
+    if (!n || !band || band.w < 40 || band.h < 40) return;
+    let cols, rows;
+    if (n <= 4) { cols = n; rows = 1; }
+    else if (n <= 8) { cols = Math.ceil(n / 2); rows = 2; }
+    else { cols = Math.ceil(Math.sqrt(n)); rows = Math.ceil(n / cols); }
+    const gap = Math.round(Math.min(band.w, band.h) * 0.045);
+    const cellW = (band.w - gap * (cols - 1)) / cols;
+    const cellH = (band.h - gap * (rows - 1)) / rows;
+    let cell = Math.min(cellW, cellH);
+    const scale = (productSizeMode.value === 'manual') ? (Number(productScale.value) || 100) / 100 : 1;
+    cell = cell * scale;
+    const maxCellW = (W - gap * (cols - 1)) / cols;
+    const maxCellH = (H - gap * (rows - 1)) / rows;
+    cell = Math.min(cell, maxCellW, maxCellH);
+    const blockW = cols * cell + gap * (cols - 1);
+    const blockH = rows * cell + gap * (rows - 1);
+    const startX = band.x + (band.w - blockW) / 2;
+    const startY = band.y + (band.h - blockH) / 2;
+    let i = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (i >= n) break;
+        drawProductTile(productItems[i].img, startX + c * (cell + gap), startY + r * (cell + gap), cell, cell);
+        i++;
+      }
+    }
   }
 
   // ---- main render -------------------------------------------------------
@@ -632,24 +773,32 @@
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     ctx.clearRect(0, 0, W, H);
 
-    if (photoImg) {
-      drawCover(photoImg, W, H);
-    } else {
+    if (photoImg) { drawCover(photoImg, W, H); }
+    else {
       const g = ctx.createLinearGradient(0, 0, W, H);
       g.addColorStop(0, curPal.from);
       g.addColorStop(1, curPal.to);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
       const rg = ctx.createRadialGradient(W * 0.2, H * 0.15, 0, W * 0.2, H * 0.15, Math.max(W, H) * 0.9);
       rg.addColorStop(0, 'rgba(255,255,255,0.18)');
       rg.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = rg;
-      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
     }
 
     const m = metrics(W, H);
-    if (layoutSel.value === 'full') drawFullLayout(m, W, H);
-    else drawPanelLayout(m, W, H);
+    if (layoutSel.value === 'full') {
+      const f = computeFull(W, H, m);
+      drawFullScrim(W, H);
+      drawProducts(productBand(m, W, H, 'full', null), W, H);
+      const result = fitPlan(f.box, m, f.maxLines);
+      drawPlan(result, f.box, { ink: '#ffffff', ink2: 'rgba(255,255,255,0.86)', pillBorder: 'rgba(255,255,255,0.6)' }, f.valign);
+    } else {
+      const p = computePanel(W, H, m);
+      drawPanelBg(p.panelRect, W);
+      drawProducts(productBand(m, W, H, 'panel', p.panelRect), W, H);
+      const result = fitPlan(p.box, m, p.maxLines);
+      drawPlan(result, p.box, { ink: PANEL.ink, ink2: PANEL.ink2, pillBorder: PANEL.pillBorder }, 'center');
+    }
 
     $('meta').textContent = W + '×' + H + ' · ' + layoutSel.value + ' · ' + curPal.name;
   }
@@ -695,6 +844,7 @@
     $('subheadline').value = f.subheadline || '';
     $('badge').value = f.badge || '';
     $('cta').value = f.cta || '';
+    $('target').value = f.target || '';
     photoImg = null; $('photo').value = '';
     render();
     toast('Template loaded');
@@ -765,7 +915,14 @@
           vertical: verticalSel.value,
           offer: $('offer').value,
           price: $('price').value,
-          language: languageSel.value
+          language: languageSel.value,
+          target: $('target').value,
+          brand: $('brand').value,
+          headline: $('headline').value,
+          subheadline: $('subheadline').value,
+          badge: $('badge').value,
+          cta: $('cta').value,
+          products: productItems.map(function (p) { return p.name; })
         })
       });
       const c = j.copy || {};
@@ -838,10 +995,16 @@
     $('subheadline').value = '';
     $('badge').value = '';
     $('cta').value = '';
+    $('target').value = '';
     $('offer').value = '';
     $('price').value = '';
     $('photo').value = '';
+    productsInput.value = '';
+    productItems = [];
+    renderProductThumbs();
     photoImg = null;
+    productSizeMode.value = 'auto';
+    productScale.value = 100; productScale.disabled = true; productScaleVal.textContent = 'Auto';
     render();
     setStatus('');
   }
@@ -872,6 +1035,34 @@
     });
     $('removePhoto').addEventListener('click', function () {
       photoImg = null; $('photo').value = ''; render();
+    });
+
+    productsInput.addEventListener('change', function (e) {
+      addProductFiles(e.target.files);
+      e.target.value = '';
+    });
+    productThumbs.addEventListener('click', function (e) {
+      const b = e.target.closest('button[data-idx]');
+      if (!b) return;
+      productItems.splice(Number(b.getAttribute('data-idx')), 1);
+      renderProductThumbs();
+      render();
+    });
+    $('clearProducts').addEventListener('click', function () {
+      productItems = [];
+      productsInput.value = '';
+      renderProductThumbs();
+      render();
+    });
+    productSizeMode.addEventListener('change', function () {
+      const manual = productSizeMode.value === 'manual';
+      productScale.disabled = !manual;
+      productScaleVal.textContent = manual ? (productScale.value + '%') : 'Auto';
+      render();
+    });
+    productScale.addEventListener('input', function () {
+      productScaleVal.textContent = productScale.value + '%';
+      render();
     });
 
     $('suggestBtn').addEventListener('click', suggestCopy);
