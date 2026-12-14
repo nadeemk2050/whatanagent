@@ -11831,9 +11831,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem', flexWrap: 'wrap' }}>
                       <div>
-                        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Section Headings &amp; Action Links (#9, #11)</h3>
+                        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Section Headings &amp; Action Links (#11)</h3>
                         <p style={{ margin: '0.2rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                          The reusable title + subtitle + right-side link used by Shop by Category, Best Sellers, Glow Recipe and Hot Deals.
+                          The reusable title + subtitle + right-side link used by Best Sellers, Glow Recipe and Hot Deals. The Shop by Category heading was removed, so the category boxes now start right under the header.
                         </p>
                       </div>
                       <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
@@ -11846,7 +11846,6 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                       </div>
                     </div>
                     {[
-                      { key: 'category', label: 'Shop by Category (#9)', title: 'categoryTitle', subtitle: 'categorySubtitle', linkLabel: 'categoryLinkLabel', link: 'categoryLink', titleHint: 'Shop by Category', subtitleHint: 'Explore BrandLovers curated collections', linkLabelHint: 'View all (optional)', linkHint: '/collections/all' },
                       { key: 'best', label: 'Best Sellers (#11)', title: 'bestSellersTitle', subtitle: 'bestSellersSubtitle', linkLabel: 'bestSellersLinkLabel', link: 'bestSellersLink', titleHint: 'Best Sellers', subtitleHint: 'Top-rated favorites', linkLabelHint: 'View all', linkHint: 'Collection URL (optional)' },
                       { key: 'glow', label: 'Glow Recipe (#11)', title: 'glowTitle', subtitle: 'glowSubtitle', linkLabel: 'glowLinkLabel', link: 'glowLink', titleHint: 'Glow Recipe', subtitleHint: 'Fruit-forward hydration', linkLabelHint: 'Shop collection', linkHint: 'Collection URL (optional)' },
                       { key: 'hot', label: 'Hot Deals (#11)', title: 'hotTitle', subtitle: 'hotSubtitle', linkLabel: 'hotLinkLabel', link: 'hotLink', titleHint: 'Hot Deals', subtitleHint: 'Limited-time offers', linkLabelHint: 'See offers', linkHint: 'Collection URL (optional)' },
@@ -12026,6 +12025,31 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   )}
                 </div>
 
+                <div style={{ marginTop: '0.6rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: '0.6rem', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.7rem', background: 'rgba(99,102,241,0.04)' }}>
+                  <div style={{ gridColumn: '1 / -1', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                    Category row slider — same controls as Category Details. Saved with “Save Settings” / “Publish Fast Theme”; the preview updates after publishing.
+                  </div>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label style={{ fontSize: '0.7rem' }}>Category row movement</label>
+                    <select className="form-input" value={homepageLayout?.theme?.categorySlide || 'none'} onChange={(e) => patchThemeHeading('categorySlide', e.target.value)}>
+                      <option value="none">Not moving (manual scroll)</option>
+                      <option value="continuous">Continuous marquee</option>
+                      <option value="pause">Move, pause, move (stepped)</option>
+                    </select>
+                  </div>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label style={{ fontSize: '0.7rem' }}>Direction</label>
+                    <select className="form-input" value={homepageLayout?.theme?.categorySlideDirection || 'rtl'} onChange={(e) => patchThemeHeading('categorySlideDirection', e.target.value)}>
+                      <option value="rtl">Right to left</option>
+                      <option value="ltr">Left to right</option>
+                    </select>
+                  </div>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label style={{ fontSize: '0.7rem' }}>Speed — {homepageLayout?.theme?.categorySlideSpeed ?? 20}s</label>
+                    <input type="range" min="3" max="60" step="1" value={Number(homepageLayout?.theme?.categorySlideSpeed) || 20} onChange={(e) => patchThemeHeading('categorySlideSpeed', Number(e.target.value))} style={{ width: '100%' }} />
+                  </div>
+                </div>
+
                 <p style={{ margin: '0.5rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
                   The preview is a read-only copy rendered without store cookies. Buttons and apps that need a Shopify session may not work; use “Open live page” for the real interactive store.
                 </p>
@@ -12038,10 +12062,35 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 <div>
                   <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Category Details</h3>
                   <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                    These boxes appear in the “Shop by Category” row. Clicking one on the website opens its collection or custom link.
+                    These boxes start right below the header (no “Shop by Category” title). Clicking one opens its collection or custom link.
                   </p>
                 </div>
                 <button type="button" className="btn btn-primary" onClick={startNewCategory}>+ Add more category box</button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: '0.65rem', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.75rem', marginBottom: '0.85rem', background: 'rgba(99,102,241,0.04)' }}>
+                <div style={{ gridColumn: '1 / -1', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                  The row starts right below the header. Choose whether it auto-slides, which direction, and how fast. Saved with “Save Settings” / “Publish Fast Theme”.
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.72rem' }}>Row movement</label>
+                  <select className="form-input" value={homepageLayout?.theme?.categorySlide || 'none'} onChange={(e) => patchThemeHeading('categorySlide', e.target.value)}>
+                    <option value="none">Not moving (manual scroll)</option>
+                    <option value="continuous">Continuous marquee</option>
+                    <option value="pause">Move, pause, move (stepped)</option>
+                  </select>
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.72rem' }}>Direction</label>
+                  <select className="form-input" value={homepageLayout?.theme?.categorySlideDirection || 'rtl'} onChange={(e) => patchThemeHeading('categorySlideDirection', e.target.value)}>
+                    <option value="rtl">Right to left</option>
+                    <option value="ltr">Left to right</option>
+                  </select>
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.72rem' }}>Speed — {homepageLayout?.theme?.categorySlideSpeed ?? 20}s</label>
+                  <input type="range" min="3" max="60" step="1" value={Number(homepageLayout?.theme?.categorySlideSpeed) || 20} onChange={(e) => patchThemeHeading('categorySlideSpeed', Number(e.target.value))} style={{ width: '100%' }} />
+                </div>
               </div>
 
               {categoryDraft && (

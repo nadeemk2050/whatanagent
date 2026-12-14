@@ -990,7 +990,10 @@ let homepageLayout = {
     kbeautyCollection: "k-beauty",
     haircareCollection: "haircare",
     bodycareCollection: "body-care",
-    fragranceCollection: "fragrances"
+    fragranceCollection: "fragrances",
+    categorySlide: "none",
+    categorySlideDirection: "rtl",
+    categorySlideSpeed: 20
   },
   categories: [
     { id: 'cat-skincare', title: 'Skincare', subtitle: 'Collection', collection: 'skincare', link: '/collections/skincare', image: '', badge: '', active: true },
@@ -4046,6 +4049,9 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             category_subtitle: String(theme.categorySubtitle || 'Explore BrandLovers curated collections').slice(0, 160),
             category_link_label: String(theme.categoryLinkLabel || '').slice(0, 40),
             category_link: safeHttp(theme.categoryLink),
+            category_slide: ['none', 'continuous', 'pause'].includes(String(theme.categorySlide)) ? String(theme.categorySlide) : 'none',
+            category_slide_direction: String(theme.categorySlideDirection) === 'ltr' ? 'ltr' : 'rtl',
+            category_slide_speed: Math.min(60, Math.max(3, Number(theme.categorySlideSpeed) || 20)),
             makeup_collection: theme.makeupCollection || 'makeup',
             skincare_collection: theme.skincareCollection || 'skincare',
             kbeauty_collection: theme.kbeautyCollection || 'k-beauty',

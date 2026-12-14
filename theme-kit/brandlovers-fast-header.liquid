@@ -89,20 +89,20 @@
     z-index: 10031;
   }
   .bl-fast-header-row {
-    max-width: 1280px;
+    max-width: none;
     margin: 0 auto;
     height: 82px;
-    padding: 0 24px;
-    display: grid;
-    grid-template-columns: 260px minmax(320px, 620px) 260px;
+    padding: 0 clamp(12px, 1.6vw, 22px);
+    display: flex;
     align-items: center;
-    gap: 18px;
+    gap: 14px;
   }
   .bl-fast-brand {
     display: flex;
     align-items: center;
     gap: 10px;
     min-width: 0;
+    flex: 0 0 auto;
     color: #111827;
     text-decoration: none;
   }
@@ -144,7 +144,7 @@
     letter-spacing: .16em;
     text-transform: uppercase;
   }
-  .bl-fast-search-wrap { position: relative; width: 100%; }
+  .bl-fast-search-wrap { position: relative; flex: 1 1 auto; min-width: 0; }
   .bl-fast-search-form {
     position: relative;
     display: block;
@@ -398,6 +398,7 @@
     align-items: center;
     justify-content: flex-end;
     gap: 8px;
+    flex: 0 0 auto;
   }
   .bl-fast-action {
     min-height: 38px;
@@ -416,6 +417,8 @@
     background: #FFF7FA;
     color: #DB2777;
     border: 1px solid #FBCFE8;
+    padding: 7px 10px;
+    gap: 6px;
   }
   .bl-fast-cart-count {
     min-width: 20px;
@@ -529,24 +532,22 @@
     border-bottom: 1px solid #FCE7F3;
   }
   @media (max-width: 989px) {
-    .bl-fast-header-row { grid-template-columns: 190px minmax(260px, 1fr) 190px; height: 74px; padding: 0 16px; }
+    .bl-fast-header-row { height: 70px; padding: 0 14px; }
+    .bl-fast-brand img { max-width: 150px; }
   }
   @media (max-width: 767px) {
     .bl-fast-announcement-global { min-height: 42px; font-size: 11px; padding: 7px 10px; }
-    .bl-fast-header-row { height: 64px; grid-template-columns: 44px 1fr auto; padding: 0 12px; }
-    .bl-fast-header-row > .bl-fast-search-wrap { display: none; }
-    .bl-fast-brand img { max-width: 150px; max-height: 48px; }
-    .bl-fast-menu-button { display: grid !important; width: 38px; height: 38px; place-items: center; border: 0; background: transparent; color: #111827; }
-    .bl-fast-brand-mark { width: 40px; height: 40px; }
+    .bl-fast-header-row { height: 58px; padding: 0 10px; gap: 8px; }
+    .bl-fast-header-row > .bl-fast-search-wrap { display: block; }
+    .bl-fast-brand img { max-width: 92px; max-height: 38px; }
+    .bl-fast-menu-button { display: grid !important; width: 34px; height: 34px; place-items: center; border: 0; background: transparent; color: #111827; flex: 0 0 auto; }
+    .bl-fast-brand-mark { width: 34px; height: 34px; }
     .bl-fast-actions .bl-fast-account { display: none; }
-    .bl-fast-mobile-search {
-      display: block;
-      padding: 8px 12px 10px;
-      background: #fff;
-      border-top: 1px solid #FCE7F3;
-      position: relative;
-    }
-    .bl-fast-mobile-search .bl-fast-predictive { left: 12px; right: 12px; width: auto; }
+    .bl-fast-search-input { height: 38px; font-size: 12px; padding: 0 36px 0 12px; }
+    .bl-fast-search-submit { width: 28px; height: 28px; right: 5px; }
+    .bl-fast-bag { padding: 5px 7px; gap: 5px; min-height: 34px; }
+    .bl-fast-search-wrap .bl-fast-predictive { left: auto; right: 0; width: min(88vw, 380px); max-width: 88vw; }
+    .bl-fast-mobile-search { display: none; }
     .bl-fast-card-add {
       width: 40px;
       min-width: 40px;
@@ -774,7 +775,6 @@
         {% if bl_show_cart %}
         <button type="button" class="bl-fast-action bl-fast-bag" data-bl-bag-open aria-label="Shopping bag">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
-          <span>Bag</span>
           <span class="bl-fast-cart-count" data-bl-cart-count>{{ cart.item_count }}</span>
         </button>
         {% endif %}
