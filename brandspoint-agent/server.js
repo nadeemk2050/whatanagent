@@ -8337,7 +8337,7 @@ app.get('/inspect-theme', async (req, res) => {
           hasProductMedia: /product\.media/.test(src),
           hasDescription: /product\.description/.test(src),
           hasGallery: /engoj|gallery|slider|thumb/i.test(src),
-          source: String(req.query.src || '') === '1' ? src.slice(0, 16000) : undefined,
+          source: String(req.query.src || '') === '1' ? src : undefined,
         };
       } catch (e) {
         snippet = { name: chosenSnippet, error: e.message };
