@@ -1254,7 +1254,7 @@
 <script>
   (function () {
     if (window.location.pathname.indexOf('/products/') === -1) return;
-    if (document.querySelector('.bl-product-video')) return;
+    if (document.querySelector('.bl-product-video, [data-wat-video]')) return;
 
     function mediaUrlFromProduct(data) {
       var list = (data && data.media) || [];
@@ -1290,7 +1290,7 @@
     }
 
     function build(url) {
-      if (!url || document.querySelector('.bl-product-video')) return true;
+      if (!url || document.querySelector('.bl-product-video, [data-wat-video]')) return true;
       var box = document.createElement('div');
       box.className = 'bl-product-video';
       box.style.cssText = 'max-width:520px;margin:16px auto;border:1px solid #F3DCE5;border-radius:12px;overflow:hidden;background:#000;';
@@ -1320,6 +1320,11 @@
       }
       box.appendChild(media);
 
+      var h1 = document.querySelector('h1');
+      if (h1 && h1.parentNode) {
+        h1.parentNode.insertBefore(box, h1.nextSibling);
+        return true;
+      }
       var anchor = document.querySelector('.bl-product-main-media');
       if (anchor && anchor.parentNode) {
         anchor.parentNode.insertBefore(box, anchor.nextSibling);
@@ -1330,12 +1335,17 @@
         info.insertBefore(box, info.firstChild);
         return true;
       }
+      if (document.body) {
+        document.body.appendChild(box);
+        return true;
+      }
       return false;
     }
 
     function attempt() {
-      if (document.querySelector('.bl-product-video')) return;
+      if (document.querySelector('.bl-product-video, [data-wat-video]')) return;
       resolveUrl().then(function (url) {
+        if (window.console) console.info('[BL video]', url || 'no video URL found');
         if (!url) return;
         if (!build(url)) setTimeout(function () { build(url); }, 1200);
       });

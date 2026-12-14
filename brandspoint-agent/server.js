@@ -7953,6 +7953,44 @@ function mimeForVideoFile(name) {
   return 'video/mp4';
 }
 
+// ── Description embed (guaranteed product-page rendering) ───────────────────
+// Some themes only render product.images, so the video would never appear in the
+// gallery. Prepending a small block to the description makes it show on every
+// theme. A marker pair keeps it idempotent and removable.
+const VIDEO_DESC_START = '<!-- WAT_VIDEO_START -->';
+const VIDEO_DESC_END = '<!-- WAT_VIDEO_END -->';
+
+function videoEmbedInner(url) {
+  const raw = String(url || '');
+  const yt = raw.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
+  const vimeo = raw.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+  if (yt) {
+    return `<iframe src="https://www.youtube.com/embed/${yt[1]}" style="display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:12px" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>`;
+  }
+  if (vimeo) {
+    return `<iframe src="https://player.vimeo.com/video/${vimeo[1]}" style="display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:12px" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
+  }
+  const safe = raw.replace(/"/g, '&quot;');
+  return `<video src="${safe}" controls playsinline preload="metadata" style="display:block;width:100%;max-height:80vh;background:#000;border-radius:12px"></video>`;
+}
+
+function buildVideoBlock(url) {
+  return `${VIDEO_DESC_START}<div data-wat-video="1" style="max-width:520px;margin:0 0 18px">${videoEmbedInner(url)}</div>${VIDEO_DESC_END}`;
+}
+
+async function syncProductVideoDescription(config, productId, videoUrl) {
+  const res = await shopifyRest(config, 'GET', `products/${productId}.json?fields=id,body_html`);
+  const product = res.json.product || {};
+  let html = String(product.body_html || '');
+  const existing = html.match(/<!-- WAT_VIDEO_START -->[\s\S]*?<!-- WAT_VIDEO_END -->/);
+  const desired = videoUrl ? buildVideoBlock(videoUrl) : '';
+  if ((existing ? existing[0] : '') === desired) return false;
+  html = html.replace(/<!-- WAT_VIDEO_START -->[\s\S]*?<!-- WAT_VIDEO_END -->/g, '').trim();
+  if (desired) html = `${desired}\n${html}`;
+  await shopifyRest(config, 'PUT', `products/${productId}.json`, { product: { id: productId, body_html: html } });
+  return true;
+}
+
 async function readProductVideo(config, productId) {
   const res = await shopifyRest(config, 'GET', `products/${productId}/metafields.json?namespace=${VIDEO_METAFIELD_NAMESPACE}`);
   const all = res.json.metafields || [];
@@ -8019,6 +8057,8 @@ async function attachProductVideo(config, productId, videoUrl, options = {}) {
   const nextUrl = canonicalVideoUrl(videoUrl);
   const current = await readProductVideo(config, productId);
   if (current.url === nextUrl) {
+    // Keep the description block in step even when the media did not change.
+    try { await syncProductVideoDescription(config, productId, nextUrl); } catch (e) { console.warn('[Product Video] description sync skipped:', e.message); }
     return { url: nextUrl, mediaId: current.mediaId, changed: false };
   }
 
@@ -8029,6 +8069,7 @@ async function attachProductVideo(config, productId, videoUrl, options = {}) {
       [VIDEO_METAFIELD_KEY]: '',
       [VIDEO_MEDIA_METAFIELD_KEY]: '',
     });
+    try { await syncProductVideoDescription(config, productId, ''); } catch (e) { console.warn('[Product Video] description cleanup skipped:', e.message); }
     return { url: '', mediaId: '', changed: true };
   }
 
@@ -8078,6 +8119,7 @@ async function attachProductVideo(config, productId, videoUrl, options = {}) {
     [VIDEO_METAFIELD_KEY]: nextUrl,
     [VIDEO_MEDIA_METAFIELD_KEY]: mediaId,
   });
+  try { await syncProductVideoDescription(config, productId, nextUrl); } catch (e) { console.warn('[Product Video] description sync skipped:', e.message); }
   return { url: nextUrl, mediaId, changed: true, contentType };
 }
 
@@ -8142,6 +8184,7 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
           [VIDEO_METAFIELD_KEY]: url,
           [VIDEO_MEDIA_METAFIELD_KEY]: mediaId,
         });
+        try { await syncProductVideoDescription(config, productId, url); } catch (e) { console.warn('[Product Video] description sync skipped:', e.message); }
         mediaStatus = await readMediaStatus(config, productId, mediaId);
         if (mediaStatus === 'FAILED') {
           warning = 'Shopify could not process this video. Try an MP4 (H.264) file or a YouTube link.';
@@ -8168,6 +8211,9 @@ app.get('/api/product-video', async (req, res) => {
   if (!productId) return res.status(400).json({ error: 'Missing productId.' });
   try {
     const video = await readProductVideo(config, productId);
+    if (video.url) {
+      try { await syncProductVideoDescription(config, productId, video.url); } catch (e) { console.warn('[Product Video] description sync skipped:', e.message); }
+    }
     const mediaStatus = await readMediaStatus(config, productId, video.mediaId);
     res.json({ videoUrl: video.url, mediaId: video.mediaId, mediaStatus });
   } catch (err) {
