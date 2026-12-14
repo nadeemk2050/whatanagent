@@ -12232,6 +12232,58 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               </p>
             </div>
 
+            {/* Sold Out Presentation — how out-of-stock cards look on the homepage and collection pages */}
+            <div className="panel">
+              <div style={{ marginBottom: '0.75rem' }}>
+                <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Sold Out Presentation</h3>
+                <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                  How out-of-stock products look on the homepage and collection cards. Saved with “Save Settings” / “Publish Fast Theme”.
+                </p>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: '0.65rem' }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.78rem' }}>Badge text</label>
+                  <input className="form-input" value={homepageLayout?.theme?.soldOutText ?? 'Sold out'} onChange={(e) => patchThemeHeading('soldOutText', e.target.value)} placeholder="Sold out" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.78rem' }}>Badge style</label>
+                  <select className="form-input" value={homepageLayout?.theme?.soldOutStyle || 'gray'} onChange={(e) => patchThemeHeading('soldOutStyle', e.target.value)}>
+                    <option value="gray">Classic gray</option>
+                    <option value="pink">Brand pink</option>
+                    <option value="dark">Dark pill</option>
+                    <option value="outline">Soft pink outline</option>
+                  </select>
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.78rem' }}>Badge icon</label>
+                  <select className="form-input" value={homepageLayout?.theme?.soldOutIcon || 'none'} onChange={(e) => patchThemeHeading('soldOutIcon', e.target.value)}>
+                    <option value="none">None</option>
+                    <option value="bell">Bell</option>
+                    <option value="clock">Clock (restocking)</option>
+                  </select>
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.78rem' }}>Notify button text</label>
+                  <input className="form-input" value={homepageLayout?.theme?.soldOutNotifyText ?? '🔔 Notify me'} onChange={(e) => patchThemeHeading('soldOutNotifyText', e.target.value)} placeholder="🔔 Notify me" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.78rem' }}>WhatsApp number (digits, country code)</label>
+                  <input className="form-input" value={homepageLayout?.theme?.soldOutWhatsapp || ''} onChange={(e) => patchThemeHeading('soldOutWhatsapp', e.target.value)} placeholder="923001234567" />
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.6rem' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem' }}>
+                  <input type="checkbox" checked={homepageLayout?.theme?.soldOutDim === true} onChange={(e) => patchThemeHeading('soldOutDim', e.target.checked)} /> Dim sold-out product image
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem' }}>
+                  <input type="checkbox" checked={homepageLayout?.theme?.soldOutNotify === true} onChange={(e) => patchThemeHeading('soldOutNotify', e.target.checked)} /> Replace badge with “Notify me” WhatsApp button
+                </label>
+              </div>
+              <p style={{ margin: '0.55rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                The “Notify me” button opens WhatsApp with a ready message including the product title and link. Keep the badge small and the card actionable — never delete or 404 a sold-out product page (it keeps its SEO).
+              </p>
+            </div>
+
             {/* Shipping Policy Edit */}
             <div className="panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>

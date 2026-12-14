@@ -385,7 +385,24 @@
     color: #6B7280;
     transform: none;
     cursor: not-allowed;
+    opacity: 1;
   }
+  .bl-fast-card-sold-out svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+  .soldout-style-pink .bl-fast-card-sold-out { background: linear-gradient(135deg, #EC4899, #DB2777); border-color: transparent; color: #fff; }
+  .soldout-style-dark .bl-fast-card-sold-out { background: #111827; border-color: #111827; color: #fff; }
+  .soldout-style-outline .bl-fast-card-sold-out { background: #fff; border-color: #FBCFE8; color: #DB2777; }
+  .bl-fast-product-card .bl-fast-card-sold-out--notify,
+  .bl-fast-product-card .bl-fast-card-sold-out--notify:hover {
+    background: #DB2777;
+    border-color: #DB2777;
+    color: #fff;
+    cursor: pointer;
+    transform: none;
+    text-decoration: none;
+    opacity: 1;
+  }
+  .bl-fast-product-card .bl-fast-card-sold-out--notify:hover { background: #BE185D; transform: scale(1.05); }
+  .bl-fast-product-card.soldout-dim .bl-fast-product-media img { opacity: .55; filter: saturate(.85); }
   @keyframes bl-fast-spin { to { transform: rotate(360deg); } }
   @media (hover: none) {
     .bl-fast-card-add {

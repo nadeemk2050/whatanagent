@@ -11,7 +11,7 @@ import { normaliseProductName } from '../otaccount-ui/src/utils/productName.js';
 import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, DEEPSEEK_DASHSCOPE_MODEL, DEEPSEEK_DIRECT_MODEL, deepSeekViaDashScope } from '../aiProviders.mjs';
 import { sourceList, findCatalogueMatches, queryCatalog, lookupBarcodeImage } from '../cosmeticsCatalog.mjs';
 import { MAX_IMAGE_BYTES, optimiseImageBuffer, guessImageExt } from './imageOptimise.mjs';
-import { normalizeHeaderSettings, messageText } from './themeHeaderSettings.js';
+import { normalizeHeaderSettings, messageText, normalizeSoldOut, applySoldOutToProductCard } from './themeHeaderSettings.js';
 
 dotenv.config();
 
@@ -993,7 +993,14 @@ let homepageLayout = {
     fragranceCollection: "fragrances",
     categorySlide: "none",
     categorySlideDirection: "rtl",
-    categorySlideSpeed: 20
+    categorySlideSpeed: 20,
+    soldOutText: "Sold out",
+    soldOutStyle: "gray",
+    soldOutDim: false,
+    soldOutIcon: "none",
+    soldOutNotify: false,
+    soldOutNotifyText: "🔔 Notify me",
+    soldOutWhatsapp: ""
   },
   categories: [
     { id: 'cat-skincare', title: 'Skincare', subtitle: 'Collection', collection: 'skincare', link: '/collections/skincare', image: '', badge: '', active: true },
@@ -3754,8 +3761,18 @@ app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) =>
     await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
       asset: { key: 'sections/brandlovers-collection.liquid', value: fs.readFileSync(collectionSectionPath, 'utf8') },
     });
+    const previewSoldOut = normalizeSoldOut({
+      text: homepageLayout?.theme?.soldOutText,
+      style: homepageLayout?.theme?.soldOutStyle,
+      dim: homepageLayout?.theme?.soldOutDim,
+      icon: homepageLayout?.theme?.soldOutIcon,
+      notify: homepageLayout?.theme?.soldOutNotify,
+      notifyText: homepageLayout?.theme?.soldOutNotifyText,
+      whatsapp: homepageLayout?.theme?.soldOutWhatsapp,
+    });
+    const previewProductCardSource = applySoldOutToProductCard(fs.readFileSync(productCardPath, 'utf8'), previewSoldOut);
     await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
-      asset: { key: 'snippets/bl-product-card.liquid', value: fs.readFileSync(productCardPath, 'utf8') },
+      asset: { key: 'snippets/bl-product-card.liquid', value: previewProductCardSource },
     });
     await new Promise((resolve) => setTimeout(resolve, 550));
     await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
@@ -3830,7 +3847,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     const sectionSource = fs.readFileSync(sectionPath, 'utf8');
     const collectionSectionSource = fs.readFileSync(collectionSectionPath, 'utf8');
     const collectionTemplateSource = fs.readFileSync(collectionTemplatePath, 'utf8');
-    const productCardSource = fs.readFileSync(productCardPath, 'utf8');
+    const rawProductCardSource = fs.readFileSync(productCardPath, 'utf8');
     const rawHeaderSource = fs.readFileSync(headerPath, 'utf8');
     const indexAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=templates/index.json`);
     const oldIndex = indexAsset.asset?.value || '';
@@ -3840,6 +3857,16 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     if (oldIndex) fs.writeFileSync(path.join(backupDir, 'index.json'), oldIndex, 'utf8');
 
     const theme = req.body.theme || homepageLayout.theme || {};
+    const soldOutSettings = normalizeSoldOut({
+      text: theme.soldOutText,
+      style: theme.soldOutStyle,
+      dim: theme.soldOutDim,
+      icon: theme.soldOutIcon,
+      notify: theme.soldOutNotify,
+      notifyText: theme.soldOutNotifyText,
+      whatsapp: theme.soldOutWhatsapp,
+    });
+    const productCardSource = applySoldOutToProductCard(rawProductCardSource, soldOutSettings);
     const rawAnnouncement = String(theme.announcementText || '').trim();
     const announcementText = !rawAnnouncement || /nation\s*wide\s*shipping|free\s*nationwide\s*shipping|free\s*shipping/i.test(rawAnnouncement)
       ? SHIPPING_ANNOUNCEMENT

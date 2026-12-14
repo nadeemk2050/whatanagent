@@ -257,3 +257,57 @@ export const FONT_OPTIONS = [
   ['Georgia, serif', 'Georgia'],
   ['Arial, Helvetica, sans-serif', 'Arial'],
 ];
+
+// Sold-out card presentation (homepage + collection cards). Stored on
+// homepageLayout.theme as soldOut* keys and injected into the product card snippet.
+export const DEFAULT_SOLD_OUT = {
+  text: 'Sold out',
+  style: 'gray',
+  dim: false,
+  icon: 'none',
+  notify: false,
+  notifyText: '🔔 Notify me',
+  whatsapp: '',
+};
+
+const SOLD_OUT_STYLES = ['gray', 'pink', 'dark', 'outline'];
+const SOLD_OUT_ICONS = ['none', 'bell', 'clock'];
+
+export function normalizeSoldOut(input = {}) {
+  const s = input && typeof input === 'object' ? input : {};
+  const text = String(s.text ?? DEFAULT_SOLD_OUT.text).replace(/[<>]/g, '').trim().slice(0, 40) || DEFAULT_SOLD_OUT.text;
+  const notifyText = String(s.notifyText ?? DEFAULT_SOLD_OUT.notifyText).replace(/[<>]/g, '').trim().slice(0, 40) || DEFAULT_SOLD_OUT.notifyText;
+  return {
+    text,
+    style: SOLD_OUT_STYLES.includes(s.style) ? s.style : DEFAULT_SOLD_OUT.style,
+    dim: Boolean(s.dim === true || s.dim === 'true' || s.dim === 1 || s.dim === '1'),
+    icon: SOLD_OUT_ICONS.includes(s.icon) ? s.icon : DEFAULT_SOLD_OUT.icon,
+    notify: Boolean(s.notify === true || s.notify === 'true' || s.notify === 1 || s.notify === '1'),
+    notifyText,
+    whatsapp: String(s.whatsapp || '').replace(/[^0-9]/g, '').slice(0, 15),
+  };
+}
+
+const SOLD_OUT_START = '{% comment %} BL_SOLDOUT_CONFIG_START {% endcomment %}';
+const SOLD_OUT_END = '{% comment %} BL_SOLDOUT_CONFIG_END {% endcomment %}';
+
+/** Replace the sold-out config block at the top of the product card snippet. */
+export function applySoldOutToProductCard(source, soldOut) {
+  const s = normalizeSoldOut(soldOut);
+  const safe = (value) => String(value ?? '').replace(/\\/g, '').replace(/'/g, '&#39;');
+  const block = [
+    SOLD_OUT_START,
+    `{% assign bl_soldout_text = '${safe(s.text)}' %}`,
+    `{% assign bl_soldout_style = '${s.style}' %}`,
+    `{% assign bl_soldout_dim = ${s.dim ? 'true' : 'false'} %}`,
+    `{% assign bl_soldout_icon = '${s.icon}' %}`,
+    `{% assign bl_soldout_notify = ${s.notify ? 'true' : 'false'} %}`,
+    `{% assign bl_soldout_notify_text = '${safe(s.notifyText)}' %}`,
+    `{% assign bl_soldout_whatsapp = '${s.whatsapp}' %}`,
+    SOLD_OUT_END,
+  ].join('\n');
+  const startIndex = source.indexOf(SOLD_OUT_START);
+  const endIndex = startIndex >= 0 ? source.indexOf(SOLD_OUT_END, startIndex) : -1;
+  if (startIndex < 0 || endIndex < 0) return source;
+  return source.slice(0, startIndex) + block + source.slice(endIndex + SOLD_OUT_END.length);
+}
