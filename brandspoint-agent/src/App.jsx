@@ -11410,6 +11410,33 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
           );
         })() : viewMode === 'theme-controller' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', width: '100%', minHeight: '600px', textAlign: 'left' }}>
+            {/* Floating Publish button — stays on screen so the Theme Controller can be published from anywhere, without scrolling to the bottom. */}
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={deployBrandLoversTheme}
+              disabled={themeControllerBusy}
+              title="Publish the Brand Lovers fast theme to the live Shopify store"
+              aria-label="Publish Fast Theme"
+              style={{
+                position: 'fixed',
+                right: '1.25rem',
+                bottom: '5.5rem',
+                zIndex: 400,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                padding: '0.8rem 1.25rem',
+                borderRadius: '999px',
+                fontWeight: 700,
+                fontSize: '0.9rem',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 12px 34px rgba(99, 102, 241, 0.55)',
+                border: '1px solid rgba(255,255,255,0.2)',
+              }}
+            >
+              {themeControllerBusy ? '⏳ Deploying…' : '⚡ Publish Fast Theme'}
+            </button>
             <div className="panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
               <div>
                 <h2 style={{ margin: 0, fontWeight: 700 }}>🎨 Brand Lovers Theme Controller</h2>
