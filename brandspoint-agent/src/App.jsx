@@ -1005,7 +1005,13 @@ function App() {
   const [showCollectionsManager, setShowCollectionsManager] = useState(false);
   const [collectionPickerProduct, setCollectionPickerProduct] = useState(null);
   const [collectionPickerBusy, setCollectionPickerBusy] = useState(false);
+  const [collectionPickerFilter, setCollectionPickerFilter] = useState('');
   const [collectionAction, setCollectionAction] = useState(null);
+  const [collectionRenameEditing, setCollectionRenameEditing] = useState(false);
+  const [collectionRenameValue, setCollectionRenameValue] = useState('');
+  const [collectionActionBusy, setCollectionActionBusy] = useState(false);
+  const [collectionConvertTarget, setCollectionConvertTarget] = useState(null);
+  const [collectionConvertBusy, setCollectionConvertBusy] = useState(false);
   const collectionLongPressRef = useRef(null);
   // Server-side "optimize every product" job progress.
   const [seoAllJob, setSeoAllJob] = useState(null);
@@ -1645,13 +1651,11 @@ function App() {
     }
   };
 
-  const renameCollection = async (collection) => {
-    if (!collection) return;
-    const next = window.prompt('New collection name', collection.title);
-    if (next === null) return;
-    const title = String(next).trim();
-    if (!title || title === collection.title) return;
-    setCollectionAction(null);
+  const applyCollectionRename = async (collection, nextTitle) => {
+    if (!collection) return false;
+    const title = String(nextTitle || '').trim();
+    if (!title || title === collection.title) return false;
+    setCollectionActionBusy(true);
     try {
       const res = await fetch('/api/collection-update', {
         method: 'POST',
@@ -1668,9 +1672,14 @@ function App() {
         }
         return out;
       });
+      setCollectionAction((current) => (current && String(current.id) === String(collection.id) ? { ...current, title } : current));
       showToast('Collection renamed.', 'success');
+      return true;
     } catch (e) {
       showToast(e.message || 'Rename failed.', 'error');
+      return false;
+    } finally {
+      setCollectionActionBusy(false);
     }
   };
 
@@ -1697,6 +1706,38 @@ function App() {
       showToast('Collection deleted.', 'success');
     } catch (e) {
       showToast(e.message || 'Delete failed.', 'error');
+    }
+  };
+
+  // Turn a smart (automatic) collection into a manual one, then reload both lists.
+  const convertCollectionToManual = async (collection) => {
+    if (!collection || collection.type !== 'smart') {
+      showToast('Only smart (automatic) collections need converting.', 'error');
+      return;
+    }
+    setCollectionConvertBusy(true);
+    try {
+      const res = await fetch('/api/collection-convert-manual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: collection.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || data.error || 'Conversion failed.');
+      setCollectionConvertTarget(null);
+      setCollectionAction(null);
+      await loadCollections(true);
+      const title = data.collection?.title || collection.title;
+      showToast(
+        data.warning
+          ? `Converted “${title}” to manual, but: ${data.warning}`
+          : `✅ Converted “${title}” to a manual collection (${data.productCount || 0} products).`,
+        data.warning ? 'error' : 'success',
+      );
+    } catch (e) {
+      showToast(e.message || 'Could not convert the collection.', 'error');
+    } finally {
+      setCollectionConvertBusy(false);
     }
   };
 
@@ -14173,7 +14214,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                           return (
                                             <button
                                               type="button"
-                                              onClick={(e) => { e.stopPropagation(); setCollectionPickerProduct(p); }}
+                                              onClick={(e) => { e.stopPropagation(); setCollectionPickerFilter(''); setCollectionPickerProduct(p); loadCollections(); }}
                                               title={list.length ? list.map((c) => c.title).join(', ') : 'No collection — click to choose one'}
                                               style={{
                                                 width: '100%', textAlign: 'left', cursor: 'pointer',
@@ -14853,63 +14894,68 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 </div>
                                 <button type="button" onClick={() => !collectionPickerBusy && setCollectionPickerProduct(null)} style={{ background: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-secondary)', borderRadius: '8px', width: '34px', height: '34px' }}>×</button>
                               </div>
-                              <p style={{ margin: '0.5rem 0 0.75rem', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                                Manual collections can be changed here. Smart collections build themselves from rules and update automatically.
+                              <p style={{ margin: '0.5rem 0 0.6rem', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                                Every collection is listed. Tick a manual collection to add the product, untick to remove it. Smart collections (🔒) are filled by Shopify rules, so they cannot be ticked here.
                               </p>
-                              <button
-                                type="button"
-                                onClick={() => setProductCollection(collectionPickerProduct, null, 'clear')}
-                                disabled={collectionPickerBusy}
-                                style={{ width: '100%', textAlign: 'left', marginBottom: '0.75rem', padding: '0.55rem 0.7rem', borderRadius: '8px', border: '1px dashed var(--border-color)', background: 'transparent', color: 'var(--text-secondary)', cursor: collectionPickerBusy ? 'wait' : 'pointer', fontSize: '0.8rem' }}
-                              >
-                                🚫 Not in any manual collection
-                              </button>
                               {(() => {
                                 const pid = String(collectionPickerProduct.id);
                                 const current = productCollections[pid] || [];
                                 const currentIds = new Set(current.map((c) => String(c.id)));
+                                const q = collectionPickerFilter.trim().toLowerCase();
                                 const manuals = collections.filter((c) => c.type === 'custom');
-                                const smarts = current.filter((c) => collectionType(c.id) === 'smart');
+                                const visible = collections
+                                  .filter((c) => !q || String(c.title || '').toLowerCase().includes(q) || String(c.handle || '').toLowerCase().includes(q))
+                                  .slice()
+                                  .sort((a, b) => {
+                                    if (a.type !== b.type) return a.type === 'custom' ? -1 : 1;
+                                    return String(a.title || '').localeCompare(String(b.title || ''));
+                                  });
+                                const smartCount = collections.length - manuals.length;
                                 return (
                                   <>
-                                    <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)', margin: '0.25rem 0 0.4rem' }}>Manual collections</div>
-                                    {manuals.length === 0 ? (
-                                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>No manual collections exist yet. Create one in Shopify to group products by hand.</div>
-                                    ) : (
-                                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                                        {manuals.map((c) => {
-                                          const checked = currentIds.has(String(c.id));
-                                          return (
-                                            <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', padding: '0.45rem 0.55rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: checked ? 'rgba(236,72,153,0.10)' : 'transparent', cursor: collectionPickerBusy ? 'wait' : 'pointer', fontSize: '0.82rem' }}>
-                                              <input
-                                                type="checkbox"
-                                                checked={checked}
-                                                disabled={collectionPickerBusy}
-                                                onChange={() => setProductCollection(collectionPickerProduct, c.id, checked ? 'remove' : 'add')}
-                                                style={{ accentColor: '#ec4899' }}
-                                              />
-                                              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.55rem' }}>
+                                      <input
+                                        type="text"
+                                        className="form-input"
+                                        value={collectionPickerFilter}
+                                        onChange={(e) => setCollectionPickerFilter(e.target.value)}
+                                        placeholder={`Search ${collections.length} collections...`}
+                                        style={{ flex: 1, minWidth: 0, padding: '0.4rem 0.6rem', fontSize: '0.8rem' }}
+                                      />
+                                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{manuals.length} manual · {smartCount} smart</span>
+                                    </div>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                                      {visible.map((c) => {
+                                        const isManual = c.type === 'custom';
+                                        const checked = currentIds.has(String(c.id));
+                                        return (
+                                          <label
+                                            key={c.id}
+                                            title={isManual ? c.title : 'Automatic (smart) collection - Shopify fills it from rules, so it cannot be set here.'}
+                                            style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', padding: '0.4rem 0.55rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: checked ? 'rgba(236,72,153,0.10)' : 'transparent', opacity: isManual ? 1 : 0.7, cursor: collectionPickerBusy ? 'wait' : isManual ? 'pointer' : 'not-allowed', fontSize: '0.82rem' }}
+                                          >
+                                            <input
+                                              type="checkbox"
+                                              checked={checked}
+                                              disabled={collectionPickerBusy || !isManual}
+                                              onChange={() => setProductCollection(collectionPickerProduct, c.id, checked ? 'remove' : 'add')}
+                                              style={{ accentColor: '#ec4899' }}
+                                            />
+                                            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</span>
+                                            {isManual ? (
                                               <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{c.productsCount}</span>
-                                            </label>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-                                    {smarts.length > 0 && (
-                                      <>
-                                        <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)', margin: '0.9rem 0 0.4rem' }}>Automatic (smart) collections</div>
-                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
-                                          {smarts.map((c) => (
-                                            <span key={c.id} style={{ fontSize: '0.74rem', padding: '0.2rem 0.55rem', borderRadius: '999px', background: 'rgba(59,130,246,0.14)', color: '#93c5fd', border: '1px solid rgba(59,130,246,0.25)' }} title="Automatic — driven by Shopify rules">🔒 {c.title}</span>
-                                          ))}
+                                            ) : (
+                                              <span style={{ fontSize: '0.64rem', padding: '0.05rem 0.4rem', borderRadius: '999px', background: 'rgba(59,130,246,0.14)', color: '#93c5fd', border: '1px solid rgba(59,130,246,0.25)', whiteSpace: 'nowrap' }}>🔒 auto</span>
+                                            )}
+                                          </label>
+                                        );
+                                      })}
+                                      {visible.length === 0 && (
+                                        <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '0.5rem 0.25rem' }}>
+                                          {collections.length === 0 ? 'Collections are still loading...' : 'No collection matches that search.'}
                                         </div>
-                                      </>
-                                    )}
-                                    {manuals.length > 0 && (
-                                      <p style={{ margin: '0.9rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                        A product can sit in several manual collections at once. Ticking a box adds it; unticking removes it.
-                                      </p>
-                                    )}
+                                      )}
+                                    </div>
                                   </>
                                 );
                               })()}
@@ -14919,13 +14965,13 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           document.body
                         )}
                         {showCollectionsManager && createPortal(
-                          <div onClick={() => !collectionAction && setShowCollectionsManager(false)} style={{ position: 'fixed', inset: 0, zIndex: 3150, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box' }}>
+                          <div onClick={() => !collectionAction && setShowCollectionsManager(false)} style={{ position: 'fixed', inset: 0, zIndex: 3300, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box' }}>
                             <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '980px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.25rem', boxShadow: '0 18px 60px rgba(0,0,0,0.45)' }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
                                 <div>
                                   <h3 style={{ margin: 0, fontSize: '1.05rem' }}>🗂 Collections ({collections.length})</h3>
                                   <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-                                    {collections.filter((c) => c.type === 'custom').length} manual · {collections.filter((c) => c.type === 'smart').length} smart · long-press a name to edit or delete
+                                    {collections.filter((c) => c.type === 'custom').length} manual · {collections.filter((c) => c.type === 'smart').length} smart · long-press a name to edit or delete · use → Manual to convert an automatic one
                                   </div>
                                 </div>
                                 <div style={{ display: 'flex', gap: '0.4rem' }}>
@@ -14942,7 +14988,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                       <th style={{ padding: '0.5rem', width: '90px' }}>Type</th>
                                       <th style={{ padding: '0.5rem', width: '90px', textAlign: 'right' }}>Products</th>
                                       <th style={{ padding: '0.5rem' }}>Rules</th>
-                                      <th style={{ padding: '0.5rem', width: '70px', textAlign: 'center' }}></th>
+                                      <th style={{ padding: '0.5rem', width: '150px', textAlign: 'center' }}>Actions</th>
                                     </tr>
                                   </thead>
                                   <tbody>
@@ -14968,8 +15014,15 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                         </td>
                                         <td style={{ padding: '0.5rem', textAlign: 'right', fontWeight: 700 }}>{c.productsCount}</td>
                                         <td style={{ padding: '0.5rem', fontSize: '0.72rem', color: 'var(--text-secondary)' }}>{c.ruleSummary || '—'}</td>
-                                        <td style={{ padding: '0.5rem', textAlign: 'center' }}>
-                                          <button type="button" onClick={() => setCollectionAction(c)} title="Edit or delete" style={{ background: 'transparent', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-secondary)', cursor: 'pointer', padding: '0.15rem 0.5rem' }}>⋯</button>
+                                        <td style={{ padding: '0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', justifyContent: 'center' }}>
+                                            {c.type === 'smart' ? (
+                                              <button type="button" onClick={() => setCollectionConvertTarget(c)} title="Create a manual copy of this automatic collection and remove the automatic one" style={{ background: 'rgba(59,130,246,0.12)', border: '1px solid rgba(59,130,246,0.35)', borderRadius: '6px', color: '#93c5fd', cursor: 'pointer', padding: '0.15rem 0.45rem', fontSize: '0.7rem' }}>→ Manual</button>
+                                            ) : (
+                                              <span title="This collection is already manual" style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>manual</span>
+                                            )}
+                                            <button type="button" onClick={() => setCollectionAction(c)} title="Edit or delete" style={{ background: 'transparent', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-secondary)', cursor: 'pointer', padding: '0.15rem 0.5rem' }}>⋯</button>
+                                          </div>
                                         </td>
                                       </tr>
                                     ))}
@@ -14983,18 +15036,94 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           </div>,
                           document.body
                         )}
-                        {collectionAction && (
-                          <div onClick={() => setCollectionAction(null)} style={{ position: 'fixed', inset: 0, zIndex: 3250, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box' }}>
-                            <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '360px', background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.1rem', boxShadow: '0 18px 60px rgba(0,0,0,0.45)' }}>
+                        {collectionAction && createPortal(
+                          <div
+                            onClick={() => { if (!collectionActionBusy) { setCollectionAction(null); setCollectionRenameEditing(false); } }}
+                            style={{ position: 'fixed', inset: 0, zIndex: 4200, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box' }}
+                          >
+                            <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '380px', background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.1rem', boxShadow: '0 18px 60px rgba(0,0,0,0.45)' }}>
                               <div style={{ fontWeight: 700, marginBottom: '0.2rem' }}>{collectionAction.title}</div>
                               <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '0.85rem' }}>{collectionAction.type === 'smart' ? 'Smart collection · /' : 'Manual collection · /'}{collectionAction.handle}</div>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                                <button type="button" className="btn btn-secondary" onClick={() => renameCollection(collectionAction)} style={{ padding: '0.6rem', justifyContent: 'flex-start' }}>✏️ Edit / rename collection</button>
-                                <button type="button" onClick={() => deleteCollection(collectionAction)} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.12)', color: '#ef4444', cursor: 'pointer', fontWeight: 700, textAlign: 'left' }}>🗑 Delete collection</button>
-                                <button type="button" className="btn btn-secondary" onClick={() => setCollectionAction(null)} style={{ padding: '0.6rem', justifyContent: 'center' }}>Cancel</button>
+                              {collectionRenameEditing ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                                  <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                    Collection name
+                                    <input
+                                      type="text"
+                                      className="form-input"
+                                      value={collectionRenameValue}
+                                      onChange={(e) => setCollectionRenameValue(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' && !collectionActionBusy) {
+                                          e.preventDefault();
+                                          (async () => {
+                                            const ok = await applyCollectionRename(collectionAction, collectionRenameValue);
+                                            if (ok) { setCollectionRenameEditing(false); setCollectionAction(null); }
+                                          })();
+                                        }
+                                      }}
+                                      autoFocus
+                                      style={{ marginTop: '0.35rem', width: '100%', padding: '0.55rem 0.7rem', fontSize: '0.85rem' }}
+                                    />
+                                  </label>
+                                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary"
+                                      disabled={collectionActionBusy || !collectionRenameValue.trim()}
+                                      onClick={async () => {
+                                        const ok = await applyCollectionRename(collectionAction, collectionRenameValue);
+                                        if (ok) { setCollectionRenameEditing(false); setCollectionAction(null); }
+                                      }}
+                                      style={{ flex: 1, padding: '0.55rem' }}
+                                    >{collectionActionBusy ? 'Saving…' : 'Save'}</button>
+                                    <button type="button" className="btn btn-secondary" disabled={collectionActionBusy} onClick={() => setCollectionRenameEditing(false)} style={{ padding: '0.55rem 0.8rem' }}>Back</button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    onClick={() => { setCollectionRenameValue(collectionAction.title || ''); setCollectionRenameEditing(true); }}
+                                    style={{ padding: '0.6rem', justifyContent: 'flex-start' }}
+                                  >✏️ Edit / rename collection</button>
+                                  {collectionAction.type === 'smart' && (
+                                    <button type="button" onClick={() => { setCollectionConvertTarget(collectionAction); setCollectionAction(null); setCollectionRenameEditing(false); }} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid rgba(59,130,246,0.4)', background: 'rgba(59,130,246,0.12)', color: '#93c5fd', cursor: 'pointer', fontWeight: 700, textAlign: 'left' }}>🔄 Convert to manual collection</button>
+                                  )}
+                                  <button type="button" onClick={() => deleteCollection(collectionAction)} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.12)', color: '#ef4444', cursor: 'pointer', fontWeight: 700, textAlign: 'left' }}>🗑 Delete collection</button>
+                                  <button type="button" className="btn btn-secondary" onClick={() => setCollectionAction(null)} style={{ padding: '0.6rem', justifyContent: 'center' }}>Cancel</button>
+                                </div>
+                              )}
+                            </div>
+                          </div>,
+                          document.body
+                        )}
+                        {collectionConvertTarget && createPortal(
+                          <div
+                            onClick={() => { if (!collectionConvertBusy) setCollectionConvertTarget(null); }}
+                            style={{ position: 'fixed', inset: 0, zIndex: 4400, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', boxSizing: 'border-box' }}
+                          >
+                            <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '440px', background: 'var(--bg-secondary, #14162b)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.1rem', boxShadow: '0 18px 60px rgba(0,0,0,0.45)' }}>
+                              <div style={{ fontWeight: 700, marginBottom: '0.15rem' }}>🔄 Convert to manual collection</div>
+                              <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '0.6rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={collectionConvertTarget.title}>{collectionConvertTarget.title} <span style={{ color: 'var(--text-muted)' }}>/{collectionConvertTarget.handle}</span></div>
+                              <p style={{ margin: '0 0 0.5rem', fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                                Shopify cannot change an automatic collection into a manual one directly, so this will:
+                              </p>
+                              <ol style={{ margin: '0 0 0.6rem', paddingLeft: '1.1rem', fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                                <li>create a manual collection named “{collectionConvertTarget.title}”,</li>
+                                <li>copy its current {collectionConvertTarget.productsCount || 0} product(s) into it,</li>
+                                <li>delete the automatic collection,</li>
+                                <li>keep the same URL handle for /{collectionConvertTarget.handle}.</li>
+                              </ol>
+                              <p style={{ margin: '0 0 0.85rem', fontSize: '0.74rem', color: 'var(--accent-warning)' }}>This removes the automatic collection, so check you no longer need its rules.</p>
+                              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                <button type="button" className="btn btn-primary" disabled={collectionConvertBusy} onClick={() => convertCollectionToManual(collectionConvertTarget)} style={{ flex: 1, padding: '0.6rem' }}>{collectionConvertBusy ? 'Converting…' : 'Convert to manual'}</button>
+                                <button type="button" className="btn btn-secondary" disabled={collectionConvertBusy} onClick={() => setCollectionConvertTarget(null)} style={{ padding: '0.6rem 0.9rem' }}>Cancel</button>
                               </div>
                             </div>
-                          </div>
+                          </div>,
+                          document.body
                         )}
                       </>
                     );

@@ -4924,6 +4924,117 @@ app.post('/api/collection-delete', async (req, res) => {
   }
 });
 
+// Convert a smart (automatic) collection into a manual one. Shopify has no "change type"
+// call, so this creates a manual collection with the same title, copies the current
+// products, deletes the smart collection, then restores the original handle so existing
+// links and theme mappings keep working.
+app.post('/api/collection-convert-manual', async (req, res) => {
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ error: 'Shopify credentials not configured.' });
+  }
+  const { id } = req.body || {};
+  if (!id) return res.status(400).json({ error: 'Collection id is required.' });
+  let manualId = null;
+  try {
+    const all = await readCollections(config);
+    const smart = all.find((c) => String(c.id) === String(id) && c.type === 'smart');
+    if (!smart) {
+      return res.status(400).json({ error: 'Only a smart (automatic) collection can be converted. This one is already manual.' });
+    }
+
+    // 1. Current members of the smart collection.
+    const productGids = [];
+    let cursor = null;
+    for (;;) {
+      const data = await shopifyGraphQL(config, `
+        query CollectionProducts($id: ID!, $cursor: String) {
+          collection(id: $id) {
+            products(first: 250, after: $cursor) {
+              pageInfo { hasNextPage endCursor }
+              edges { node { id } }
+            }
+          }
+        }`, { id: `gid://shopify/Collection/${smart.id}`, cursor });
+      const conn = data.collection?.products;
+      if (!conn) break;
+      for (const edge of conn.edges || []) productGids.push(edge.node.id);
+      if (!conn.pageInfo?.hasNextPage) break;
+      cursor = conn.pageInfo.endCursor;
+    }
+
+    // 2. Create the manual copy. Same title, so Shopify may suffix the handle while the
+    //    smart collection still owns the original; the original is restored in step 5.
+    const created = await shopifyRest(config, 'POST', 'custom_collections.json', {
+      custom_collection: {
+        title: smart.title,
+        published: true,
+        ...(smart.image ? { image: { src: smart.image } } : {}),
+      },
+    });
+    const manual = created.json.custom_collection;
+    if (!manual || !manual.id) throw new Error('Shopify did not return the new manual collection.');
+    manualId = String(manual.id);
+
+    // 3. Copy the products in batches (collectionAddProducts accepts 250 per call).
+    let copied = 0;
+    for (let i = 0; i < productGids.length; i += 100) {
+      const slice = productGids.slice(i, i + 100);
+      const data = await shopifyGraphQL(config, `
+        mutation AddProducts($id: ID!, $productIds: [ID!]!) {
+          collectionAddProducts(id: $id, productIds: $productIds) { userErrors { field message } }
+        }`, { id: `gid://shopify/Collection/${manualId}`, productIds: slice });
+      const payload = data.collectionAddProducts;
+      // Shopify returns `null` (with no userErrors) when the store plan blocks collection
+      // access. Treat that as a failure so the automatic collection is never deleted first.
+      if (!payload) {
+        throw new Error('Shopify did not confirm the product copy (the store plan may block collection access). The automatic collection was left untouched.');
+      }
+      const errs = payload.userErrors || [];
+      if (errs.length) throw new Error(errs.map((e) => e.message).join('; '));
+      copied += slice.length;
+    }
+
+    // 4. Remove the automatic collection now the manual copy holds its products.
+    await shopifyRest(config, 'DELETE', `smart_collections/${smart.id}.json`, undefined);
+
+    // 5. Restore the original handle so old links and handles in the theme keep working.
+    let handle = manual.handle;
+    let handleRestored = !smart.handle || smart.handle === manual.handle;
+    if (!handleRestored) {
+      try {
+        const updated = await shopifyRest(config, 'PUT', `custom_collections/${manualId}.json`, {
+          custom_collection: { id: Number(manualId), handle: smart.handle },
+        });
+        handle = updated.json.custom_collection?.handle || handle;
+        handleRestored = true;
+      } catch (err) {
+        console.warn('Could not restore the original handle after conversion:', err.message);
+      }
+    }
+
+    COLLECTIONS_CACHE.delete(cacheKeyFor(req));
+    PRODUCT_CACHE.delete(cacheKeyFor(req));
+    res.json({
+      ok: true,
+      collection: { id: manualId, title: smart.title, handle, type: 'custom' },
+      productCount: copied,
+      handleRestored,
+      warning: handleRestored ? undefined : `Products were copied, but the URL handle is “${handle}” because “${smart.handle}” could not be restored.`,
+    });
+  } catch (err) {
+    // A failure before the smart collection was removed would otherwise leave a half-made
+    // duplicate behind, so delete the new manual copy if we got as far as creating it.
+    if (manualId) {
+      try { await shopifyRest(config, 'DELETE', `custom_collections/${manualId}.json`, undefined); } catch (e) { /* best effort */ }
+      COLLECTIONS_CACHE.delete(cacheKeyFor(req));
+      PRODUCT_CACHE.delete(cacheKeyFor(req));
+    }
+    console.error('Error in /api/collection-convert-manual:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // GET Abandoned Checkouts (for cart recovery)
 app.get('/api/abandoned-checkouts', async (req, res) => {
   const config = requestConfig(req);
