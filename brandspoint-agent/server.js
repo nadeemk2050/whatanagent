@@ -8,9 +8,9 @@ import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { createStoreApi } from './storeApi.mjs';
 import { normaliseProductName } from '../otaccount-ui/src/utils/productName.js';
-import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, DEEPSEEK_DASHSCOPE_MODEL, DEEPSEEK_DIRECT_MODEL, deepSeekViaDashScope } from '../aiProviders.mjs';
+import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL, GEMINI_TEXT_CHAIN, DASHSCOPE_COMPAT_BASE, DEEPSEEK_DASHSCOPE_MODEL, DEEPSEEK_DIRECT_MODEL, deepSeekViaDashScope } from '../aiProviders.mjs';
 import { sourceList, findCatalogueMatches, queryCatalog, lookupBarcodeImage, hasImportProxy, proxyFetch } from '../cosmeticsCatalog.mjs';
-import { MAX_IMAGE_BYTES, optimiseImageBuffer, guessImageExt } from './imageOptimise.mjs';
+import { MAX_IMAGE_BYTES, optimiseImageBuffer, optimiseCollectionImageBuffer, guessImageExt } from './imageOptimise.mjs';
 import { normalizeHeaderSettings, messageText, normalizeSoldOut, applySoldOutToProductCard, applySocialConfigToHeader } from './themeHeaderSettings.js';
 import { buildAdminThemePreview } from './themePreviewFallback.js';
 
@@ -3746,6 +3746,7 @@ app.get('/api/shopify/theme/brandlovers/status', async (req, res) => {
           handle: collection.handle,
           productsCount: collection.products_count || 0,
           image: collection.image?.src || '',
+          imageAlt: collection.image?.alt || '',
         }))
         .sort((a, b) => a.title.localeCompare(b.title));
     } catch (e) {
@@ -4794,6 +4795,7 @@ function normalizeCollection(collection, type) {
     type,
     productsCount: collection.products_count || 0,
     image: collection.image?.src || '',
+    imageAlt: collection.image?.alt || '',
     updatedAt: collection.updated_at || '',
     publishedAt: collection.published_at || '',
     sortOrder: collection.sort_order || '',
@@ -4810,6 +4812,165 @@ async function readCollections(config) {
   const smart = (smartRes.json.smart_collections || []).map((c) => normalizeCollection(c, 'smart'));
   return [...custom, ...smart];
 }
+
+function collectionImageAltFallback({ title, subtitle } = {}) {
+  const cleanTitle = String(title || '').trim();
+  const cleanSubtitle = String(subtitle || '').trim();
+  if (!cleanTitle) return 'Collection image';
+  if (cleanSubtitle && cleanSubtitle.toLowerCase() !== 'collection') {
+    return `${cleanTitle} — ${cleanSubtitle}`.slice(0, 125);
+  }
+  return `${cleanTitle} collection`.slice(0, 125);
+}
+
+// Alt text for a collection image is generated from what is actually in the photo
+// (Gemini is the media/vision provider) so the Shopify collection image has descriptive,
+// SEO-friendly alt text. Falls back to the collection title when AI is unavailable.
+async function generateCollectionImageAlt({ buffer, mimeType, title, subtitle, storeName, config }) {
+  const fallback = collectionImageAltFallback({ title, subtitle });
+  const key = (config && config.GEMINI_API_KEY) || process.env.GEMINI_API_KEY || '';
+  if (!key) return fallback;
+  try {
+    const { GoogleGenerativeAI } = await import('@google/generative-ai');
+    const genAI = new GoogleGenerativeAI(key);
+    const prompt = `Write ONE concise, descriptive, SEO-friendly image alt text (max 125 characters, no hashtags, no quotes, no period at the end) for this e-commerce collection image.
+Collection title: "${title || 'Collection'}"${subtitle ? `\nShopper-facing subtitle: "${subtitle}"` : ''}${storeName ? `\nStore: ${storeName}` : ''}
+Describe what is actually visible in the image and connect it naturally to the collection topic. Do not invent products, offers or brands that are not implied by the collection title.`;
+    let lastErr = null;
+    for (const modelId of GEMINI_TEXT_CHAIN) {
+      try {
+        const model = genAI.getGenerativeModel({ model: modelId, generationConfig: { maxOutputTokens: 100, temperature: 0.2 } });
+        const res = await model.generateContent({
+          contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType: mimeType || 'image/webp', data: buffer.toString('base64') } }] }],
+        });
+        const text = String(res.response?.text?.() || '').trim().replace(/^["']+|[."']+$/g, '').replace(/\s+/g, ' ');
+        if (text) return text.slice(0, 125);
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    if (lastErr) console.warn('[Collection image] AI alt generation failed:', lastErr.message);
+  } catch (e) {
+    console.warn('[Collection image] AI alt generation unavailable:', e.message);
+  }
+  return fallback;
+}
+
+// Upload or replace the featured image of a collection (manual or smart). The image is
+// optimised to high-quality WebP, saved to Shopify with a filename based on the collection
+// name, and given descriptive alt text. If no new file is sent but the collection already
+// has an image, the existing image is re-saved (optimised + renamed + new alt text).
+app.post('/api/shopify/collection-image', async (req, res) => {
+  const store = resolveStore(req);
+  if (!store) return res.status(400).json({ ok: false, error: 'No Shopify store is resolved for this request.' });
+  const { collectionId, collectionHandle, imageData, imageUrl, alt, collectionTitle, collectionSubtitle } = req.body || {};
+  if (!collectionId && !collectionHandle) {
+    return res.status(400).json({ ok: false, error: 'Pick a Shopify collection first — collection images are stored on the collection.' });
+  }
+  try {
+    const token = await ensureStoreToken(store);
+    const config = {
+      SHOPIFY_STORE_URL: store.domain,
+      SHOPIFY_ACCESS_TOKEN: token,
+      GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
+    };
+    const all = await readCollections(config);
+    const target = all.find((c) =>
+      collectionId ? String(c.id) === String(collectionId) : c.handle === String(collectionHandle || '').trim()
+    );
+    if (!target) return res.status(404).json({ ok: false, error: 'Collection was not found on this Shopify store.' });
+    if (!imageData && !imageUrl && !target.image) {
+      return res.status(400).json({ ok: false, error: 'Choose an image file first — this collection has no image on Shopify.' });
+    }
+
+    let raw;
+    if (imageData) {
+      const base64 = String(imageData).includes('base64,')
+        ? String(imageData).split('base64,')[1]
+        : String(imageData);
+      raw = Buffer.from(base64, 'base64');
+    } else {
+      const url = String(imageUrl || target.image || '').trim();
+      if (!/^https?:\/\//i.test(url)) {
+        return res.status(400).json({ ok: false, error: 'The collection has no existing image to optimise — choose an image file.' });
+      }
+      const upstream = await fetch(url, { signal: AbortSignal.timeout(20000) });
+      if (!upstream.ok) return res.status(400).json({ ok: false, error: `Could not fetch the collection image (HTTP ${upstream.status}).` });
+      if (imageUrl) {
+        const type = upstream.headers.get('content-type') || '';
+        if (!type.startsWith('image/')) return res.status(400).json({ ok: false, error: `That link is not an image (${type || 'unknown type'}).` });
+      }
+      raw = Buffer.from(await upstream.arrayBuffer());
+    }
+
+    if (!raw || !raw.length) return res.status(400).json({ ok: false, error: 'The image was empty.' });
+    if (raw.length > MAX_IMAGE_BYTES) {
+      return res.status(413).json({ ok: false, error: `Image is too large (${Math.round(raw.length / 1048576)} MB). Maximum is 12 MB.` });
+    }
+    const sourceExt = guessImageExt(raw);
+    if (!sourceExt) {
+      return res.status(400).json({ ok: false, error: 'That file is not an image (PNG, JPEG, WebP, GIF or AVIF).' });
+    }
+
+    const { buffer, optimised } = await optimiseCollectionImageBuffer(raw);
+    const ext = optimised ? 'webp' : (guessImageExt(buffer) || sourceExt);
+    const collectionName = String(target.title || collectionTitle || target.handle || 'collection').trim();
+    const filename = `${slugToken(collectionName, 80) || 'collection'}.${ext}`;
+    const cleanAlt = String(alt || '').trim().slice(0, 512)
+      || await generateCollectionImageAlt({
+        buffer,
+        mimeType: `image/${ext === 'jpg' ? 'jpeg' : ext}`,
+        title: collectionName,
+        subtitle: String(collectionSubtitle || '').trim().toLowerCase() === 'collection' ? '' : (collectionSubtitle || ''),
+        storeName: store.name || store.key || '',
+        config,
+      });
+
+    const resourcePath = target.type === 'smart' ? `smart_collections/${target.id}.json` : `custom_collections/${target.id}.json`;
+    const resourceKey = target.type === 'smart' ? 'smart_collection' : 'custom_collection';
+    const attachment = buffer.toString('base64');
+    const basePayload = { id: Number(target.id), image: { attachment, alt: cleanAlt, filename } };
+    let result;
+    try {
+      result = await shopifyRest(config, 'PUT', resourcePath, { [resourceKey]: basePayload });
+    } catch (err) {
+      // Some API versions reject the filename attribute on collection images; retry without it
+      // so the upload still succeeds instead of failing the whole request.
+      if (/filename/i.test(err.message || '')) {
+        result = await shopifyRest(config, 'PUT', resourcePath, { [resourceKey]: { id: Number(target.id), image: { attachment, alt: cleanAlt } } });
+      } else {
+        throw err;
+      }
+    }
+    let updated = result.json[resourceKey] || {};
+    let image = updated.image || {};
+    if (!image.src) {
+      try {
+        const refreshed = await shopifyRest(config, 'GET', resourcePath);
+        image = refreshed.json[resourceKey]?.image || image;
+      } catch (e) { /* response already has everything else we need */ }
+    }
+
+    COLLECTIONS_CACHE.delete(cacheKeyFor(req));
+    res.json({
+      ok: true,
+      collection: {
+        id: String(target.id),
+        title: updated.title || target.title,
+        handle: updated.handle || target.handle,
+        type: target.type,
+      },
+      image: image.src || target.image || '',
+      imageAlt: image.alt || cleanAlt,
+      filename,
+      optimised,
+      savedBytes: optimised ? Math.max(0, raw.length - buffer.length) : 0,
+    });
+  } catch (err) {
+    console.error('Error in /api/shopify/collection-image:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
 
 // Every collection, both manual and smart, with the counts and rule text the page needs.
 app.get('/api/collections', async (req, res) => {

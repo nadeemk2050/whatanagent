@@ -6,7 +6,8 @@
 <section class="bl-collection" style="--bl-accent: {{ section.settings.accent_primary | default: '#EC4899' }}; --bl-accent-hover: {{ section.settings.accent_hover | default: '#DB2777' }};">
   <header class="bl-collection-hero">
     {% if collection.image %}
-      {{ collection.image | image_url: width: 1800 | image_tag: loading: 'eager', width: 1800, alt: collection.title, class: 'bl-collection-hero-image' }}
+      {% assign bl_collection_alt = collection.image.alt | default: collection.title %}
+      {{ collection.image | image_url: width: 1800 | image_tag: loading: 'eager', width: 1800, alt: bl_collection_alt, class: 'bl-collection-hero-image' }}
     {% else %}
       <div class="bl-collection-hero-placeholder" aria-hidden="true"></div>
     {% endif %}

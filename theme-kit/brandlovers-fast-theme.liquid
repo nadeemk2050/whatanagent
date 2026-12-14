@@ -91,11 +91,12 @@
             {% assign cat_title = block.settings.title | default: cat_collection.title | default: 'Shop' %}
             {% assign cat_subtitle = block.settings.subtitle | default: 'Collection' %}
             {% assign cat_link = cat_collection.url | default: block.settings.link | default: '/collections/all' %}
+            {% assign cat_alt = cat_collection.featured_image.alt | default: cat_title %}
             <a href="{{ cat_link | escape }}" class="bl-fast-category" {{ block.shopify_attributes }}>
               {% if block.settings.image_url != blank %}
-                <img src="{{ block.settings.image_url | escape }}" alt="{{ cat_title | escape }}" loading="lazy" width="500" height="500">
+                <img src="{{ block.settings.image_url | escape }}" alt="{{ cat_alt | escape }}" loading="lazy" width="500" height="500">
               {% elsif cat_collection.featured_image != blank %}
-                <img src="{{ cat_collection.featured_image | image_url: width: 500 }}" alt="{{ cat_title | escape }}" loading="lazy" width="500" height="500">
+                <img src="{{ cat_collection.featured_image | image_url: width: 500 }}" alt="{{ cat_alt | escape }}" loading="lazy" width="500" height="500">
               {% else %}
                 <div class="bl-fast-category-placeholder" aria-hidden="true"></div>
               {% endif %}
@@ -106,37 +107,37 @@
         {% else %}
           {% if skincare != blank %}
             <a href="{{ skincare.url }}" class="bl-fast-category">
-              {% if skincare.featured_image != blank %}<img src="{{ skincare.featured_image | image_url: width: 500 }}" alt="{{ skincare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              {% if skincare.featured_image != blank %}<img src="{{ skincare.featured_image | image_url: width: 500 }}" alt="{{ skincare.featured_image.alt | default: skincare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
               <strong>{{ skincare.title }}</strong><span>Collection</span>
             </a>
           {% endif %}
           {% if makeup != blank %}
             <a href="{{ makeup.url }}" class="bl-fast-category">
-              {% if makeup.featured_image != blank %}<img src="{{ makeup.featured_image | image_url: width: 500 }}" alt="{{ makeup.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              {% if makeup.featured_image != blank %}<img src="{{ makeup.featured_image | image_url: width: 500 }}" alt="{{ makeup.featured_image.alt | default: makeup.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
               <strong>{{ makeup.title }}</strong><span>Collection</span>
             </a>
           {% endif %}
           {% if kbeauty != blank %}
             <a href="{{ kbeauty.url }}" class="bl-fast-category">
-              {% if kbeauty.featured_image != blank %}<img src="{{ kbeauty.featured_image | image_url: width: 500 }}" alt="{{ kbeauty.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              {% if kbeauty.featured_image != blank %}<img src="{{ kbeauty.featured_image | image_url: width: 500 }}" alt="{{ kbeauty.featured_image.alt | default: kbeauty.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
               <strong>{{ kbeauty.title }}</strong><span>Collection</span>
             </a>
           {% endif %}
           {% if haircare != blank %}
             <a href="{{ haircare.url }}" class="bl-fast-category">
-              {% if haircare.featured_image != blank %}<img src="{{ haircare.featured_image | image_url: width: 500 }}" alt="{{ haircare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              {% if haircare.featured_image != blank %}<img src="{{ haircare.featured_image | image_url: width: 500 }}" alt="{{ haircare.featured_image.alt | default: haircare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
               <strong>{{ haircare.title }}</strong><span>Collection</span>
             </a>
           {% endif %}
           {% if bodycare != blank %}
             <a href="{{ bodycare.url }}" class="bl-fast-category">
-              {% if bodycare.featured_image != blank %}<img src="{{ bodycare.featured_image | image_url: width: 500 }}" alt="{{ bodycare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              {% if bodycare.featured_image != blank %}<img src="{{ bodycare.featured_image | image_url: width: 500 }}" alt="{{ bodycare.featured_image.alt | default: bodycare.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
               <strong>{{ bodycare.title }}</strong><span>Collection</span>
             </a>
           {% endif %}
           {% if fragrances != blank %}
             <a href="{{ fragrances.url }}" class="bl-fast-category">
-              {% if fragrances.featured_image != blank %}<img src="{{ fragrances.featured_image | image_url: width: 500 }}" alt="{{ fragrances.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
+              {% if fragrances.featured_image != blank %}<img src="{{ fragrances.featured_image | image_url: width: 500 }}" alt="{{ fragrances.featured_image.alt | default: fragrances.title | escape }}" loading="lazy" width="500" height="500">{% endif %}
               <strong>{{ fragrances.title }}</strong><span>Collection</span>
             </a>
           {% endif %}

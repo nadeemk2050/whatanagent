@@ -15,6 +15,7 @@
 
 export const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 export const TARGET = { width: 1200, height: 1600, quality: 82 };
+export const COLLECTION_TARGET = { width: 2000, height: 2000, quality: 90 };
 
 /**
  * @param {Buffer} buffer  original bytes
@@ -45,6 +46,41 @@ export async function optimiseImageBuffer(buffer) {
   } catch (e) {
     // An unreadable or unsupported file falls back to the original so the user still
     // gets their image; Shopify will reject anything that is not really an image.
+    return { buffer, optimised: false, reason: e.message };
+  }
+}
+
+/**
+ * Collection banners/thumbnails are shown larger than product cards, so they keep more
+ * resolution and a higher WebP quality than the product gallery target while still
+ * stripping metadata and applying EXIF rotation. The original bytes are returned when
+ * sharp is unavailable or cannot decode the file.
+ * @param {Buffer} buffer  original bytes
+ * @returns {Promise<{buffer: Buffer, optimised: boolean, reason?: string}>}
+ */
+export async function optimiseCollectionImageBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) {
+    throw new Error('optimiseCollectionImageBuffer needs a non-empty Buffer');
+  }
+  let sharp;
+  try {
+    ({ default: sharp } = await import('sharp'));
+  } catch (e) {
+    return { buffer, optimised: false, reason: 'sharp is not installed' };
+  }
+  try {
+    const out = await sharp(buffer)
+      .rotate()
+      .resize({
+        width: COLLECTION_TARGET.width,
+        height: COLLECTION_TARGET.height,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .webp({ quality: COLLECTION_TARGET.quality, effort: 4, smartSubsample: true })
+      .toBuffer();
+    return { buffer: out, optimised: true };
+  } catch (e) {
     return { buffer, optimised: false, reason: e.message };
   }
 }

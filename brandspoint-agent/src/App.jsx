@@ -1252,6 +1252,10 @@ function App() {
   const themePreviewIframeRef = useRef(null);
   const [categoryDraft, setCategoryDraft] = useState(null);
   const [categoryEditIndex, setCategoryEditIndex] = useState(-1);
+  const [categoryImageFile, setCategoryImageFile] = useState(null);
+  const [categoryImagePreview, setCategoryImagePreview] = useState('');
+  const [categoryImageAlt, setCategoryImageAlt] = useState('');
+  const [categoryImageBusy, setCategoryImageBusy] = useState(false);
   
   // View mode and history state
   // The agent opens on the Stock Inventory Summary; the optimization workspace
@@ -4344,7 +4348,28 @@ Brands Point AE
 
   const categoryCollection = (handle) => (themeControllerStatus?.collections || []).find((c) => c.handle === handle);
 
+  const suggestedCollectionAlt = (title, subtitle) => {
+    const cleanTitle = String(title || '').trim();
+    const cleanSubtitle = String(subtitle || '').trim();
+    if (!cleanTitle) return 'Collection image';
+    if (cleanSubtitle && cleanSubtitle.toLowerCase() !== 'collection') return `${cleanTitle} — ${cleanSubtitle}`.slice(0, 125);
+    return `${cleanTitle} collection`.slice(0, 125);
+  };
+
+  const resetCategoryImageDraft = () => {
+    setCategoryImageFile(null);
+    setCategoryImagePreview('');
+    setCategoryImageAlt('');
+  };
+
+  const closeCategoryEditor = () => {
+    setCategoryDraft(null);
+    setCategoryEditIndex(-1);
+    resetCategoryImageDraft();
+  };
+
   const startNewCategory = () => {
+    resetCategoryImageDraft();
     setCategoryDraft({ id: `cat-${Date.now()}`, title: '', subtitle: 'Collection', collection: '', link: '', image: '', badge: '', active: true });
     setCategoryEditIndex(-1);
   };
@@ -4353,12 +4378,98 @@ Brands Point AE
     const category = (homepageLayout?.categories || [])[index];
     if (!category) return;
     const handle = String(category.collection || '').trim();
+    resetCategoryImageDraft();
+    setCategoryImageAlt(String(categoryCollection(handle)?.imageAlt || '').trim());
     setCategoryDraft({ ...category, ...(handle ? { link: collectionLinkForHandle(handle) } : {}) });
     setCategoryEditIndex(index);
   };
 
+  const onPickCategoryImage = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!String(file.type || '').startsWith('image/')) {
+      showToast('Choose an image file (JPG, PNG, WebP or AVIF).', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      setCategoryImageFile(file);
+      setCategoryImagePreview(String(reader.result || ''));
+    };
+    reader.onerror = () => showToast('Could not read that image file.', 'error');
+    reader.readAsDataURL(file);
+  };
+
+  const uploadCategoryImageToShopify = async ({ silent = false } = {}) => {
+    if (!categoryDraft) return null;
+    const handle = String(categoryDraft.collection || '').trim();
+    if (!handle) {
+      showToast('Pick a Shopify collection first — collection images are stored on the collection.', 'error');
+      return null;
+    }
+    const collection = categoryCollection(handle);
+    if (!collection) {
+      showToast('That collection is not in the loaded Shopify collection list.', 'error');
+      return null;
+    }
+    const hasNewFile = Boolean(categoryImagePreview);
+    if (!hasNewFile && !collection.image) {
+      showToast('Choose an image file first.', 'error');
+      return null;
+    }
+    setCategoryImageBusy(true);
+    try {
+      const res = await fetch('/api/shopify/collection-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          collectionId: collection.id,
+          collectionHandle: collection.handle,
+          collectionTitle: categoryDraft.title || collection.title,
+          collectionSubtitle: categoryDraft.subtitle || '',
+          ...(hasNewFile ? { imageData: categoryImagePreview } : {}),
+          alt: String(categoryImageAlt || '').trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not save the collection image.');
+      setThemeControllerStatus((prev) => {
+        if (!prev || !Array.isArray(prev.collections)) return prev;
+        return {
+          ...prev,
+          collections: prev.collections.map((c) => (
+            String(c.id) === String(collection.id)
+              ? { ...c, image: data.image || c.image, imageAlt: data.imageAlt || c.imageAlt || '' }
+              : c
+          )),
+        };
+      });
+      setCategoryDraft((prev) => (prev ? { ...prev, image: data.image || prev.image } : prev));
+      setCategoryImageFile(null);
+      setCategoryImagePreview('');
+      setCategoryImageAlt(data.imageAlt || '');
+      if (!silent) {
+        const name = data.filename || 'collection image';
+        showToast(
+          `Collection image saved to Shopify as ${name}${data.optimised ? ' (optimised WebP)' : ''}${data.savedBytes ? ` — saved ${Math.round(data.savedBytes / 1024)} KB` : ''}.`,
+          'success'
+        );
+      }
+      return data;
+    } catch (error) {
+      showToast(error.message || 'Could not save the collection image.', 'error');
+      return null;
+    } finally {
+      setCategoryImageBusy(false);
+    }
+  };
+
   const applyCategoryCollection = (handle) => {
     const collection = categoryCollection(handle);
+    setCategoryImageFile(null);
+    setCategoryImagePreview('');
+    setCategoryImageAlt(String(collection?.imageAlt || '').trim());
     setCategoryDraft((prev) => {
       const base = prev || {};
       const previousHandle = String(base.collection || '').trim();
@@ -4387,6 +4498,17 @@ Brands Point AE
       showToast('Give the collection a name before saving.', 'error');
       return;
     }
+    if (categoryImageBusy) return;
+    let uploadedImage = '';
+    if (categoryImagePreview) {
+      if (!String(categoryDraft.collection || '').trim()) {
+        showToast('Pick a Shopify collection before uploading its image.', 'error');
+        return;
+      }
+      const uploaded = await uploadCategoryImageToShopify({ silent: true });
+      if (!uploaded) return;
+      uploadedImage = uploaded.image || '';
+    }
     const handle = String(categoryDraft.collection || '').trim();
     const clean = {
       ...categoryDraft,
@@ -4394,7 +4516,7 @@ Brands Point AE
       subtitle: String(categoryDraft.subtitle || 'Collection').trim(),
       collection: handle,
       link: handle ? collectionLinkForHandle(handle) : String(categoryDraft.link || '').trim(),
-      image: String(categoryDraft.image || '').trim(),
+      image: uploadedImage || String(categoryDraft.image || '').trim(),
       badge: String(categoryDraft.badge || '').trim(),
       active: categoryDraft.active !== false,
     };
@@ -4403,10 +4525,14 @@ Brands Point AE
     else list.push(clean);
     const nextLayout = { ...(homepageLayout || {}), categories: list };
     setHomepageLayout(nextLayout);
-    setCategoryDraft(null);
-    setCategoryEditIndex(-1);
+    closeCategoryEditor();
     await persistThemeLayout(nextLayout);
-    showToast('Collection box saved. Publish Fast Theme to show it on the website.', 'success');
+    showToast(
+      uploadedImage
+        ? 'Collection image saved to Shopify and box saved. Publish Fast Theme to show it on the website.'
+        : 'Collection box saved. Publish Fast Theme to show it on the website.',
+      'success'
+    );
   };
 
   const removeCategory = async (index) => {
@@ -12154,7 +12280,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 <div style={{ border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.85rem', marginBottom: '0.85rem', background: 'rgba(99,102,241,0.05)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.6rem' }}>
                     <strong style={{ fontSize: '0.85rem' }}>{categoryEditIndex >= 0 ? 'Edit collection box' : 'New collection box'}</strong>
-                    <button type="button" className="btn btn-secondary" onClick={() => { setCategoryDraft(null); setCategoryEditIndex(-1); }} style={{ padding: '0.25rem 0.6rem', fontSize: '0.7rem' }}>Close</button>
+                    <button type="button" className="btn btn-secondary" onClick={closeCategoryEditor} style={{ padding: '0.25rem 0.6rem', fontSize: '0.7rem' }}>Close</button>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: '0.65rem' }}>
                     <div className="form-group">
@@ -12210,10 +12336,76 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         </button>
                       </div>
                       <p style={{ margin: '0.3rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>Leave empty to use the selected collection’s featured image.</p>
-                      {(categoryDraft.image || categoryCollectionImage(categoryDraft.collection)) && (
+                      {String(categoryDraft.collection || '').trim() && (() => {
+                        const selectedCollection = categoryCollection(categoryDraft.collection);
+                        const shopifyImage = selectedCollection?.image || '';
+                        const hasShopifyImage = Boolean(shopifyImage);
+                        const previewSrc = categoryImagePreview || categoryDraft.image || shopifyImage;
+                        const slugName = String(selectedCollection?.title || categoryDraft.title || categoryDraft.collection || 'collection')
+                          .trim().replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'collection';
+                        return (
+                          <div style={{ marginTop: '0.55rem', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.6rem', background: 'rgba(255,255,255,0.02)' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '0.5rem', flexWrap: 'wrap' }}>
+                              <strong style={{ fontSize: '0.76rem' }}>Shopify collection image</strong>
+                              <span style={{ fontSize: '0.68rem', color: hasShopifyImage ? 'var(--text-muted)' : 'var(--accent-warning)' }}>
+                                {hasShopifyImage
+                                  ? `${selectedCollection?.title || categoryDraft.collection} already has an image — upload a file to replace/edit it.`
+                                  : `${selectedCollection?.title || categoryDraft.collection} has no image on Shopify — upload one to add it.`}
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.45rem', alignItems: 'flex-start' }}>
+                              {previewSrc ? (
+                                <img
+                                  src={previewSrc}
+                                  alt={categoryImageAlt || categoryDraft.title || 'Collection preview'}
+                                  style={{ width: '150px', height: '96px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--border-color)' }}
+                                />
+                              ) : (
+                                <div style={{ width: '150px', height: '96px', borderRadius: '8px', border: '1px dashed var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.4rem' }}>🛍️</div>
+                              )}
+                              <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                                <label style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Image alt text</label>
+                                <input
+                                  className="form-input"
+                                  value={categoryImageAlt}
+                                  onChange={(e) => setCategoryImageAlt(e.target.value)}
+                                  placeholder={suggestedCollectionAlt(categoryDraft.title || selectedCollection?.title, categoryDraft.subtitle)}
+                                  style={{ marginTop: '0.2rem', fontSize: '0.76rem' }}
+                                />
+                                <p style={{ margin: '0.25rem 0 0', fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                                  {categoryImagePreview
+                                    ? `New file selected${categoryImageFile ? `: ${categoryImageFile.name}` : ''} — not saved yet.`
+                                    : hasShopifyImage ? 'Current image stored on the Shopify collection.' : 'No image to replace yet.'}
+                                  {' '}Leave alt empty and the server writes SEO alt text from the photo. Saved as <code>{slugName}.webp</code> with optimised quality.
+                                </p>
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.5rem' }}>
+                              <label className="btn btn-secondary" style={{ cursor: categoryImageBusy ? 'wait' : 'pointer', padding: '0.32rem 0.7rem', fontSize: '0.72rem', margin: 0, opacity: categoryImageBusy ? 0.7 : 1 }}>
+                                {hasShopifyImage ? '🖼 Replace / edit image file' : '🖼 Choose image file'}
+                                <input type="file" accept="image/*" disabled={categoryImageBusy} onChange={onPickCategoryImage} style={{ display: 'none' }} />
+                              </label>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                disabled={categoryImageBusy || (!categoryImagePreview && !hasShopifyImage)}
+                                onClick={() => uploadCategoryImageToShopify()}
+                                style={{ padding: '0.32rem 0.7rem', fontSize: '0.72rem' }}
+                                title={categoryImagePreview ? 'Upload the chosen file to this Shopify collection' : 'Re-save the existing collection image with optimised quality, collection filename and alt text'}
+                              >
+                                {categoryImageBusy ? 'Saving image…' : categoryImagePreview ? 'Save image to Shopify' : 'Update alt / optimise image'}
+                              </button>
+                              {categoryImagePreview && (
+                                <button type="button" className="btn btn-secondary" disabled={categoryImageBusy} onClick={() => { setCategoryImageFile(null); setCategoryImagePreview(''); }} style={{ padding: '0.32rem 0.7rem', fontSize: '0.72rem' }}>Remove chosen file</button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                      {!String(categoryDraft.collection || '').trim() && (categoryDraft.image || categoryCollectionImage(categoryDraft.collection)) && (
                         <img
                           src={categoryDraft.image || categoryCollectionImage(categoryDraft.collection)}
-                          alt="Collection preview"
+                          alt={categoryImageAlt || categoryDraft.title || 'Collection preview'}
                           style={{ width: '100%', maxWidth: '180px', height: '110px', objectFit: 'cover', borderRadius: '8px', marginTop: '0.4rem', border: '1px solid var(--border-color)' }}
                         />
                       )}
@@ -12223,10 +12415,10 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <input type="checkbox" checked={categoryDraft.active !== false} onChange={(e) => setCategoryDraft({ ...categoryDraft, active: e.target.checked })} /> Show this box on the homepage
                   </label>
                   <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-                    <button type="button" className="btn btn-primary" onClick={saveCategoryDraft}>Save collection box</button>
-                    <button type="button" className="btn btn-secondary" onClick={() => { setCategoryDraft(null); setCategoryEditIndex(-1); }}>Cancel</button>
+                    <button type="button" className="btn btn-primary" onClick={saveCategoryDraft} disabled={categoryImageBusy}>{categoryImageBusy ? 'Saving…' : 'Save collection box'}</button>
+                    <button type="button" className="btn btn-secondary" onClick={closeCategoryEditor}>Cancel</button>
                     {categoryEditIndex >= 0 && (
-                      <button type="button" className="btn btn-danger" onClick={async () => { if (await removeCategory(categoryEditIndex)) { setCategoryDraft(null); setCategoryEditIndex(-1); } }}>Delete</button>
+                      <button type="button" className="btn btn-danger" onClick={async () => { if (await removeCategory(categoryEditIndex)) closeCategoryEditor(); }}>Delete</button>
                     )}
                   </div>
                 </div>
