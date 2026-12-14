@@ -90,7 +90,7 @@
             {% assign cat_collection = collections[block.settings.collection] %}
             {% assign cat_title = block.settings.title | default: cat_collection.title | default: 'Shop' %}
             {% assign cat_subtitle = block.settings.subtitle | default: 'Collection' %}
-            {% assign cat_link = block.settings.link | default: cat_collection.url | default: '/collections/all' %}
+            {% assign cat_link = cat_collection.url | default: block.settings.link | default: '/collections/all' %}
             <a href="{{ cat_link | escape }}" class="bl-fast-category" {{ block.shopify_attributes }}>
               {% if block.settings.image_url != blank %}
                 <img src="{{ block.settings.image_url | escape }}" alt="{{ cat_title | escape }}" loading="lazy" width="500" height="500">

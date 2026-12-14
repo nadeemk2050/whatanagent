@@ -4025,14 +4025,17 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     categories.forEach((category, index) => {
       const id = `category-${index + 1}`;
       categoryBlockIds.push(id);
+      const collectionHandle = String(category.collection || '').trim().slice(0, 100);
       blocks[id] = {
         type: 'category',
         settings: {
           title: String(category.title || '').trim().slice(0, 80),
           subtitle: String(category.subtitle || 'Collection').trim().slice(0, 80),
           badge: String(category.badge || '').trim().slice(0, 24),
-          collection: String(category.collection || '').trim().slice(0, 100),
-          link: safeHttp(category.link),
+          collection: collectionHandle,
+          // A collection box always links to its collection; the handle is the source
+          // of truth so a mistyped link can never 404.
+          link: collectionHandle ? `/collections/${collectionHandle}` : safeHttp(category.link),
           image_url: safeHttp(category.image || category.imageUrl),
         },
       };
@@ -4151,16 +4154,19 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     if (Array.isArray(req.body.heroBanners)) {
       homepageLayout.heroBanners = req.body.heroBanners.filter(Boolean).slice(0, 4);
     }
-    homepageLayout.categories = allCategories.map((category, index) => ({
-      id: category.id || `cat-${index + 1}`,
-      title: String(category.title || '').trim(),
-      subtitle: String(category.subtitle || 'Collection').trim(),
-      collection: String(category.collection || '').trim(),
-      link: String(category.link || '').trim(),
-      image: String(category.image || category.imageUrl || '').trim(),
-      badge: String(category.badge || '').trim(),
-      active: category.active !== false,
-    }));
+    homepageLayout.categories = allCategories.map((category, index) => {
+      const collectionHandle = String(category.collection || '').trim();
+      return {
+        id: category.id || `cat-${index + 1}`,
+        title: String(category.title || '').trim(),
+        subtitle: String(category.subtitle || 'Collection').trim(),
+        collection: collectionHandle,
+        link: collectionHandle ? `/collections/${collectionHandle}` : String(category.link || '').trim(),
+        image: String(category.image || category.imageUrl || '').trim(),
+        badge: String(category.badge || '').trim(),
+        active: category.active !== false,
+      };
+    });
     saveHomepageLayout();
     res.json({
       ok: true,

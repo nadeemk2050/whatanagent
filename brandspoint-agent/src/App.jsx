@@ -4330,6 +4330,15 @@ Brands Point AE
     return collection?.image || '';
   };
 
+  // The collection handle is the single source of truth for the link; deriving it
+  // here stops a typed/mistyped URL (e.g. "/collections/Huda beauty") from 404ing.
+  const collectionLinkForHandle = (handle) => {
+    const clean = String(handle || '').trim();
+    return clean ? `/collections/${clean}` : '';
+  };
+
+  const categoryCollection = (handle) => (themeControllerStatus?.collections || []).find((c) => c.handle === handle);
+
   const startNewCategory = () => {
     setCategoryDraft({ id: `cat-${Date.now()}`, title: '', subtitle: 'Collection', collection: '', link: '', image: '', badge: '', active: true });
     setCategoryEditIndex(-1);
@@ -4338,32 +4347,48 @@ Brands Point AE
   const editCategory = (index) => {
     const category = (homepageLayout?.categories || [])[index];
     if (!category) return;
-    setCategoryDraft({ ...category });
+    const handle = String(category.collection || '').trim();
+    setCategoryDraft({ ...category, ...(handle ? { link: collectionLinkForHandle(handle) } : {}) });
     setCategoryEditIndex(index);
   };
 
   const applyCategoryCollection = (handle) => {
-    const collection = (themeControllerStatus?.collections || []).find((c) => c.handle === handle);
-    setCategoryDraft((prev) => ({
-      ...(prev || {}),
-      collection: handle,
-      title: (prev && prev.title) || collection?.title || '',
-      link: (prev && prev.link) || (handle ? `/collections/${handle}` : ''),
-      image: (prev && prev.image) || collection?.image || '',
-    }));
+    const collection = categoryCollection(handle);
+    setCategoryDraft((prev) => {
+      const base = prev || {};
+      const previousHandle = String(base.collection || '').trim();
+      const previousCollection = categoryCollection(previousHandle);
+      const next = { ...base, collection: handle };
+      if (handle) {
+        next.link = collectionLinkForHandle(handle);
+        const currentTitle = String(base.title || '').trim();
+        if (!currentTitle || currentTitle === String(previousCollection?.title || '').trim()) {
+          next.title = collection?.title || base.title || handle;
+        }
+        const currentImage = String(base.image || '').trim();
+        if (!currentImage || currentImage === String(previousCollection?.image || '').trim()) {
+          next.image = collection?.image || base.image || '';
+        }
+        if (!String(base.subtitle || '').trim()) next.subtitle = 'Collection';
+      } else {
+        next.link = '';
+      }
+      return next;
+    });
   };
 
   const saveCategoryDraft = async () => {
     if (!categoryDraft || !String(categoryDraft.title || '').trim()) {
-      showToast('Give the category a title before saving.', 'error');
+      showToast('Give the collection a name before saving.', 'error');
       return;
     }
+    const handle = String(categoryDraft.collection || '').trim();
     const clean = {
       ...categoryDraft,
       title: String(categoryDraft.title).trim(),
       subtitle: String(categoryDraft.subtitle || 'Collection').trim(),
-      collection: String(categoryDraft.collection || '').trim(),
-      link: String(categoryDraft.link || '').trim(),
+      collection: handle,
+      link: handle ? collectionLinkForHandle(handle) : String(categoryDraft.link || '').trim(),
       image: String(categoryDraft.image || '').trim(),
       badge: String(categoryDraft.badge || '').trim(),
       active: categoryDraft.active !== false,
@@ -4376,16 +4401,16 @@ Brands Point AE
     setCategoryDraft(null);
     setCategoryEditIndex(-1);
     await persistThemeLayout(nextLayout);
-    showToast('Category saved. Publish Fast Theme to show it on the website.', 'success');
+    showToast('Collection box saved. Publish Fast Theme to show it on the website.', 'success');
   };
 
   const removeCategory = async (index) => {
-    if (!window.confirm('Remove this category box?')) return false;
+    if (!window.confirm('Remove this collection box?')) return false;
     const list = (homepageLayout?.categories || []).filter((_, i) => i !== index);
     const nextLayout = { ...(homepageLayout || {}), categories: list };
     setHomepageLayout(nextLayout);
     await persistThemeLayout(nextLayout);
-    showToast('Category removed.', 'success');
+    showToast('Collection box removed.', 'success');
     return true;
   };
 
@@ -11860,7 +11885,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                       <div>
                         <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Section Headings &amp; Action Links (#11)</h3>
                         <p style={{ margin: '0.2rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                          The reusable title + subtitle + right-side link used by Best Sellers, Glow Recipe and Hot Deals. The Shop by Category heading was removed, so the category boxes now start right under the header.
+                          The reusable title + subtitle + right-side link used by Best Sellers, Glow Recipe and Hot Deals. The Shop by Category heading was removed, so the collection boxes now start right under the header.
                         </p>
                       </div>
                       <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
@@ -11868,7 +11893,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           🎠 Hero promo cards (#8)
                         </button>
                         <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.55rem', fontSize: '0.68rem' }} onClick={() => document.getElementById('bl-category-details')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
-                          🛍️ Category cards (#10–#12c)
+                          🛍️ Collection boxes (#10–#12c)
                         </button>
                       </div>
                     </div>
@@ -11912,8 +11937,8 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <li>Create or open each Shopify collection shown under Collection Mapping.</li>
                     <li>Enter the exact collection handle, for example <code>glow-recipe</code>.</li>
                     <li>Add or remove products inside Shopify Collections; the homepage reads them automatically.</li>
-                    <li>Add the collection featured image for category tiles. Product images come from Shopify product media.</li>
-                    <li>Edit promo cards, section headings and category tiles here, then press “Save Settings” and “Publish Fast Theme”.</li>
+                    <li>Add the collection featured image for collection tiles. Product images come from Shopify product media.</li>
+                    <li>Edit promo cards, section headings and collection boxes here, then press “Save Settings” and “Publish Fast Theme”.</li>
                   </ol>
                 </div>
 
@@ -12054,10 +12079,10 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
 
                 <div style={{ marginTop: '0.6rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: '0.6rem', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.7rem', background: 'rgba(99,102,241,0.04)' }}>
                   <div style={{ gridColumn: '1 / -1', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                    Category row slider — same controls as Category Details. Saved with “Save Settings” / “Publish Fast Theme”; the preview updates after publishing.
+                    Collection row slider — same controls as Collection Boxes. Saved with “Save Settings” / “Publish Fast Theme”; the preview updates after publishing.
                   </div>
                   <div className="form-group" style={{ margin: 0 }}>
-                    <label style={{ fontSize: '0.7rem' }}>Category row movement</label>
+                    <label style={{ fontSize: '0.7rem' }}>Collection row movement</label>
                     <select className="form-input" value={homepageLayout?.theme?.categorySlide || 'none'} onChange={(e) => patchThemeHeading('categorySlide', e.target.value)}>
                       <option value="none">Not moving (manual scroll)</option>
                       <option value="continuous">Continuous marquee</option>
@@ -12083,16 +12108,16 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               </div>
             </div>
 
-            {/* Category boxes — editable tiles for the homepage "Shop by Category" row */}
+            {/* Collection boxes — editable brand/collection tiles for the homepage row */}
             <div className="panel" id="bl-category-details">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Category Details</h3>
+                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Collection Boxes</h3>
                   <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                    These boxes start right below the header (no “Shop by Category” title). Clicking one opens its collection or custom link.
+                    These boxes start right below the header. Pick a Collection and the link, products and image are filled from it automatically — no 404s from typed URLs.
                   </p>
                 </div>
-                <button type="button" className="btn btn-primary" onClick={startNewCategory}>+ Add more category box</button>
+                <button type="button" className="btn btn-primary" onClick={startNewCategory}>+ Add more collection box</button>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: '0.65rem', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.75rem', marginBottom: '0.85rem', background: 'rgba(99,102,241,0.04)' }}>
@@ -12100,7 +12125,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   The row starts right below the header. Choose whether it auto-slides, which direction, and how fast. Saved with “Save Settings” / “Publish Fast Theme”.
                 </div>
                 <div className="form-group" style={{ margin: 0 }}>
-                  <label style={{ fontSize: '0.72rem' }}>Row movement</label>
+                  <label style={{ fontSize: '0.72rem' }}>Collection row movement</label>
                   <select className="form-input" value={homepageLayout?.theme?.categorySlide || 'none'} onChange={(e) => patchThemeHeading('categorySlide', e.target.value)}>
                     <option value="none">Not moving (manual scroll)</option>
                     <option value="continuous">Continuous marquee</option>
@@ -12123,16 +12148,16 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               {categoryDraft && (
                 <div style={{ border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.85rem', marginBottom: '0.85rem', background: 'rgba(99,102,241,0.05)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.6rem' }}>
-                    <strong style={{ fontSize: '0.85rem' }}>{categoryEditIndex >= 0 ? 'Edit category box' : 'New category box'}</strong>
+                    <strong style={{ fontSize: '0.85rem' }}>{categoryEditIndex >= 0 ? 'Edit collection box' : 'New collection box'}</strong>
                     <button type="button" className="btn btn-secondary" onClick={() => { setCategoryDraft(null); setCategoryEditIndex(-1); }} style={{ padding: '0.25rem 0.6rem', fontSize: '0.7rem' }}>Close</button>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: '0.65rem' }}>
                     <div className="form-group">
-                      <label style={{ fontSize: '0.78rem' }}>Category name *</label>
+                      <label style={{ fontSize: '0.78rem' }}>Collection name *</label>
                       <input className="form-input" value={categoryDraft.title || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, title: e.target.value })} placeholder="Makeup" />
                     </div>
                     <div className="form-group">
-                      <label style={{ fontSize: '0.78rem' }}>Category sublabel</label>
+                      <label style={{ fontSize: '0.78rem' }}>Sublabel</label>
                       <input className="form-input" value={categoryDraft.subtitle || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, subtitle: e.target.value })} placeholder="Lips, eyes & face" />
                     </div>
                     <div className="form-group">
@@ -12149,11 +12174,22 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                       </select>
                     </div>
                     <div className="form-group">
-                      <label style={{ fontSize: '0.78rem' }}>Link (click destination)</label>
-                      <input className="form-input" value={categoryDraft.link || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, link: e.target.value })} placeholder="/collections/makeup" />
+                      <label style={{ fontSize: '0.78rem' }}>Link (auto-filled from collection)</label>
+                      <input
+                        className="form-input"
+                        value={categoryDraft.link || ''}
+                        onChange={(e) => setCategoryDraft({ ...categoryDraft, link: e.target.value })}
+                        placeholder="/collections/makeup"
+                        readOnly={Boolean(String(categoryDraft.collection || '').trim())}
+                        title={String(categoryDraft.collection || '').trim() ? 'Auto-filled from the selected collection handle' : 'Custom destination URL'}
+                        style={String(categoryDraft.collection || '').trim() ? { opacity: 0.85, cursor: 'not-allowed' } : undefined}
+                      />
+                      {String(categoryDraft.collection || '').trim() && (
+                        <p style={{ margin: '0.25rem 0 0', fontSize: '0.66rem', color: 'var(--text-muted)' }}>Auto-filled so it can’t 404. Clear the Collection field to type a custom link.</p>
+                      )}
                     </div>
                     <div className="form-group" style={{ gridColumn: '1 / -1' }}>
-                      <label style={{ fontSize: '0.78rem' }}>Category image URL</label>
+                      <label style={{ fontSize: '0.78rem' }}>Collection image URL</label>
                       <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
                         <input className="form-input" style={{ flex: '1 1 240px' }} value={categoryDraft.image || ''} onChange={(e) => setCategoryDraft({ ...categoryDraft, image: e.target.value })} placeholder="https://cdn.shopify.com/... or leave empty" />
                         <button
@@ -12172,7 +12208,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                       {(categoryDraft.image || categoryCollectionImage(categoryDraft.collection)) && (
                         <img
                           src={categoryDraft.image || categoryCollectionImage(categoryDraft.collection)}
-                          alt="Category preview"
+                          alt="Collection preview"
                           style={{ width: '100%', maxWidth: '180px', height: '110px', objectFit: 'cover', borderRadius: '8px', marginTop: '0.4rem', border: '1px solid var(--border-color)' }}
                         />
                       )}
@@ -12182,7 +12218,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <input type="checkbox" checked={categoryDraft.active !== false} onChange={(e) => setCategoryDraft({ ...categoryDraft, active: e.target.checked })} /> Show this box on the homepage
                   </label>
                   <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-                    <button type="button" className="btn btn-primary" onClick={saveCategoryDraft}>Save category</button>
+                    <button type="button" className="btn btn-primary" onClick={saveCategoryDraft}>Save collection box</button>
                     <button type="button" className="btn btn-secondary" onClick={() => { setCategoryDraft(null); setCategoryEditIndex(-1); }}>Cancel</button>
                     {categoryEditIndex >= 0 && (
                       <button type="button" className="btn btn-danger" onClick={async () => { if (await removeCategory(categoryEditIndex)) { setCategoryDraft(null); setCategoryEditIndex(-1); } }}>Delete</button>
@@ -12198,7 +12234,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <div key={category.id || index} style={{ border: '1px solid var(--border-color)', borderRadius: '10px', overflow: 'hidden', background: 'rgba(255,255,255,0.02)', opacity: category.active === false ? 0.55 : 1 }}>
                       <div style={{ height: '96px', background: 'rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         {image ? (
-                          <img src={image} alt={category.title || 'Category'} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          <img src={image} alt={category.title || 'Collection'} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                         ) : (
                           <span style={{ fontSize: '1.5rem' }}>🛍️</span>
                         )}
@@ -12224,11 +12260,11 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               </div>
 
               {(homepageLayout?.categories || []).length === 0 && (
-                <p style={{ margin: '0.5rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>No category boxes yet. Click “Add more category box” to create the first one.</p>
+                <p style={{ margin: '0.5rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>No collection boxes yet. Click “Add more collection box” to create the first one.</p>
               )}
 
               <p style={{ margin: '0.65rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                Saving a category stores it here; press “Publish Fast Theme” to push the boxes to the live homepage. If an image is left empty, the collection’s featured image is used.
+                Saving a box stores it here; press “Publish Fast Theme” to push the boxes to the live homepage. If an image is left empty, the collection’s featured image is used.
               </p>
             </div>
 
