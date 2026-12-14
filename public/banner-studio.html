@@ -88,13 +88,18 @@
   .file-row{display:flex; gap:8px}
   .file-row input{flex:1}
   .prod-thumbs{display:flex; flex-direction:column; gap:6px; margin-top:8px}
-  .prow{display:flex; align-items:center; gap:6px; background:var(--panel2); border:1px solid var(--line); border-radius:9px; padding:5px 6px}
+  .prow{display:flex; align-items:center; gap:8px; background:var(--panel2); border:1px solid var(--line); border-radius:9px; padding:6px 7px}
   .prow.drag{outline:2px dashed var(--accent); opacity:0.55}
-  .prow .grip{cursor:grab; color:var(--muted); font-size:14px; line-height:1; user-select:none; padding:0 1px}
-  .prow img{width:36px; height:36px; object-fit:contain; background:#fff; border-radius:7px; border:1px solid var(--line); flex:0 0 auto}
-  .prow input.pcap{flex:1; min-width:0; padding:5px 8px; font-size:12px; border-radius:7px}
-  .prow button{padding:4px 7px; font-size:11px; border-radius:7px; background:var(--panel); color:var(--text); border:1px solid var(--line); cursor:pointer}
-  .prow button:hover{border-color:var(--accent)}
+  .prow .grip{cursor:grab; color:var(--muted); font-size:14px; line-height:1; user-select:none}
+  .prow img{width:38px; height:38px; object-fit:contain; background:#fff; border-radius:7px; border:1px solid var(--line); flex:0 0 auto}
+  .prow .pinfo{flex:1; min-width:0; display:flex; flex-direction:column; gap:5px}
+  .prow input.pcap{width:100%; padding:5px 8px; font-size:12px; border-radius:7px}
+  .prow .pctl{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+  .prow .pctl .plabel{font-size:11px; color:var(--muted); font-weight:700}
+  .prow .pctl .prot{flex:1; min-width:60px}
+  .prow .pctl .proval{font-size:11px; color:var(--muted); min-width:30px; text-align:right}
+  .prow .pctl button{padding:3px 6px; font-size:11px; border-radius:6px; background:var(--panel); color:var(--text); border:1px solid var(--line); cursor:pointer}
+  .prow .pctl button:hover{border-color:var(--accent)}
   input[type=range]{accent-color:var(--accent); background:transparent; padding:0}
   .ai-block{border:1px solid var(--line); border-radius:11px; padding:11px; margin-top:4px; background:rgba(124,58,237,0.06)}
   .ai-block .grid2{margin-bottom:8px}
@@ -214,6 +219,31 @@
           </div>
         </div>
         <div class="hint">Auto fits every image inside the banner. Manual lets you grow/shrink and watch the live preview.</div>
+      </div>
+
+      <div class="field">
+        <label>Arrangement &amp; style</label>
+        <div class="grid2">
+          <select id="productLayout">
+            <option value="auto">Auto layout</option>
+            <option value="row">Single row</option>
+            <option value="grid">Grid</option>
+          </select>
+          <select id="productCardStyle">
+            <option value="card">White card box</option>
+            <option value="direct">Direct on banner</option>
+          </select>
+        </div>
+        <div class="hint">Direct drops cut-out products straight onto the banner with no white box.</div>
+      </div>
+
+      <div class="field">
+        <label>Spacing / overlap</label>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <input type="range" id="productSpacing" min="-40" max="60" value="6" step="2" style="flex:1;">
+          <span id="productSpacingVal" class="meta" style="min-width:44px; text-align:right;">6%</span>
+        </div>
+        <div class="hint">Negative closes the gap and overlaps products; positive spreads them apart.</div>
       </div>
 
       <div class="field">
@@ -339,6 +369,10 @@
   const productSizeMode = $('productSizeMode');
   const productScale = $('productScale');
   const productScaleVal = $('productScaleVal');
+  const productLayout = $('productLayout');
+  const productCardStyle = $('productCardStyle');
+  const productSpacing = $('productSpacing');
+  const productSpacingVal = $('productSpacingVal');
 
   let photoImg = null;
   let productItems = [];   // { img, url, name, caption } — the product collage
@@ -471,12 +505,32 @@
       const im = document.createElement('img');
       im.src = it.url; im.alt = it.name || 'product';
 
+      const info = document.createElement('div');
+      info.className = 'pinfo';
+
       const cap = document.createElement('input');
       cap.type = 'text'; cap.className = 'pcap';
       cap.value = it.caption || '';
-      cap.placeholder = it.name || 'Caption';
+      cap.placeholder = it.name || 'Caption / price';
       cap.maxLength = 40;
       cap.setAttribute('data-cap', String(idx));
+
+      const ctl = document.createElement('div');
+      ctl.className = 'pctl';
+
+      const rlab = document.createElement('span');
+      rlab.className = 'plabel'; rlab.textContent = '⟳';
+
+      const rot = document.createElement('input');
+      rot.type = 'range'; rot.className = 'prot';
+      rot.min = '-90'; rot.max = '90'; rot.step = '5';
+      rot.value = String(Number(it.rotate) || 0);
+      rot.setAttribute('data-rot', String(idx));
+
+      const rval = document.createElement('span');
+      rval.className = 'proval';
+      rval.setAttribute('data-proval', String(idx));
+      rval.textContent = (Number(it.rotate) || 0) + '°';
 
       const up = document.createElement('button');
       up.type = 'button'; up.textContent = '▲'; up.title = 'Move up';
@@ -490,8 +544,10 @@
       del.type = 'button'; del.textContent = '✕'; del.title = 'Remove';
       del.setAttribute('data-del', String(idx));
 
-      row.appendChild(grip); row.appendChild(im); row.appendChild(cap);
-      row.appendChild(up); row.appendChild(down); row.appendChild(del);
+      ctl.appendChild(rlab); ctl.appendChild(rot); ctl.appendChild(rval);
+      ctl.appendChild(up); ctl.appendChild(down); ctl.appendChild(del);
+      info.appendChild(cap); info.appendChild(ctl);
+      row.appendChild(grip); row.appendChild(im); row.appendChild(info);
       productThumbs.appendChild(row);
     });
   }
@@ -510,7 +566,7 @@
       rd.onload = function () {
         const img = new Image();
         img.onload = function () {
-          productItems.push({ img: img, url: rd.result, name: (file.name || 'product').replace(/\.[^.]+$/, ''), caption: '' });
+          productItems.push({ img: img, url: rd.result, name: (file.name || 'product').replace(/\.[^.]+$/, ''), caption: '', rotate: 0 });
           renderProductThumbs();
           render();
         };
@@ -746,71 +802,115 @@
     if (portrait) return { x: m.pad, y: m.pad, w: W - 2 * m.pad, h: Math.round(H * 0.46) };
     return { x: m.pad, y: m.pad, w: W - 2 * m.pad, h: Math.round(H * 0.42) };
   }
-  function drawProductTile(img, caption, x, y, w, h) {
+  function drawContain(img, x, y, w, h) {
+    const ir = img.width / img.height, cr = w / h;
+    let dw, dh;
+    if (ir > cr) { dw = w; dh = w / ir; } else { dh = h; dw = h * ir; }
+    ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+  }
+  function drawProductTile(img, caption, rot, style, x, y, w, h) {
+    const cx = x + w / 2, cy = y + h / 2;
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.25)';
-    ctx.shadowBlur = Math.max(4, w * 0.06);
-    ctx.shadowOffsetY = Math.max(2, w * 0.02);
-    rr(x, y, w, h, Math.min(w, h) * 0.12);
-    ctx.fillStyle = 'rgba(255,255,255,0.96)';
-    ctx.fill();
-    ctx.restore();
-    const pad = Math.min(w, h) * 0.07;
+    if (rot) { ctx.translate(cx, cy); ctx.rotate(rot * Math.PI / 180); ctx.translate(-cx, -cy); }
+
+    const card = (style !== 'direct');
+    const pad = Math.min(w, h) * (card ? 0.07 : 0.02);
     const hasCap = !!(caption && caption.trim());
-    const capH = hasCap ? Math.round(h * 0.20) : 0;
-    const iw = w - 2 * pad, ih = h - 2 * pad - capH;
-    if (iw > 0 && ih > 0) {
+    const capH = hasCap ? Math.round(h * (card ? 0.20 : 0.18)) : 0;
+
+    if (card) {
       ctx.save();
-      rr(x + pad, y + pad, iw, ih, Math.min(iw, ih) * 0.10);
-      ctx.clip();
-      const ir = img.width / img.height, cr = iw / ih;
-      let dw, dh;
-      if (ir > cr) { dw = iw; dh = iw / ir; } else { dh = ih; dw = ih * ir; }
-      ctx.drawImage(img, x + pad + (iw - dw) / 2, y + pad + (ih - dh) / 2, dw, dh);
+      ctx.shadowColor = 'rgba(0,0,0,0.25)';
+      ctx.shadowBlur = Math.max(4, w * 0.06);
+      ctx.shadowOffsetY = Math.max(2, w * 0.02);
+      rr(x, y, w, h, Math.min(w, h) * 0.12);
+      ctx.fillStyle = 'rgba(255,255,255,0.96)';
+      ctx.fill();
       ctx.restore();
     }
+
+    const iw = w - 2 * pad, ih = h - 2 * pad - capH;
+    if (iw > 0 && ih > 0) {
+      if (card) {
+        ctx.save();
+        rr(x + pad, y + pad, iw, ih, Math.min(iw, ih) * 0.10);
+        ctx.clip();
+        drawContain(img, x + pad, y + pad, iw, ih);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.30)';
+        ctx.shadowBlur = Math.max(3, w * 0.04);
+        ctx.shadowOffsetY = Math.max(2, h * 0.02);
+        drawContain(img, x + pad, y + pad, iw, ih);
+        ctx.restore();
+      }
+    }
+
     if (capH) {
       const fs = Math.max(9, Math.round(h * 0.09));
       ctx.font = '700 ' + fs + 'px Outfit, sans-serif';
-      ctx.fillStyle = '#0f172a';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
       let t = caption.trim();
-      const maxw = w - 2 * pad;
+      const maxw = w - 2 * Math.min(w, h) * 0.06;
       if (ctx.measureText(t).width > maxw) {
         while (t.length > 1 && ctx.measureText(t + '…').width > maxw) t = t.slice(0, -1);
         t += '…';
       }
-      ctx.fillText(t, x + w / 2, y + h - capH / 2);
+      const capY = y + h - capH / 2;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (card) {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillText(t, x + w / 2, capY);
+      } else {
+        const tw = Math.min(maxw, ctx.measureText(t).width) + fs * 1.2;
+        const chH = fs * 1.8;
+        rr(x + w / 2 - tw / 2, capY - chH / 2, tw, chH, chH / 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.62)';
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(t, x + w / 2, capY);
+      }
       ctx.textBaseline = 'alphabetic';
       ctx.textAlign = 'left';
     }
+    ctx.restore();
   }
   function drawProducts(band, W, H) {
     const n = productItems.length;
     if (!n || !band || band.w < 40 || band.h < 40) return;
+    const layout = productLayout ? productLayout.value : 'auto';
     let cols, rows;
-    if (n <= 4) { cols = n; rows = 1; }
+    if (layout === 'row') { cols = n; rows = 1; }
+    else if (layout === 'grid') { cols = Math.max(1, Math.ceil(Math.sqrt(n))); rows = Math.ceil(n / cols); }
+    else if (n <= 4) { cols = n; rows = 1; }
     else if (n <= 8) { cols = Math.ceil(n / 2); rows = 2; }
     else { cols = Math.ceil(Math.sqrt(n)); rows = Math.ceil(n / cols); }
-    const gap = Math.round(Math.min(band.w, band.h) * 0.045);
-    const cellW = (band.w - gap * (cols - 1)) / cols;
-    const cellH = (band.h - gap * (rows - 1)) / rows;
-    let cell = Math.min(cellW, cellH);
+
+    const s = (Number(productSpacing.value) || 0) / 100;   // fraction of cell; negative = overlap
+    const denX = Math.max(0.3, cols + (cols - 1) * s);
+    const denY = Math.max(0.3, rows + (rows - 1) * s);
+    let cell = Math.min(band.w / denX, band.h / denY);
     const scale = (productSizeMode.value === 'manual') ? (Number(productScale.value) || 100) / 100 : 1;
     cell = cell * scale;
-    const maxCellW = (W - gap * (cols - 1)) / cols;
-    const maxCellH = (H - gap * (rows - 1)) / rows;
-    cell = Math.min(cell, maxCellW, maxCellH);
-    const blockW = cols * cell + gap * (cols - 1);
-    const blockH = rows * cell + gap * (rows - 1);
-    const startX = band.x + (band.w - blockW) / 2;
-    const startY = band.y + (band.h - blockH) / 2;
+    cell = Math.min(cell, W / denX, H / denY);
+
+    const gap = cell * s;
+    const step = cell + gap;
+    const blockW = cols * cell + (cols - 1) * gap;
+    const blockH = rows * cell + (rows - 1) * gap;
+    let startX = band.x + (band.w - blockW) / 2;
+    let startY = band.y + (band.h - blockH) / 2;
+    startX = Math.max(0, Math.min(startX, W - blockW));
+    startY = Math.max(0, Math.min(startY, H - blockH));
+
+    const style = productCardStyle ? productCardStyle.value : 'card';
     let i = 0;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (i >= n) break;
-        drawProductTile(productItems[i].img, productItems[i].caption || '', startX + c * (cell + gap), startY + r * (cell + gap), cell, cell);
+        const it = productItems[i];
+        drawProductTile(it.img, it.caption || '', Number(it.rotate) || 0, style, startX + c * step, startY + r * step, cell, cell);
         i++;
       }
     }
@@ -1059,6 +1159,9 @@
     photoImg = null;
     productSizeMode.value = 'auto';
     productScale.value = 100; productScale.disabled = true; productScaleVal.textContent = 'Auto';
+    if (productLayout) productLayout.value = 'auto';
+    if (productCardStyle) productCardStyle.value = 'card';
+    if (productSpacing) { productSpacing.value = 6; productSpacingVal.textContent = '6%'; }
     render();
     setStatus('');
   }
@@ -1106,10 +1209,22 @@
       }
     });
     productThumbs.addEventListener('input', function (e) {
-      const inp = e.target.closest('input[data-cap]');
-      if (!inp) return;
-      const idx = Number(inp.getAttribute('data-cap'));
-      if (productItems[idx]) { productItems[idx].caption = inp.value; render(); }
+      const cap = e.target.closest('input[data-cap]');
+      if (cap) {
+        const idx = Number(cap.getAttribute('data-cap'));
+        if (productItems[idx]) { productItems[idx].caption = cap.value; render(); }
+        return;
+      }
+      const rot = e.target.closest('input[data-rot]');
+      if (rot) {
+        const idx = Number(rot.getAttribute('data-rot'));
+        if (productItems[idx]) {
+          productItems[idx].rotate = Number(rot.value);
+          const lab = productThumbs.querySelector('[data-proval="' + idx + '"]');
+          if (lab) lab.textContent = rot.value + '°';
+          render();
+        }
+      }
     });
     productThumbs.addEventListener('dragstart', function (e) {
       const row = e.target.closest('.prow');
@@ -1149,6 +1264,12 @@
     });
     productScale.addEventListener('input', function () {
       productScaleVal.textContent = productScale.value + '%';
+      render();
+    });
+    if (productLayout) productLayout.addEventListener('change', render);
+    if (productCardStyle) productCardStyle.addEventListener('change', render);
+    if (productSpacing) productSpacing.addEventListener('input', function () {
+      productSpacingVal.textContent = productSpacing.value + '%';
       render();
     });
 
