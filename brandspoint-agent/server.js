@@ -8298,6 +8298,32 @@ app.get('/repair-video', async (req, res) => {
     let descriptionUpdated = false;
     if (video.url) descriptionUpdated = await syncProductVideoDescription(config, productId, video.url);
 
+    // Optional: fetch the rendered storefront page and report whether the video block
+    // is actually in the HTML, which separates "theme ignores description" from
+    // "block missing".
+    let page = null;
+    if (String(req.query.check || '') === '1') {
+      try {
+        const pageDomain = String(req.query.domain || 'brandloversofficialpk.com').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+        const pageRes = await fetch(`https://${pageDomain}/products/${encodeURIComponent(handle)}`, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36' },
+          redirect: 'follow',
+        });
+        const html = await pageRes.text();
+        const idx = html.indexOf('WAT_VIDEO_START');
+        page = {
+          status: pageRes.status,
+          bytes: html.length,
+          hasVideoMarker: idx >= 0,
+          hasVideoTag: /<video[\s>]/i.test(html),
+          hasProductJson: /"description"/.test(html),
+          snippet: idx >= 0 ? html.slice(Math.max(0, idx - 100), idx + 260) : '',
+        };
+      } catch (e) {
+        page = { error: e.message };
+      }
+    }
+
     res.json({
       ok: true,
       store: config.SHOPIFY_STORE_URL,
@@ -8307,6 +8333,7 @@ app.get('/repair-video', async (req, res) => {
       mediaId: video.mediaId || '',
       adopted,
       descriptionUpdated,
+      page,
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
