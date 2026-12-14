@@ -1,0 +1,46 @@
+{% comment %}
+  Brand Lovers product grid (#15) and product cards (#16).
+  Renders a collection's products under a heading, with configurable desktop/mobile
+  columns, mobile visible rows, and horizontal moving (continuous or pause/move/pause).
+{% endcomment %}
+{% assign grid_collection = collections[collection_handle] %}
+{% if collection_handle != blank and grid_collection != blank %}
+  {% assign grid_title = title | default: grid_collection.title | default: 'Products' %}
+  {% assign grid_link_label = link_label | default: '' %}
+  {% assign grid_link = link_url | default: grid_collection.url | default: '/collections/all' %}
+  {% assign grid_limit = limit | default: 8 | plus: 0 | at_least: 4 | at_most: 16 %}
+  {% assign grid_cols = desktop_columns | default: 4 | plus: 0 | at_least: 2 | at_most: 5 %}
+  {% assign grid_tablet_cols = 3 %}
+  {% if grid_cols < 3 %}{% assign grid_tablet_cols = grid_cols %}{% endif %}
+  {% assign grid_mobile_cols = mobile_columns | default: 2 | plus: 0 | at_least: 1 | at_most: 3 %}
+  {% assign grid_mobile_rows = mobile_rows | default: 2 | plus: 0 | at_least: 1 | at_most: 4 %}
+  {% assign grid_mobile_cap = grid_mobile_cols | times: grid_mobile_rows %}
+  {% assign grid_slide = slide | default: 'none' %}
+  {% assign grid_dir = slide_direction | default: 'rtl' %}
+  {% assign grid_speed = slide_speed | default: 20 | plus: 0 | at_least: 3 | at_most: 60 %}
+  {% assign grid_slide_gap = grid_cols | minus: 1 | times: 12 %}
+  {% assign grid_tablet_gap = grid_tablet_cols | minus: 1 | times: 12 %}
+  {% assign grid_mobile_gap = grid_mobile_cols | minus: 1 | times: 12 %}
+  <div class="bl-fast-section bl-fast-grid-section">
+    <div class="bl-fast-section-heading">
+      <div>
+        <h2>{{ grid_title | escape }}</h2>
+        {% if subtitle != blank %}<p>{{ subtitle | escape }}</p>{% endif %}
+      </div>
+      {% if grid_link_label != blank %}
+        <a href="{{ grid_link | escape }}">{{ grid_link_label | escape }}</a>
+      {% endif %}
+    </div>
+    <div class="bl-fast-products{% if grid_slide != 'none' %} bl-fast-products--slide{% endif %}"
+      data-grid-slide="{{ grid_slide }}"
+      data-grid-direction="{{ grid_dir }}"
+      data-grid-speed="{{ grid_speed }}"
+      style="--bl-grid-cols:{{ grid_cols }};--bl-grid-tablet-cols:{{ grid_tablet_cols }};--bl-grid-mobile-cols:{{ grid_mobile_cols }};--bl-grid-slide-basis:calc((100% - {{ grid_slide_gap }}px) / {{ grid_cols }});--bl-grid-slide-tablet-basis:calc((100% - {{ grid_tablet_gap }}px) / {{ grid_tablet_cols }});--bl-grid-slide-mobile-basis:calc((100% - {{ grid_mobile_gap }}px) / {{ grid_mobile_cols }});">
+      {% for product in grid_collection.products limit: grid_limit %}
+        {% assign grid_item_class = '' %}
+        {% if forloop.index > grid_mobile_cap %}{% assign grid_item_class = 'bl-fast-grid-extra' %}{% endif %}
+        {% render 'bl-product-card', product: product, card_class: grid_item_class %}
+      {% endfor %}
+    </div>
+  </div>
+{% endif %}

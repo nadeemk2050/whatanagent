@@ -11,7 +11,7 @@ import { normaliseProductName } from '../otaccount-ui/src/utils/productName.js';
 import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL, GEMINI_TEXT_CHAIN, DASHSCOPE_COMPAT_BASE, DEEPSEEK_DASHSCOPE_MODEL, DEEPSEEK_DIRECT_MODEL, deepSeekViaDashScope } from '../aiProviders.mjs';
 import { sourceList, findCatalogueMatches, queryCatalog, lookupBarcodeImage, hasImportProxy, proxyFetch } from '../cosmeticsCatalog.mjs';
 import { MAX_IMAGE_BYTES, optimiseImageBuffer, optimiseCollectionImageBuffer, guessImageExt } from './imageOptimise.mjs';
-import { normalizeHeaderSettings, messageText, normalizeSoldOut, applySoldOutToProductCard, applySocialConfigToHeader } from './themeHeaderSettings.js';
+import { normalizeHeaderSettings, messageText, normalizeSoldOut, applySoldOutToProductCard, applySocialConfigToHeader, normalizeCardSettings, applyCardConfigToProductCard } from './themeHeaderSettings.js';
 import { buildAdminThemePreview } from './themePreviewFallback.js';
 
 dotenv.config();
@@ -889,6 +889,28 @@ const DEFAULT_SECTION_HEADINGS = {
   hotLink: ''
 };
 
+// Numeric/choice guards for product grid (#15) settings. The same bounds are mirrored
+// in the Shopify section schema so the theme editor and the controller stay in sync.
+const gridInt = (value, min, max, fallback) => {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(number)));
+};
+const gridSlideMode = (value) => (['none', 'continuous', 'pause'].includes(String(value)) ? String(value) : 'none');
+const gridSlideDirection = (value) => (String(value) === 'ltr' ? 'ltr' : 'rtl');
+
+function cardSettingsFromTheme(theme = {}) {
+  return normalizeCardSettings({
+    showImage: theme.cardShowImage,
+    showTitle: theme.cardShowTitle,
+    showPrice: theme.cardShowPrice,
+    showAddToCart: theme.cardShowAddToCart,
+    addToCartLabel: theme.cardAddToCartLabel,
+    imageRatio: theme.cardImageRatio,
+    radius: theme.cardRadius,
+  });
+}
+
 // The live row is four columns wide. Keep four editable cards so no slot is
 // controlled by invisible fallback code. b1/b3 start hidden because the old
 // theme filter always removed those two defaults; the controller can turn
@@ -995,6 +1017,35 @@ let homepageLayout = {
     categorySlide: "none",
     categorySlideDirection: "rtl",
     categorySlideSpeed: 20,
+    bestSellersLimit: 8,
+    bestSellersDesktopColumns: 4,
+    bestSellersMobileColumns: 2,
+    bestSellersMobileRows: 2,
+    bestSellersSlide: "none",
+    bestSellersSlideDirection: "rtl",
+    bestSellersSlideSpeed: 20,
+    glowLimit: 8,
+    glowDesktopColumns: 4,
+    glowMobileColumns: 2,
+    glowMobileRows: 2,
+    glowSlide: "none",
+    glowSlideDirection: "rtl",
+    glowSlideSpeed: 20,
+    hotLimit: 8,
+    hotDesktopColumns: 4,
+    hotMobileColumns: 2,
+    hotMobileRows: 2,
+    hotSlide: "none",
+    hotSlideDirection: "rtl",
+    hotSlideSpeed: 20,
+    cardShowImage: true,
+    cardShowTitle: true,
+    cardShowPrice: true,
+    cardShowAddToCart: true,
+    cardAddToCartLabel: "Add",
+    cardImageRatio: "square",
+    cardRadius: 14,
+    customProductGrids: [],
     soldOutText: "Sold out",
     soldOutStyle: "gray",
     soldOutDim: false,
@@ -3810,10 +3861,19 @@ app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) =>
       notifyText: homepageLayout?.theme?.soldOutNotifyText,
       whatsapp: homepageLayout?.theme?.soldOutWhatsapp,
     });
-    const previewProductCardSource = applySoldOutToProductCard(fs.readFileSync(productCardPath, 'utf8'), previewSoldOut);
+    const previewProductCardSource = applyCardConfigToProductCard(
+      applySoldOutToProductCard(fs.readFileSync(productCardPath, 'utf8'), previewSoldOut),
+      cardSettingsFromTheme(homepageLayout?.theme || {})
+    );
     await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
       asset: { key: 'snippets/bl-product-card.liquid', value: previewProductCardSource },
     });
+    const previewGridSnippetPath = path.join(process.cwd(), 'theme-kit', 'bl-product-grid.liquid');
+    if (fs.existsSync(previewGridSnippetPath)) {
+      await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
+        asset: { key: 'snippets/bl-product-grid.liquid', value: fs.readFileSync(previewGridSnippetPath, 'utf8') },
+      });
+    }
     await new Promise((resolve) => setTimeout(resolve, 550));
     const previewHeaderSource = applySocialConfigToHeader(fs.readFileSync(headerPath, 'utf8'), homepageLayout?.theme || {});
     await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
@@ -3881,7 +3941,8 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     const productCardPath = path.join(process.cwd(), 'theme-kit', 'bl-product-card.liquid');
     const headerPath = path.join(process.cwd(), 'theme-kit', 'brandlovers-fast-header.liquid');
     const collectionTemplatePath = path.join(process.cwd(), 'templates', 'collection.json');
-    if (!fs.existsSync(sectionPath) || !fs.existsSync(collectionSectionPath) || !fs.existsSync(productCardPath) || !fs.existsSync(headerPath) || !fs.existsSync(collectionTemplatePath)) {
+    const productGridSnippetPath = path.join(process.cwd(), 'theme-kit', 'bl-product-grid.liquid');
+    if (!fs.existsSync(sectionPath) || !fs.existsSync(collectionSectionPath) || !fs.existsSync(productCardPath) || !fs.existsSync(headerPath) || !fs.existsSync(collectionTemplatePath) || !fs.existsSync(productGridSnippetPath)) {
       return res.status(500).json({ ok: false, error: 'Brand Lovers theme kit files are missing on the server.' });
     }
 
@@ -3890,6 +3951,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     const collectionTemplateSource = fs.readFileSync(collectionTemplatePath, 'utf8');
     const rawProductCardSource = fs.readFileSync(productCardPath, 'utf8');
     const rawHeaderSource = fs.readFileSync(headerPath, 'utf8');
+    const productGridSnippetSource = fs.readFileSync(productGridSnippetPath, 'utf8');
     const indexAsset = await shopifyAdmin(store, 'GET', `themes/${main.id}/assets.json?asset[key]=templates/index.json`);
     const oldIndex = indexAsset.asset?.value || '';
 
@@ -3907,7 +3969,10 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       notifyText: theme.soldOutNotifyText,
       whatsapp: theme.soldOutWhatsapp,
     });
-    const productCardSource = applySoldOutToProductCard(rawProductCardSource, soldOutSettings);
+    const productCardSource = applyCardConfigToProductCard(
+      applySoldOutToProductCard(rawProductCardSource, soldOutSettings),
+      cardSettingsFromTheme(theme)
+    );
     const rawAnnouncement = String(theme.announcementText || '').trim();
     const announcementText = !rawAnnouncement || /nation\s*wide\s*shipping|free\s*nationwide\s*shipping|free\s*shipping/i.test(rawAnnouncement)
       ? SHIPPING_ANNOUNCEMENT
@@ -4082,7 +4147,33 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
         },
       };
     });
-    const blockOrder = [...blockIds, ...categoryBlockIds];
+    const customProductGrids = (Array.isArray(theme.customProductGrids) ? theme.customProductGrids : [])
+      .filter((grid) => grid && typeof grid === 'object')
+      .slice(0, 12);
+    const productGridBlockIds = [];
+    customProductGrids.forEach((grid, index) => {
+      const id = `grid-${index + 1}`;
+      productGridBlockIds.push(id);
+      blocks[id] = {
+        type: 'product_grid',
+        settings: {
+          active: grid.active !== false,
+          title: String(grid.title || '').trim().slice(0, 80),
+          subtitle: String(grid.subtitle || '').trim().slice(0, 160),
+          collection: String(grid.collection || '').trim().slice(0, 100),
+          link_label: String(grid.linkLabel || '').trim().slice(0, 40),
+          link: safeHttp(grid.link),
+          limit: gridInt(grid.limit, 4, 16, 8),
+          desktop_columns: gridInt(grid.desktopColumns, 2, 5, 4),
+          mobile_columns: gridInt(grid.mobileColumns, 1, 3, 2),
+          mobile_rows: gridInt(grid.mobileRows, 1, 4, 2),
+          slide: gridSlideMode(grid.slide),
+          slide_direction: gridSlideDirection(grid.slideDirection),
+          slide_speed: gridInt(grid.slideSpeed, 3, 60, 20),
+        },
+      };
+    });
+    const blockOrder = [...blockIds, ...categoryBlockIds, ...productGridBlockIds];
 
     const indexTemplate = {
       sections: {
@@ -4135,19 +4226,37 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             best_sellers_subtitle: String(theme.bestSellersSubtitle ?? 'Top-rated favorites').slice(0, 160),
             best_sellers_link_label: String(theme.bestSellersLinkLabel ?? 'View all').slice(0, 40),
             best_sellers_link: safeHttp(theme.bestSellersLink),
-            best_sellers_limit: 8,
+            best_sellers_limit: gridInt(theme.bestSellersLimit, 4, 16, 8),
+            best_sellers_desktop_columns: gridInt(theme.bestSellersDesktopColumns, 2, 5, 4),
+            best_sellers_mobile_columns: gridInt(theme.bestSellersMobileColumns, 1, 3, 2),
+            best_sellers_mobile_rows: gridInt(theme.bestSellersMobileRows, 1, 4, 2),
+            best_sellers_slide: gridSlideMode(theme.bestSellersSlide),
+            best_sellers_slide_direction: gridSlideDirection(theme.bestSellersSlideDirection),
+            best_sellers_slide_speed: gridInt(theme.bestSellersSlideSpeed, 3, 60, 20),
             glow_collection: theme.glowCollection || 'glow-recipe',
             glow_title: String(theme.glowTitle ?? 'Glow Recipe').slice(0, 80),
             glow_subtitle: String(theme.glowSubtitle ?? 'Fruit-forward hydration').slice(0, 160),
             glow_link_label: String(theme.glowLinkLabel ?? 'Shop collection').slice(0, 40),
             glow_link: safeHttp(theme.glowLink),
-            glow_limit: 8,
+            glow_limit: gridInt(theme.glowLimit, 4, 16, 8),
+            glow_desktop_columns: gridInt(theme.glowDesktopColumns, 2, 5, 4),
+            glow_mobile_columns: gridInt(theme.glowMobileColumns, 1, 3, 2),
+            glow_mobile_rows: gridInt(theme.glowMobileRows, 1, 4, 2),
+            glow_slide: gridSlideMode(theme.glowSlide),
+            glow_slide_direction: gridSlideDirection(theme.glowSlideDirection),
+            glow_slide_speed: gridInt(theme.glowSlideSpeed, 3, 60, 20),
             hot_collection: theme.hotDealsCollection || 'hot-deals',
             hot_title: String(theme.hotTitle ?? 'Hot Deals').slice(0, 80),
             hot_subtitle: String(theme.hotSubtitle ?? 'Limited-time offers').slice(0, 160),
             hot_link_label: String(theme.hotLinkLabel ?? 'See offers').slice(0, 40),
             hot_link: safeHttp(theme.hotLink),
-            hot_limit: 8,
+            hot_limit: gridInt(theme.hotLimit, 4, 16, 8),
+            hot_desktop_columns: gridInt(theme.hotDesktopColumns, 2, 5, 4),
+            hot_mobile_columns: gridInt(theme.hotMobileColumns, 1, 3, 2),
+            hot_mobile_rows: gridInt(theme.hotMobileRows, 1, 4, 2),
+            hot_slide: gridSlideMode(theme.hotSlide),
+            hot_slide_direction: gridSlideDirection(theme.hotSlideDirection),
+            hot_slide_speed: gridInt(theme.hotSlideSpeed, 3, 60, 20),
           },
           blocks,
           block_order: blockOrder,
@@ -4164,6 +4273,9 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     });
     await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
       asset: { key: 'snippets/bl-product-card.liquid', value: productCardSource },
+    });
+    await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
+      asset: { key: 'snippets/bl-product-grid.liquid', value: productGridSnippetSource },
     });
     await shopifyAdmin(store, 'PUT', `themes/${main.id}/assets.json`, {
       asset: { key: 'snippets/brandlovers-fast-header.liquid', value: headerSource },

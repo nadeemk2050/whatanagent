@@ -4562,6 +4562,165 @@ Brands Point AE
     }));
   };
 
+  const customProductGrids = Array.isArray(homepageLayout?.theme?.customProductGrids)
+    ? homepageLayout.theme.customProductGrids
+    : [];
+
+  const addCustomProductGrid = () => {
+    const firstCollection = (themeControllerStatus?.collections || [])[0]?.handle || '';
+    patchThemeHeading('customProductGrids', [
+      ...customProductGrids,
+      {
+        id: `grid-${Date.now()}`,
+        active: true,
+        title: 'New Arrivals',
+        subtitle: '',
+        collection: firstCollection,
+        linkLabel: 'View all',
+        link: '',
+        limit: 8,
+        desktopColumns: 4,
+        mobileColumns: 2,
+        mobileRows: 2,
+        slide: 'none',
+        slideDirection: 'rtl',
+        slideSpeed: 20,
+      },
+    ]);
+  };
+
+  const updateCustomProductGrid = (index, field, value) => {
+    const next = customProductGrids.map((grid, i) => (i === index ? { ...(grid || {}), [field]: value } : grid));
+    patchThemeHeading('customProductGrids', next);
+  };
+
+  const removeCustomProductGrid = (index) => {
+    if (!window.confirm('Remove this product grid from the homepage?')) return;
+    patchThemeHeading('customProductGrids', customProductGrids.filter((_, i) => i !== index));
+  };
+
+  const moveCustomProductGrid = (index, direction) => {
+    const target = index + direction;
+    if (target < 0 || target >= customProductGrids.length) return;
+    const next = [...customProductGrids];
+    [next[index], next[target]] = [next[target], next[index]];
+    patchThemeHeading('customProductGrids', next);
+  };
+
+  const renderProductGridEditor = ({ key, label, values, onChange, onRemove, onMoveUp, onMoveDown, showActive = false }) => {
+    const collections = themeControllerStatus?.collections || [];
+    const collectionValue = String(values.collection || '').trim();
+    const collectionOptions = [...collections];
+    if (collectionValue && !collectionOptions.some((c) => c.handle === collectionValue)) {
+      collectionOptions.unshift({ id: `custom-${collectionValue}`, handle: collectionValue, title: collectionValue });
+    }
+    const fieldStyle = { fontSize: '0.72rem' };
+    const active = values.active !== false;
+    const selectedLimit = Number(values.limit) || 8;
+    const selectedDesktop = Number(values.desktopColumns) || 4;
+    const selectedMobile = Number(values.mobileColumns) || 2;
+    const selectedRows = Number(values.mobileRows) || 2;
+    const selectedSpeed = Number(values.slideSpeed) || 20;
+    return (
+      <div key={key} style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.6rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <strong style={{ fontSize: '0.75rem' }}>{label}</strong>
+          <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            {showActive && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
+                <input type="checkbox" checked={active} onChange={(e) => onChange('active', e.target.checked)} /> Show
+              </label>
+            )}
+            {onMoveUp && <button type="button" className="btn btn-secondary" onClick={onMoveUp} style={{ padding: '0.15rem 0.4rem', fontSize: '0.68rem' }} title="Move up">↑</button>}
+            {onMoveDown && <button type="button" className="btn btn-secondary" onClick={onMoveDown} style={{ padding: '0.15rem 0.4rem', fontSize: '0.68rem' }} title="Move down">↓</button>}
+            {onRemove && <button type="button" className="btn btn-secondary" onClick={onRemove} style={{ padding: '0.15rem 0.45rem', fontSize: '0.68rem', color: 'var(--accent-red)' }}>Delete</button>}
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: '0.45rem' }}>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Grid heading (title)</label>
+            <input className="form-input" value={values.title || ''} placeholder="New Arrivals" onChange={(e) => onChange('title', e.target.value)} style={fieldStyle} />
+          </div>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Subtitle</label>
+            <input className="form-input" value={values.subtitle || ''} placeholder="Latest products" onChange={(e) => onChange('subtitle', e.target.value)} style={fieldStyle} />
+          </div>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Collection</label>
+            <select className="form-input" value={collectionValue} onChange={(e) => onChange('collection', e.target.value)} style={fieldStyle}>
+              <option value="">— Pick a collection —</option>
+              {collectionOptions.map((collection) => (
+                <option key={collection.id || collection.handle} value={collection.handle}>{collection.title}</option>
+              ))}
+            </select>
+          </div>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Action label</label>
+            <input className="form-input" value={values.linkLabel || ''} placeholder="View all" onChange={(e) => onChange('linkLabel', e.target.value)} style={fieldStyle} />
+          </div>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Action URL (optional)</label>
+            <input className="form-input" value={values.link || ''} placeholder="Falls back to collection" onChange={(e) => onChange('link', e.target.value)} style={fieldStyle} />
+          </div>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Products to show</label>
+            <select className="form-input" value={selectedLimit} onChange={(e) => onChange('limit', Number(e.target.value))} style={fieldStyle}>
+              <option value={4}>4 (one row of 4)</option>
+              <option value={8}>8 (4 + 4 on desktop)</option>
+              <option value={12}>12 (4 + 4 + 4)</option>
+              <option value={16}>16 (four rows of 4)</option>
+            </select>
+          </div>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Desktop view columns</label>
+            <select className="form-input" value={selectedDesktop} onChange={(e) => onChange('desktopColumns', Number(e.target.value))} style={fieldStyle}>
+              <option value={2}>2 columns</option>
+              <option value={3}>3 columns</option>
+              <option value={4}>4 columns (4 + 4)</option>
+              <option value={5}>5 columns</option>
+            </select>
+          </div>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Mobile view columns</label>
+            <select className="form-input" value={selectedMobile} onChange={(e) => onChange('mobileColumns', Number(e.target.value))} style={fieldStyle}>
+              <option value={1}>1 column</option>
+              <option value={2}>2 columns (2 up)</option>
+              <option value={3}>3 columns</option>
+            </select>
+          </div>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Mobile view rows visible</label>
+            <select className="form-input" value={selectedRows} onChange={(e) => onChange('mobileRows', Number(e.target.value))} style={fieldStyle}>
+              <option value={1}>1 row</option>
+              <option value={2}>2 rows (2 up 2 down = 4 at once)</option>
+              <option value={3}>3 rows</option>
+              <option value={4}>4 rows</option>
+            </select>
+          </div>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Grid movement</label>
+            <select className="form-input" value={values.slide || 'none'} onChange={(e) => onChange('slide', e.target.value)} style={fieldStyle}>
+              <option value="none">Not moving (normal grid)</option>
+              <option value="continuous">Running — continuous marquee</option>
+              <option value="pause">Pause, move, pause (stepped)</option>
+            </select>
+          </div>
+          <div className="form-group" style={{ margin: 0 }}>
+            <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Movement direction</label>
+            <select className="form-input" value={values.slideDirection || 'rtl'} onChange={(e) => onChange('slideDirection', e.target.value)} style={fieldStyle}>
+              <option value="rtl">Running right to left</option>
+              <option value="ltr">Running left to right</option>
+            </select>
+          </div>
+        </div>
+        <div className="form-group" style={{ margin: 0 }}>
+          <label style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Movement speed — {selectedSpeed}s</label>
+          <input type="range" min="3" max="60" step="1" value={selectedSpeed} onChange={(e) => onChange('slideSpeed', Number(e.target.value))} style={{ width: '100%' }} />
+        </div>
+      </div>
+    );
+  };
+
   // The promo editor lives with the homepage visual editor; this jump keeps it one
   // click away from the Theme Controller without duplicating the whole form.
   const openHomepageVisualEditor = () => {
@@ -12026,6 +12185,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.55rem', fontSize: '0.68rem' }} onClick={() => document.getElementById('bl-category-details')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
                           🛍️ Collection boxes (#10–#12c)
                         </button>
+                        <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.55rem', fontSize: '0.68rem' }} onClick={() => document.getElementById('bl-product-grids')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+                          🧱 Product grids (#15–#16)
+                        </button>
                       </div>
                     </div>
                     {[
@@ -12062,6 +12224,148 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   </div>
                 )}
 
+                {homepageLayout?.theme && (
+                  <div className="panel" id="bl-product-grids" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem', flexWrap: 'wrap' }}>
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Product Grids (#15)</h3>
+                        <p style={{ margin: '0.2rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                          Edit the heading, collection, card count, grid layout and movement of each product grid. Example: 4 desktop columns + 8 products gives 4 + 4; 2 mobile columns + 2 visible rows gives 2 up 2 down (4 at once). <code>.bl-fast-products</code>
+                        </p>
+                      </div>
+                      <button type="button" className="btn btn-primary" onClick={addCustomProductGrid} style={{ padding: '0.35rem 0.75rem', fontSize: '0.74rem' }}>+ Add another product grid</button>
+                    </div>
+
+                    {[
+                      { key: 'best', label: 'Best Sellers (#15)', prefix: 'bestSellers' },
+                      { key: 'glow', label: 'Glow Recipe (#15)', prefix: 'glow' },
+                      { key: 'hot', label: 'Hot Deals (#15)', prefix: 'hot' },
+                    ].map((section) => {
+                      const theme = homepageLayout?.theme || {};
+                      const prefix = section.prefix;
+                      const collectionKey = prefix === 'hot' ? 'hotDealsCollection' : `${prefix}Collection`;
+                      const values = {
+                        title: theme[`${prefix}Title`] ?? '',
+                        subtitle: theme[`${prefix}Subtitle`] ?? '',
+                        collection: theme[collectionKey] ?? '',
+                        linkLabel: theme[`${prefix}LinkLabel`] ?? '',
+                        link: theme[`${prefix}Link`] ?? '',
+                        limit: theme[`${prefix}Limit`] ?? 8,
+                        desktopColumns: theme[`${prefix}DesktopColumns`] ?? 4,
+                        mobileColumns: theme[`${prefix}MobileColumns`] ?? 2,
+                        mobileRows: theme[`${prefix}MobileRows`] ?? 2,
+                        slide: theme[`${prefix}Slide`] ?? 'none',
+                        slideDirection: theme[`${prefix}SlideDirection`] ?? 'rtl',
+                        slideSpeed: theme[`${prefix}SlideSpeed`] ?? 20,
+                      };
+                      const keyMap = {
+                        title: `${prefix}Title`,
+                        subtitle: `${prefix}Subtitle`,
+                        collection: collectionKey,
+                        linkLabel: `${prefix}LinkLabel`,
+                        link: `${prefix}Link`,
+                        limit: `${prefix}Limit`,
+                        desktopColumns: `${prefix}DesktopColumns`,
+                        mobileColumns: `${prefix}MobileColumns`,
+                        mobileRows: `${prefix}MobileRows`,
+                        slide: `${prefix}Slide`,
+                        slideDirection: `${prefix}SlideDirection`,
+                        slideSpeed: `${prefix}SlideSpeed`,
+                      };
+                      return renderProductGridEditor({
+                        key: section.key,
+                        label: section.label,
+                        values,
+                        onChange: (field, value) => patchThemeHeading(keyMap[field], value),
+                      });
+                    })}
+
+                    <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.55rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '0.78rem' }}>Added grids ({customProductGrids.length})</strong>
+                        <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Extra grids appear after Hot Deals on the homepage.</span>
+                      </div>
+                      {customProductGrids.length === 0 && (
+                        <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-muted)' }}>No extra grids yet. Use “+ Add another product grid” to add one.</p>
+                      )}
+                      {customProductGrids.map((grid, index) => renderProductGridEditor({
+                        key: grid.id || `custom-grid-${index}`,
+                        label: `Custom grid #${index + 1}${grid.title ? `: ${grid.title}` : ''}`,
+                        values: {
+                          active: grid.active !== false,
+                          title: grid.title || '',
+                          subtitle: grid.subtitle || '',
+                          collection: grid.collection || '',
+                          linkLabel: grid.linkLabel || '',
+                          link: grid.link || '',
+                          limit: grid.limit ?? 8,
+                          desktopColumns: grid.desktopColumns ?? 4,
+                          mobileColumns: grid.mobileColumns ?? 2,
+                          mobileRows: grid.mobileRows ?? 2,
+                          slide: grid.slide || 'none',
+                          slideDirection: grid.slideDirection || 'rtl',
+                          slideSpeed: grid.slideSpeed ?? 20,
+                        },
+                        showActive: true,
+                        onChange: (field, value) => updateCustomProductGrid(index, field, value),
+                        onMoveUp: () => moveCustomProductGrid(index, -1),
+                        onMoveDown: () => moveCustomProductGrid(index, 1),
+                        onRemove: () => removeCustomProductGrid(index),
+                      }))}
+                    </div>
+                    <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                      Movement options: running right to left, running left to right, or pause → move → pause. Press “Save Settings” or “Publish Fast Theme” to save and push.
+                    </p>
+                  </div>
+                )}
+
+                {homepageLayout?.theme && (
+                  <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Product Card / Tile (#16)</h3>
+                      <p style={{ margin: '0.2rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                        One product box: image, name, price and Add to Cart button. Where: <code>snippets/bl-product-card.liquid</code>
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.76rem' }}>
+                        <input type="checkbox" checked={homepageLayout.theme.cardShowImage !== false} onChange={(e) => patchThemeHeading('cardShowImage', e.target.checked)} /> Show product image
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.76rem' }}>
+                        <input type="checkbox" checked={homepageLayout.theme.cardShowTitle !== false} onChange={(e) => patchThemeHeading('cardShowTitle', e.target.checked)} /> Show product name
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.76rem' }}>
+                        <input type="checkbox" checked={homepageLayout.theme.cardShowPrice !== false} onChange={(e) => patchThemeHeading('cardShowPrice', e.target.checked)} /> Show price
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.76rem' }}>
+                        <input type="checkbox" checked={homepageLayout.theme.cardShowAddToCart !== false} onChange={(e) => patchThemeHeading('cardShowAddToCart', e.target.checked)} /> Show Add to Cart button
+                      </label>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: '0.5rem' }}>
+                      <div className="form-group" style={{ margin: 0 }}>
+                        <label style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Add to Cart button text</label>
+                        <input className="form-input" value={homepageLayout.theme.cardAddToCartLabel ?? 'Add'} onChange={(e) => patchThemeHeading('cardAddToCartLabel', e.target.value)} placeholder="Add" style={{ fontSize: '0.74rem' }} />
+                      </div>
+                      <div className="form-group" style={{ margin: 0 }}>
+                        <label style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Image aspect ratio</label>
+                        <select className="form-input" value={homepageLayout.theme.cardImageRatio || 'square'} onChange={(e) => patchThemeHeading('cardImageRatio', e.target.value)} style={{ fontSize: '0.74rem' }}>
+                          <option value="square">Square (1:1)</option>
+                          <option value="portrait">Portrait (4:5)</option>
+                          <option value="tall">Tall (3:4)</option>
+                          <option value="landscape">Landscape (4:3)</option>
+                        </select>
+                      </div>
+                      <div className="form-group" style={{ margin: 0 }}>
+                        <label style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Card corner radius — {Number(homepageLayout.theme.cardRadius ?? 14)}px</label>
+                        <input type="range" min="0" max="30" step="1" value={Number(homepageLayout.theme.cardRadius ?? 14)} onChange={(e) => patchThemeHeading('cardRadius', Number(e.target.value))} style={{ width: '100%' }} />
+                      </div>
+                    </div>
+                    <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                      These settings apply to every product card on homepage product grids and collection pages.
+                    </p>
+                  </div>
+                )}
+
                 <div className="panel" style={{ background: 'rgba(16,185,129,0.05)', borderColor: 'rgba(16,185,129,0.25)' }}>
                   <h3 style={{ margin: '0 0 0.6rem', fontSize: '0.95rem' }}>How to manage the homepage</h3>
                   <ol style={{ margin: 0, paddingLeft: '1.1rem', color: 'var(--text-secondary)', fontSize: '0.78rem', lineHeight: 1.65 }}>
@@ -12069,7 +12373,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <li>Enter the exact collection handle, for example <code>glow-recipe</code>.</li>
                     <li>Add or remove products inside Shopify Collections; the homepage reads them automatically.</li>
                     <li>Add the collection featured image for collection tiles. Product images come from Shopify product media.</li>
-                    <li>Edit promo cards, section headings and collection boxes here, then press “Save Settings” and “Publish Fast Theme”.</li>
+                    <li>Edit promo cards, section headings, product grids, product cards and collection boxes here, then press “Save Settings” and “Publish Fast Theme”.</li>
                   </ol>
                 </div>
 

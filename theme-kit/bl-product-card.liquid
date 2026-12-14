@@ -7,7 +7,16 @@
 {% assign bl_soldout_notify_text = '🔔 Notify me' %}
 {% assign bl_soldout_whatsapp = '' %}
 {% comment %} BL_SOLDOUT_CONFIG_END {% endcomment %}
-<article class="bl-fast-product-card{% unless product.available %} soldout-style-{{ bl_soldout_style }}{% if bl_soldout_dim %} soldout-dim{% endif %}{% if bl_soldout_notify %} soldout-notify{% endif %}{% endunless %}">
+{% comment %} BL_CARD_CONFIG_START {% endcomment %}
+{% assign bl_card_show_image = true %}
+{% assign bl_card_show_title = true %}
+{% assign bl_card_show_price = true %}
+{% assign bl_card_show_add = true %}
+{% assign bl_card_add_label = 'Add' %}
+{% assign bl_card_image_ratio = '1 / 1' %}
+{% assign bl_card_radius = 14 %}
+{% comment %} BL_CARD_CONFIG_END {% endcomment %}
+<article class="bl-fast-product-card{% unless product.available %} soldout-style-{{ bl_soldout_style }}{% if bl_soldout_dim %} soldout-dim{% endif %}{% if bl_soldout_notify %} soldout-notify{% endif %}{% endunless %}{% if card_class != blank %} {{ card_class }}{% endif %}" style="border-radius: {{ bl_card_radius }}px;">
   {%- assign bl_media = product.featured_media -%}
   {%- assign bl_card_image = product.featured_image -%}
   {%- if bl_card_image == blank and bl_media.preview_image != blank -%}
@@ -15,24 +24,28 @@
   {%- endif -%}
   <div class="bl-fast-product-media">
     <a class="bl-fast-product" href="{{ product.url }}">
-      {% if bl_card_image != blank %}
-        <img src="{{ bl_card_image | image_url: width: 700 }}" alt="{{ bl_card_image.alt | default: product.title | escape }}" loading="lazy" width="700" height="700">
+      {% if bl_card_show_image and bl_card_image != blank %}
+        <img src="{{ bl_card_image | image_url: width: 700 }}" alt="{{ bl_card_image.alt | default: product.title | escape }}" loading="lazy" width="700" height="700" style="aspect-ratio: {{ bl_card_image_ratio }};">
+      {% else %}
+        <span class="bl-fast-card-noimg" aria-hidden="true" style="display:block;width:100%;aspect-ratio:{{ bl_card_image_ratio }};background:#fff7fa;"></span>
       {% endif %}
       {% if bl_media.media_type == 'video' or bl_media.media_type == 'external_video' %}
         <span class="bl-fast-video-badge" aria-hidden="true" style="position:absolute;right:10px;bottom:10px;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:999px;background:rgba(17,24,39,.72);color:#fff;font-size:13px;line-height:1;pointer-events:none;box-shadow:0 4px 12px rgba(0,0,0,.25)">&#9654;</span>
       {% endif %}
     </a>
     {% if product.available %}
-      {% if product.variants.size == 1 %}
-        <button type="button" class="bl-fast-card-add" aria-label="Add {{ product.title | escape }} to bag" data-bl-card-add data-bl-variant-id="{{ product.selected_or_first_available_variant.id }}">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
-          <span>Add</span>
-        </button>
-      {% else %}
-        <button type="button" class="bl-fast-card-add" aria-label="Choose options for {{ product.title | escape }}" data-bl-card-add data-bl-product-url="{{ product.url }}">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
-          <span>Add</span>
-        </button>
+      {% if bl_card_show_add %}
+        {% if product.variants.size == 1 %}
+          <button type="button" class="bl-fast-card-add" aria-label="Add {{ product.title | escape }} to bag" data-bl-card-add data-bl-variant-id="{{ product.selected_or_first_available_variant.id }}">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
+            <span>{{ bl_card_add_label | escape }}</span>
+          </button>
+        {% else %}
+          <button type="button" class="bl-fast-card-add" aria-label="Choose options for {{ product.title | escape }}" data-bl-card-add data-bl-product-url="{{ product.url }}">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
+            <span>{{ bl_card_add_label | escape }}</span>
+          </button>
+        {% endif %}
       {% endif %}
     {% else %}
       {% if bl_soldout_notify %}
@@ -50,8 +63,10 @@
       {% endif %}
     {% endif %}
   </div>
-  <a class="bl-fast-product-info" href="{{ product.url }}">
-    <strong>{{ product.title }}</strong>
-    <span>{{ product.price | money }}</span>
-  </a>
+  {% if bl_card_show_title or bl_card_show_price %}
+    <a class="bl-fast-product-info" href="{{ product.url }}">
+      {% if bl_card_show_title %}<strong>{{ product.title }}</strong>{% endif %}
+      {% if bl_card_show_price %}<span>{{ product.price | money }}</span>{% endif %}
+    </a>
+  {% endif %}
 </article>

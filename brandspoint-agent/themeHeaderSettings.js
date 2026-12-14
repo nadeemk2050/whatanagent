@@ -339,3 +339,70 @@ export function applySoldOutToProductCard(source, soldOut) {
   if (startIndex < 0 || endIndex < 0) return source;
   return source.slice(0, startIndex) + block + source.slice(endIndex + SOLD_OUT_END.length);
 }
+
+// Product card / tile (#16) presentation: stored on homepageLayout.theme as card*
+// keys and injected into snippets/bl-product-card.liquid. Applies to home grids and
+// collection cards because both render the same snippet.
+export const CARD_IMAGE_RATIOS = {
+  square: '1 / 1',
+  portrait: '4 / 5',
+  tall: '3 / 4',
+  landscape: '4 / 3',
+};
+
+export const DEFAULT_CARD = {
+  showImage: true,
+  showTitle: true,
+  showPrice: true,
+  showAddToCart: true,
+  addToCartLabel: 'Add',
+  imageRatio: 'square',
+  radius: 14,
+};
+
+const CARD_RATIO_KEYS = Object.keys(CARD_IMAGE_RATIOS);
+
+export function normalizeCardSettings(input = {}) {
+  const s = input && typeof input === 'object' ? input : {};
+  const truthy = (value, defaultValue = true) => {
+    if (value === undefined || value === null || value === '') return defaultValue;
+    return value === true || value === 'true' || value === 1 || value === '1' || value === 'on';
+  };
+  const radiusNumber = Number(s.radius);
+  const radius = Number.isFinite(radiusNumber) ? Math.min(30, Math.max(0, Math.round(radiusNumber))) : DEFAULT_CARD.radius;
+  const label = String(s.addToCartLabel ?? DEFAULT_CARD.addToCartLabel).replace(/[<>]/g, '').trim().slice(0, 30) || DEFAULT_CARD.addToCartLabel;
+  return {
+    showImage: truthy(s.showImage, true),
+    showTitle: truthy(s.showTitle, true),
+    showPrice: truthy(s.showPrice, true),
+    showAddToCart: truthy(s.showAddToCart, true),
+    addToCartLabel: label,
+    imageRatio: CARD_RATIO_KEYS.includes(s.imageRatio) ? s.imageRatio : DEFAULT_CARD.imageRatio,
+    radius,
+  };
+}
+
+const CARD_CONFIG_START = '{% comment %} BL_CARD_CONFIG_START {% endcomment %}';
+const CARD_CONFIG_END = '{% comment %} BL_CARD_CONFIG_END {% endcomment %}';
+
+/** Replace the product card (#16) config block at the top of the product card snippet. */
+export function applyCardConfigToProductCard(source, card) {
+  const c = normalizeCardSettings(card);
+  const safe = (value) => String(value ?? '').replace(/\\/g, '').replace(/'/g, '&#39;');
+  const ratioCss = CARD_IMAGE_RATIOS[c.imageRatio] || CARD_IMAGE_RATIOS.square;
+  const block = [
+    CARD_CONFIG_START,
+    `{% assign bl_card_show_image = ${c.showImage ? 'true' : 'false'} %}`,
+    `{% assign bl_card_show_title = ${c.showTitle ? 'true' : 'false'} %}`,
+    `{% assign bl_card_show_price = ${c.showPrice ? 'true' : 'false'} %}`,
+    `{% assign bl_card_show_add = ${c.showAddToCart ? 'true' : 'false'} %}`,
+    `{% assign bl_card_add_label = '${safe(c.addToCartLabel)}' %}`,
+    `{% assign bl_card_image_ratio = '${ratioCss}' %}`,
+    `{% assign bl_card_radius = ${c.radius} %}`,
+    CARD_CONFIG_END,
+  ].join('\n');
+  const startIndex = source.indexOf(CARD_CONFIG_START);
+  const endIndex = startIndex >= 0 ? source.indexOf(CARD_CONFIG_END, startIndex) : -1;
+  if (startIndex < 0 || endIndex < 0) return source;
+  return source.slice(0, startIndex) + block + source.slice(endIndex + CARD_CONFIG_END.length);
+}

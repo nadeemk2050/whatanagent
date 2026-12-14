@@ -146,56 +146,70 @@
     </div>
     {% endif %}
 
-    {% assign best_sellers = collections[section.settings.best_sellers_collection] %}
-    {% if best_sellers != blank %}
-      <div class="bl-fast-section">
-        <div class="bl-fast-section-heading">
-          <div><h2>{{ section.settings.best_sellers_title }}</h2><p>{{ section.settings.best_sellers_subtitle }}</p></div>
-          {% if section.settings.best_sellers_link_label != blank %}
-            <a href="{{ section.settings.best_sellers_link | default: best_sellers.url }}">{{ section.settings.best_sellers_link_label | escape }}</a>
-          {% endif %}
-        </div>
-        <div class="bl-fast-products">
-          {% for product in best_sellers.products limit: section.settings.best_sellers_limit %}
-            {% render 'bl-product-card', product: product %}
-          {% endfor %}
-        </div>
-      </div>
-    {% endif %}
+    {% render 'bl-product-grid',
+      collection_handle: section.settings.best_sellers_collection,
+      title: section.settings.best_sellers_title,
+      subtitle: section.settings.best_sellers_subtitle,
+      link_label: section.settings.best_sellers_link_label,
+      link_url: section.settings.best_sellers_link,
+      limit: section.settings.best_sellers_limit,
+      desktop_columns: section.settings.best_sellers_desktop_columns,
+      mobile_columns: section.settings.best_sellers_mobile_columns,
+      mobile_rows: section.settings.best_sellers_mobile_rows,
+      slide: section.settings.best_sellers_slide,
+      slide_direction: section.settings.best_sellers_slide_direction,
+      slide_speed: section.settings.best_sellers_slide_speed
+    %}
 
-    {% assign glow = collections[section.settings.glow_collection] %}
-    {% if glow != blank %}
-      <div class="bl-fast-section">
-        <div class="bl-fast-section-heading">
-          <div><h2>{{ section.settings.glow_title }}</h2><p>{{ section.settings.glow_subtitle }}</p></div>
-          {% if section.settings.glow_link_label != blank %}
-            <a href="{{ section.settings.glow_link | default: glow.url }}">{{ section.settings.glow_link_label | escape }}</a>
-          {% endif %}
-        </div>
-        <div class="bl-fast-products">
-          {% for product in glow.products limit: section.settings.glow_limit %}
-            {% render 'bl-product-card', product: product %}
-          {% endfor %}
-        </div>
-      </div>
-    {% endif %}
+    {% render 'bl-product-grid',
+      collection_handle: section.settings.glow_collection,
+      title: section.settings.glow_title,
+      subtitle: section.settings.glow_subtitle,
+      link_label: section.settings.glow_link_label,
+      link_url: section.settings.glow_link,
+      limit: section.settings.glow_limit,
+      desktop_columns: section.settings.glow_desktop_columns,
+      mobile_columns: section.settings.glow_mobile_columns,
+      mobile_rows: section.settings.glow_mobile_rows,
+      slide: section.settings.glow_slide,
+      slide_direction: section.settings.glow_slide_direction,
+      slide_speed: section.settings.glow_slide_speed
+    %}
 
-    {% assign hot = collections[section.settings.hot_collection] %}
-    {% if hot != blank %}
-      <div class="bl-fast-section">
-        <div class="bl-fast-section-heading">
-          <div><h2>{{ section.settings.hot_title }}</h2><p>{{ section.settings.hot_subtitle }}</p></div>
-          {% if section.settings.hot_link_label != blank %}
-            <a href="{{ section.settings.hot_link | default: hot.url }}">{{ section.settings.hot_link_label | escape }}</a>
-          {% endif %}
-        </div>
-        <div class="bl-fast-products">
-          {% for product in hot.products limit: section.settings.hot_limit %}
-            {% render 'bl-product-card', product: product %}
-          {% endfor %}
-        </div>
-      </div>
-    {% endif %}
+    {% render 'bl-product-grid',
+      collection_handle: section.settings.hot_collection,
+      title: section.settings.hot_title,
+      subtitle: section.settings.hot_subtitle,
+      link_label: section.settings.hot_link_label,
+      link_url: section.settings.hot_link,
+      limit: section.settings.hot_limit,
+      desktop_columns: section.settings.hot_desktop_columns,
+      mobile_columns: section.settings.hot_mobile_columns,
+      mobile_rows: section.settings.hot_mobile_rows,
+      slide: section.settings.hot_slide,
+      slide_direction: section.settings.hot_slide_direction,
+      slide_speed: section.settings.hot_slide_speed
+    %}
+
+    {% assign custom_product_grids = section.blocks | where: "type", "product_grid" %}
+    {% for block in custom_product_grids %}
+      {% if block.settings.active != false %}
+        {% render 'bl-product-grid',
+          collection_handle: block.settings.collection,
+          title: block.settings.title,
+          subtitle: block.settings.subtitle,
+          link_label: block.settings.link_label,
+          link_url: block.settings.link,
+          limit: block.settings.limit,
+          desktop_columns: block.settings.desktop_columns,
+          mobile_columns: block.settings.mobile_columns,
+          mobile_rows: block.settings.mobile_rows,
+          slide: block.settings.slide,
+          slide_direction: block.settings.slide_direction,
+          slide_speed: block.settings.slide_speed
+        %}
+      {% endif %}
+    {% endfor %}
   </div>
 </section>
 
@@ -225,7 +239,7 @@
   .bl-fast-category strong { display:block; margin-top:8px; font-size:12px; }
   .bl-fast-category span { display:block; color:#9ca3af; font-size:10px; }
   .bl-fast-category-badge { position:absolute; top:6px; right:6px; display:inline-block !important; width:auto !important; background:var(--bl-accent) !important; color:#fff !important; font-size:9px !important; font-weight:800; text-transform:uppercase; letter-spacing:.04em; border-radius:999px; padding:2px 7px; }
-  .bl-fast-products { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+  .bl-fast-products { display:grid; grid-template-columns:repeat(var(--bl-grid-cols,4),minmax(0,1fr)); gap:12px; }
   .bl-fast-product-card { position:relative; border:1px solid #f3dce5; background:#fff; border-radius:14px; overflow:hidden; }
   .bl-fast-product-card .bl-fast-product { display:block; border:0; border-radius:0; overflow:visible; }
   .bl-fast-product-card .bl-fast-add-form { position:absolute; left:10px; right:10px; bottom:84px; padding:0; z-index:2; }
@@ -238,8 +252,8 @@
   .bl-fast-product span { display:block; color:var(--bl-accent-hover); font-weight:800; margin-top:7px; }
   .bl-fast-add-form { padding:0 12px 12px; }
   .bl-fast-add-form button { width:100%; min-height:38px; border:1px solid #FBCFE8; border-radius:10px; background:#FFF7FA; color:var(--bl-accent-hover); font-size:12px; font-weight:800; cursor:pointer; }
-  @media (max-width:989px) { .bl-fast-promos{grid-template-columns:repeat(2,minmax(0,1fr));} .bl-fast-categories{grid-template-columns:repeat(3,minmax(0,1fr));} .bl-fast-products{grid-template-columns:repeat(3,minmax(0,1fr));} }
-  @media (max-width:749px) { .bl-fast-wrap{padding:12px 12px 32px;} .bl-fast-promos{grid-template-columns:repeat(2,minmax(0,1fr));} .bl-fast-promo{min-height:185px;padding:12px;} .bl-fast-promo h2{font-size:15px;} .bl-fast-promo p{font-size:10px;} .bl-fast-promo img{width:58px;height:58px;} .bl-fast-categories{grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:calc((100% - 20px)/3);overflow-x:auto;scroll-snap-type:x mandatory;} .bl-fast-category{scroll-snap-align:start;} .bl-fast-products{grid-template-columns:repeat(2,minmax(0,1fr));} }
+  @media (max-width:989px) { .bl-fast-promos{grid-template-columns:repeat(2,minmax(0,1fr));} .bl-fast-categories{grid-template-columns:repeat(3,minmax(0,1fr));} .bl-fast-products{grid-template-columns:repeat(var(--bl-grid-tablet-cols,3),minmax(0,1fr));} }
+  @media (max-width:749px) { .bl-fast-wrap{padding:12px 12px 32px;} .bl-fast-promos{grid-template-columns:repeat(2,minmax(0,1fr));} .bl-fast-promo{min-height:185px;padding:12px;} .bl-fast-promo h2{font-size:15px;} .bl-fast-promo p{font-size:10px;} .bl-fast-promo img{width:58px;height:58px;} .bl-fast-categories{grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:calc((100% - 20px)/3);overflow-x:auto;scroll-snap-type:x mandatory;} .bl-fast-category{scroll-snap-align:start;} .bl-fast-products{grid-template-columns:repeat(var(--bl-grid-mobile-cols,2),minmax(0,1fr));} }
 </style>
 
 <style>
@@ -315,6 +329,36 @@
   }
   @media (max-width: 749px) {
     .bl-fast-categories--slide .bl-fast-category { flex-basis: calc((100% - 24px) / 3); }
+  }
+</style>
+
+<style>
+  /* Product grid layout (#15) and movement. Desktop 4 + 4 = 8 cards; mobile 2 x 2 = 4 at once. */
+  .bl-fast-products--slide {
+    display: flex;
+    grid-template-columns: none;
+    flex-wrap: nowrap;
+    gap: 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    scroll-snap-type: none;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
+  }
+  .bl-fast-products--slide::-webkit-scrollbar { display: none; }
+  .bl-fast-products--slide > .bl-fast-product-card {
+    flex: 0 0 var(--bl-grid-slide-basis, calc((100% - 36px) / 4));
+    min-width: 0;
+  }
+  @media (max-width: 989px) {
+    .bl-fast-products--slide > .bl-fast-product-card { flex-basis: var(--bl-grid-slide-tablet-basis, calc((100% - 24px) / 3)); }
+  }
+  @media (max-width: 749px) {
+    .bl-fast-products--slide > .bl-fast-product-card { flex-basis: var(--bl-grid-slide-mobile-basis, calc((100% - 12px) / 2)); }
+    .bl-fast-products:not(.bl-fast-products--slide) .bl-fast-grid-extra { display: none; }
   }
 </style>
 
@@ -418,6 +462,92 @@
   })();
 </script>
 
+<script>
+  (function () {
+    function setupProductGridSlider(box) {
+      if (!box || box.dataset.gridReady === '1') return;
+      box.dataset.gridReady = '1';
+      if (window.Shopify && window.Shopify.designMode) return;
+      var mode = box.getAttribute('data-grid-slide');
+      if (!mode || mode === 'none') return;
+
+      var stepDir = (box.getAttribute('data-grid-direction') || 'rtl') === 'ltr' ? -1 : 1;
+      var speed = parseFloat(box.getAttribute('data-grid-speed')) || 20;
+      var originals = Array.prototype.slice.call(box.children);
+      if (!originals.length) return;
+
+      function cloneCard(node) {
+        var clone = node.cloneNode(true);
+        clone.setAttribute('aria-hidden', 'true');
+        clone.querySelectorAll('a, button').forEach(function (el) { el.setAttribute('tabindex', '-1'); });
+        return clone;
+      }
+      originals.forEach(function (node) { box.appendChild(cloneCard(node)); });
+      originals.forEach(function (node) { box.appendChild(cloneCard(node)); });
+
+      var originWidth = 0;
+      var pos = 0;
+      var paused = false;
+
+      function measure() {
+        var firstClone = box.children[originals.length];
+        if (firstClone) originWidth = firstClone.offsetLeft - box.children[0].offsetLeft;
+        if (pos === 0 && stepDir < 0) pos = originWidth;
+      }
+      function normalize(value) {
+        if (originWidth <= 0) return value;
+        while (value >= originWidth) value -= originWidth;
+        while (value < 0) value += originWidth;
+        return value;
+      }
+
+      requestAnimationFrame(function () {
+        measure();
+        if (stepDir < 0) box.scrollLeft = originWidth;
+      });
+      window.addEventListener('resize', measure);
+      box.addEventListener('mouseenter', function () { paused = true; });
+      box.addEventListener('mouseleave', function () { paused = false; });
+      box.addEventListener('touchstart', function () { paused = true; }, { passive: true });
+      box.addEventListener('touchend', function () { paused = false; }, { passive: true });
+
+      if (mode === 'pause') {
+        function step() {
+          if (paused || originWidth <= 0) return;
+          var card = box.children[0];
+          var gap = parseFloat(getComputedStyle(box).columnGap || getComputedStyle(box).gap) || 12;
+          var advance = card ? card.getBoundingClientRect().width + gap : originWidth;
+          pos = normalize(pos + stepDir * advance);
+          box.scrollTo({ left: pos, behavior: 'smooth' });
+        }
+        setInterval(step, Math.max(1500, speed * 1000));
+        setTimeout(step, 900);
+      } else {
+        var last = 0;
+        requestAnimationFrame(function frame(now) {
+          if (!last) last = now;
+          var dt = (now - last) / 1000;
+          last = now;
+          if (!paused && originWidth > 0) {
+            var pxPerSec = originWidth / Math.max(3, speed);
+            pos = normalize(pos + stepDir * pxPerSec * dt);
+            box.scrollLeft = pos;
+          } else {
+            pos = normalize(box.scrollLeft);
+          }
+          requestAnimationFrame(frame);
+        });
+      }
+    }
+
+    function boot() {
+      document.querySelectorAll('[data-grid-slide]').forEach(setupProductGridSlider);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+  })();
+</script>
+
 {% schema %}
 {
   "name": "Brand Lovers Fast Theme",
@@ -470,19 +600,37 @@
     {"type":"text","id":"best_sellers_subtitle","label":"Best Sellers subtitle","default":"Top-rated favorites"},
     {"type":"text","id":"best_sellers_link_label","label":"Best Sellers link label","default":"View all"},
     {"type":"url","id":"best_sellers_link","label":"Best Sellers link (optional)"},
-    {"type":"range","id":"best_sellers_limit","label":"Best Sellers limit","min":4,"max":16,"step":4,"default":8},
+    {"type":"range","id":"best_sellers_limit","label":"Best Sellers products to show","min":4,"max":16,"step":4,"default":8},
+    {"type":"range","id":"best_sellers_desktop_columns","label":"Best Sellers desktop columns","min":2,"max":5,"step":1,"default":4},
+    {"type":"range","id":"best_sellers_mobile_columns","label":"Best Sellers mobile columns","min":1,"max":3,"step":1,"default":2},
+    {"type":"range","id":"best_sellers_mobile_rows","label":"Best Sellers mobile visible rows","min":1,"max":4,"step":1,"default":2},
+    {"type":"select","id":"best_sellers_slide","label":"Best Sellers grid movement","default":"none","options":[{"value":"none","label":"Not moving (grid)"},{"value":"continuous","label":"Running (continuous marquee)"},{"value":"pause","label":"Pause, move, pause (stepped)"}]},
+    {"type":"select","id":"best_sellers_slide_direction","label":"Best Sellers movement direction","default":"rtl","options":[{"value":"rtl","label":"Right to left"},{"value":"ltr","label":"Left to right"}]},
+    {"type":"range","id":"best_sellers_slide_speed","label":"Best Sellers movement speed (seconds)","min":3,"max":60,"step":1,"default":20},
     {"type":"collection","id":"glow_collection","label":"Glow Recipe collection"},
     {"type":"text","id":"glow_title","label":"Glow section title","default":"Glow Recipe"},
     {"type":"text","id":"glow_subtitle","label":"Glow section subtitle","default":"Fruit-forward hydration"},
     {"type":"text","id":"glow_link_label","label":"Glow section link label","default":"Shop collection"},
     {"type":"url","id":"glow_link","label":"Glow section link (optional)"},
-    {"type":"range","id":"glow_limit","label":"Glow products limit","min":4,"max":16,"step":4,"default":8},
+    {"type":"range","id":"glow_limit","label":"Glow products to show","min":4,"max":16,"step":4,"default":8},
+    {"type":"range","id":"glow_desktop_columns","label":"Glow desktop columns","min":2,"max":5,"step":1,"default":4},
+    {"type":"range","id":"glow_mobile_columns","label":"Glow mobile columns","min":1,"max":3,"step":1,"default":2},
+    {"type":"range","id":"glow_mobile_rows","label":"Glow mobile visible rows","min":1,"max":4,"step":1,"default":2},
+    {"type":"select","id":"glow_slide","label":"Glow grid movement","default":"none","options":[{"value":"none","label":"Not moving (grid)"},{"value":"continuous","label":"Running (continuous marquee)"},{"value":"pause","label":"Pause, move, pause (stepped)"}]},
+    {"type":"select","id":"glow_slide_direction","label":"Glow movement direction","default":"rtl","options":[{"value":"rtl","label":"Right to left"},{"value":"ltr","label":"Left to right"}]},
+    {"type":"range","id":"glow_slide_speed","label":"Glow movement speed (seconds)","min":3,"max":60,"step":1,"default":20},
     {"type":"collection","id":"hot_collection","label":"Hot Deals collection"},
     {"type":"text","id":"hot_title","label":"Hot Deals title","default":"Hot Deals"},
     {"type":"text","id":"hot_subtitle","label":"Hot Deals subtitle","default":"Limited-time offers"},
     {"type":"text","id":"hot_link_label","label":"Hot Deals link label","default":"See offers"},
     {"type":"url","id":"hot_link","label":"Hot Deals link (optional)"},
-    {"type":"range","id":"hot_limit","label":"Hot Deals limit","min":4,"max":16,"step":4,"default":8}
+    {"type":"range","id":"hot_limit","label":"Hot Deals products to show","min":4,"max":16,"step":4,"default":8},
+    {"type":"range","id":"hot_desktop_columns","label":"Hot Deals desktop columns","min":2,"max":5,"step":1,"default":4},
+    {"type":"range","id":"hot_mobile_columns","label":"Hot Deals mobile columns","min":1,"max":3,"step":1,"default":2},
+    {"type":"range","id":"hot_mobile_rows","label":"Hot Deals mobile visible rows","min":1,"max":4,"step":1,"default":2},
+    {"type":"select","id":"hot_slide","label":"Hot Deals grid movement","default":"none","options":[{"value":"none","label":"Not moving (grid)"},{"value":"continuous","label":"Running (continuous marquee)"},{"value":"pause","label":"Pause, move, pause (stepped)"}]},
+    {"type":"select","id":"hot_slide_direction","label":"Hot Deals movement direction","default":"rtl","options":[{"value":"rtl","label":"Right to left"},{"value":"ltr","label":"Left to right"}]},
+    {"type":"range","id":"hot_slide_speed","label":"Hot Deals movement speed (seconds)","min":3,"max":60,"step":1,"default":20}
   ],
   "blocks": [
     {"type":"promo","name":"Promotion","settings":[
@@ -502,6 +650,21 @@
       {"type":"collection","id":"collection","label":"Collection"},
       {"type":"url","id":"link","label":"Custom link (overrides collection)"},
       {"type":"text","id":"image_url","label":"Image URL (overrides collection image)"}
+    ]},
+    {"type":"product_grid","name":"Product grid","settings":[
+      {"type":"checkbox","id":"active","label":"Show this grid on the homepage","default":true},
+      {"type":"text","id":"title","label":"Grid heading","default":"New Arrivals"},
+      {"type":"text","id":"subtitle","label":"Subtitle"},
+      {"type":"collection","id":"collection","label":"Collection"},
+      {"type":"text","id":"link_label","label":"Action label","default":"View all"},
+      {"type":"url","id":"link","label":"Action link (optional)"},
+      {"type":"range","id":"limit","label":"Products to show","min":4,"max":16,"step":4,"default":8},
+      {"type":"range","id":"desktop_columns","label":"Desktop columns","min":2,"max":5,"step":1,"default":4},
+      {"type":"range","id":"mobile_columns","label":"Mobile columns","min":1,"max":3,"step":1,"default":2},
+      {"type":"range","id":"mobile_rows","label":"Mobile visible rows","min":1,"max":4,"step":1,"default":2},
+      {"type":"select","id":"slide","label":"Grid movement","default":"none","options":[{"value":"none","label":"Not moving (grid)"},{"value":"continuous","label":"Running (continuous marquee)"},{"value":"pause","label":"Pause, move, pause (stepped)"}]},
+      {"type":"select","id":"slide_direction","label":"Movement direction","default":"rtl","options":[{"value":"rtl","label":"Right to left"},{"value":"ltr","label":"Left to right"}]},
+      {"type":"range","id":"slide_speed","label":"Movement speed (seconds)","min":3,"max":60,"step":1,"default":20}
     ]}
   ],
   "presets": [{"name":"Brand Lovers Fast Homepage","category":"Image"}]
