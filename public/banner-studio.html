@@ -261,6 +261,13 @@
             <option value="bolt">Lightning</option>
             <option value="heart">Heart</option>
             <option value="speech">Speech bubble</option>
+            <option value="swallow">Swallowtail ribbon</option>
+            <option value="corner">Corner sash</option>
+            <option value="curved">Curved banner</option>
+            <option value="medal">Medal</option>
+            <option value="countdown">Countdown badge</option>
+            <option value="bestseller">Best seller pill</option>
+            <option value="freeship">Free delivery pill</option>
           </select>
           <input type="text" id="stickerText" placeholder="SALE" maxlength="16">
         </div>
@@ -1443,7 +1450,10 @@
     const M = Math.min(W, H);
     const size = M * (Number(stickerSize ? stickerSize.value : 22) || 22) / 100;
     const text = ((stickerText && stickerText.value) ? stickerText.value : '').trim() ||
-      (type === 'burst' ? 'SALE' : type === 'circle' ? '-50%' : type === 'ribbon' ? 'NEW' : type === 'tag' ? 'AED 99' : '');
+      (type === 'burst' ? 'SALE' : type === 'circle' ? '-50%' : type === 'ribbon' ? 'NEW' : type === 'tag' ? 'AED 99'
+        : type === 'pill' ? 'FREE DELIVERY' : type === 'swallow' ? 'BEST SELLER' : type === 'corner' ? 'SALE'
+        : type === 'curved' ? 'MEGA OFFER' : type === 'medal' ? '#1' : type === 'countdown' ? '24H'
+        : type === 'bestseller' ? 'BEST SELLER' : type === 'freeship' ? 'FREE DELIVERY' : '');
     const rot = (Number(stickerRot ? stickerRot.value : 0) || 0) * Math.PI / 180;
     const pad = Math.round(M * 0.06);
     const pos = stickerPos ? stickerPos.value : 'tr';
@@ -1499,7 +1509,7 @@
         const x = Math.cos(a) * rad, y = Math.sin(a) * rad; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
       }
       ctx.closePath(); ctx.fillStyle = accent; ctx.fill();
-    } else if (type === 'pill') {
+    } else if (type === 'pill' || type === 'bestseller' || type === 'freeship') {
       const wdt = size * 1.9, hgt = size * 0.62;
       ctx.beginPath(); rrPath(-wdt / 2, -hgt / 2, wdt, hgt, hgt / 2);
       ctx.fillStyle = accent; ctx.fill();
@@ -1561,6 +1571,53 @@
       ctx.beginPath(); ctx.moveTo(-wdt * 0.08, hgt * 0.3); ctx.lineTo(-wdt * 0.28, hgt * 0.62); ctx.lineTo(wdt * 0.08, hgt * 0.3); ctx.closePath();
       ctx.fillStyle = accent; ctx.fill();
       drawStickerText(text, hgt * 0.3, ink);
+    } else if (type === 'swallow') {
+      const wdt = size * 1.9, hgt = size * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(-wdt / 2, -hgt / 2); ctx.lineTo(wdt / 2, -hgt / 2);
+      ctx.lineTo(wdt / 2 - hgt * 0.35, 0); ctx.lineTo(wdt / 2, hgt / 2);
+      ctx.lineTo(-wdt / 2, hgt / 2);
+      ctx.lineTo(-wdt / 2 + hgt * 0.35, 0); ctx.closePath();
+      ctx.fillStyle = accent; ctx.fill();
+      drawStickerText(text, hgt * 0.42, ink);
+    } else if (type === 'corner') {
+      ctx.save();
+      ctx.rotate(-Math.PI / 4);
+      const len = size * 2.6, hgt = size * 0.42;
+      ctx.fillStyle = 'rgba(0,0,0,0.18)';
+      ctx.fillRect(-len / 2, -hgt / 2, len, hgt);
+      ctx.fillStyle = accent;
+      ctx.fillRect(-len / 2, -hgt / 2, len * 0.96, hgt);
+      drawStickerText(text, hgt * 0.6, ink);
+      ctx.restore();
+    } else if (type === 'curved') {
+      const wdt = size * 1.8, hgt = size * 0.56;
+      ctx.beginPath();
+      ctx.moveTo(-wdt / 2, -hgt / 2);
+      ctx.quadraticCurveTo(0, -hgt * 0.95, wdt / 2, -hgt / 2);
+      ctx.lineTo(wdt / 2, hgt / 2);
+      ctx.quadraticCurveTo(0, hgt * 0.95, -wdt / 2, hgt / 2);
+      ctx.closePath();
+      ctx.fillStyle = accent; ctx.fill();
+      drawStickerText(text, hgt * 0.4, ink);
+    } else if (type === 'medal') {
+      const R = size * 0.28;
+      ctx.fillStyle = 'rgba(0,0,0,0.20)';
+      ctx.beginPath(); ctx.moveTo(-R * 0.5, R * 0.2); ctx.lineTo(-R * 1.2, R * 1.7); ctx.lineTo(-R * 0.1, R * 0.9); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(R * 0.5, R * 0.2); ctx.lineTo(R * 1.2, R * 1.7); ctx.lineTo(R * 0.1, R * 0.9); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fillStyle = accent; ctx.fill();
+      ctx.lineWidth = Math.max(2, R * 0.12); ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath(); ctx.arc(0, 0, R * 0.78, 0, Math.PI * 2); ctx.stroke();
+      drawStickerText(text, R * 0.55, ink);
+    } else if (type === 'countdown') {
+      const R = size / 2;
+      ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fillStyle = accent; ctx.fill();
+      ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = Math.max(2, R * 0.08);
+      if (ctx.setLineDash) ctx.setLineDash([R * 0.18, R * 0.14]);
+      ctx.beginPath(); ctx.arc(0, 0, R * 0.82, 0, Math.PI * 2); ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      ctx.restore();
+      drawStickerText(text, R * 0.48, ink);
     }
     ctx.restore();
   }
