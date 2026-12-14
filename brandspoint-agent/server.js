@@ -8277,6 +8277,38 @@ app.post('/api/video/upload', express.raw({ type: ['video/*', 'application/octet
 });
 app.use('/video', express.static(VIDEO_UPLOAD_DIR, { maxAge: '365d', immutable: true, fallthrough: true }));
 
+// Push the local header snippet to the live theme (backs up the current one first).
+app.get('/patch-header', async (req, res) => {
+  if (String(req.query.key || '') !== (process.env.VIDEO_REPAIR_KEY || 'bl-video-repair-7f3a')) {
+    return res.status(403).json({ ok: false, error: 'Forbidden' });
+  }
+  const config = requestConfig(req);
+  if (!config.SHOPIFY_STORE_URL || !config.SHOPIFY_ACCESS_TOKEN) {
+    return res.status(400).json({ ok: false, error: 'Shopify credentials not configured for this store.' });
+  }
+  try {
+    const themesRes = await shopifyRest(config, 'GET', 'themes.json');
+    const main = (themesRes.json.themes || []).find((t) => t.role === 'main');
+    if (!main) return res.status(404).json({ ok: false, error: 'No main theme.' });
+
+    const local = fs.readFileSync(path.join(process.cwd(), 'theme-kit', 'brandlovers-fast-header.liquid'), 'utf8');
+    const current = await shopifyRest(config, 'GET', `themes/${main.id}/assets.json?asset[key]=snippets/brandlovers-fast-header.liquid`);
+    const old = current.json.asset?.value || '';
+
+    const dir = path.join(process.cwd(), 'backups', 'theme', 'brandlovers');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `brandlovers-fast-header-${Date.now()}.liquid`), old);
+
+    await shopifyRest(config, 'PUT', `themes/${main.id}/assets.json`, {
+      asset: { key: 'snippets/brandlovers-fast-header.liquid', value: local },
+    });
+
+    res.json({ ok: true, theme: { id: main.id, name: main.name }, bytes: local.length, replaced: old.length, backup: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // Inspect the live theme via the Admin API (the storefront blocks datacenter IPs).
 app.get('/inspect-theme', async (req, res) => {
   if (String(req.query.key || '') !== (process.env.VIDEO_REPAIR_KEY || 'bl-video-repair-7f3a')) {

@@ -1251,108 +1251,141 @@
 <script>
   window.BL_PRODUCT_VIDEO_URL = {{ bl_video_url | json }};
 </script>
+<style>
+  body.template-product .gallery-control { position: relative; }
+  body.template-product .btn-video {
+    position: absolute !important;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    width: 78px; height: 78px;
+    margin: 0; padding: 0;
+    border-radius: 999px;
+    background: rgba(17,24,39,.55) !important;
+    display: flex; align-items: center; justify-content: center;
+    z-index: 9;
+    box-shadow: 0 10px 30px rgba(0,0,0,.35);
+    -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+    transition: transform .2s ease, background .2s ease;
+  }
+  body.template-product .btn-video svg { width: 34px; height: 34px; fill: #fff; }
+  body.template-product .btn-video .text_video { display: none; }
+  body.template-product .btn-video:hover {
+    background: rgba(219,39,119,.9) !important;
+    transform: translate(-50%, -50%) scale(1.06);
+  }
+  body.template-product .btn-video::after {
+    content: ""; position: absolute; inset: -12px; border-radius: 999px;
+    border: 2px solid rgba(255,255,255,.5);
+    animation: bl-video-pulse 2s infinite;
+  }
+  @keyframes bl-video-pulse {
+    0% { transform: scale(.85); opacity: .9; }
+    70% { transform: scale(1.3); opacity: 0; }
+    100% { transform: scale(1.3); opacity: 0; }
+  }
+  body.template-product .bl-gal-arrow {
+    position: absolute; top: 50%; transform: translateY(-50%);
+    width: 40px; height: 40px; border: 0; border-radius: 999px;
+    background: rgba(255,255,255,.92); color: #1f2937;
+    font-size: 16px; line-height: 40px; text-align: center;
+    box-shadow: 0 6px 18px rgba(0,0,0,.18); cursor: pointer; z-index: 8;
+    transition: background .15s ease, transform .15s ease;
+  }
+  body.template-product .bl-gal-arrow:hover { background: #DB2777; color: #fff; }
+  body.template-product .bl-gal-prev { left: 10px; }
+  body.template-product .bl-gal-next { right: 10px; }
+  body.template-product .bl-video-thumb { position: relative; cursor: pointer; overflow: hidden; }
+  body.template-product .bl-video-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  body.template-product .bl-video-thumb .bl-play-badge {
+    position: absolute; inset: 0; margin: auto; width: 36px; height: 36px;
+    border-radius: 999px; background: rgba(17,24,39,.72); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; box-shadow: 0 4px 12px rgba(0,0,0,.3);
+  }
+</style>
 <script>
   (function () {
     if (window.location.pathname.indexOf('/products/') === -1) return;
-    if (document.querySelector('.bl-product-video, [data-wat-video]')) return;
 
-    function mediaUrlFromProduct(data) {
-      var list = (data && data.media) || [];
-      for (var i = 0; i < list.length; i++) {
-        var m = list[i] || {};
-        var type = m.media_type || m.mediaType;
-        if (type === 'external_video' && m.external_video_url) return m.external_video_url;
-        if (type === 'video') {
-          var sources = m.sources || [];
-          var chosen = null;
-          for (var j = 0; j < sources.length; j++) {
-            if (/\.mp4/i.test(sources[j].url || '')) { chosen = sources[j]; break; }
-          }
-          chosen = chosen || sources[0];
-          if (chosen && chosen.url) return chosen.url;
-        }
+    function init() {
+      var main = document.querySelector('.js_prod_main') || document.querySelector('.img_thumb');
+      if (!main) return;
+
+      // Centre the theme's play button over the image instead of the bottom-left corner.
+      var playBtn = document.querySelector('.btn-video');
+      if (playBtn && playBtn.parentElement) {
+        var host = playBtn.parentElement;
+        if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
       }
-      return '';
-    }
 
-    function resolveUrl() {
+      // Left/right arrows drive the existing thumbnail strip.
+      var thumbs = Array.prototype.slice.call(document.querySelectorAll('.js_prod_sub .engoj-nav-item, .js_prod_sub2 .engoj-nav-item'));
+      if (thumbs.length > 1 && !main.dataset.blArrows) {
+        main.dataset.blArrows = '1';
+        var wrap = main.parentElement || main;
+        if (getComputedStyle(wrap).position === 'static') wrap.style.position = 'relative';
+        var index = 0;
+        thumbs.forEach(function (t, i) { t.addEventListener('click', function () { index = i; }); });
+        var prev = document.createElement('button');
+        var next = document.createElement('button');
+        prev.type = 'button'; next.type = 'button';
+        prev.className = 'bl-gal-arrow bl-gal-prev';
+        next.className = 'bl-gal-arrow bl-gal-next';
+        prev.setAttribute('aria-label', 'Previous image');
+        next.setAttribute('aria-label', 'Next image');
+        prev.innerHTML = '&#10094;';
+        next.innerHTML = '&#10095;';
+        prev.addEventListener('click', function (e) {
+          e.preventDefault();
+          index = (index - 1 + thumbs.length) % thumbs.length;
+          thumbs[index].click();
+        });
+        next.addEventListener('click', function (e) {
+          e.preventDefault();
+          index = (index + 1) % thumbs.length;
+          thumbs[index].click();
+        });
+        wrap.appendChild(prev);
+        wrap.appendChild(next);
+      }
+
+      // Add the video as a thumbnail with a play badge.
+      var sub = document.querySelector('.js_prod_sub, .js_prod_sub2');
+      if (!playBtn || !sub || document.querySelector('.bl-video-thumb')) return;
+
       var match = window.location.pathname.match(/\/products\/([^\/?#]+)/);
-      var handle = match ? match[1] : '';
-      var fromShopify = handle
-        ? fetch('/products/' + handle + '.js', { credentials: 'same-origin' })
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .then(mediaUrlFromProduct)
-            .catch(function () { return ''; })
-        : Promise.resolve('');
-      return fromShopify.then(function (url) {
-        return url || window.BL_PRODUCT_VIDEO_URL || '';
-      });
+      if (!match) return;
+      fetch('/products/' + match[1] + '.js', { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (p) {
+          var list = (p && p.media) || [];
+          var media = null;
+          for (var i = 0; i < list.length; i++) {
+            if (list[i].media_type === 'video' || list[i].media_type === 'external_video') { media = list[i]; break; }
+          }
+          if (!media || document.querySelector('.bl-video-thumb')) return;
+          var preview = (media.preview_image && (media.preview_image.src || media.preview_image.url)) || '';
+          var videoUrl = media.external_video_url || ((media.sources || [])[0] || {}).url || '';
+          var thumb = document.createElement('div');
+          thumb.className = 'engoj_img_variant prod_sub thumb_mg bl-video-thumb';
+          thumb.innerHTML = (preview ? '<img src="' + preview + '" alt="Product video">' : '') + '<span class="bl-play-badge">&#9654;</span>';
+          thumb.addEventListener('click', function (e) {
+            e.preventDefault();
+            if (window.jQuery && window.jQuery.fancybox && videoUrl) {
+              if (/\.mp4/i.test(videoUrl)) window.jQuery.fancybox.open({ src: videoUrl, type: 'html5video', opts: { controls: true, autoPlay: true } });
+              else window.jQuery.fancybox.open({ src: videoUrl, type: 'iframe' });
+              return;
+            }
+            var btn = document.querySelector('.btn-video');
+            if (btn) btn.click();
+          });
+          sub.appendChild(thumb);
+        })
+        .catch(function () {});
     }
 
-    function build(url) {
-      if (!url || document.querySelector('.bl-product-video, [data-wat-video]')) return true;
-      var box = document.createElement('div');
-      box.className = 'bl-product-video';
-      box.style.cssText = 'max-width:520px;margin:16px auto;border:1px solid #F3DCE5;border-radius:12px;overflow:hidden;background:#000;';
-
-      var yt = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
-      var vimeo = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
-      var media;
-      if (yt) {
-        media = document.createElement('iframe');
-        media.src = 'https://www.youtube.com/embed/' + yt[1] + '?rel=0';
-        media.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
-        media.allowFullscreen = true;
-        media.style.cssText = 'display:block;width:100%;aspect-ratio:16/9;border:0;';
-      } else if (vimeo) {
-        media = document.createElement('iframe');
-        media.src = 'https://player.vimeo.com/video/' + vimeo[1];
-        media.allow = 'autoplay; fullscreen; picture-in-picture';
-        media.allowFullscreen = true;
-        media.style.cssText = 'display:block;width:100%;aspect-ratio:16/9;border:0;';
-      } else {
-        media = document.createElement('video');
-        media.src = url;
-        media.controls = true;
-        media.playsInline = true;
-        media.preload = 'metadata';
-        media.style.cssText = 'display:block;width:100%;max-height:80vh;background:#000;';
-      }
-      box.appendChild(media);
-
-      var h1 = document.querySelector('h1');
-      if (h1 && h1.parentNode) {
-        h1.parentNode.insertBefore(box, h1.nextSibling);
-        return true;
-      }
-      var anchor = document.querySelector('.bl-product-main-media');
-      if (anchor && anchor.parentNode) {
-        anchor.parentNode.insertBefore(box, anchor.nextSibling);
-        return true;
-      }
-      var info = document.querySelector('.br-product-detail, .product-single__meta, .product__info-container, .product-info, .product-single, main');
-      if (info) {
-        info.insertBefore(box, info.firstChild);
-        return true;
-      }
-      if (document.body) {
-        document.body.appendChild(box);
-        return true;
-      }
-      return false;
-    }
-
-    function attempt() {
-      if (document.querySelector('.bl-product-video, [data-wat-video]')) return;
-      resolveUrl().then(function (url) {
-        if (window.console) console.info('[BL video]', url || 'no video URL found');
-        if (!url) return;
-        if (!build(url)) setTimeout(function () { build(url); }, 1200);
-      });
-    }
-
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attempt, { once: true });
-    else attempt();
-    [400, 1200, 2400, 4000, 7000, 10000].forEach(function (t) { setTimeout(attempt, t); });
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+    else init();
+    [600, 1500, 3000, 5000].forEach(function (t) { setTimeout(init, t); });
   })();
 </script>
