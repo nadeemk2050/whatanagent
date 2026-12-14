@@ -8283,11 +8283,47 @@ app.get('/inspect-theme', async (req, res) => {
     const productLiquid = await readAsset('templates/product.liquid').catch(() => '');
 
     let sections = [];
+    let productSettings = null;
     if (productJson) {
       try {
         const t = JSON.parse(productJson);
         sections = Object.entries(t.sections || {}).map(([id, s]) => ({ id, type: s.type }));
+        productSettings = (t.sections && t.sections.main && t.sections.main.settings) || null;
       } catch (e) { sections = []; }
+    }
+
+    const styleMap = {
+      pd_large_img: 'product-details-large-image',
+      pd_extended: 'product-extended',
+      pd_sidebar: 'product-details-sidebar',
+      pd_sticky: 'product-details-sticky',
+      pd_sticky_2: 'product-details-sticky',
+      pd_sticky_center: 'product-details-sticky-center',
+      pd_extend_background: 'product-extended',
+      pd_gallery_mordern: 'product-gallery-basic',
+      pd_gallery_mordern_2: 'product-gallery-basic',
+      pd_large_img_center: 'product-slide-center',
+      pd_slide_gallery: 'product-slide-gallery',
+      pd_sidebar_v2: 'product-details-sidebar2',
+    };
+    const chosenStyle = productSettings && productSettings.spd_style;
+    const chosenSnippet = chosenStyle ? styleMap[chosenStyle] : '';
+    let snippet = null;
+    if (chosenSnippet) {
+      try {
+        const src = await readAsset(`snippets/${chosenSnippet}.liquid`);
+        snippet = {
+          name: chosenSnippet,
+          bytes: src.length,
+          hasProductImages: /product\.images/.test(src),
+          hasProductMedia: /product\.media/.test(src),
+          hasDescription: /product\.description/.test(src),
+          hasGallery: /engoj|gallery|slider|thumb/i.test(src),
+          source: String(req.query.src || '') === '1' ? src.slice(0, 16000) : undefined,
+        };
+      } catch (e) {
+        snippet = { name: chosenSnippet, error: e.message };
+      }
     }
 
     const report = [];
@@ -8314,6 +8350,8 @@ app.get('/inspect-theme', async (req, res) => {
       layoutHasFastTheme: /brandlovers-fast-theme/.test(layout),
       productTemplate: productJson ? 'templates/product.json' : (productLiquid ? 'templates/product.liquid' : 'none'),
       productTemplateBytes: (productJson || productLiquid).length,
+      productStyle: chosenStyle || '',
+      productSnippet: snippet,
       sections: report,
     });
   } catch (err) {
