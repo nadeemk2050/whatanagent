@@ -244,6 +244,39 @@
       </div>
 
       <div class="field">
+        <label>Sticker / badge</label>
+        <div class="grid2">
+          <select id="stickerType">
+            <option value="none">None</option>
+            <option value="burst">Sale burst</option>
+            <option value="circle">% badge</option>
+            <option value="ribbon">Ribbon</option>
+            <option value="tag">Price tag</option>
+            <option value="star">Star</option>
+          </select>
+          <input type="text" id="stickerText" placeholder="SALE" maxlength="16">
+        </div>
+        <div class="grid2" style="margin-top:8px;">
+          <select id="stickerPos">
+            <option value="tr">Top right</option>
+            <option value="tl">Top left</option>
+            <option value="br">Bottom right</option>
+            <option value="bl">Bottom left</option>
+            <option value="center">Center</option>
+          </select>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <input type="range" id="stickerSize" min="8" max="46" value="22" step="1" style="flex:1;">
+            <span id="stickerSizeVal" class="meta" style="min-width:34px; text-align:right;">22%</span>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
+          <span style="font-size:11px; color:var(--muted);">Rotate</span>
+          <input type="range" id="stickerRot" min="-45" max="45" value="0" step="5" style="flex:1;">
+          <span id="stickerRotVal" class="meta" style="min-width:34px; text-align:right;">0°</span>
+        </div>
+      </div>
+
+      <div class="field">
         <label>Background images (library)</label>
         <div class="file-row">
           <input type="file" id="bgUpload" accept="image/*" multiple>
@@ -323,6 +356,7 @@
           <input type="checkbox" id="autoCutout" style="width:auto;">
           <label for="autoCutout" style="margin:0; text-transform:none; letter-spacing:0; font-size:12px; color:var(--text); font-weight:600;">Auto remove plain background</label>
         </div>
+        <button class="btn" id="aiCutoutBtn" type="button" style="width:100%; margin-top:8px;">✨ AI cut-out (beta)</button>
       </div>
 
       <div class="field">
@@ -515,6 +549,13 @@
   const logoPos = $('logoPos');
   const logoSize = $('logoSize');
   const logoSizeVal = $('logoSizeVal');
+  const stickerType = $('stickerType');
+  const stickerText = $('stickerText');
+  const stickerPos = $('stickerPos');
+  const stickerSize = $('stickerSize');
+  const stickerSizeVal = $('stickerSizeVal');
+  const stickerRot = $('stickerRot');
+  const stickerRotVal = $('stickerRotVal');
 
   let photoImg = null;
   let photoUrl = null;
@@ -1367,6 +1408,124 @@
     ctx.save(); ctx.globalAlpha = 0.96; ctx.drawImage(logoImg, x, y, lw, lh); ctx.restore();
   }
 
+  function drawStickerText(text, max, color) {
+    if (!text) return;
+    let fs = Math.round(max);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = color;
+    for (; fs > 6; fs -= 2) {
+      ctx.font = '900 ' + fs + 'px Outfit, sans-serif';
+      if (ctx.measureText(text).width <= max * 1.5) break;
+    }
+    ctx.fillText(text, 0, 0);
+    ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+  }
+  function drawSticker(W, H) {
+    const type = stickerType ? stickerType.value : 'none';
+    if (!type || type === 'none') return;
+    const M = Math.min(W, H);
+    const size = M * (Number(stickerSize ? stickerSize.value : 22) || 22) / 100;
+    const text = ((stickerText && stickerText.value) ? stickerText.value : '').trim() ||
+      (type === 'burst' ? 'SALE' : type === 'circle' ? '-50%' : type === 'ribbon' ? 'NEW' : type === 'tag' ? 'AED 99' : '');
+    const rot = (Number(stickerRot ? stickerRot.value : 0) || 0) * Math.PI / 180;
+    const pad = Math.round(M * 0.06);
+    const pos = stickerPos ? stickerPos.value : 'tr';
+    let cx, cy;
+    if (pos === 'tl') { cx = pad + size / 2; cy = pad + size / 2; }
+    else if (pos === 'tr') { cx = W - pad - size / 2; cy = pad + size / 2; }
+    else if (pos === 'bl') { cx = pad + size / 2; cy = H - pad - size / 2; }
+    else if (pos === 'br') { cx = W - pad - size / 2; cy = H - pad - size / 2; }
+    else { cx = W / 2; cy = H / 2; }
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    const accent = curPal.accent, ink = curPal.accentText;
+    ctx.shadowColor = 'rgba(0,0,0,0.35)';
+    ctx.shadowBlur = size * 0.12;
+    ctx.shadowOffsetY = size * 0.03;
+    if (type === 'burst') {
+      const spikes = 16, R = size / 2, r = R * 0.78;
+      ctx.beginPath();
+      for (let i = 0; i < spikes * 2; i++) {
+        const rad = i % 2 ? r : R; const a = (Math.PI / spikes) * i - Math.PI / 2;
+        const x = Math.cos(a) * rad, y = Math.sin(a) * rad;
+        if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      }
+      ctx.closePath(); ctx.fillStyle = accent; ctx.fill();
+      drawStickerText(text, R * 0.9, ink);
+    } else if (type === 'circle') {
+      ctx.beginPath(); ctx.arc(0, 0, size / 2, 0, Math.PI * 2); ctx.fillStyle = accent; ctx.fill();
+      ctx.lineWidth = Math.max(2, size * 0.05); ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath(); ctx.arc(0, 0, size * 0.40, 0, Math.PI * 2); ctx.stroke();
+      drawStickerText(text, size * 0.36, ink);
+    } else if (type === 'ribbon') {
+      const wdt = size * 1.7, hgt = size * 0.6;
+      ctx.fillStyle = 'rgba(0,0,0,0.18)';
+      ctx.beginPath(); ctx.moveTo(-wdt / 2, -hgt / 2); ctx.lineTo(-wdt / 2 - hgt * 0.3, 0); ctx.lineTo(-wdt / 2, hgt / 2); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(wdt / 2, -hgt / 2); ctx.lineTo(wdt / 2 + hgt * 0.3, 0); ctx.lineTo(wdt / 2, hgt / 2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = accent; ctx.fillRect(-wdt / 2, -hgt / 2, wdt, hgt);
+      drawStickerText(text, hgt * 0.42, ink);
+    } else if (type === 'tag') {
+      const wdt = size * 1.2, hgt = size * 0.7;
+      ctx.beginPath();
+      ctx.moveTo(-wdt / 2, -hgt / 2); ctx.lineTo(wdt / 2 - hgt * 0.4, -hgt / 2);
+      ctx.lineTo(wdt / 2, 0); ctx.lineTo(wdt / 2 - hgt * 0.4, hgt / 2);
+      ctx.lineTo(-wdt / 2, hgt / 2); ctx.closePath();
+      ctx.fillStyle = accent; ctx.fill();
+      ctx.beginPath(); ctx.arc(wdt / 2 - hgt * 0.55, 0, hgt * 0.08, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fill();
+      drawStickerText(text, hgt * 0.42, ink);
+    } else if (type === 'star') {
+      const spikes = 5, R = size / 2, r = R * 0.45;
+      ctx.beginPath();
+      for (let i = 0; i < spikes * 2; i++) {
+        const rad = i % 2 ? r : R; const a = (Math.PI / spikes) * i - Math.PI / 2;
+        const x = Math.cos(a) * rad, y = Math.sin(a) * rad; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      }
+      ctx.closePath(); ctx.fillStyle = accent; ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  async function aiCutoutAll() {
+    if (!productItems.length) { toast('Add products first'); return; }
+    const btn = $('aiCutoutBtn');
+    if (btn) btn.disabled = true;
+    setStatus('✨ Loading AI cut-out model…');
+    let removeBackground = null;
+    try {
+      const mod = await import('https://esm.sh/@imgly/background-removal@1.5.5');
+      removeBackground = mod.removeBackground || (mod.default && mod.default.removeBackground);
+    } catch (e) { removeBackground = null; }
+    if (!removeBackground) {
+      for (let k = 0; k < productItems.length; k++) {
+        const it = productItems[k];
+        if (!it.cutCanvas) { try { const cc = computeCutout(it.img); if (cc) { it.cutCanvas = cc; it.cutout = true; } } catch (_) {} }
+      }
+      renderProductThumbs(); render(); setStatus('');
+      if (btn) btn.disabled = false;
+      toast('AI model unavailable — used basic cut-out', true);
+      return;
+    }
+    let done = 0;
+    for (let k = 0; k < productItems.length; k++) {
+      setStatus('✨ AI cutting out ' + (k + 1) + '/' + productItems.length + '…');
+      const it = productItems[k];
+      try {
+        const blob = await removeBackground(it.url);
+        const bmp = await createImageBitmap(blob);
+        it.cutCanvas = bmp; it.cutout = true; done++;
+      } catch (e) { /* keep existing */ }
+    }
+    if (!done) {
+      for (let k = 0; k < productItems.length; k++) {
+        const it = productItems[k];
+        if (!it.cutCanvas) { try { const cc = computeCutout(it.img); if (cc) { it.cutCanvas = cc; it.cutout = true; } } catch (_) {} }
+      }
+    }
+    renderProductThumbs(); render(); setStatus('');
+    if (btn) btn.disabled = false;
+    toast(done ? ('AI cut-out done (' + done + ')') : 'AI unavailable — used basic cut-out', !done);
+  }
+
   // ---- main render -------------------------------------------------------
   function render() {
     const size = SIZES[sizeSel.value] || SIZES.square;
@@ -1409,6 +1568,7 @@
     }
 
     drawLogo(W, H);
+    drawSticker(W, H);
     applyShapeMask(bannerShape ? bannerShape.value : 'rect', W, H);
 
     $('meta').textContent = W + '×' + H + ' · ' + layoutSel.value + ' · ' + curPal.name;
@@ -1434,7 +1594,12 @@
       products: productItems.map(function (p) { return { img: p.img, url: p.url, name: p.name, caption: p.caption, rotate: p.rotate, cutout: p.cutout, cutCanvas: p.cutCanvas }; }),
       photoImg: photoImg, photoUrl: photoUrl,
       logoImg: logoImg, logoUrl: logoUrl,
-      shape: bannerShape ? bannerShape.value : 'rect'
+      shape: bannerShape ? bannerShape.value : 'rect',
+      stickerType: stickerType ? stickerType.value : 'none',
+      stickerText: stickerText ? stickerText.value : '',
+      stickerPos: stickerPos ? stickerPos.value : 'tr',
+      stickerSize: stickerSize ? stickerSize.value : '22',
+      stickerRot: stickerRot ? stickerRot.value : '0'
     };
   }
   function applyState(s) {
@@ -1466,6 +1631,11 @@
     logoImg = s.logoImg || null;
     logoUrl = s.logoUrl || null;
     if (bannerShape) bannerShape.value = s.shape || 'rect';
+    if (stickerType) stickerType.value = s.stickerType || 'none';
+    if (stickerText) stickerText.value = s.stickerText || '';
+    if (stickerPos) stickerPos.value = s.stickerPos || 'tr';
+    if (stickerSize) { stickerSize.value = s.stickerSize || 22; if (stickerSizeVal) stickerSizeVal.textContent = (s.stickerSize || 22) + '%'; }
+    if (stickerRot) { stickerRot.value = s.stickerRot || 0; if (stickerRotVal) stickerRotVal.textContent = (s.stickerRot || 0) + '°'; }
     renderProductThumbs();
     render();
     suppressHist = false;
@@ -1492,7 +1662,8 @@
         vertical: s.vertical, size: s.size, theme: s.theme, layout: s.layout, language: s.language,
         fields: s.fields, bgStyle: s.bgStyle, photoFilter: s.photoFilter, scrim: s.scrim, grain: s.grain, vignette: s.vignette,
         productSizeMode: s.productSizeMode, productScale: s.productScale, productLayout: s.productLayout,
-        productCardStyle: s.productCardStyle, productSpacing: s.productSpacing, shape: s.shape
+        productCardStyle: s.productCardStyle, productSpacing: s.productSpacing, shape: s.shape,
+        stickerType: s.stickerType, stickerText: s.stickerText, stickerPos: s.stickerPos, stickerSize: s.stickerSize, stickerRot: s.stickerRot
       };
       localStorage.setItem('wat_banner_state', JSON.stringify(light));
     } catch (e) {}
@@ -1813,6 +1984,7 @@
     if (vignetteRange) { vignetteRange.value = 0; vignetteVal.textContent = '0%'; }
     if (autoCutout) autoCutout.checked = false;
     if (bannerShape) bannerShape.value = 'rect';
+    if (stickerType) { stickerType.value = 'none'; stickerText.value = ''; stickerPos.value = 'tr'; stickerSize.value = 22; stickerRot.value = 0; if (stickerSizeVal) stickerSizeVal.textContent = '22%'; if (stickerRotVal) stickerRotVal.textContent = '0°'; }
     logoImg = null; logoUrl = null;
     photoUrl = null;
     render();
@@ -2001,6 +2173,13 @@
     if ($('removeLogo')) $('removeLogo').addEventListener('click', function () { logoImg = null; logoUrl = null; if (logoInput) logoInput.value = ''; render(); });
     if (logoPos) logoPos.addEventListener('change', render);
     if (logoSize) logoSize.addEventListener('input', function () { if (logoSizeVal) logoSizeVal.textContent = logoSize.value + '%'; render(); });
+
+    if (stickerType) stickerType.addEventListener('change', render);
+    if (stickerText) stickerText.addEventListener('input', render);
+    if (stickerPos) stickerPos.addEventListener('change', render);
+    if (stickerSize) stickerSize.addEventListener('input', function () { if (stickerSizeVal) stickerSizeVal.textContent = stickerSize.value + '%'; render(); });
+    if (stickerRot) stickerRot.addEventListener('input', function () { if (stickerRotVal) stickerRotVal.textContent = stickerRot.value + '°'; render(); });
+    if ($('aiCutoutBtn')) $('aiCutoutBtn').addEventListener('click', aiCutoutAll);
 
     $('suggestBtn').addEventListener('click', suggestCopy);
     $('downloadPng').addEventListener('click', downloadPng);
