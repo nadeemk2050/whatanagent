@@ -31,6 +31,7 @@ import { registerOfficeRoutes, maybeStaffDailyReport } from './officeApi.mjs';
 import { registerWorkshopRoutes, hydrateAppNames } from './workshopApi.mjs';
 import { registerAppProcessRoutes } from './appProcessApi.mjs';
 import { registerPricesRoutes } from './pricesApi.mjs';
+import { registerBannerRoutes } from './bannerApi.mjs';
 import { registerRuleBookRoutes } from './ruleBookApi.mjs';
 import { registerBusinessRoutes } from './businessTankApi.mjs';
 import { registerAlignRoutes } from './alignApi.mjs';
@@ -250,6 +251,9 @@ hydrateAppNames(db);
 // 📋 WhatAnAgent App Processes (app to-do, completed, owner/AI suggestions)
 registerAppProcessRoutes(app, db);
 registerPricesRoutes(app, db);
+// 🎨 Banner Studio — template-composited offer banners (canvas in the browser,
+// JSON presets + WebP output on disk). Optional AI copy only; no media render.
+registerBannerRoutes(app, db);
 // Ã°Å¸â€œâ€“ Rule Book (app-wide rules for every AI, starting with the Roman Hindi/Urdu rule)
 registerRuleBookRoutes(app, db);
 registerBusinessRoutes(app, db);

@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎨 Banner Studio — WhatAnAgent</title>
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+<script>
+/* Forward API calls to the production backend when this page is served from
+   Firebase Hosting (or any host that is not the Render/VPS origin). Images are
+   resolved with window.API_ORIGIN directly since <img> is not affected by the
+   fetch rewrite below. Same pattern as trade.html. */
+(function () {
+  var RENDER = 'https://whatanagent.duckdns.org';
+  window.API_ORIGIN = (location.origin === RENDER) ? '' : RENDER;
+  if (location.origin === RENDER) return;
+  var API_BASE = RENDER + '/';
+  var origFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    if (typeof input === 'string') {
+      if (input.indexOf('/api/') === 0 || input.indexOf('api/') === 0) {
+        input = API_BASE + (input.charAt(0) === '/' ? input.slice(1) : input);
+      }
+    } else if (input && input.url) {
+      try {
+        var u = new URL(input.url, location.origin);
+        if (u.pathname.indexOf('/api/') === 0 || u.pathname.indexOf('api/') === 0) {
+          input = new Request(API_BASE + (u.pathname.charAt(0) === '/' ? u.pathname.slice(1) : u.pathname) + u.search, input);
+        }
+      } catch (e) {}
+    }
+    return origFetch(input, init);
+  };
+})();
+</script>
+<style>
+  :root{
+    --bg:#0b1120; --panel:rgba(15,23,42,0.85); --panel2:rgba(30,41,59,0.55);
+    --line:rgba(51,65,85,0.7); --text:#f8fafc; --muted:#94a3b8;
+    --accent:#db2777; --accent2:#f472b6; --ok:#10b981; --warn:#f59e0b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:'Outfit',system-ui,sans-serif; color:var(--text); background:var(--bg);
+    background-image:radial-gradient(at 0% 0%,rgba(219,39,119,0.10) 0,transparent 45%),
+                     radial-gradient(at 100% 0%,rgba(56,189,248,0.08) 0,transparent 45%),
+                     radial-gradient(at 50% 100%,rgba(16,185,129,0.07) 0,transparent 45%);
+    min-height:100vh;
+  }
+  header{
+    display:flex; align-items:center; justify-content:space-between; gap:14px;
+    padding:14px 20px; border-bottom:1px solid var(--line);
+    background:rgba(11,17,32,0.85); backdrop-filter:blur(8px); position:sticky; top:0; z-index:20;
+  }
+  header h1{font-size:19px; font-weight:800; letter-spacing:0.2px; display:flex; align-items:center; gap:9px}
+  header h1 .dot{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent)}
+  .head-actions{display:flex; gap:8px; align-items:center}
+  a.back{color:var(--muted); text-decoration:none; font-size:13px; font-weight:600; padding:8px 13px; border:1px solid var(--line); border-radius:9px}
+  a.back:hover{color:var(--text); border-color:var(--accent)}
+  .wrap{max-width:1500px; margin:0 auto; padding:20px}
+  .layout{display:grid; grid-template-columns:360px 1fr; gap:18px; align-items:start}
+  @media(max-width:980px){ .layout{grid-template-columns:1fr} }
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px}
+  .field{margin-bottom:12px}
+  .field:last-child{margin-bottom:0}
+  .field label{display:block; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.6px; color:var(--muted); margin-bottom:5px}
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+  input[type=text], textarea, select, input[type=file]{
+    width:100%; background:var(--panel2); color:var(--text); border:1px solid var(--line);
+    border-radius:9px; padding:9px 11px; font-family:inherit; font-size:13.5px; outline:none;
+  }
+  input:focus, textarea:focus, select:focus{border-color:var(--accent); box-shadow:0 0 0 3px rgba(219,39,119,0.15)}
+  textarea{resize:vertical; min-height:52px}
+  input[type=file]{padding:7px; font-size:12px}
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:pointer;
+    background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:9px;
+    padding:9px 12px; font-family:inherit; font-size:13px; font-weight:700; white-space:nowrap;
+  }
+  .btn:hover{border-color:var(--accent)}
+  .btn:disabled{opacity:0.5; cursor:not-allowed}
+  .btn.primary{background:linear-gradient(135deg,var(--accent),#a21caf); border-color:transparent}
+  .btn.ai{background:linear-gradient(135deg,#7c3aed,#2563eb); border-color:transparent}
+  .btn.ghost{background:transparent; color:var(--muted)}
+  .file-row{display:flex; gap:8px}
+  .file-row input{flex:1}
+  .ai-block{border:1px solid var(--line); border-radius:11px; padding:11px; margin-top:4px; background:rgba(124,58,237,0.06)}
+  .ai-block .grid2{margin-bottom:8px}
+  .ai-note{font-size:11px; color:var(--muted); margin-top:6px}
+  .actions{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:6px}
+  .actions .wide{grid-column:1 / -1}
+  .stage-head{display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap}
+  .meta{font-size:12.5px; color:var(--muted); font-weight:600}
+  .status{font-size:12.5px; font-weight:700; color:var(--accent2); min-height:16px}
+  .canvas-wrap{
+    display:flex; justify-content:center; align-items:center; padding:14px; border-radius:16px; min-height:320px;
+    background:repeating-conic-gradient(#141b29 0% 25%, #1a2233 0% 50%) 50%/24px 24px;
+    border:1px solid var(--line);
+  }
+  canvas{max-width:100%; max-height:74vh; width:auto; height:auto; border-radius:10px; box-shadow:0 22px 55px rgba(0,0,0,0.55); background:#111}
+  .lib{display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:18px}
+  @media(max-width:800px){ .lib{grid-template-columns:1fr} }
+  .lib h3{font-size:13.5px; font-weight:800; margin-bottom:10px; color:var(--muted); text-transform:uppercase; letter-spacing:0.6px}
+  .tpl-list{display:flex; flex-direction:column; gap:8px; max-height:340px; overflow:auto}
+  .tpl{display:flex; align-items:center; gap:8px; background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:8px 10px}
+  .tpl .info{flex:1; min-width:0}
+  .tpl .info b{display:block; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .tpl .info span{font-size:11px; color:var(--muted)}
+  .tpl button{font-size:11px; padding:5px 9px}
+  .gallery{display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:10px; max-height:340px; overflow:auto}
+  .gallery a{display:block; border-radius:9px; overflow:hidden; border:1px solid var(--line); background:#000; position:relative}
+  .gallery img{width:100%; height:100%; object-fit:cover; display:block; aspect-ratio:1/1}
+  .empty{color:var(--muted); font-size:12.5px; padding:10px 0; line-height:1.5}
+  .hint{font-size:11.5px; color:var(--muted); line-height:1.5; margin-top:10px}
+  .toast{position:fixed; right:18px; bottom:18px; background:#111827; border:1px solid var(--line); color:var(--text);
+    padding:12px 16px; border-radius:11px; font-size:13px; font-weight:600; box-shadow:0 18px 40px rgba(0,0,0,0.5);
+    opacity:0; transform:translateY(10px); transition:all .25s; z-index:60; max-width:70vw}
+  .toast.show{opacity:1; transform:translateY(0)}
+  .toast.err{border-color:#7f1d1d; color:#fecaca}
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="dot"></span> Banner Studio <span style="font-size:11px;font-weight:600;color:var(--muted)">· template compositor</span></h1>
+  <div class="head-actions">
+    <a class="back" href="/admin.html">← Dashboard</a>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="layout">
+    <!-- CONTROLS -->
+    <section class="card">
+      <div class="grid2">
+        <div class="field">
+          <label>Category</label>
+          <select id="vertical">
+            <option value="cosmetics">💄 Cosmetics</option>
+            <option value="grocery">🛒 Grocery</option>
+            <option value="property">🏠 Property</option>
+            <option value="cars">🚗 Cars</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Size</label>
+          <select id="size"></select>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="field">
+          <label>Theme</label>
+          <select id="theme"></select>
+        </div>
+        <div class="field">
+          <label>Layout</label>
+          <select id="layout">
+            <option value="panel">Panel (card)</option>
+            <option value="full">Full-bleed</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Language</label>
+        <select id="language">
+          <option value="en">English</option>
+          <option value="ar">العربية (Arabic)</option>
+          <option value="ur">اردو (Urdu)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>Photo (optional)</label>
+        <div class="file-row">
+          <input type="file" id="photo" accept="image/*">
+          <button class="btn ghost" id="removePhoto" title="Remove photo" type="button">✕</button>
+        </div>
+        <div class="hint">No photo → a clean gradient background is used.</div>
+      </div>
+
+      <div class="field">
+        <label>Brand</label>
+        <input type="text" id="brand" placeholder="e.g. Glow Beauty" maxlength="60">
+      </div>
+      <div class="field">
+        <label>Badge</label>
+        <input type="text" id="badge" placeholder="e.g. 30% OFF" maxlength="40">
+      </div>
+      <div class="field">
+        <label>Headline</label>
+        <textarea id="headline" placeholder="Big offer line" maxlength="160"></textarea>
+      </div>
+      <div class="field">
+        <label>Subheadline</label>
+        <textarea id="subheadline" placeholder="Supporting detail" maxlength="220"></textarea>
+      </div>
+      <div class="field">
+        <label>Call to action</label>
+        <input type="text" id="cta" placeholder="Shop Now" maxlength="60">
+      </div>
+
+      <div class="field">
+        <label>AI copy (optional)</label>
+        <div class="ai-block">
+          <div class="grid2">
+            <input type="text" id="offer" placeholder="Offer / product" maxlength="200">
+            <input type="text" id="price" placeholder="Price / discount" maxlength="40">
+          </div>
+          <button class="btn ai wide" id="suggestBtn" style="width:100%" type="button">✨ Suggest copy</button>
+          <div class="ai-note">Uses Qwen (text only) — a few hundred tokens, fractions of a cent.</div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn wide" id="downloadPng" type="button">⬇ Download PNG</button>
+        <button class="btn" id="downloadWebp" type="button">⬇ WebP</button>
+        <button class="btn primary" id="saveVps" type="button">☁ Save to server</button>
+        <button class="btn" id="saveTpl" type="button">💾 Save template</button>
+        <button class="btn ghost" id="resetBtn" type="button">↺ Reset</button>
+      </div>
+    </section>
+
+    <!-- STAGE -->
+    <section class="card">
+      <div class="stage-head">
+        <div class="meta" id="meta">—</div>
+        <div class="status" id="status"></div>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="canvas" width="1080" height="1080"></canvas>
+      </div>
+      <div class="hint">Everything is composited in your browser — no server render, no FFmpeg, no AI image cost.</div>
+    </section>
+  </div>
+
+  <div class="lib">
+    <section class="card">
+      <h3>Saved templates</h3>
+      <div class="tpl-list" id="tplList"><div class="empty">Loading…</div></div>
+    </section>
+    <section class="card">
+      <h3>Saved banners</h3>
+      <div class="gallery" id="gallery"><div class="empty">Loading…</div></div>
+    </section>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---- constants ---------------------------------------------------------
+  const SIZES = {
+    square: { key: 'square', label: 'Square · 1080×1080', w: 1080, h: 1080 },
+    story:  { key: 'story',  label: 'Story · 1080×1920',  w: 1080, h: 1920 },
+    hero:   { key: 'hero',   label: 'Hero · 1920×600',    w: 1920, h: 600  }
+  };
+  const PALETTES = {
+    cosmetics: [
+      { id: 'rose', name: 'Rose Bloom', from: '#db2777', to: '#a21caf', accent: '#f472b6', accentText: '#3b0a2a' },
+      { id: 'gold', name: 'Golden Hour', from: '#b45309', to: '#f59e0b', accent: '#fde68a', accentText: '#3a2503' },
+      { id: 'plum', name: 'Plum Luxe', from: '#6d28d9', to: '#be185d', accent: '#e879f9', accentText: '#2e0633' }
+    ],
+    grocery: [
+      { id: 'fresh', name: 'Fresh Green', from: '#047857', to: '#10b981', accent: '#a7f3d0', accentText: '#053a2a' },
+      { id: 'lime', name: 'Zesty Lime', from: '#4d7c0f', to: '#84cc16', accent: '#d9f99d', accentText: '#26350a' },
+      { id: 'harvest', name: 'Harvest', from: '#b45309', to: '#65a30d', accent: '#fcd34d', accentText: '#3a2503' }
+    ],
+    property: [
+      { id: 'navy', name: 'Navy Estate', from: '#1e3a8a', to: '#2563eb', accent: '#93c5fd', accentText: '#0b1e46' },
+      { id: 'teal', name: 'Teal Living', from: '#0f766e', to: '#0d9488', accent: '#99f6e4', accentText: '#08322f' },
+      { id: 'slate', name: 'Slate Modern', from: '#334155', to: '#475569', accent: '#cbd5e1', accentText: '#111827' }
+    ],
+    cars: [
+      { id: 'carbon', name: 'Carbon', from: '#111827', to: '#374151', accent: '#f97316', accentText: '#111827' },
+      { id: 'inferno', name: 'Inferno', from: '#991b1b', to: '#f97316', accent: '#fde68a', accentText: '#3a1503' },
+      { id: 'midnight', name: 'Midnight', from: '#0f172a', to: '#1d4ed8', accent: '#60a5fa', accentText: '#0a1a3a' }
+    ]
+  };
+  const PANEL = { bg: 'rgba(255,255,255,0.94)', ink: '#0f172a', ink2: '#475569', pillBorder: 'rgba(15,23,42,0.22)' };
+
+  // ---- dom ---------------------------------------------------------------
+  const $ = id => document.getElementById(id);
+  const canvas = $('canvas');
+  const ctx = canvas.getContext('2d');
+  const verticalSel = $('vertical');
+  const sizeSel = $('size');
+  const themeSel = $('theme');
+  const layoutSel = $('layout');
+  const languageSel = $('language');
+
+  let photoImg = null;
+  let isRTL = false;
+  let fields = { brand: '', headline: '', subheadline: '', badge: '', cta: '', language: 'en' };
+  let curPal = PALETTES.cosmetics[0];
+
+  // ---- token / api -------------------------------------------------------
+  function adminToken() { try { return localStorage.getItem('wat_admin_token') || ''; } catch (e) { return ''; } }
+  function setAdminToken(t) { try { localStorage.setItem('wat_admin_token', t || ''); } catch (e) {} }
+
+  // Shared across concurrent 401s so a tokenless owner is prompted only once.
+  let tokenPromptPromise = null;
+  function promptToken() {
+    if (tokenPromptPromise) return tokenPromptPromise;
+    tokenPromptPromise = Promise.resolve().then(function () {
+      const nt = window.prompt('Admin token required. Paste your ADMIN_TOKEN:');
+      if (nt && nt.trim()) { setAdminToken(nt.trim()); return true; }
+      return false;
+    }).then(function (r) { tokenPromptPromise = null; return r; });
+    return tokenPromptPromise;
+  }
+
+  async function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+    const t = adminToken();
+    if (t) opts.headers['x-admin-token'] = t;
+    let res;
+    try { res = await fetch(path, opts); }
+    catch (e) { throw new Error('Network error: ' + e.message); }
+    if (res.status === 401) {
+      const got = await promptToken();
+      if (got) {
+        opts.headers['x-admin-token'] = adminToken();
+        res = await fetch(path, opts);
+      }
+    }
+    return res;
+  }
+  async function apiJson(path, opts) {
+    const res = await api(path, opts);
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || ('HTTP ' + res.status));
+    return j;
+  }
+
+  // ---- utils -------------------------------------------------------------
+  function esc(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function slug(v) {
+    return String(v || 'banner').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'banner';
+  }
+  let toastTimer = null;
+  function toast(msg, isErr) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.className = 'toast show' + (isErr ? ' err' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 3400);
+  }
+  function setStatus(msg) { $('status').textContent = msg || ''; }
+
+  function rr(x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  function readFields() {
+    return {
+      brand: $('brand').value,
+      headline: $('headline').value,
+      subheadline: $('subheadline').value,
+      badge: $('badge').value,
+      cta: $('cta').value,
+      language: languageSel.value
+    };
+  }
+
+  // ---- palettes / selects ------------------------------------------------
+  function currentPalette() {
+    const list = PALETTES[verticalSel.value] || PALETTES.cosmetics;
+    const found = list.find(p => p.id === themeSel.value);
+    return found || list[0];
+  }
+  function populateThemes() {
+    const list = PALETTES[verticalSel.value] || PALETTES.cosmetics;
+    const keep = themeSel.value;
+    themeSel.innerHTML = '';
+    list.forEach(p => {
+      const o = document.createElement('option');
+      o.value = p.id; o.textContent = p.name;
+      themeSel.appendChild(o);
+    });
+    if (list.some(p => p.id === keep)) themeSel.value = keep;
+    else themeSel.value = list[0].id;
+  }
+  function populateSizes() {
+    sizeSel.innerHTML = '';
+    Object.keys(SIZES).forEach(k => {
+      const o = document.createElement('option');
+      o.value = k; o.textContent = SIZES[k].label;
+      sizeSel.appendChild(o);
+    });
+  }
+
+  // ---- typography metrics / text wrapping --------------------------------
+  function metrics(W, H) {
+    const portrait = H > W * 1.2;
+    const wide = W / H > 2;
+    if (wide) {
+      return { pad: Math.round(H * 0.11), brand: Math.round(H * 0.055), badge: Math.round(H * 0.07),
+               headline: Math.round(H * 0.17), sub: Math.round(H * 0.08), cta: Math.round(H * 0.075) };
+    }
+    if (portrait) {
+      return { pad: Math.round(W * 0.07), brand: Math.round(W * 0.028), badge: Math.round(W * 0.04),
+               headline: Math.round(W * 0.095), sub: Math.round(W * 0.042), cta: Math.round(W * 0.04) };
+    }
+    return { pad: Math.round(W * 0.065), brand: Math.round(W * 0.03), badge: Math.round(W * 0.036),
+             headline: Math.round(W * 0.078), sub: Math.round(W * 0.036), cta: Math.round(W * 0.036) };
+  }
+  function scaleMetrics(m, k) {
+    const out = {};
+    Object.keys(m).forEach(key => out[key] = Math.max(6, Math.round(m[key] * k)));
+    return out;
+  }
+  function wrapWith(text, size, maxW) {
+    ctx.font = '800 ' + size + 'px Outfit, sans-serif';
+    const words = String(text || '').split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const lines = [];
+    let cur = '';
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      const test = cur ? cur + ' ' + w : w;
+      if (!cur || ctx.measureText(test).width <= maxW) cur = test;
+      else { lines.push(cur); cur = w; }
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  }
+
+  // ---- plan builder (measure once, then draw) ----------------------------
+  function buildPlan(box, m, maxLines) {
+    const maxW = box.w;
+    const plan = [];
+    if (fields.brand.trim()) {
+      ctx.font = '700 ' + m.brand + 'px Outfit, sans-serif';
+      const w = ctx.measureText(fields.brand).width;
+      plan.push({ kind: 'brand', text: fields.brand, size: m.brand, h: Math.round(m.brand * 1.9), w: Math.round(w + m.brand * 1.4) });
+    }
+    if (fields.badge.trim()) {
+      ctx.font = '800 ' + m.badge + 'px Outfit, sans-serif';
+      const w = ctx.measureText(fields.badge).width;
+      plan.push({ kind: 'badge', text: fields.badge, size: m.badge, h: Math.round(m.badge * 1.8), w: Math.round(w + m.badge * 1.6) });
+    }
+    if (fields.headline.trim()) {
+      let hs = m.headline;
+      let lines = wrapWith(fields.headline, hs, maxW);
+      let guard = 0;
+      while (lines.length > maxLines && hs > m.headline * 0.5 && guard < 40) {
+        hs -= Math.max(1, Math.round(m.headline * 0.06));
+        lines = wrapWith(fields.headline, hs, maxW);
+        guard++;
+      }
+      const lineH = hs * 1.14;
+      plan.push({ kind: 'headline', lines: lines, size: hs, lineH: lineH, h: Math.round(lines.length * lineH) });
+    }
+    if (fields.subheadline.trim()) {
+      const sl = wrapWith(fields.subheadline, m.sub, maxW);
+      const lineH = m.sub * 1.3;
+      plan.push({ kind: 'sub', lines: sl, size: m.sub, lineH: lineH, h: Math.round(sl.length * lineH) });
+    }
+    if (fields.cta.trim()) {
+      ctx.font = '800 ' + m.cta + 'px Outfit, sans-serif';
+      const w = ctx.measureText(fields.cta).width;
+      plan.push({ kind: 'cta', text: fields.cta, size: m.cta, h: Math.round(m.cta * 2.0), w: Math.round(w + m.cta * 2.4) });
+    }
+    return plan;
+  }
+  function fitPlan(box, m, maxLines) {
+    for (let k = 1.0; k >= 0.5; k -= 0.06) {
+      const mm = scaleMetrics(m, k);
+      const plan = buildPlan(box, mm, maxLines);
+      const gap = Math.round(mm.headline * 0.3);
+      let total = 0;
+      for (let i = 0; i < plan.length; i++) total += plan[i].h;
+      total += gap * Math.max(0, plan.length - 1);
+      if (total <= box.h) return { plan: plan, gap: gap };
+    }
+    const mm = scaleMetrics(m, 0.5);
+    const plan = buildPlan(box, mm, maxLines);
+    return { plan: plan, gap: Math.round(mm.headline * 0.3) };
+  }
+  function drawPlan(result, box, style, valign) {
+    const plan = result.plan, gap = result.gap;
+    if (!plan.length) return;
+    const align = isRTL ? 'right' : 'left';
+    const anchor = align === 'right' ? box.x + box.w : box.x;
+    let total = 0;
+    for (let i = 0; i < plan.length; i++) total += plan[i].h;
+    total += gap * Math.max(0, plan.length - 1);
+    let y = box.y;
+    if (valign === 'center') y = box.y + Math.max(0, (box.h - total) / 2);
+    else if (valign === 'bottom') y = box.y + Math.max(0, box.h - total);
+
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+
+    for (let i = 0; i < plan.length; i++) {
+      const it = plan[i];
+      if (it.kind === 'headline') {
+        ctx.font = '800 ' + it.size + 'px Outfit, sans-serif';
+        ctx.fillStyle = style.ink;
+        for (let j = 0; j < it.lines.length; j++) {
+          ctx.fillText(it.lines[j], anchor, y + it.lineH * (j + 0.5));
+        }
+      } else if (it.kind === 'sub') {
+        ctx.font = '500 ' + it.size + 'px Outfit, sans-serif';
+        ctx.fillStyle = style.ink2;
+        for (let j = 0; j < it.lines.length; j++) {
+          ctx.fillText(it.lines[j], anchor, y + it.lineH * (j + 0.5));
+        }
+      } else if (it.kind === 'brand') {
+        const px = align === 'right' ? anchor - it.w : anchor;
+        rr(px, y, it.w, it.h, it.h / 2);
+        ctx.lineWidth = Math.max(1, it.h * 0.06);
+        ctx.strokeStyle = style.pillBorder;
+        ctx.stroke();
+        ctx.font = '700 ' + it.size + 'px Outfit, sans-serif';
+        ctx.fillStyle = style.ink;
+        const tx = align === 'right' ? px + it.w - it.h * 0.62 : px + it.h * 0.62;
+        ctx.fillText(it.text, tx, y + it.h / 2);
+      } else if (it.kind === 'badge' || it.kind === 'cta') {
+        const px = align === 'right' ? anchor - it.w : anchor;
+        rr(px, y, it.w, it.h, it.h / 2);
+        ctx.fillStyle = curPal.accent;
+        ctx.fill();
+        ctx.font = '800 ' + it.size + 'px Outfit, sans-serif';
+        ctx.fillStyle = curPal.accentText;
+        const inset = it.h * (it.kind === 'cta' ? 0.72 : 0.62);
+        const tx = align === 'right' ? px + it.w - inset : px + inset;
+        ctx.fillText(it.text, tx, y + it.h / 2);
+      }
+      y += it.h + gap;
+    }
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  // ---- layouts -----------------------------------------------------------
+  function drawCover(img, W, H) {
+    const ir = img.width / img.height, cr = W / H;
+    let dw, dh;
+    if (ir > cr) { dh = H; dw = H * ir; } else { dw = W; dh = W / ir; }
+    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  }
+
+  function drawPanelLayout(m, W, H) {
+    const wide = W / H > 2;
+    const portrait = H > W * 1.2;
+    let panelRect;
+    if (wide) {
+      const ph = H - 2 * m.pad;
+      panelRect = { x: m.pad, y: m.pad, w: Math.round(W * 0.52), h: ph, r: Math.min(ph * 0.06, 42) };
+    } else if (portrait) {
+      const ph = Math.round(H * 0.40);
+      panelRect = { x: m.pad, y: H - m.pad - ph, w: W - 2 * m.pad, h: ph, r: 36 };
+    } else {
+      const ph = Math.round(H * 0.46);
+      panelRect = { x: m.pad, y: H - m.pad - ph, w: W - 2 * m.pad, h: ph, r: 36 };
+    }
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.35)';
+    ctx.shadowBlur = W * 0.03;
+    ctx.shadowOffsetY = W * 0.012;
+    rr(panelRect.x, panelRect.y, panelRect.w, panelRect.h, panelRect.r);
+    ctx.fillStyle = PANEL.bg;
+    ctx.fill();
+    ctx.restore();
+
+    const inner = Math.round(Math.min(panelRect.w, panelRect.h) * 0.085);
+    const box = { x: panelRect.x + inner, y: panelRect.y + inner, w: panelRect.w - 2 * inner, h: panelRect.h - 2 * inner };
+    const maxLines = wide ? 2 : (portrait ? 4 : 3);
+    const result = fitPlan(box, m, maxLines);
+    drawPlan(result, box, { ink: PANEL.ink, ink2: PANEL.ink2, pillBorder: PANEL.pillBorder }, 'center');
+  }
+
+  function drawFullLayout(m, W, H) {
+    const wide = W / H > 2;
+    const portrait = H > W * 1.2;
+    let grad;
+    if (wide) {
+      grad = ctx.createLinearGradient(0, 0, W * 0.72, 0);
+      grad.addColorStop(0, 'rgba(0,0,0,0.80)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+    } else {
+      grad = ctx.createLinearGradient(0, H * 0.30, 0, H);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(1, 'rgba(0,0,0,0.82)');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    if (!photoImg) { ctx.fillStyle = 'rgba(0,0,0,0.10)'; ctx.fillRect(0, 0, W, H); }
+
+    let box, valign, maxLines;
+    if (wide) {
+      box = { x: m.pad, y: m.pad, w: Math.round(W * 0.60), h: H - 2 * m.pad };
+      valign = 'center'; maxLines = 2;
+    } else if (portrait) {
+      box = { x: m.pad, y: Math.round(H * 0.52), w: W - 2 * m.pad, h: Math.round(H * 0.48) - m.pad };
+      valign = 'bottom'; maxLines = 4;
+    } else {
+      box = { x: m.pad, y: Math.round(H * 0.50), w: W - 2 * m.pad, h: Math.round(H * 0.50) - m.pad };
+      valign = 'bottom'; maxLines = 3;
+    }
+    const result = fitPlan(box, m, maxLines);
+    drawPlan(result, box, { ink: '#ffffff', ink2: 'rgba(255,255,255,0.86)', pillBorder: 'rgba(255,255,255,0.6)' }, valign);
+  }
+
+  // ---- main render -------------------------------------------------------
+  function render() {
+    const size = SIZES[sizeSel.value] || SIZES.square;
+    curPal = currentPalette();
+    fields = readFields();
+    isRTL = fields.language === 'ar' || fields.language === 'ur';
+
+    const W = size.w, H = size.h;
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    ctx.clearRect(0, 0, W, H);
+
+    if (photoImg) {
+      drawCover(photoImg, W, H);
+    } else {
+      const g = ctx.createLinearGradient(0, 0, W, H);
+      g.addColorStop(0, curPal.from);
+      g.addColorStop(1, curPal.to);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      const rg = ctx.createRadialGradient(W * 0.2, H * 0.15, 0, W * 0.2, H * 0.15, Math.max(W, H) * 0.9);
+      rg.addColorStop(0, 'rgba(255,255,255,0.18)');
+      rg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    const m = metrics(W, H);
+    if (layoutSel.value === 'full') drawFullLayout(m, W, H);
+    else drawPanelLayout(m, W, H);
+
+    $('meta').textContent = W + '×' + H + ' · ' + layoutSel.value + ' · ' + curPal.name;
+  }
+
+  // ---- template library --------------------------------------------------
+  async function loadTemplates() {
+    const box = $('tplList');
+    try {
+      const j = await apiJson('/api/banner/templates');
+      const list = j.templates || [];
+      if (!list.length) { box.innerHTML = '<div class="empty">No saved templates yet. Fill the form and press “Save template”.</div>'; return; }
+      list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      box.innerHTML = '';
+      list.forEach(t => {
+        const el = document.createElement('div');
+        el.className = 'tpl';
+        el.innerHTML =
+          '<div class="info"><b>' + esc(t.name || 'Untitled') + '</b>' +
+          '<span>' + esc(t.vertical) + ' · ' + esc(t.size) + ' · ' + esc(t.themeName || t.layout || '') + '</span></div>' +
+          '<button class="btn" data-load="' + esc(t.id) + '" type="button">Load</button>' +
+          '<button class="btn ghost" data-del="' + esc(t.id) + '" type="button" title="Delete">✕</button>';
+        box.appendChild(el);
+      });
+    } catch (e) {
+      box.innerHTML = '<div class="empty">Could not load templates: ' + esc(e.message) + '</div>';
+    }
+  }
+
+  function applyTemplate(t) {
+    if (!t) return;
+    verticalSel.value = t.vertical || 'cosmetics';
+    populateThemes();
+    sizeSel.value = t.size || 'square';
+    layoutSel.value = (t.layout === 'full') ? 'full' : 'panel';
+    const f = t.fields || {};
+    languageSel.value = f.language || 'en';
+    if (t.themeName) {
+      const ok = Array.prototype.some.call(themeSel.options, o => o.value === t.themeName);
+      if (ok) themeSel.value = t.themeName;
+    }
+    $('brand').value = f.brand || '';
+    $('headline').value = f.headline || '';
+    $('subheadline').value = f.subheadline || '';
+    $('badge').value = f.badge || '';
+    $('cta').value = f.cta || '';
+    photoImg = null; $('photo').value = '';
+    render();
+    toast('Template loaded');
+  }
+
+  async function saveTemplate() {
+    const f = readFields();
+    const name = (f.brand || f.headline || 'Banner').slice(0, 60);
+    try {
+      await apiJson('/api/banner/templates', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: name,
+          vertical: verticalSel.value,
+          size: sizeSel.value,
+          layout: layoutSel.value,
+          themeName: themeSel.value,
+          fields: f
+        })
+      });
+      toast('Template saved');
+      loadTemplates();
+    } catch (e) {
+      toast('Save template failed: ' + e.message, true);
+    }
+  }
+
+  // ---- saved banners gallery --------------------------------------------
+  function outUrl(item) {
+    const base = (window.API_ORIGIN || '') + item.url;
+    const t = adminToken();
+    if (!t) return base;
+    return base + (base.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(t);
+  }
+  async function loadGallery() {
+    const box = $('gallery');
+    try {
+      const j = await apiJson('/api/banner/output');
+      const items = j.items || [];
+      if (!items.length) { box.innerHTML = '<div class="empty">No saved banners yet. Press “Save to server”.</div>'; return; }
+      box.innerHTML = '';
+      items.forEach(it => {
+        const a = document.createElement('a');
+        a.href = outUrl(it);
+        a.target = '_blank';
+        a.rel = 'noopener';
+        const img = document.createElement('img');
+        img.src = outUrl(it);
+        img.alt = it.file;
+        img.loading = 'lazy';
+        a.appendChild(img);
+        box.appendChild(a);
+      });
+    } catch (e) {
+      box.innerHTML = '<div class="empty">Could not load banners: ' + esc(e.message) + '</div>';
+    }
+  }
+
+  // ---- AI copy -----------------------------------------------------------
+  async function suggestCopy() {
+    const btn = $('suggestBtn');
+    btn.disabled = true;
+    setStatus('✨ Asking AI for copy…');
+    try {
+      const j = await apiJson('/api/banner/suggest-copy', {
+        method: 'POST',
+        body: JSON.stringify({
+          vertical: verticalSel.value,
+          offer: $('offer').value,
+          price: $('price').value,
+          language: languageSel.value
+        })
+      });
+      const c = j.copy || {};
+      if (c.headline) $('headline').value = c.headline;
+      if (c.subheadline) $('subheadline').value = c.subheadline;
+      if (c.badge) $('badge').value = c.badge;
+      if (c.cta) $('cta').value = c.cta;
+      if (!$('brand').value) { /* keep owner's brand untouched */ }
+      render();
+      setStatus('✨ Copy updated' + (j.model ? ' · ' + j.model : ''));
+      toast('AI copy applied');
+    } catch (e) {
+      setStatus('');
+      toast('AI failed: ' + e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // ---- export ------------------------------------------------------------
+  function fileName(ext) {
+    return slug($('brand').value || $('headline').value) + '-' + sizeSel.value + '.' + ext;
+  }
+  function downloadPng() {
+    render();
+    canvas.toBlob(function (blob) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fileName('png');
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    }, 'image/png');
+  }
+  function downloadWebp() {
+    render();
+    canvas.toBlob(function (blob) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fileName('webp');
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    }, 'image/webp', 0.92);
+  }
+  async function saveToServer() {
+    render();
+    const btn = $('saveVps');
+    btn.disabled = true;
+    setStatus('☁ Saving banner…');
+    try {
+      const pngBase64 = canvas.toDataURL('image/png');
+      await apiJson('/api/banner/save', {
+        method: 'POST',
+        body: JSON.stringify({ name: $('brand').value || 'banner', pngBase64: pngBase64 })
+      });
+      setStatus('☁ Saved');
+      toast('Banner saved to server');
+      loadGallery();
+    } catch (e) {
+      setStatus('');
+      toast('Save failed: ' + e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // ---- reset -------------------------------------------------------------
+  function resetForm() {
+    $('brand').value = '';
+    $('headline').value = '';
+    $('subheadline').value = '';
+    $('badge').value = '';
+    $('cta').value = '';
+    $('offer').value = '';
+    $('price').value = '';
+    $('photo').value = '';
+    photoImg = null;
+    render();
+    setStatus('');
+  }
+
+  // ---- events ------------------------------------------------------------
+  function bindEvents() {
+    ['brand', 'headline', 'subheadline', 'badge', 'cta'].forEach(id => {
+      $(id).addEventListener('input', render);
+    });
+    languageSel.addEventListener('change', render);
+    sizeSel.addEventListener('change', render);
+    layoutSel.addEventListener('change', render);
+    themeSel.addEventListener('change', render);
+    verticalSel.addEventListener('change', function () { populateThemes(); render(); });
+
+    $('photo').addEventListener('change', function (e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const rd = new FileReader();
+      rd.onload = function () {
+        const img = new Image();
+        img.onload = function () { photoImg = img; render(); };
+        img.onerror = function () { toast('Could not read that image', true); };
+        img.src = rd.result;
+      };
+      rd.onerror = function () { toast('Could not read that file', true); };
+      rd.readAsDataURL(file);
+    });
+    $('removePhoto').addEventListener('click', function () {
+      photoImg = null; $('photo').value = ''; render();
+    });
+
+    $('suggestBtn').addEventListener('click', suggestCopy);
+    $('downloadPng').addEventListener('click', downloadPng);
+    $('downloadWebp').addEventListener('click', downloadWebp);
+    $('saveVps').addEventListener('click', saveToServer);
+    $('saveTpl').addEventListener('click', saveTemplate);
+    $('resetBtn').addEventListener('click', resetForm);
+
+    $('tplList').addEventListener('click', async function (e) {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const loadId = btn.getAttribute('data-load');
+      const delId = btn.getAttribute('data-del');
+      if (loadId) {
+        try {
+          const j = await apiJson('/api/banner/templates');
+          const t = (j.templates || []).find(x => x.id === loadId);
+          if (t) applyTemplate(t);
+        } catch (err) { toast('Load failed: ' + err.message, true); }
+      } else if (delId) {
+        if (!window.confirm('Delete this template?')) return;
+        try {
+          await apiJson('/api/banner/templates/' + encodeURIComponent(delId), { method: 'DELETE' });
+          toast('Template deleted');
+          loadTemplates();
+        } catch (err) { toast('Delete failed: ' + err.message, true); }
+      }
+    });
+  }
+
+  // ---- init --------------------------------------------------------------
+  function init() {
+    populateSizes();
+    sizeSel.value = 'square';
+    populateThemes();
+    bindEvents();
+    render();
+    // Re-measure once the Outfit webfont is available so on-screen == exported.
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () { render(); }).catch(function () {});
+    }
+    loadTemplates();
+    loadGallery();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>
