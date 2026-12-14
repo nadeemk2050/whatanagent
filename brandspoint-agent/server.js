@@ -11,7 +11,7 @@ import { normaliseProductName } from '../otaccount-ui/src/utils/productName.js';
 import { QWEN_TEXT_MODEL, GEMINI_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, DEEPSEEK_DASHSCOPE_MODEL, DEEPSEEK_DIRECT_MODEL, deepSeekViaDashScope } from '../aiProviders.mjs';
 import { sourceList, findCatalogueMatches, queryCatalog, lookupBarcodeImage } from '../cosmeticsCatalog.mjs';
 import { MAX_IMAGE_BYTES, optimiseImageBuffer, guessImageExt } from './imageOptimise.mjs';
-import { normalizeHeaderSettings, messageText, normalizeSoldOut, applySoldOutToProductCard } from './themeHeaderSettings.js';
+import { normalizeHeaderSettings, messageText, normalizeSoldOut, applySoldOutToProductCard, applySocialConfigToHeader } from './themeHeaderSettings.js';
 
 dotenv.config();
 
@@ -1000,7 +1000,13 @@ let homepageLayout = {
     soldOutIcon: "none",
     soldOutNotify: false,
     soldOutNotifyText: "🔔 Notify me",
-    soldOutWhatsapp: ""
+    soldOutWhatsapp: "",
+    socialFloatEnabled: true,
+    socialWhatsappEnabled: true,
+    socialWhatsapp: "923152504604",
+    socialWhatsappMessage: "Hi BrandLovers! I would like to ask about a product.",
+    socialInstagramEnabled: true,
+    socialInstagram: ""
   },
   categories: [
     { id: 'cat-skincare', title: 'Skincare', subtitle: 'Collection', collection: 'skincare', link: '/collections/skincare', image: '', badge: '', active: true },
@@ -3775,8 +3781,9 @@ app.post('/api/shopify/theme/brandlovers/duplicate-preview', async (req, res) =>
       asset: { key: 'snippets/bl-product-card.liquid', value: previewProductCardSource },
     });
     await new Promise((resolve) => setTimeout(resolve, 550));
+    const previewHeaderSource = applySocialConfigToHeader(fs.readFileSync(headerPath, 'utf8'), homepageLayout?.theme || {});
     await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
-      asset: { key: 'snippets/brandlovers-fast-header.liquid', value: fs.readFileSync(headerPath, 'utf8') },
+      asset: { key: 'snippets/brandlovers-fast-header.liquid', value: previewHeaderSource },
     });
     await new Promise((resolve) => setTimeout(resolve, 550));
     await shopifyAdmin(store, 'PUT', `themes/${previewTheme.id}/assets.json`, {
@@ -3964,6 +3971,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       .replace(/\{%\s*assign\s+bl_show_cart\s*=\s*[\s\S]*?%\}/, `{% assign bl_show_cart = ${hsHeader.showCart} %}`)
       .replace(/\{%\s*assign\s+bl_menu_show\s*=\s*[\s\S]*?%\}/, `{% assign bl_menu_show = ${hsMenu.show} %}`)
       .replace(/\{%\s*assign\s+bl_search_placeholder\s*=\s*[\s\S]*?%\}/, `{% assign bl_search_placeholder = '${htmlEscape(hsHeader.searchPlaceholder)}' %}`);
+    headerSource = applySocialConfigToHeader(headerSource, theme);
     headerSource = replaceBetween(headerSource, '/* BL_HEADER_STYLE_START */', '/* BL_HEADER_STYLE_END */', headerCss);
     headerSource = replaceBetween(headerSource, '<!-- BL_ANNOUNCEMENT_START -->', '<!-- BL_ANNOUNCEMENT_END -->', announcementHtml);
     headerSource = replaceBetween(headerSource, '<!-- BL_DESKTOP_MENU_START -->', '<!-- BL_DESKTOP_MENU_END -->', desktopMenuHtml);

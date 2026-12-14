@@ -12320,6 +12320,44 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               </p>
             </div>
 
+            {/* Floating Contact Buttons — WhatsApp + Instagram chat shown on every storefront page */}
+            <div className="panel">
+              <div style={{ marginBottom: '0.75rem' }}>
+                <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Floating Contact Buttons</h3>
+                <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                  Floating WhatsApp &amp; Instagram icons shown on every storefront page. Saved with “Save Settings” / “Publish Fast Theme”.
+                </p>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: '0.65rem' }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.78rem' }}>WhatsApp number (digits, country code)</label>
+                  <input className="form-input" value={homepageLayout?.theme?.socialWhatsapp ?? '923152504604'} onChange={(e) => patchThemeHeading('socialWhatsapp', e.target.value)} placeholder="923152504604" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.78rem' }}>WhatsApp pre-filled message</label>
+                  <input className="form-input" value={homepageLayout?.theme?.socialWhatsappMessage ?? 'Hi BrandLovers! I would like to ask about a product.'} onChange={(e) => patchThemeHeading('socialWhatsappMessage', e.target.value)} placeholder="Hi BrandLovers! I would like to ask about a product." />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '0.78rem' }}>Instagram handle or URL</label>
+                  <input className="form-input" value={homepageLayout?.theme?.socialInstagram || ''} onChange={(e) => patchThemeHeading('socialInstagram', e.target.value)} placeholder="brandloversofficial or https://instagram.com/..." />
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.6rem' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem' }}>
+                  <input type="checkbox" checked={homepageLayout?.theme?.socialFloatEnabled !== false} onChange={(e) => patchThemeHeading('socialFloatEnabled', e.target.checked)} /> Enable floating contact buttons
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem' }}>
+                  <input type="checkbox" checked={homepageLayout?.theme?.socialWhatsappEnabled !== false} onChange={(e) => patchThemeHeading('socialWhatsappEnabled', e.target.checked)} /> Show WhatsApp button
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem' }}>
+                  <input type="checkbox" checked={homepageLayout?.theme?.socialInstagramEnabled !== false} onChange={(e) => patchThemeHeading('socialInstagramEnabled', e.target.checked)} /> Show Instagram button
+                </label>
+              </div>
+              <p style={{ margin: '0.55rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                Leave a field empty to hide that button. The WhatsApp button opens Wa.me with the message ready; Instagram opens the profile in a new tab. If Instagram is empty it falls back to the store’s Shopify Instagram setting.
+              </p>
+            </div>
+
             {/* Shipping Policy Edit */}
             <div className="panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>

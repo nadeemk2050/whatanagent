@@ -249,6 +249,34 @@ export function messageText(value) {
   return lines.map((line) => String(line).trim()).filter(Boolean).join(' · ');
 }
 
+/** Inject the floating WhatsApp / Instagram contact settings into the header snippet. */
+export function applySocialConfigToHeader(source, theme) {
+  const t = theme && typeof theme === 'object' ? theme : {};
+  const flag = (value, fallback) => (value === undefined || value === null || value === '' ? fallback : !['false', '0', 'off', 'no'].includes(String(value).trim().toLowerCase()));
+  const enabled = flag(t.socialFloatEnabled, true);
+  const waEnabled = flag(t.socialWhatsappEnabled, true);
+  const wa = String(t.socialWhatsapp || '').replace(/[^0-9]/g, '').slice(0, 20);
+  const waMsg = String(t.socialWhatsappMessage || '').trim().slice(0, 300);
+  const igEnabled = flag(t.socialInstagramEnabled, true);
+  const igRaw = String(t.socialInstagram || '').trim();
+  let igUrl = '';
+  if (igRaw) {
+    if (/^https?:\/\//i.test(igRaw)) igUrl = igRaw;
+    else {
+      const handle = igRaw.replace(/^@+/, '').replace(/^https?:\/\/(www\.)?instagram\.com\//i, '').replace(/^\/+/, '');
+      igUrl = handle ? `https://instagram.com/${handle}` : '';
+    }
+  }
+  const esc = (value) => String(value ?? '').replace(/'/g, '&#39;');
+  return source
+    .replace(/\{%\s*assign\s+bl_social_enabled\s*=\s*[\s\S]*?%\}/, `{% assign bl_social_enabled = ${enabled} %}`)
+    .replace(/\{%\s*assign\s+bl_social_whatsapp_enabled\s*=\s*[\s\S]*?%\}/, `{% assign bl_social_whatsapp_enabled = ${waEnabled} %}`)
+    .replace(/\{%\s*assign\s+bl_social_whatsapp\s*=\s*[\s\S]*?%\}/, `{% assign bl_social_whatsapp = '${esc(wa)}' %}`)
+    .replace(/\{%\s*assign\s+bl_social_whatsapp_message\s*=\s*[\s\S]*?%\}/, `{% assign bl_social_whatsapp_message = '${esc(waMsg)}' %}`)
+    .replace(/\{%\s*assign\s+bl_social_instagram_enabled\s*=\s*[\s\S]*?%\}/, `{% assign bl_social_instagram_enabled = ${igEnabled} %}`)
+    .replace(/\{%\s*assign\s+bl_social_instagram_url\s*=\s*[\s\S]*?%\}/, `{% assign bl_social_instagram_url = '${esc(igUrl)}' %}`);
+}
+
 export const FONT_OPTIONS = [
   ['system-ui, -apple-system, Segoe UI, sans-serif', 'System'],
   ['Playfair Display, Georgia, serif', 'Playfair Display'],
