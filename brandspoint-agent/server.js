@@ -3584,6 +3584,9 @@ app.post('/api/shopify/theme/homepage', (req, res) => {
   if (newsletterSection !== undefined) homepageLayout.newsletterSection = newsletterSection;
   if (theme !== undefined) homepageLayout.theme = { ...(homepageLayout.theme || {}), ...theme };
   if (categories !== undefined) homepageLayout.categories = Array.isArray(categories) ? categories : [];
+  // Saved locally but not published yet: keep this draft when the Theme Controller
+  // syncs from the live Shopify theme, so unpublished edits are not overwritten.
+  homepageLayout.dirty = true;
 
   saveHomepageLayout();
   console.log("[Shopify Theme Layout] Updated complete active layout schema:", homepageLayout);
@@ -3760,6 +3763,245 @@ app.get('/api/shopify/theme/brandlovers/asset-diagnostic', async (req, res) => {
   }
 });
 
+// --- Live Shopify theme -> Theme Controller sync ---------------------------
+// The live homepage settings live in templates/index.json (snake_case), while the
+// controller keeps the same values in homepageLayout.theme (camelCase). Reading the
+// live theme back keeps edits made in the Shopify theme editor — renamed section
+// headings, new collection handles, collection boxes, product grids — visible in the
+// Theme Controller instead of snapping back to a stale saved layout.
+const LIVE_THEME_TEXT_SETTINGS = [
+  ['category_title', 'categoryTitle'],
+  ['category_subtitle', 'categorySubtitle'],
+  ['category_link_label', 'categoryLinkLabel'],
+  ['category_link', 'categoryLink'],
+  ['category_slide', 'categorySlide'],
+  ['category_slide_direction', 'categorySlideDirection'],
+  ['makeup_collection', 'makeupCollection'],
+  ['skincare_collection', 'skincareCollection'],
+  ['kbeauty_collection', 'kbeautyCollection'],
+  ['haircare_collection', 'haircareCollection'],
+  ['bodycare_collection', 'bodycareCollection'],
+  ['fragrance_collection', 'fragranceCollection'],
+  ['best_sellers_collection', 'bestSellersCollection'],
+  ['best_sellers_title', 'bestSellersTitle'],
+  ['best_sellers_subtitle', 'bestSellersSubtitle'],
+  ['best_sellers_link_label', 'bestSellersLinkLabel'],
+  ['best_sellers_link', 'bestSellersLink'],
+  ['best_sellers_slide', 'bestSellersSlide'],
+  ['best_sellers_slide_direction', 'bestSellersSlideDirection'],
+  ['glow_collection', 'glowCollection'],
+  ['glow_title', 'glowTitle'],
+  ['glow_subtitle', 'glowSubtitle'],
+  ['glow_link_label', 'glowLinkLabel'],
+  ['glow_link', 'glowLink'],
+  ['glow_slide', 'glowSlide'],
+  ['glow_slide_direction', 'glowSlideDirection'],
+  ['hot_collection', 'hotDealsCollection'],
+  ['hot_title', 'hotTitle'],
+  ['hot_subtitle', 'hotSubtitle'],
+  ['hot_link_label', 'hotLinkLabel'],
+  ['hot_link', 'hotLink'],
+  ['hot_slide', 'hotSlide'],
+  ['hot_slide_direction', 'hotSlideDirection'],
+  ['accent_primary', 'accentPrimary'],
+  ['accent_hover', 'accentHover'],
+];
+
+const LIVE_THEME_NUMBER_SETTINGS = [
+  ['category_slide_speed', 'categorySlideSpeed'],
+  ['best_sellers_limit', 'bestSellersLimit'],
+  ['best_sellers_desktop_columns', 'bestSellersDesktopColumns'],
+  ['best_sellers_mobile_columns', 'bestSellersMobileColumns'],
+  ['best_sellers_mobile_rows', 'bestSellersMobileRows'],
+  ['best_sellers_slide_speed', 'bestSellersSlideSpeed'],
+  ['glow_limit', 'glowLimit'],
+  ['glow_desktop_columns', 'glowDesktopColumns'],
+  ['glow_mobile_columns', 'glowMobileColumns'],
+  ['glow_mobile_rows', 'glowMobileRows'],
+  ['glow_slide_speed', 'glowSlideSpeed'],
+  ['hot_limit', 'hotLimit'],
+  ['hot_desktop_columns', 'hotDesktopColumns'],
+  ['hot_mobile_columns', 'hotMobileColumns'],
+  ['hot_mobile_rows', 'hotMobileRows'],
+  ['hot_slide_speed', 'hotSlideSpeed'],
+];
+
+function findBrandLoversSection(indexTemplate) {
+  const sections = indexTemplate && indexTemplate.sections && typeof indexTemplate.sections === 'object'
+    ? indexTemplate.sections
+    : {};
+  return Object.values(sections).find((section) => section && section.type === 'brandlovers-fast-theme') || null;
+}
+
+function orderedSectionBlocks(section) {
+  const blocks = section && section.blocks && typeof section.blocks === 'object' ? section.blocks : {};
+  const order = Array.isArray(section && section.block_order) && section.block_order.length
+    ? section.block_order
+    : Object.keys(blocks);
+  const seen = new Set();
+  const list = [];
+  order.forEach((id) => {
+    if (blocks[id] && !seen.has(id)) {
+      seen.add(id);
+      list.push({ id, ...blocks[id] });
+    }
+  });
+  Object.keys(blocks).forEach((id) => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      list.push({ id, ...blocks[id] });
+    }
+  });
+  return list;
+}
+
+function liveThemePatchFromSection(section, collections = []) {
+  const settings = section && section.settings && typeof section.settings === 'object' ? section.settings : {};
+  const has = (key) => Object.prototype.hasOwnProperty.call(settings, key);
+  const collectionsByHandle = new Map((collections || []).map((collection) => [collection.handle, collection]));
+  const patch = {};
+
+  LIVE_THEME_TEXT_SETTINGS.forEach(([shopifyKey, themeKey]) => {
+    if (!has(shopifyKey)) return;
+    const raw = settings[shopifyKey];
+    if (raw === undefined || raw === null) return;
+    patch[themeKey] = String(raw);
+  });
+  LIVE_THEME_NUMBER_SETTINGS.forEach(([shopifyKey, themeKey]) => {
+    if (!has(shopifyKey)) return;
+    const raw = Number(settings[shopifyKey]);
+    if (Number.isFinite(raw)) patch[themeKey] = raw;
+  });
+
+  // bl-product-grid renders the collection title when the heading is blank:
+  //   {% assign grid_title = title | default: grid_collection.title %}
+  // Mirror that effective heading so a renamed collection shows its live name.
+  [
+    ['bestSellersCollection', 'bestSellersTitle'],
+    ['glowCollection', 'glowTitle'],
+    ['hotDealsCollection', 'hotTitle'],
+  ].forEach(([collectionKey, titleKey]) => {
+    if (String(patch[titleKey] || '').trim()) return;
+    const handle = String(patch[collectionKey] || '').trim();
+    const collection = handle ? collectionsByHandle.get(handle) : null;
+    if (collection && collection.title) patch[titleKey] = collection.title;
+  });
+
+  return patch;
+}
+
+function liveCategoriesFromSection(section, previousCategories = [], collections = []) {
+  const blocks = orderedSectionBlocks(section).filter((block) => block.type === 'category');
+  if (!blocks.length) return null;
+  const collectionsByHandle = new Map((collections || []).map((collection) => [collection.handle, collection]));
+  const previous = Array.isArray(previousCategories) ? previousCategories : [];
+  const previousByCollection = new Map();
+  const previousInactive = [];
+  previous.forEach((category) => {
+    if (!category) return;
+    const handle = String(category.collection || '').trim();
+    if (category.active === false) {
+      previousInactive.push(category);
+      return;
+    }
+    if (handle && !previousByCollection.has(handle)) previousByCollection.set(handle, category);
+  });
+  const liveHandles = new Set();
+  const next = blocks.map((block, index) => {
+    const blockSettings = block.settings || {};
+    const collection = String(blockSettings.collection || '').trim();
+    if (collection) liveHandles.add(collection);
+    const matched = collection ? previousByCollection.get(collection) : null;
+    const collectionInfo = collection ? collectionsByHandle.get(collection) : null;
+    return {
+      id: (matched && matched.id) || block.id || `cat-${index + 1}`,
+      title: String(blockSettings.title || '').trim() || (collectionInfo && collectionInfo.title) || '',
+      subtitle: String(blockSettings.subtitle || 'Collection').trim(),
+      collection,
+      link: collection ? `/collections/${collection}` : String(blockSettings.link || '').trim(),
+      image: String(blockSettings.image_url || '').trim(),
+      badge: String(blockSettings.badge || '').trim(),
+      active: true,
+    };
+  });
+  previousInactive.forEach((category) => {
+    const handle = String(category.collection || '').trim();
+    if (handle && liveHandles.has(handle)) return;
+    next.push(category);
+  });
+  return next;
+}
+
+function liveProductGridsFromSection(section, previousGrids = [], collections = []) {
+  const blocks = orderedSectionBlocks(section).filter((block) => block.type === 'product_grid');
+  const previous = Array.isArray(previousGrids) ? previousGrids : [];
+  const collectionsByHandle = new Map((collections || []).map((collection) => [collection.handle, collection]));
+  return blocks.map((block, index) => {
+    const blockSettings = block.settings || {};
+    const collection = String(blockSettings.collection || '').trim();
+    const prev = previous[index] || {};
+    const collectionInfo = collection ? collectionsByHandle.get(collection) : null;
+    return {
+      id: prev.id || block.id || `grid-${index + 1}`,
+      active: blockSettings.active !== false,
+      title: String(blockSettings.title || '').trim() || (collectionInfo && collectionInfo.title) || '',
+      subtitle: String(blockSettings.subtitle || '').trim(),
+      collection,
+      linkLabel: String(blockSettings.link_label || '').trim(),
+      link: String(blockSettings.link || '').trim(),
+      limit: gridInt(blockSettings.limit, 4, 16, 8),
+      desktopColumns: gridInt(blockSettings.desktop_columns, 2, 5, 4),
+      mobileColumns: gridInt(blockSettings.mobile_columns, 1, 3, 2),
+      mobileRows: gridInt(blockSettings.mobile_rows, 1, 4, 2),
+      slide: gridSlideMode(blockSettings.slide),
+      slideDirection: gridSlideDirection(blockSettings.slide_direction),
+      slideSpeed: gridInt(blockSettings.slide_speed, 3, 60, 20),
+    };
+  });
+}
+
+function liveHeroBannersFromSection(section, previousBanners = []) {
+  const blocks = orderedSectionBlocks(section).filter((block) => block.type === 'promo');
+  if (!blocks.length) return null;
+  const previous = Array.isArray(previousBanners) ? previousBanners : [];
+  return blocks.slice(0, 4).map((block, index) => {
+    const blockSettings = block.settings || {};
+    const prev = previous[index] || previous.find((banner) => banner && banner.id === block.id) || {};
+    const imageUrl = String(blockSettings.image_url || '').trim();
+    const pickedImage = String(blockSettings.image || '').trim();
+    return {
+      id: prev.id || block.id || `promo-${index + 1}`,
+      name: prev.name || String(blockSettings.heading || '').trim() || `Promo card ${index + 1}`,
+      badge: String(blockSettings.badge || '').trim(),
+      title: String(blockSettings.heading || '').trim(),
+      subtitle: String(blockSettings.text || '').trim(),
+      image: imageUrl || (/^https?:\/\//i.test(pickedImage) ? pickedImage : String(prev.image || '').trim()),
+      link: String(blockSettings.button_link || '').trim(),
+      buttonLabel: String(blockSettings.button_label || '').trim(),
+      active: blockSettings.visible !== false,
+    };
+  });
+}
+
+function syncHomepageLayoutFromLiveTheme(section, collections) {
+  if (!section) return false;
+  const before = JSON.stringify(homepageLayout);
+  const patch = liveThemePatchFromSection(section, collections);
+  homepageLayout.theme = { ...(homepageLayout.theme || {}), ...patch, enabled: true };
+  const liveCategories = liveCategoriesFromSection(section, homepageLayout.categories, collections);
+  if (liveCategories) homepageLayout.categories = liveCategories;
+  homepageLayout.theme.customProductGrids = liveProductGridsFromSection(
+    section,
+    homepageLayout.theme.customProductGrids,
+    collections
+  );
+  const liveHeroBanners = liveHeroBannersFromSection(section, homepageLayout.heroBanners);
+  if (liveHeroBanners) homepageLayout.heroBanners = liveHeroBanners;
+  if (JSON.stringify(homepageLayout) === before) return false;
+  saveHomepageLayout();
+  return true;
+}
+
 app.get('/api/shopify/theme/brandlovers/status', async (req, res) => {
   const store = resolveStore(req);
   if (!store) return res.status(400).json({ ok: false, error: 'No Shopify store is resolved for this request.' });
@@ -3804,6 +4046,18 @@ app.get('/api/shopify/theme/brandlovers/status', async (req, res) => {
       collections = [];
     }
 
+    const brandLoversSection = findBrandLoversSection(indexTemplate);
+    let liveTheme = null;
+    let layoutSynced = false;
+    if (brandLoversSection) {
+      liveTheme = liveThemePatchFromSection(brandLoversSection, collections);
+      // Never clobber a local draft that was saved with “Save Settings” but not
+      // published yet. A clean layout mirrors the live theme and is refreshed here.
+      if (!homepageLayout.dirty) {
+        layoutSynced = syncHomepageLayoutFromLiveTheme(brandLoversSection, collections);
+      }
+    }
+
     res.json({
       ok: true,
       theme: { id: main.id, name: main.name, role: main.role },
@@ -3813,6 +4067,9 @@ app.get('/api/shopify/theme/brandlovers/status', async (req, res) => {
       collectionSectionInstalled: Boolean(collectionSectionAsset.asset?.value),
       indexTemplate: indexTemplate,
       collections,
+      liveTheme,
+      layoutSynced,
+      layout: homepageLayout,
       backupAvailable: fs.existsSync(path.join(process.cwd(), 'backups', 'theme', 'brandlovers', 'index.json')),
     });
   } catch (error) {
@@ -4321,6 +4578,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
         active: category.active !== false,
       };
     });
+    homepageLayout.dirty = false;
     saveHomepageLayout();
     res.json({
       ok: true,
@@ -4350,6 +4608,7 @@ app.post('/api/shopify/theme/brandlovers/restore', async (req, res) => {
       asset: { key: 'templates/index.json', value: oldIndex },
     });
     homepageLayout.theme = { ...(homepageLayout.theme || {}), enabled: false };
+    homepageLayout.dirty = false;
     saveHomepageLayout();
     res.json({ ok: true, restored: true, message: 'Previous homepage template restored.' });
   } catch (error) {

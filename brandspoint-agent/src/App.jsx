@@ -870,6 +870,65 @@ function clearEditProductParam() {
   } catch (e) { /* a malformed URL simply keeps the parameter */ }
 }
 
+// Collapsible wrapper for Theme Controller panels. The heading bar is clickable and
+// the panel body stays hidden until the user opens it.
+function CollapsibleThemePanel({
+  title,
+  subtitle,
+  actions,
+  className = 'panel',
+  id,
+  style,
+  bodyStyle,
+  headingStyle,
+  children,
+}) {
+  const [open, setOpen] = useState(false);
+  const toggle = () => setOpen((value) => !value);
+  const onKeyDown = (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      toggle();
+    }
+  };
+  return (
+    <div className={className} id={id} style={style}>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={toggle}
+        onKeyDown={onKeyDown}
+        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', cursor: 'pointer', userSelect: 'none' }}
+      >
+        <div style={{ minWidth: 0 }}>
+          <h3 style={{ margin: 0, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '0.4rem', ...(headingStyle || {}) }}>
+            <span aria-hidden="true" style={{ display: 'inline-block', fontSize: '0.7rem', color: 'var(--text-muted)', transition: 'transform 0.15s', transform: open ? 'rotate(90deg)' : 'none' }}>▸</span>
+            <span>{title}</span>
+          </h3>
+          {subtitle ? (
+            <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>{subtitle}</p>
+          ) : null}
+        </div>
+        {actions ? (
+          <div
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}
+          >
+            {actions}
+          </div>
+        ) : null}
+      </div>
+      {open ? (
+        <div style={{ marginTop: '0.75rem', ...(bodyStyle || {}) }}>
+          {children}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function App() {
   // Credentials
   const [storeUrl, setStoreUrl] = useState('');
@@ -4144,6 +4203,11 @@ Brands Point AE
       const res = await fetch('/api/shopify/theme/brandlovers/status');
       const data = await res.json();
       setThemeControllerStatus(data);
+      // The status endpoint reads the live Shopify theme (templates/index.json) back
+      // into the controller layout, so edits made in Shopify appear here immediately.
+      // Only replace the form state when the server actually pulled new live values,
+      // so an unsaved in-browser draft is never discarded by a plain refresh.
+      if (data && data.layoutSynced && data.layout) setHomepageLayout(data.layout);
     } catch (error) {
       setThemeControllerStatus({ ok: false, error: 'Could not check theme status.' });
     }
@@ -11783,8 +11847,10 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
 
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 0.75fr) minmax(420px, 1.25fr)', gap: '1.25rem', alignItems: 'start' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                <div className="panel" style={{ borderColor: themeControllerStatus?.deployed ? 'rgba(16,185,129,0.35)' : undefined }}>
-                  <h3 style={{ margin: '0 0 0.75rem', fontSize: '0.95rem' }}>Deployment Status</h3>
+                <CollapsibleThemePanel
+                  title="Deployment Status"
+                  style={{ borderColor: themeControllerStatus?.deployed ? 'rgba(16,185,129,0.35)' : undefined }}
+                >
                   {themeControllerStatus ? (
                     <div style={{ display: 'grid', gap: '0.5rem', fontSize: '0.82rem' }}>
                       <div><strong>Theme:</strong> {themeControllerStatus.theme?.name || 'Unknown'} <span style={{ color: 'var(--text-muted)' }}>({themeControllerStatus.theme?.role || 'unknown'})</span></div>
@@ -11802,7 +11868,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   {themeControllerStatus?.error && (
                     <p style={{ color: 'var(--accent-red)', fontSize: '0.82rem', marginTop: '0.75rem' }}>{themeControllerStatus.error}</p>
                   )}
-                </div>
+                </CollapsibleThemePanel>
 
                 {homepageLayout?.theme && (() => {
                   const theme = homepageLayout.theme;
@@ -11907,13 +11973,11 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   );
 
                   return (
-                    <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                      <div>
-                        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Theme Settings</h3>
-                        <p style={{ margin: '0.2rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                          Edit #4 announcement, #5 header, #6 menu and #7 promo bar. Press “Save Settings”, then “Publish Fast Theme”.
-                        </p>
-                      </div>
+                    <CollapsibleThemePanel
+                      title="Theme Settings"
+                      subtitle="Edit #4 announcement, #5 header, #6 menu and #7 promo bar. Press “Save Settings”, then “Publish Fast Theme”."
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
                         <input
                           type="checkbox"
@@ -12102,13 +12166,14 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                           </p>
                         </div>
                       )}
-                    </div>
+                      </div>
+                    </CollapsibleThemePanel>
                   );
                 })()}
 
                 {homepageLayout?.theme && (
-                  <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                    <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Collection Mapping</h3>
+                  <CollapsibleThemePanel title="Collection Mapping">
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                     {[
                       ['bestSellersCollection', 'Best Sellers'],
                       ['glowCollection', 'Glow Recipe'],
@@ -12119,20 +12184,31 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                       ['haircareCollection', 'Haircare'],
                       ['bodycareCollection', 'Body Care'],
                       ['fragranceCollection', 'Fragrances'],
-                    ].map(([key, label]) => (
-                      <div className="form-group" key={key}>
-                        <label style={{ fontSize: '0.78rem' }}>{label} collection handle</label>
-                        <input
-                          className="form-input"
-                          value={homepageLayout.theme[key] || ''}
-                          placeholder="collection-handle"
-                          onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, [key]: e.target.value.trim() } })}
-                        />
-                      </div>
-                    ))}
+                    ].map(([key, label]) => {
+                      const mappedHandle = String(homepageLayout.theme[key] || '').trim();
+                      const mappedCollection = (themeControllerStatus?.collections || []).find((c) => c.handle === mappedHandle);
+                      return (
+                        <div className="form-group" key={key}>
+                          <label style={{ fontSize: '0.78rem' }}>
+                            {label} collection handle{mappedCollection?.title ? ` — ${mappedCollection.title}` : ''}
+                          </label>
+                          <input
+                            className="form-input"
+                            value={homepageLayout.theme[key] || ''}
+                            placeholder="collection-handle"
+                            onChange={(e) => setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, [key]: e.target.value.trim() } })}
+                          />
+                        </div>
+                      );
+                    })}
                     {themeControllerStatus?.collections && (
-                      <div style={{ marginTop: '0.25rem', padding: '0.65rem', borderRadius: '6px', background: 'rgba(255,255,255,0.03)', maxHeight: '180px', overflowY: 'auto' }}>
-                        <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.4rem' }}>Existing Shopify collections</div>
+                      <CollapsibleThemePanel
+                        className=""
+                        title="Existing Shopify collections"
+                        headingStyle={{ fontSize: '0.75rem', fontWeight: 700 }}
+                        style={{ marginTop: '0.25rem', padding: '0.65rem', borderRadius: '6px', background: 'rgba(255,255,255,0.03)' }}
+                        bodyStyle={{ marginTop: '0.4rem', maxHeight: '180px', overflowY: 'auto' }}
+                      >
                         {themeControllerStatus.collections.map((collection) => (
                           <button
                             type="button"
@@ -12155,6 +12231,10 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                               if (/glow/.test(title)) key = 'glowCollection';
                               if (/hot deal|sale|deal/.test(title)) key = 'hotDealsCollection';
                               if (/best seller|frontpage|front page/.test(title)) key = 'bestSellersCollection';
+                              // A renamed collection (e.g. "Viral & Trending") no longer matches
+                              // the old title heuristics; keep it on whichever mapping already
+                              // points at this handle before falling back to the first slot.
+                              if (!key) key = candidateKeys.find((candidate) => homepageLayout.theme?.[candidate] === handle) || '';
                               if (!key) key = candidateKeys[0];
                               setHomepageLayout({ ...homepageLayout, theme: { ...homepageLayout.theme, [key]: handle } });
                               showToast(`${collection.title} mapped to ${key.replace(/Collection$/, '')}.`, 'success');
@@ -12164,21 +12244,18 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             {collection.title} <span style={{ color: 'var(--text-secondary)' }}>({collection.handle})</span>
                           </button>
                         ))}
-                      </div>
+                      </CollapsibleThemePanel>
                     )}
-                  </div>
+                    </div>
+                  </CollapsibleThemePanel>
                 )}
 
                 {homepageLayout?.theme && (
-                  <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem', flexWrap: 'wrap' }}>
-                      <div>
-                        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Section Headings &amp; Action Links (#11)</h3>
-                        <p style={{ margin: '0.2rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                          The reusable title + subtitle + right-side link used by Best Sellers, Glow Recipe and Hot Deals. The Shop by Category heading was removed, so the collection boxes now start right under the header.
-                        </p>
-                      </div>
-                      <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                  <CollapsibleThemePanel
+                    title="Section Headings & Action Links (#11)"
+                    subtitle="The reusable title + subtitle + right-side link used by Best Sellers, Glow Recipe and Hot Deals. The Shop by Category heading was removed, so the collection boxes now start right under the header."
+                    actions={(
+                      <>
                         <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.55rem', fontSize: '0.68rem' }} onClick={openHomepageVisualEditor}>
                           🎠 Hero promo cards (#8)
                         </button>
@@ -12188,8 +12265,10 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.55rem', fontSize: '0.68rem' }} onClick={() => document.getElementById('bl-product-grids')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
                           🧱 Product grids (#15–#16)
                         </button>
-                      </div>
-                    </div>
+                      </>
+                    )}
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                     {[
                       { key: 'best', label: 'Best Sellers (#11)', title: 'bestSellersTitle', subtitle: 'bestSellersSubtitle', linkLabel: 'bestSellersLinkLabel', link: 'bestSellersLink', titleHint: 'Best Sellers', subtitleHint: 'Top-rated favorites', linkLabelHint: 'View all', linkHint: 'Collection URL (optional)' },
                       { key: 'glow', label: 'Glow Recipe (#11)', title: 'glowTitle', subtitle: 'glowSubtitle', linkLabel: 'glowLinkLabel', link: 'glowLink', titleHint: 'Glow Recipe', subtitleHint: 'Fruit-forward hydration', linkLabelHint: 'Shop collection', linkHint: 'Collection URL (optional)' },
@@ -12221,20 +12300,20 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
                       Leave an action label empty to hide that right-side link. A blank action URL falls back to the mapped collection.
                     </p>
-                  </div>
+                    </div>
+                  </CollapsibleThemePanel>
                 )}
 
                 {homepageLayout?.theme && (
-                  <div className="panel" id="bl-product-grids" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem', flexWrap: 'wrap' }}>
-                      <div>
-                        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Product Grids (#15)</h3>
-                        <p style={{ margin: '0.2rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                          Edit the heading, collection, card count, grid layout and movement of each product grid. Example: 4 desktop columns + 8 products gives 4 + 4; 2 mobile columns + 2 visible rows gives 2 up 2 down (4 at once). <code>.bl-fast-products</code>
-                        </p>
-                      </div>
+                  <CollapsibleThemePanel
+                    id="bl-product-grids"
+                    title="Product Grids (#15)"
+                    subtitle={<>Edit the heading, collection, card count, grid layout and movement of each product grid. Example: 4 desktop columns + 8 products gives 4 + 4; 2 mobile columns + 2 visible rows gives 2 up 2 down (4 at once). <code>.bl-fast-products</code></>}
+                    actions={(
                       <button type="button" className="btn btn-primary" onClick={addCustomProductGrid} style={{ padding: '0.35rem 0.75rem', fontSize: '0.74rem' }}>+ Add another product grid</button>
-                    </div>
+                    )}
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
 
                     {[
                       { key: 'best', label: 'Best Sellers (#15)', prefix: 'bestSellers' },
@@ -12316,7 +12395,8 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
                       Movement options: running right to left, running left to right, or pause → move → pause. Press “Save Settings” or “Publish Fast Theme” to save and push.
                     </p>
-                  </div>
+                    </div>
+                  </CollapsibleThemePanel>
                 )}
 
                 {homepageLayout?.theme && (
@@ -12366,8 +12446,10 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   </div>
                 )}
 
-                <div className="panel" style={{ background: 'rgba(16,185,129,0.05)', borderColor: 'rgba(16,185,129,0.25)' }}>
-                  <h3 style={{ margin: '0 0 0.6rem', fontSize: '0.95rem' }}>How to manage the homepage</h3>
+                <CollapsibleThemePanel
+                  title="How to manage the homepage"
+                  style={{ background: 'rgba(16,185,129,0.05)', borderColor: 'rgba(16,185,129,0.25)' }}
+                >
                   <ol style={{ margin: 0, paddingLeft: '1.1rem', color: 'var(--text-secondary)', fontSize: '0.78rem', lineHeight: 1.65 }}>
                     <li>Create or open each Shopify collection shown under Collection Mapping.</li>
                     <li>Enter the exact collection handle, for example <code>glow-recipe</code>.</li>
@@ -12375,10 +12457,10 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                     <li>Add the collection featured image for collection tiles. Product images come from Shopify product media.</li>
                     <li>Edit promo cards, section headings, product grids, product cards and collection boxes here, then press “Save Settings” and “Publish Fast Theme”.</li>
                   </ol>
-                </div>
+                </CollapsibleThemePanel>
 
-                <div className="panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Quick Actions</h3>
+                <CollapsibleThemePanel title="Quick Actions">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   <a className="btn btn-secondary" href="https://admin.shopify.com/store/brandloversofficial/themes" target="_blank" rel="noreferrer">🎨 Shopify Themes</a>
                   <a className="btn btn-secondary" href="https://admin.shopify.com/store/brandloversofficial/themes/current/editor" target="_blank" rel="noreferrer">🧩 Theme Editor</a>
                   <a className="btn btn-secondary" href="https://admin.shopify.com/store/brandloversofficial/apps/search-and-discovery" target="_blank" rel="noreferrer">🔎 Search &amp; Discovery</a>
@@ -12390,7 +12472,8 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   <p style={{ margin: '0.15rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
                     Cash on delivery only for Karachi · Rs. 299 shipping all over Pakistan.
                   </p>
-                </div>
+                  </div>
+                </CollapsibleThemePanel>
 
                 <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
                   <button className="btn btn-primary" onClick={deployBrandLoversTheme} disabled={themeControllerBusy}>
@@ -12405,25 +12488,23 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 </div>
               </div>
 
-              <div className="panel" style={{ padding: '0.75rem', overflow: 'hidden' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
-                  <div>
-                    <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Live Store Preview</h3>
-                    <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                      {themePreviewLoading ? 'Loading the live theme…'
-                        : themePreviewError ? 'Preview could not load'
-                          : themePreviewLoadedAt ? `Rendered ${themePreviewPath} at ${themePreviewLoadedAt}`
-                            : 'Loads the real storefront through a server-side proxy.'}
-                    </p>
-                  </div>
-                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              <CollapsibleThemePanel
+                title="Live Store Preview"
+                subtitle={themePreviewLoading ? 'Loading the live theme…'
+                  : themePreviewError ? 'Preview could not load'
+                    : themePreviewLoadedAt ? `Rendered ${themePreviewPath} at ${themePreviewLoadedAt}`
+                      : 'Loads the real storefront through a server-side proxy.'}
+                style={{ padding: '0.75rem', overflow: 'hidden' }}
+                actions={(
+                  <>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-secondary)' }} title="Scripts may not work without store cookies; links open in a new tab.">
                       <input type="checkbox" checked={themePreviewInteractive} onChange={(e) => setThemePreviewInteractive(e.target.checked)} />
                       Interactive
                     </label>
                     <a className="btn btn-secondary" href={`https://brandloversofficialpk.com${themePreviewPath.startsWith('/') ? themePreviewPath : '/'}`} target="_blank" rel="noreferrer">Open live page</a>
-                  </div>
-                </div>
+                  </>
+                )}
+              >
 
                 <form onSubmit={(e) => { e.preventDefault(); loadThemePreview(themePreviewPath); }} style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.55rem' }}>
                   <input className="form-input" style={{ flex: '1 1 240px', minWidth: 0 }} value={themePreviewPath} onChange={(e) => setThemePreviewPath(e.target.value)} placeholder="/collections/all" aria-label="Preview path" />
@@ -12540,20 +12621,16 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                 <p style={{ margin: '0.5rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
                   The preview is a read-only copy rendered without store cookies. Buttons and apps that need a Shopify session may not work; use “Open live page” for the real interactive store.
                 </p>
-              </div>
+              </CollapsibleThemePanel>
             </div>
 
             {/* Collection boxes — editable brand/collection tiles for the homepage row */}
-            <div className="panel" id="bl-category-details">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Collection Boxes</h3>
-                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                    These boxes start right below the header. Pick a Collection and the link, products and image are filled from it automatically — no 404s from typed URLs.
-                  </p>
-                </div>
-                <button type="button" className="btn btn-primary" onClick={startNewCategory}>+ Add more collection box</button>
-              </div>
+            <CollapsibleThemePanel
+              id="bl-category-details"
+              title="Collection Boxes"
+              subtitle="These boxes start right below the header. Pick a Collection and the link, products and image are filled from it automatically — no 404s from typed URLs."
+              actions={<button type="button" className="btn btn-primary" onClick={startNewCategory}>+ Add more collection box</button>}
+            >
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: '0.65rem', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.75rem', marginBottom: '0.85rem', background: 'rgba(99,102,241,0.04)' }}>
                 <div style={{ gridColumn: '1 / -1', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
@@ -12767,16 +12844,13 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               <p style={{ margin: '0.65rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
                 Saving a box stores it here; press “Publish Fast Theme” to push the boxes to the live homepage. If an image is left empty, the collection’s featured image is used.
               </p>
-            </div>
+            </CollapsibleThemePanel>
 
             {/* Sold Out Presentation — how out-of-stock cards look on the homepage and collection pages */}
-            <div className="panel">
-              <div style={{ marginBottom: '0.75rem' }}>
-                <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Sold Out Presentation</h3>
-                <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                  How out-of-stock products look on the homepage and collection cards. Saved with “Save Settings” / “Publish Fast Theme”.
-                </p>
-              </div>
+            <CollapsibleThemePanel
+              title="Sold Out Presentation"
+              subtitle="How out-of-stock products look on the homepage and collection cards. Saved with “Save Settings” / “Publish Fast Theme”."
+            >
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: '0.65rem' }}>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label style={{ fontSize: '0.78rem' }}>Badge text</label>
@@ -12819,16 +12893,13 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               <p style={{ margin: '0.55rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
                 The “Notify me” button opens WhatsApp with a ready message including the product title and link. Keep the badge small and the card actionable — never delete or 404 a sold-out product page (it keeps its SEO).
               </p>
-            </div>
+            </CollapsibleThemePanel>
 
             {/* Floating Contact Buttons — WhatsApp + Instagram chat shown on every storefront page */}
-            <div className="panel">
-              <div style={{ marginBottom: '0.75rem' }}>
-                <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Floating Contact Buttons</h3>
-                <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                  Floating WhatsApp &amp; Instagram icons shown on every storefront page. Saved with “Save Settings” / “Publish Fast Theme”.
-                </p>
-              </div>
+            <CollapsibleThemePanel
+              title="Floating Contact Buttons"
+              subtitle="Floating WhatsApp & Instagram icons shown on every storefront page. Saved with “Save Settings” / “Publish Fast Theme”."
+            >
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: '0.65rem' }}>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label style={{ fontSize: '0.78rem' }}>WhatsApp number (digits, country code)</label>
@@ -12857,21 +12928,18 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
               <p style={{ margin: '0.55rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
                 Leave a field empty to hide that button. The WhatsApp button opens Wa.me with the message ready; Instagram opens the profile in a new tab. If Instagram is empty it falls back to the store’s Shopify Instagram setting.
               </p>
-            </div>
+            </CollapsibleThemePanel>
 
             {/* Shipping Policy Edit */}
-            <div className="panel">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '0.95rem' }}>SHIPPING POLICY EDIT</h3>
-                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                    One flat charge per order, regardless of quantity. Applying it replaces the store’s existing price/weight rates.
-                  </p>
-                </div>
+            <CollapsibleThemePanel
+              title="SHIPPING POLICY EDIT"
+              subtitle="One flat charge per order, regardless of quantity. Applying it replaces the store’s existing price/weight rates."
+              actions={(
                 <button className="btn btn-secondary" type="button" onClick={() => fetchShopifyShipping()} disabled={loadingShopifyShipping}>
                   {loadingShopifyShipping ? 'Loading…' : '🔄 Refresh Shopify Rates'}
                 </button>
-              </div>
+              )}
+            >
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: '0.65rem' }}>
                 <div className="form-group">
@@ -12973,7 +13041,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   Carrier-calculated rates are controlled by the carrier app and cannot be removed here.
                 </p>
               </div>
-            </div>
+            </CollapsibleThemePanel>
 
             {/* Parts Help & Glossary */}
             <div className="panel">
