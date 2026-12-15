@@ -1,6 +1,7 @@
 // Brand Lovers PK — push theme-kit updates to the live main theme.
 //   node scripts/brandlovers-push-theme.mjs --section
 //   node scripts/brandlovers-push-theme.mjs --h1
+//   node scripts/brandlovers-push-theme.mjs --header-search
 // Runs in GitHub Actions where BRANDLOVERS_CLIENT_ID + BRANDLOVERS_CLIENT_SECRET exist.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,7 +13,7 @@ const API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-10';
 const STORE = (process.env.BRANDLOVERS_STORE_URL || 'brandloversofficial.myshopify.com').replace(/^https?:\/\//, '').replace(/\/+$/, '');
 const CLIENT_ID = String(process.env.BRANDLOVERS_CLIENT_ID || '').trim();
 const CLIENT_SECRET = String(process.env.BRANDLOVERS_CLIENT_SECRET || '').trim();
-const MODE = process.argv.includes('--h1') ? 'h1' : 'section';
+const MODE = process.argv.includes('--h1') ? 'h1' : process.argv.includes('--header-search') ? 'header-search' : 'section';
 if (!CLIENT_ID || !CLIENT_SECRET) { console.error('BRANDLOVERS_CLIENT_ID and BRANDLOVERS_CLIENT_SECRET must be set.'); process.exit(1); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -61,6 +62,21 @@ if (MODE === 'section') {
     asset: { key: 'sections/brandlovers-fast-theme.liquid', value }
   });
   console.log('Updated sections/brandlovers-fast-theme.liquid', res.asset ? `(updatedAt ${res.asset.updated_at})` : '');
+} else if (MODE === 'header-search') {
+  const repoHeader = fs.readFileSync(path.join(ROOT, 'theme-kit', 'brandlovers-fast-header.liquid'), 'utf8');
+  const blockMatch = repoHeader.match(/<!-- BL_MOBILE_SEARCH_ADAPTIVE_START -->[\s\S]*?<!-- BL_MOBILE_SEARCH_ADAPTIVE_END -->/);
+  if (!blockMatch) throw new Error('Mobile search block not found in theme-kit/brandlovers-fast-header.liquid');
+  const block = blockMatch[0];
+  const key = 'snippets/brandlovers-fast-header.liquid';
+  const asset = await rest(`themes/${main.id}/assets.json?asset[key]=${encodeURIComponent(key)}`);
+  const live = (asset.asset && asset.asset.value) || '';
+  if (!live) throw new Error('Live header snippet not found: ' + key);
+  const cleaned = live
+    .replace(/\s*<!-- BL_MOBILE_SEARCH_ADAPTIVE_START -->[\s\S]*?<!-- BL_MOBILE_SEARCH_ADAPTIVE_END -->\s*/g, '\n')
+    .trimEnd();
+  const next = cleaned + '\n\n' + block + '\n';
+  const res = await rest(`themes/${main.id}/assets.json`, 'PUT', { asset: { key, value: next } });
+  console.log('Updated mobile adaptive search block in', key, res.asset ? `(updatedAt ${res.asset.updated_at})` : '');
 } else {
   const list = await rest(`themes/${main.id}/assets.json`);
   const keys = (list.assets || []).map((a) => a.key);

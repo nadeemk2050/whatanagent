@@ -1611,3 +1611,152 @@
     [600, 1500, 3000, 5000].forEach(function (t) { setTimeout(init, t); });
   })();
 </script>
+
+<!-- BL_MOBILE_SEARCH_ADAPTIVE_START -->
+<style>
+@media (max-width: 767px) {
+  .bl-fast-search-wrap .bl-fast-predictive,
+  .bl-fast-mobile-search .bl-fast-predictive {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: var(--bl-predictive-top, 98px) !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: calc(100vh - var(--bl-predictive-top, 98px)) !important;
+    height: calc(100dvh - var(--bl-predictive-top, 98px)) !important;
+    max-height: none !important;
+    border: 0 !important;
+    border-top: 1px solid #FBCFE8 !important;
+    border-radius: 0 !important;
+    box-shadow: 0 18px 44px rgba(17,24,39,.18) !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 0 env(safe-area-inset-bottom, 0px) !important;
+    box-sizing: border-box !important;
+    background: #fff !important;
+    z-index: 10060 !important;
+    margin: 0 !important;
+  }
+  .bl-fast-search-wrap .bl-fast-predictive a,
+  .bl-fast-mobile-search .bl-fast-predictive a {
+    grid-template-columns: 58px minmax(0, 1fr) auto !important;
+    gap: 12px !important;
+    padding: 12px 16px !important;
+    min-height: 82px !important;
+    box-sizing: border-box !important;
+  }
+  .bl-fast-search-wrap .bl-fast-predictive img,
+  .bl-fast-mobile-search .bl-fast-predictive img {
+    width: 58px !important;
+    height: 58px !important;
+    border-radius: 10px !important;
+  }
+  .bl-fast-search-wrap .bl-fast-predictive-thumb,
+  .bl-fast-mobile-search .bl-fast-predictive-thumb {
+    width: 58px !important;
+    height: 58px !important;
+    border-radius: 10px !important;
+  }
+  .bl-fast-search-wrap .bl-fast-predictive-title,
+  .bl-fast-mobile-search .bl-fast-predictive-title {
+    font-size: 13px !important;
+    line-height: 1.4 !important;
+    white-space: normal !important;
+    display: -webkit-box !important;
+    -webkit-line-clamp: 2 !important;
+    -webkit-box-orient: vertical !important;
+    overflow: hidden !important;
+  }
+  .bl-fast-search-wrap .bl-fast-predictive-price,
+  .bl-fast-mobile-search .bl-fast-predictive-price {
+    font-size: 13px !important;
+    font-weight: 800 !important;
+    padding-right: 2px !important;
+  }
+  .bl-fast-search-wrap .bl-fast-predictive-all,
+  .bl-fast-mobile-search .bl-fast-predictive-all {
+    padding: 16px !important;
+    font-size: 13px !important;
+    min-height: 52px !important;
+    box-sizing: border-box !important;
+  }
+  html.bl-fast-search-open,
+  body.bl-fast-search-open { overflow: hidden !important; }
+}
+</style>
+<script>
+(function () {
+  var MOBILE_MAX = 767;
+  function isMobile() {
+    return (window.matchMedia ? window.matchMedia('(max-width: ' + MOBILE_MAX + 'px)').matches : window.innerWidth <= MOBILE_MAX);
+  }
+  function syncLock() {
+    var open = !!document.querySelector('.bl-fast-predictive.open');
+    document.documentElement.classList.toggle('bl-fast-search-open', open && isMobile());
+    document.body.classList.toggle('bl-fast-search-open', open && isMobile());
+  }
+  function placePanels() {
+    var panels = document.querySelectorAll('.bl-fast-predictive.open');
+    panels.forEach(function (panel) {
+      if (!isMobile()) {
+        panel.style.removeProperty('--bl-predictive-top');
+        return;
+      }
+      var wrap = panel.closest('.bl-fast-search-wrap') || panel.closest('.bl-fast-mobile-search') || panel.parentElement;
+      var anchor = wrap ? (wrap.closest('.bl-fast-header-row') || wrap.closest('.bl-fast-header-main') || wrap) : null;
+      var bottom = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect().bottom : 0;
+      if (!bottom || bottom < 0) bottom = wrap && wrap.getBoundingClientRect ? wrap.getBoundingClientRect().bottom + 6 : 98;
+      panel.style.setProperty('--bl-predictive-top', Math.max(0, Math.round(bottom)) + 'px');
+    });
+  }
+  function refresh() { placePanels(); syncLock(); }
+  function watchPanels() {
+    document.querySelectorAll('.bl-fast-predictive').forEach(function (panel) {
+      if (panel.dataset.blAdaptiveWatch === '1') return;
+      panel.dataset.blAdaptiveWatch = '1';
+      if (window.MutationObserver) {
+        new MutationObserver(function () { refresh(); }).observe(panel, { attributes: true, attributeFilter: ['class'] });
+      }
+    });
+    refresh();
+  }
+  function boot() {
+    watchPanels();
+    var inputs = document.querySelectorAll('[data-bl-search]');
+    inputs.forEach(function (input) {
+      input.addEventListener('focus', function () { setTimeout(refresh, 0); });
+      input.addEventListener('input', function () { setTimeout(refresh, 0); });
+    });
+    window.addEventListener('resize', refresh, { passive: true });
+    window.addEventListener('orientationchange', function () { setTimeout(refresh, 150); }, { passive: true });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', refresh, { passive: true });
+      window.visualViewport.addEventListener('scroll', refresh, { passive: true });
+    }
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') {
+        document.querySelectorAll('.bl-fast-predictive.open').forEach(function (panel) { panel.classList.remove('open'); });
+        refresh();
+      }
+    }, { passive: true });
+    document.addEventListener('click', function (event) {
+      var openPanels = document.querySelectorAll('.bl-fast-predictive.open');
+      if (!openPanels.length) return;
+      var target = event.target;
+      var inside = false;
+      openPanels.forEach(function (panel) {
+        if (panel.contains(target)) inside = true;
+        var wrap = panel.closest('.bl-fast-search-wrap') || panel.closest('.bl-fast-mobile-search');
+        if (wrap && wrap.contains(target)) inside = true;
+      });
+      if (!inside) { openPanels.forEach(function (panel) { panel.classList.remove('open'); }); refresh(); }
+    }, { passive: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
+  else boot();
+})();
+</script>
+<!-- BL_MOBILE_SEARCH_ADAPTIVE_END -->

@@ -355,6 +355,7 @@ runTask(['policies'], 'scripts/brandlovers-policies.mjs');
 runTask(['alt'], 'scripts/brandlovers-alt-text.mjs', [], { APPLY: 'true' });
 runTask(['faq'], 'scripts/brandlovers-push-theme.mjs', ['--section']);
 runTask(['h1'], 'scripts/brandlovers-push-theme.mjs', ['--h1']);
+runTask(['header'], 'scripts/brandlovers-push-theme.mjs', ['--header-search']);
 
 // ── optional repair ─────────────────────────────────────────────────────────
 if (!FIX) {
