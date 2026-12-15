@@ -942,7 +942,8 @@ export function registerStorefrontSearchRoutes(app, dbArg) {
   const voiceLimiter = rateLimit({ windowMs: 60 * 1000, max: num('SEARCH_VOICE_RATE_LIMIT_PER_MIN', 6), prefix: 'voice' });
 
   // Public storefront CORS (the theme lives on brandloversofficialpk.com)
-  const allowedOrigins = String(process.env.STOREFRONT_ALLOWED_ORIGINS || 'https://brandloversofficialpk.com,https://www.brandloversofficialpk.com,http://localhost:3000')
+  const allowedOrigins = String(process.env.STOREFRONT_ALLOWED_ORIGINS ||
+    'https://brandloversofficialpk.com,https://www.brandloversofficialpk.com,https://whatanagent.duckdns.org,https://whatanagent-a1e59.web.app,https://whatanagent-a1e59.firebaseapp.com,http://localhost:3000')
     .split(',').map(s => s.trim()).filter(Boolean);
   app.use('/api/storefront', (req, res, next) => {
     const origin = req.headers.origin;
@@ -950,7 +951,7 @@ export function registerStorefrontSearchRoutes(app, dbArg) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
     }
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', req.headers['access-control-request-headers'] || 'Content-Type, Authorization');
     res.setHeader('Access-Control-Max-Age', '86400');
     if (req.method === 'OPTIONS') return res.sendStatus(204);
@@ -1029,6 +1030,13 @@ export function registerStorefrontSearchRoutes(app, dbArg) {
   };
   app.get('/health', healthHandler);
   app.get('/api/storefront/search/health', healthHandler);
+
+  // Admin panel page (stats, synonyms, pending approvals, log, test search)
+  const searchAdminPage = path.join(__dirname, 'public', 'storefront-search.html');
+  app.get(['/storefront-search', '/storefront-search/'], (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.sendFile(searchAdminPage);
+  });
 
   // ---- Admin (approval queue, synonyms, report, manual sync) ----
   app.get('/api/storefront/search/stats', adminGuard, (req, res) => {

@@ -161,7 +161,7 @@
     border: 1px solid #FBCFE8;
     background: #FFF7FA;
     border-radius: 999px;
-    padding: 0 48px 0 18px;
+    padding: 0 90px 0 18px;
     outline: none;
     color: #1F2937;
     font-size: 13px;
@@ -186,6 +186,26 @@
     place-items: center;
     cursor: pointer;
   }
+  .bl-fast-voice-btn {
+    position: absolute;
+    right: 46px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 34px;
+    height: 34px;
+    border: 1px solid #FBCFE8;
+    border-radius: 50%;
+    background: #FFF7FA;
+    color: #DB2777;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background .15s ease, color .15s ease;
+  }
+  .bl-fast-voice-btn[hidden] { display: none; }
+  .bl-fast-voice-btn:hover { background: #FCE7F3; }
+  .bl-fast-voice-btn.recording { background: #DB2777; color: #fff; animation: bl-fast-pulse 1s infinite; }
+  @keyframes bl-fast-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(219,39,119,.45); } 50% { box-shadow: 0 0 0 6px rgba(219,39,119,0); } }
   .bl-fast-predictive {
     position: absolute;
     left: 0;
@@ -566,8 +586,9 @@
     .bl-fast-menu-button { display: grid !important; width: 34px; height: 34px; place-items: center; border: 0; background: transparent; color: #111827; flex: 0 0 auto; }
     .bl-fast-brand-mark { width: 34px; height: 34px; }
     .bl-fast-actions .bl-fast-account { display: none; }
-    .bl-fast-search-input { height: 38px; font-size: 12px; padding: 0 36px 0 12px; }
+    .bl-fast-search-input { height: 38px; font-size: 12px; padding: 0 74px 0 12px; }
     .bl-fast-search-submit { width: 28px; height: 28px; right: 5px; }
+    .bl-fast-voice-btn { width: 28px; height: 28px; right: 36px; }
     .bl-fast-bag { padding: 5px 7px; gap: 5px; min-height: 34px; }
     .bl-fast-search-wrap .bl-fast-predictive { left: auto; right: 0; width: min(88vw, 380px); max-width: 88vw; }
     .bl-fast-mobile-search { display: none; }
@@ -782,6 +803,9 @@
         <form class="bl-fast-search-form" action="{{ routes.search_url }}" method="get" role="search">
           <input type="hidden" name="type" value="product">
           <input class="bl-fast-search-input" name="q" type="search" placeholder="{{ bl_search_placeholder }}" autocomplete="off" data-bl-search="desktop">
+          <button class="bl-fast-voice-btn" type="button" aria-label="Voice search" title="Search by voice" data-bl-voice-search hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3z"/><path d="M19 11a7 7 0 01-14 0M12 18v3"/></svg>
+          </button>
           <button class="bl-fast-search-submit" type="submit" aria-label="Search">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
           </button>
@@ -808,6 +832,9 @@
       <form class="bl-fast-search-form" action="{{ routes.search_url }}" method="get" role="search">
         <input type="hidden" name="type" value="product">
         <input class="bl-fast-search-input" name="q" type="search" placeholder="{{ bl_search_placeholder }}" autocomplete="off" data-bl-search="mobile">
+        <button class="bl-fast-voice-btn" type="button" aria-label="Voice search" title="Search by voice" data-bl-voice-search hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3z"/><path d="M19 11a7 7 0 01-14 0M12 18v3"/></svg>
+        </button>
         <button class="bl-fast-search-submit" type="submit" aria-label="Search">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
         </button>
@@ -1111,6 +1138,86 @@
     document.querySelector('[data-bl-menu-close]')?.addEventListener('click', closeMenu);
     backdrop?.addEventListener('click', closeMenu);
 
+    const AI_SEARCH_BASE = 'https://whatanagent.duckdns.org';
+    const AI_SEARCH_TIMEOUT_MS = 3000;
+    const trackSearchClick = (query, productId) => {
+      if (!query || !productId) return;
+      try {
+        fetch(AI_SEARCH_BASE + '/api/storefront/click', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: query, productId: productId }),
+          keepalive: true
+        }).catch(() => {});
+      } catch (_) {}
+    };
+    const renderSearchProducts = (products, results, query, meta) => {
+      results.dataset.blQuery = query || '';
+      if (!products.length) {
+        results.innerHTML = '<div style="padding:16px;color:#6B7280;font-size:12px;">No products found.</div>';
+        results.classList.add('open');
+        return;
+      }
+      results.innerHTML = products.map((product) => {
+        const image = product.featured_image?.url || product.image || '';
+        const handle = product.handle || String(product.url || '').split('/products/')[1]?.split('?')[0] || '';
+        const url = product.url || (handle ? '/products/' + handle : '/search?q=' + encodeURIComponent(query || ''));
+        const title = product.title || '';
+        const productId = String(product.id || handle || '');
+        const initials = escapeHtml(String(product.vendor || title || 'BL').trim().slice(0, 2).toUpperCase() || 'BL');
+        const currency = product.currency || (meta && meta.currency) || '{{ cart.currency.iso_code }}';
+        const price = formatPredictivePrice(product.price, currency);
+        return `
+        <a href="${escapeHtml(url)}" data-bl-product-id="${escapeHtml(productId)}">
+          <span class="bl-fast-predictive-thumb">
+            ${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(title)}" loading="lazy">` : `<span class="bl-fast-predictive-noimg">${initials}</span>`}
+            ${product.available !== false && handle ? `<button type="button" class="bl-fast-predictive-add" title="Add to bag" aria-label="Add ${escapeHtml(title)} to bag" data-bl-quick-add="${escapeHtml(handle)}" data-bl-quick-url="${escapeHtml(url)}">+</button>` : ''}
+          </span>
+          <span class="bl-fast-predictive-title">${escapeHtml(title)}</span>
+          <span class="bl-fast-predictive-price">${price}</span>
+        </a>
+        `;
+      }).join('') + `<a class="bl-fast-predictive-all" href="/search?q=${encodeURIComponent(query || '')}&type=product">View all results</a>`;
+      results.classList.add('open');
+    };
+    const fetchSuggestFallback = async (query, results) => {
+      const params = new URLSearchParams();
+      params.set('q', query);
+      params.set('resources[type]', 'product,collection');
+      params.set('resources[limit]', '8');
+      params.set('resources[options][unavailable_products]', 'last');
+      params.set('resources[options][fields]', 'title,product_type,variants.title');
+      const response = await fetch('/search/suggest.json?' + params.toString(), { headers: { 'Accept': 'application/json' } });
+      if (!response.ok) throw new Error('Search unavailable');
+      const data = await response.json();
+      const products = (data.resources?.results?.products || []);
+      renderSearchProducts(products, results, query, { source: 'shopify-suggest' });
+    };
+    const runSearchPipeline = async (query, results) => {
+      let aiData = null;
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), AI_SEARCH_TIMEOUT_MS);
+        const response = await fetch(AI_SEARCH_BASE + '/api/storefront/ai-search?q=' + encodeURIComponent(query) + '&limit=8', {
+          headers: { 'Accept': 'application/json' },
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (response.ok) {
+          const data = await response.json();
+          if (data && data.ok && Array.isArray(data.results) && data.results.length) aiData = data;
+        }
+      } catch (_) { /* AI endpoint down/slow: fall back to Shopify search */ }
+      if (aiData) {
+        renderSearchProducts(aiData.results, results, query, aiData);
+        return;
+      }
+      try {
+        await fetchSuggestFallback(query, results);
+      } catch (_) {
+        results?.classList.remove('open');
+      }
+    };
     const searchInputs = document.querySelectorAll('[data-bl-search]');
     searchInputs.forEach((input) => {
       const kind = input.dataset.blSearch;
@@ -1120,41 +1227,7 @@
       const run = async () => {
         const query = input.value.trim();
         if (!query) { close(); return; }
-        try {
-          const params = new URLSearchParams();
-          params.set('q', query);
-          params.set('resources[type]', 'product,collection');
-          params.set('resources[limit]', '8');
-          params.set('resources[options][unavailable_products]', 'last');
-          params.set('resources[options][fields]', 'title,product_type,variants.title');
-          const response = await fetch('/search/suggest.json?' + params.toString(), { headers: { 'Accept': 'application/json' } });
-          if (!response.ok) throw new Error('Search unavailable');
-          const data = await response.json();
-          const products = (data.resources?.results?.products || []);
-          if (!products.length) {
-            results.innerHTML = '<div style="padding:16px;color:#6B7280;font-size:12px;">No products found.</div>';
-            results.classList.add('open');
-            return;
-          }
-          results.innerHTML = products.map((product) => {
-            const image = product.featured_image?.url || product.image || '';
-            const handle = product.handle || String(product.url || '').split('/products/')[1]?.split('?')[0] || '';
-            const initials = escapeHtml(String(product.vendor || product.title || 'BL').trim().slice(0, 2).toUpperCase() || 'BL');
-            return `
-            <a href="${escapeHtml(product.url)}">
-              <span class="bl-fast-predictive-thumb">
-                ${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(product.title)}" loading="lazy">` : `<span class="bl-fast-predictive-noimg">${initials}</span>`}
-                ${product.available !== false && handle ? `<button type="button" class="bl-fast-predictive-add" title="Add to bag" aria-label="Add ${escapeHtml(product.title)} to bag" data-bl-quick-add="${escapeHtml(handle)}" data-bl-quick-url="${escapeHtml(product.url)}">+</button>` : ''}
-              </span>
-              <span class="bl-fast-predictive-title">${escapeHtml(product.title)}</span>
-              <span class="bl-fast-predictive-price">${formatPredictivePrice(product.price, product.currency)}</span>
-            </a>
-          `;
-          }).join('') + `<a class="bl-fast-predictive-all" href="/search?q=${encodeURIComponent(query)}&type=product">View all results</a>`;
-          results.classList.add('open');
-        } catch (_) {
-          close();
-        }
+        await runSearchPipeline(query, results);
       };
       input.addEventListener('input', () => {
         clearTimeout(timer);
@@ -1162,7 +1235,80 @@
       });
       input.addEventListener('focus', run);
     });
+
+    // Voice search: MediaRecorder -> /api/storefront/voice-search (HTTPS only).
+    const voiceButtons = document.querySelectorAll('[data-bl-voice-search]');
+    const voiceSupported = !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    if (voiceSupported) voiceButtons.forEach((btn) => { btn.hidden = false; });
+    let activeRecorder = null;
+    const stopVoice = () => {
+      try { if (activeRecorder && activeRecorder.state !== 'inactive') activeRecorder.stop(); } catch (_) {}
+    };
+    const startVoice = async (button) => {
+      if (activeRecorder) { stopVoice(); return; }
+      const form = button.closest('form');
+      const input = form?.querySelector('[data-bl-search]');
+      const wrapper = button.closest('.bl-fast-search-wrap') || button.closest('.bl-fast-mobile-search');
+      const results = wrapper?.querySelector('.bl-fast-predictive');
+      if (!input || !results) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const chunks = [];
+        const recorder = new MediaRecorder(stream);
+        activeRecorder = recorder;
+        button.classList.add('recording');
+        results.dataset.blQuery = input.value.trim();
+        results.innerHTML = '<div style="padding:16px;color:#6B7280;font-size:12px;">Listening… tap the mic again to stop.</div>';
+        results.classList.add('open');
+        recorder.ondataavailable = (event) => { if (event.data && event.data.size) chunks.push(event.data); };
+        recorder.onstop = async () => {
+          try { stream.getTracks().forEach((track) => track.stop()); } catch (_) {}
+          button.classList.remove('recording');
+          activeRecorder = null;
+          const type = recorder.mimeType || 'audio/webm';
+          const blob = new Blob(chunks, { type });
+          if (!blob.size) { results.classList.remove('open'); return; }
+          results.innerHTML = '<div style="padding:16px;color:#6B7280;font-size:12px;">Searching by voice…</div>';
+          results.classList.add('open');
+          try {
+            const formData = new FormData();
+            formData.append('audio', blob, 'voice.' + (type.includes('mp4') ? 'mp4' : 'webm'));
+            const response = await fetch(AI_SEARCH_BASE + '/api/storefront/voice-search', { method: 'POST', body: formData });
+            const data = await response.json();
+            if (data && data.transcript) input.value = data.transcript;
+            if (data && data.ok && Array.isArray(data.results) && data.results.length) {
+              renderSearchProducts(data.results, results, data.transcript || input.value.trim(), data);
+            } else if (data && data.transcript) {
+              await runSearchPipeline(data.transcript, results);
+            } else {
+              results.innerHTML = '<div style="padding:16px;color:#6B7280;font-size:12px;">Voice search unavailable. Please type your search.</div>';
+              results.classList.add('open');
+            }
+          } catch (_) {
+            results.innerHTML = '<div style="padding:16px;color:#6B7280;font-size:12px;">Voice search unavailable. Please type your search.</div>';
+            results.classList.add('open');
+          }
+        };
+        recorder.start();
+        setTimeout(() => { if (activeRecorder === recorder) stopVoice(); }, 8000);
+      } catch (_) {
+        results.innerHTML = '<div style="padding:16px;color:#6B7280;font-size:12px;">Microphone permission denied.</div>';
+        results.classList.add('open');
+      }
+    };
+    voiceButtons.forEach((button) => {
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        startVoice(button);
+      });
+    });
+
     document.addEventListener('click', (event) => {
+      const link = event.target.closest?.('.bl-fast-predictive a[href*="/products/"]');
+      if (link) {
+        const box = link.closest('.bl-fast-predictive');
+        trackSearchClick(box?.dataset.blQuery || '', link.getAttribute('data-bl-product-id') || '');
+      }
       if (!event.target.closest('.bl-fast-search-wrap') && !event.target.closest('.bl-fast-mobile-search')) {
         document.querySelectorAll('.bl-fast-predictive.open').forEach((node) => node.classList.remove('open'));
       }

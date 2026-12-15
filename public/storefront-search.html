@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storefront AI Search — Brand Lovers</title>
+<style>
+  :root { --pink:#DB2777; --pink-soft:#FFF7FA; --pink-border:#FBCFE8; --text:#111827; --muted:#6B7280; --ok:#16A34A; --warn:#B45309; --bad:#DC2626; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#FDF2F8; color:var(--text); }
+  header { background:#fff; border-bottom:1px solid var(--pink-border); padding:14px 20px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; position:sticky; top:0; z-index:10; }
+  header h1 { margin:0; font-size:18px; }
+  header h1 span { color:var(--pink); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  input, select { padding:8px 10px; border:1px solid var(--pink-border); border-radius:8px; font-size:13px; background:#fff; }
+  button { padding:8px 12px; border-radius:8px; border:1px solid var(--pink); background:var(--pink); color:#fff; font-weight:700; font-size:12px; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--pink); }
+  button.danger { background:#fff; color:var(--bad); border-color:#FECACA; }
+  button.ok { background:var(--ok); border-color:var(--ok); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  main { padding:18px; max-width:1200px; margin:0 auto; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:16px; }
+  .card { background:#fff; border:1px solid var(--pink-border); border-radius:12px; padding:12px 14px; }
+  .card .label { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+  .card .value { font-size:20px; font-weight:800; margin-top:4px; }
+  .card .sub { font-size:11px; color:var(--muted); margin-top:3px; }
+  section { background:#fff; border:1px solid var(--pink-border); border-radius:12px; padding:14px; margin-bottom:16px; }
+  section h2 { margin:0 0 10px; font-size:15px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid #FCE7F3; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+  .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:14px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; background:var(--pink-soft); color:var(--pink); }
+  .pill.warn { background:#FEF3C7; color:var(--warn); }
+  .pill.bad { background:#FEE2E2; color:var(--bad); }
+  .pill.ok { background:#DCFCE7; color:var(--ok); }
+  .muted { color:var(--muted); font-size:12px; }
+  .results a { display:flex; gap:10px; align-items:center; padding:8px; border-bottom:1px solid #FCE7F3; text-decoration:none; color:inherit; font-size:12px; }
+  .results img { width:40px; height:40px; object-fit:cover; border-radius:6px; }
+  .msg { padding:8px 12px; border-radius:8px; font-size:12px; margin-bottom:12px; display:none; }
+  .msg.show { display:block; }
+  .msg.err { background:#FEE2E2; color:var(--bad); }
+  .msg.info { background:#DCFCE7; color:#166534; }
+  .pending-item { border:1px solid var(--pink-border); border-radius:10px; padding:10px; margin-bottom:8px; font-size:12px; }
+  .pending-item pre { margin:4px 0 8px; background:var(--pink-soft); padding:8px; border-radius:6px; overflow:auto; font-size:11px; }
+  .token-note { font-size:11px; color:var(--muted); }
+  @media (max-width: 640px) { main { padding:10px; } section { padding:10px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔎 Storefront <span>AI Search</span> — brandloversofficialpk.com</h1>
+  <div class="row">
+    <input type="password" id="tokenInput" placeholder="ADMIN_TOKEN" style="width:170px">
+    <button onclick="saveToken()">Save token</button>
+    <button class="ghost" id="syncBtn" onclick="syncNow()">Sync catalog now</button>
+    <button class="ghost" onclick="loadAll()">Refresh</button>
+  </div>
+</header>
+<main>
+  <div id="msg" class="msg"></div>
+  <div class="token-note" id="tokenNote" style="margin-bottom:10px"></div>
+
+  <div class="cards" id="statusCards"></div>
+
+  <section>
+    <h2>Test search (public endpoint)</h2>
+    <div class="row" style="margin-bottom:10px">
+      <input id="testQuery" placeholder="Try: lipstik, لپ اسٹک, sunscreen..." style="flex:1; min-width:200px" onkeydown="if(event.key==='Enter')runTestSearch()">
+      <button onclick="runTestSearch()">Search</button>
+    </div>
+    <div id="testMeta" class="muted" style="margin-bottom:8px"></div>
+    <div id="testResults" class="results"></div>
+  </section>
+
+  <div class="grid2">
+    <section>
+      <h2>Report <select id="days" onchange="loadReport()" style="font-size:12px;padding:4px 6px"><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option></select></h2>
+      <div id="reportTotals" class="muted" style="margin-bottom:8px"></div>
+      <table><thead><tr><th>Top queries</th><th>Count</th></tr></thead><tbody id="topQueries"></tbody></table>
+    </section>
+    <section>
+      <h2>Zero-result queries <span class="pill warn">opportunities</span></h2>
+      <table><thead><tr><th>Query</th><th>Count</th></tr></thead><tbody id="zeroQueries"></tbody></table>
+    </section>
+  </div>
+
+  <div class="grid2">
+    <section>
+      <h2>Low-click queries</h2>
+      <table><thead><tr><th>Query</th><th>Count</th></tr></thead><tbody id="lowClick"></tbody></table>
+    </section>
+    <section>
+      <h2>Daily AI cost</h2>
+      <table><thead><tr><th>Day</th><th>Queries</th><th>Cost USD</th></tr></thead><tbody id="dailyCost"></tbody></table>
+    </section>
+  </div>
+
+  <section>
+    <h2>Synonyms dictionary <span class="pill" id="synCount"></span></h2>
+    <div class="row" style="margin-bottom:10px">
+      <input id="synTerm" placeholder="term (e.g. lipstik)" style="width:180px">
+      <input id="synCanonical" placeholder="canonical (e.g. lipstick)" style="width:180px">
+      <select id="synLang"><option value="roman">roman</option><option value="ur">ur</option><option value="en">en</option></select>
+      <button onclick="addSynonym()">Add / update</button>
+    </div>
+    <div style="max-height:320px; overflow:auto">
+      <table><thead><tr><th>Term</th><th>Canonical</th><th>Lang</th><th>Source</th><th></th></tr></thead><tbody id="synTable"></tbody></table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Pending approvals <span class="pill warn" id="pendingCount"></span></h2>
+    <p class="muted" style="margin-top:0">The optimisation agent can only propose; approving a synonym adds it to the dictionary immediately.</p>
+    <div id="pendingList"></div>
+  </section>
+
+  <section>
+    <h2>Recent query log</h2>
+    <div class="row" style="margin-bottom:8px">
+      <select id="logDays" onchange="loadLog()"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select>
+      <label class="muted"><input type="checkbox" id="logZero" onchange="loadLog()"> zero results only</label>
+      <button class="ghost" onclick="loadLog()">Reload log</button>
+    </div>
+    <div style="max-height:360px; overflow:auto">
+      <table><thead><tr><th>Time</th><th>Query</th><th>Rewritten</th><th>Lang</th><th>Source</th><th>Results</th><th>Clicked</th><th>ms</th><th>Cost</th></tr></thead><tbody id="logTable"></tbody></table>
+    </div>
+  </section>
+</main>
+<script>
+  const API_BASE = /\.(web\.app|firebaseapp\.com)$/i.test(location.hostname) ? 'https://whatanagent.duckdns.org' : '';
+  const TOKEN_KEY = 'wat_admin_token';
+  function token() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (_) { return ''; } }
+  function saveToken() {
+    const v = document.getElementById('tokenInput').value.trim();
+    try { localStorage.setItem(TOKEN_KEY, v); } catch (_) {}
+    showMsg(v ? 'Token saved in this browser.' : 'Token cleared.', !v);
+    loadAll();
+  }
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+  function showMsg(text, ok) {
+    const el = document.getElementById('msg');
+    el.textContent = text || '';
+    el.className = 'msg show ' + (ok ? 'info' : 'err');
+    if (ok) setTimeout(() => { el.className = 'msg'; }, 3000);
+  }
+  async function api(path, opts = {}) {
+    const headers = Object.assign({ 'Accept': 'application/json' }, opts.headers || {});
+    if (token()) headers['x-admin-token'] = token();
+    if (opts.body && !(opts.body instanceof FormData)) {
+      headers['Content-Type'] = 'application/json';
+      opts.body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
+    }
+    const res = await fetch(API_BASE + path, Object.assign({}, opts, { headers }));
+    let body = null;
+    try { body = await res.json(); } catch (_) {}
+    if (!res.ok) {
+      const err = (body && (body.error || body.message)) || ('HTTP ' + res.status);
+      if (res.status === 401 || res.status === 503) showMsg('Admin token required or rejected. Paste ADMIN_TOKEN above and Save. (' + err + ')', false);
+      throw new Error(err);
+    }
+    return body;
+  }
+  function card(label, value, sub) {
+    return '<div class="card"><div class="label">' + esc(label) + '</div><div class="value">' + esc(value) + '</div>' + (sub ? '<div class="sub">' + esc(sub) + '</div>' : '') + '</div>';
+  }
+  async function loadStatus() {
+    const res = await fetch(API_BASE + '/health');
+    const s = await res.json();
+    const hitRate = s.cache && s.cache.hitRate != null ? s.cache.hitRate + '%' : '—';
+    const cards = [
+      card('Catalog products', s.catalog.products, s.catalog.lastSync ? 'synced ' + s.catalog.ageSec + 's ago' : 'not synced yet'),
+      card('Cache hit rate', hitRate, (s.cache.hits || 0) + ' hits · ' + (s.cache.size || 0) + ' entries'),
+      card('Daily AI cost', '$' + Number(s.dailyCost.usd || 0).toFixed(4), 'cap $' + s.dailyCost.capUsd + (s.dailyCost.aiAllowed ? ' · AI allowed' : ' · cap reached')),
+      card('DB mode', s.db.mode, s.db.file ? 'storefront-search' : 'in-memory fallback'),
+      card('Upstream', s.upstream.qwenKeyConfigured ? 'Qwen ✓' : 'Qwen ✗', (s.upstream.shopifyAdminConfigured ? 'Shopify Admin ✓' : 'Shopify Admin ✗') + ' · ' + s.upstream.storefrontBase),
+      card('Server uptime', Math.round((s.uptimeSec || 0) / 60) + ' min', s.enabled ? 'search enabled' : 'search disabled')
+    ];
+    document.getElementById('statusCards').innerHTML = cards.join('');
+    document.getElementById('tokenNote').textContent = token() ? 'Admin token is saved in this browser.' : 'No admin token saved yet — paste ADMIN_TOKEN to load report, synonyms and approvals.';
+  }
+  async function runTestSearch() {
+    const q = document.getElementById('testQuery').value.trim();
+    if (!q) return;
+    const metaEl = document.getElementById('testMeta');
+    const listEl = document.getElementById('testResults');
+    metaEl.textContent = 'Searching…';
+    listEl.innerHTML = '';
+    try {
+      const res = await fetch(API_BASE + '/api/storefront/ai-search?q=' + encodeURIComponent(q) + '&limit=8');
+      const data = await res.json();
+      metaEl.textContent = 'rewritten: "' + (data.rewritten || '') + '" · language: ' + (data.language || '') + ' · source: ' + (data.source || '') + ' · count: ' + (data.count || 0) + ' · ' + (data.tookMs || 0) + 'ms' + (data.fallback ? ' · FALLBACK' : '');
+      listEl.innerHTML = (data.results || []).map((p) => (
+        '<a href="https://brandloversofficialpk.com' + esc(p.url || ('/products/' + (p.handle || ''))) + '" target="_blank" rel="noopener">' +
+        (p.image ? '<img src="' + esc(p.image) + '" alt="">' : '') +
+        '<span><strong>' + esc(p.title) + '</strong><br><span class="muted">$' + esc(p.price) + ' · ' + (p.available ? 'in stock' : 'sold out') + '</span></span></a>'
+      )).join('') || '<div class="muted">No results.</div>';
+    } catch (e) { metaEl.textContent = 'Search failed: ' + e.message; }
+  }
+  async function loadReport() {
+    if (!token()) return;
+    try {
+      const days = document.getElementById('days').value;
+      const r = await api('/api/storefront/search/report?days=' + days);
+      const t = r.totals || {};
+      document.getElementById('reportTotals').textContent = 'Queries: ' + (t.queries || 0) + ' · cache hits: ' + (t.cacheHits || 0) + ' · zero results: ' + (t.zeroResults || 0) + ' · avg ' + (t.avgLatencyMs || 0) + 'ms · cost $' + (t.costUsd || 0);
+      document.getElementById('topQueries').innerHTML = (r.topQueries || []).map((x) => '<tr><td>' + esc(x.normalized) + '</td><td>' + esc(x.n) + '</td></tr>').join('') || '<tr><td colspan="2" class="muted">No data yet.</td></tr>';
+      document.getElementById('zeroQueries').innerHTML = (r.zeroResultQueries || []).map((x) => '<tr><td>' + esc(x.normalized) + '</td><td>' + esc(x.n) + '</td></tr>').join('') || '<tr><td colspan="2" class="muted">None — great!</td></tr>';
+      document.getElementById('lowClick').innerHTML = (r.lowClickQueries || []).map((x) => '<tr><td>' + esc(x.normalized) + '</td><td>' + esc(x.n) + '</td></tr>').join('') || '<tr><td colspan="2" class="muted">No data yet.</td></tr>';
+      document.getElementById('dailyCost').innerHTML = (r.dailyCost || []).map((x) => '<tr><td>' + esc(x.d) + '</td><td>' + esc(x.n) + '</td><td>$' + Number(x.costUsd || 0).toFixed(4) + '</td></tr>').join('') || '<tr><td colspan="3" class="muted">No data yet.</td></tr>';
+    } catch (e) { /* message already shown */ }
+  }
+  async function loadSynonyms() {
+    if (!token()) return;
+    try {
+      const r = await api('/api/storefront/search/synonyms');
+      const list = r.synonyms || [];
+      document.getElementById('synCount').textContent = list.length + ' entries';
+      document.getElementById('synTable').innerHTML = list.map((s) => (
+        '<tr><td>' + esc(s.term) + '</td><td>' + esc(s.canonical) + '</td><td>' + esc(s.lang) + '</td><td>' + esc(s.source) + '</td>' +
+        '<td><button class="danger" onclick="removeSynonym(' + JSON.stringify(s.term).replace(/"/g, '&quot;') + ')">Delete</button></td></tr>'
+      )).join('') || '<tr><td colspan="5" class="muted">No synonyms.</td></tr>';
+    } catch (e) {}
+  }
+  async function addSynonym() {
+    const term = document.getElementById('synTerm').value.trim();
+    const canonical = document.getElementById('synCanonical').value.trim();
+    const lang = document.getElementById('synLang').value;
+    if (!term || !canonical) return showMsg('Enter both term and canonical.', false);
+    try {
+      await api('/api/storefront/search/synonyms', { method: 'POST', body: { term, canonical, lang } });
+      document.getElementById('synTerm').value = '';
+      document.getElementById('synCanonical').value = '';
+      showMsg('Synonym saved.', true);
+      loadSynonyms();
+    } catch (e) {}
+  }
+  async function removeSynonym(term) {
+    if (!confirm('Delete synonym "' + term + '"?')) return;
+    try {
+      await api('/api/storefront/search/synonyms?term=' + encodeURIComponent(term), { method: 'DELETE' });
+      loadSynonyms();
+    } catch (e) {}
+  }
+  async function loadPending() {
+    if (!token()) return;
+    try {
+      const r = await api('/api/storefront/search/pending');
+      const list = r.pending || [];
+      document.getElementById('pendingCount').textContent = list.length + ' pending';
+      document.getElementById('pendingList').innerHTML = list.map((p) => (
+        '<div class="pending-item"><div><span class="pill warn">' + esc(p.kind) + '</span> <span class="muted">#' + esc(p.id) + ' · ' + new Date(p.ts).toLocaleString() + '</span></div>' +
+        '<pre>' + esc(JSON.stringify(p.payload, null, 2)) + '</pre>' +
+        '<button class="ok" onclick="decidePending(' + Number(p.id) + ', true)">Approve</button> ' +
+        '<button class="danger" onclick="decidePending(' + Number(p.id) + ', false)">Reject</button></div>'
+      )).join('') || '<div class="muted">Nothing waiting for approval.</div>';
+    } catch (e) {}
+  }
+  async function decidePending(id, approve) {
+    try {
+      await api('/api/storefront/search/pending/' + id + '/' + (approve ? 'approve' : 'reject'), { method: 'POST', body: {} });
+      showMsg(approve ? 'Approved.' : 'Rejected.', true);
+      loadPending(); loadSynonyms();
+    } catch (e) {}
+  }
+  async function loadLog() {
+    if (!token()) return;
+    try {
+      const days = document.getElementById('logDays').value;
+      const zero = document.getElementById('logZero').checked ? '&zero=1' : '';
+      const r = await api('/api/storefront/search/log?days=' + days + zero + '&limit=300');
+      document.getElementById('logTable').innerHTML = (r.rows || []).map((x) => (
+        '<tr><td>' + new Date(x.ts).toLocaleString() + '</td><td>' + esc(x.raw_query) + '</td><td>' + esc(x.rewritten) + '</td><td>' + esc(x.language) + '</td><td>' + esc(x.source) + '</td><td>' + esc(x.result_count) + '</td><td>' + esc(x.clicked_product || '—') + '</td><td>' + esc(x.latency_ms) + '</td><td>$' + Number(x.est_cost || 0).toFixed(5) + '</td></tr>'
+      )).join('') || '<tr><td colspan="9" class="muted">No queries logged yet.</td></tr>';
+    } catch (e) {}
+  }
+  async function syncNow() {
+    try {
+      const btn = document.getElementById('syncBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Syncing…'; }
+      const r = await api('/api/storefront/search/sync', { method: 'POST', body: {} });
+      showMsg('Catalog synced: ' + r.count + ' products in ' + r.ms + 'ms.', true);
+      loadStatus();
+    } catch (e) {} finally {
+      const btn = document.getElementById('syncBtn');
+      if (btn) { btn.disabled = false; btn.textContent = 'Sync catalog now'; }
+    }
+  }
+  function loadAll() {
+    loadStatus().catch(() => {});
+    loadReport();
+    loadSynonyms();
+    loadPending();
+    loadLog();
+  }
+  document.getElementById('tokenInput').value = token();
+  loadAll();
+</script>
+</body>
+</html>

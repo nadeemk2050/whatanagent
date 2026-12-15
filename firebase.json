@@ -17,7 +17,9 @@
       { "source": "/commission-accounts", "destination": "/commission.html" },
       { "source": "/commission-account", "destination": "/commission.html" },
       { "source": "/databases", "destination": "/databases.html" },
-      { "source": "/databases/", "destination": "/databases.html" }
+      { "source": "/databases/", "destination": "/databases.html" },
+      { "source": "/storefront-search", "destination": "/storefront-search.html" },
+      { "source": "/storefront-search/", "destination": "/storefront-search.html" }
     ],
     "redirects": [
       {
