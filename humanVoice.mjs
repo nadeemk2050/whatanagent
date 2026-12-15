@@ -128,10 +128,10 @@ export function splitWhatsAppMessages(input, { maxMessages = 3, maxLen = 320 } =
   return chunks;
 }
 
-/** Natural typing pause: about 22 ms per character, clamped to 1.2–6 s. */
+/** Fast typing beat: about 6 ms per character, clamped to 0.3–1.2 s. */
 export function typingDelayMs(text) {
   const n = String(text == null ? '' : text).length;
-  return Math.min(6000, Math.max(1200, Math.round(n * 22)));
+  return Math.min(1200, Math.max(300, Math.round(n * 6)));
 }
 
 /** True when a text still contains one of the blocked robotic phrases. */

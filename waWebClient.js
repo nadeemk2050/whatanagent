@@ -2983,6 +2983,43 @@ Strictly adhere to the business knowledge, FAQs, and product catalog below.`,
 
 const waWebAutoReplyCooldown = new Map(); // jid -> timestamp
 
+// Rapid follow-up messages sent during the cooldown window used to be dropped silently.
+// Buffer them and send ONE combined follow-up reply when the window ends, so no question is lost.
+const waBurstPending = new Map(); // jid -> { texts: [], timer }
+function scheduleBurstFlush(jid, delayMs) {
+  const entry = waBurstPending.get(jid);
+  if (!entry) return;
+  if (entry.timer) clearTimeout(entry.timer);
+  entry.timer = setTimeout(async () => {
+    const cur = waBurstPending.get(jid);
+    if (!cur) return;
+    const cooldownMs = (waWebKnowledgeBase.cooldownSeconds || 30) * 1000;
+    const elapsed = Date.now() - (waWebAutoReplyCooldown.get(jid) || 0);
+    if (elapsed < cooldownMs) { scheduleBurstFlush(jid, cooldownMs - elapsed + 300); return; }
+    waBurstPending.delete(jid);
+    const combined = cur.texts.filter(Boolean).join('\n').trim();
+    if (!combined) return;
+    waWebAutoReplyCooldown.set(jid, Date.now());
+    await runCustomerAutoReply(jid, combined, { rawText: combined });
+  }, Math.max(200, delayMs));
+}
+function queueBurstMessage(jid, text) {
+  let entry = waBurstPending.get(jid);
+  if (!entry) { entry = { texts: [], timer: null }; waBurstPending.set(jid, entry); }
+  const t = String(text || '').trim();
+  if (t) entry.texts.push(t);
+  const cooldownMs = (waWebKnowledgeBase.cooldownSeconds || 30) * 1000;
+  const elapsed = Date.now() - (waWebAutoReplyCooldown.get(jid) || 0);
+  scheduleBurstFlush(jid, Math.max(200, cooldownMs - elapsed + 300));
+}
+function takePendingBurst(jid) {
+  const entry = waBurstPending.get(jid);
+  if (!entry) return [];
+  if (entry.timer) clearTimeout(entry.timer);
+  waBurstPending.delete(jid);
+  return entry.texts.filter(Boolean);
+}
+
 // Store raw messages temporarily for on-demand media downloads
 const rawMessagesMap = new Map(); // `${jid}_${msgId}` -> msg
 
@@ -3316,6 +3353,18 @@ export function learnLidMapping(lidOrJid, realPhone) {
   lidToPhoneMap.set(pn, pn);
   scheduleContactsSaveToFirestore();
   return true;
+}
+
+// Baileys v7 puts the alternate addressing JID on key.remoteJidAlt / key.participantAlt
+// (the old senderPn / participantPn fields no longer exist). Learn the LID <-> phone pair
+// from whichever side is the LID, so the same contact never splits into two chat copies.
+function learnLidPair(a, b) {
+  if (!a || !b) return false;
+  const sa = String(a), sb = String(b);
+  if (sa.endsWith('@g.us') || sb.endsWith('@g.us')) return false;
+  if (sa.endsWith('@lid') && !sb.endsWith('@lid')) return learnLidMapping(sa, sb);
+  if (sb.endsWith('@lid') && !sa.endsWith('@lid')) return learnLidMapping(sb, sa);
+  return false;
 }
 
 // Resolve a REAL phone number from any JID/LID. Returns '' when unknown
@@ -3959,8 +4008,11 @@ function upsertMessageToChat(msg, isHistorySync = false) {
   const jid = msg.key.remoteJid;
   if (!jid || jid === 'status@broadcast') return;
 
-  // Learn LID -> real phone mapping from the message key (Baileys v7 exposes senderPn/participantPn)
+  // Learn LID -> real phone mapping from the message key. Baileys 7.0.0-rc14 sends the
+  // alternate JID as remoteJidAlt / participantAlt; older builds used senderPn / participantPn.
   try {
+    learnLidPair(jid, msg.key.remoteJidAlt);
+    learnLidPair(msg.key.participant, msg.key.participantAlt);
     if (jid.endsWith('@lid') && msg.key.senderPn) learnLidMapping(jid, msg.key.senderPn);
     if (msg.key.participant && msg.key.participant.endsWith('@lid') && msg.key.participantPn) learnLidMapping(msg.key.participant, msg.key.participantPn);
   } catch (e) { /* ignore */ }
@@ -5383,10 +5435,12 @@ export async function initWaWeb(db = null) {
               const lastTime = waWebAutoReplyCooldown.get(remoteJid) || 0;
               const cooldownMs = (waWebKnowledgeBase.cooldownSeconds || 30) * 1000;
               if (!isBossNumber && (Date.now() - lastTime < cooldownMs) && !conditionalTaskAwaitingFor(remoteJid)) {
-                console.log('[WA-WEB AUTO-REPLY] Skipping auto-reply due to cooldown (' + remoteJid + ')');
+                console.log('[WA-WEB AUTO-REPLY] ⏳ Coalescing follow-up during cooldown (' + remoteJid + '): ' + (text || ('[' + mediaType + ']')));
+                queueBurstMessage(remoteJid, text || (hasMedia ? '[' + mediaType + ']' : ''));
                 return;
               }
 
+              const pendingBurstTexts = isBossNumber ? [] : takePendingBurst(remoteJid);
               waWebAutoReplyCooldown.set(remoteJid, Date.now());
 
               // Download media buffer if audio, image, or document
@@ -5447,7 +5501,10 @@ export async function initWaWeb(db = null) {
                 }
               }
 
-              const effectiveText = (transcribedAudioText || text || '').trim();
+              let effectiveText = (transcribedAudioText || text || '').trim();
+              if (pendingBurstTexts.length) {
+                effectiveText = pendingBurstTexts.concat(effectiveText ? [effectiveText] : []).join('\n');
+              }
 
               // Conditional Align Task replies: if this sender belongs to an active conditional
               // task, the smart follow-up engine handles this message (AI understands + responds)
@@ -5568,7 +5625,7 @@ export async function initWaWeb(db = null) {
                     } catch (e) {
                       console.warn('[WA-WEB BOSS] Error executing boss command:', e.message);
                     }
-                  }, 1200);
+                  }, 250);
                   return;
                 } else {
                   // Boss challenge - NEVER reveal the token (no example, no length hint, no echo)
@@ -5582,117 +5639,13 @@ export async function initWaWeb(db = null) {
               }
 
               // Normal Customer auto-reply
-              setTimeout(async () => {
-                try {
-                  // 🧠 CONTACT BRAIN: per-contact control before anything is generated or sent
-                  let brain = null;
-                  try { brain = await getBrainForReply(remoteJid, resolveContactName(remoteJid)); } catch (e) { /* non-fatal */ }
-                  if (brain && (brain.mode === 'silent' || brain.mode === 'alert_only')) {
-                    await saveBrainDraft({
-                      jid: remoteJid, name: brain.name, kind: 'alert',
-                      incoming: (transcribedAudioText || text || '').trim() || '[' + (mediaType || 'message') + ']',
-                      reason: brain.mode
-                    });
-                    console.log('[WA-WEB BRAIN] 🧠 ' + brain.mode + ' for ' + remoteJid + ' - alert saved, NO auto-reply sent');
-                    return;
-                  }
-                  console.log('[WA-WEB AUTO-REPLY] Generating AI reply for: ' + remoteJid + ' -> "' + (text || mediaType) + '"');
-
-                  // 🏢 OFFICE CONTROL GATE: emergency stop, limits, hours, tripwires, autonomy.
-                  // Runs BEFORE generation so a stopped or over-limit staff member cannot act.
-                  let officeDecision = null;
-                  let officeStaff = null;
-                  try {
-                    const staffId = (brain && (brain.handledBy || brain.agentId)) || DEFAULT_AGENT_ID;
-                    officeStaff = await getAgent(staffId);
-                    officeDecision = evaluateReplyPolicy({ staff: officeStaff, brain, incoming: (transcribedAudioText || text || '') });
-                    if (officeDecision && officeDecision.action !== 'reply') {
-                      console.log('[WA-WEB OFFICE] ' + staffId + ' -> ' + officeDecision.action + ' (' + officeDecision.reason + ')');
-                    }
-                  } catch (e) { console.warn('[WA-WEB OFFICE] policy check failed: ' + (e.message || '').slice(0, 120)); }
-
-                  if (officeDecision && (officeDecision.action === 'alert' || officeDecision.action === 'pause')) {
-                    await saveBrainDraft({
-                      jid: remoteJid, name: brain && brain.name, kind: 'alert',
-                      incoming: (transcribedAudioText || text || '').trim() || '[' + (mediaType || 'message') + ']',
-                      reason: officeDecision.action + ':' + officeDecision.reason
-                    });
-                    try {
-                      await audit(officeDecision.staffId, {
-                        action: officeDecision.action === 'pause' ? 'paused_reply' : 'alerted_reply',
-                        summary: 'No reply sent: ' + officeDecision.reason, reason: officeDecision.reason,
-                        chat: remoteJid, status: officeDecision.action === 'pause' ? 'attention' : 'ok'
-                      });
-                    } catch (e) { /* audit is best effort */ }
-                    if (officeDecision.action === 'pause') {
-                      try {
-                        await escalateBrain({
-                          jid: remoteJid, name: brain && brain.name,
-                          detail: '(' + officeDecision.reason + ') ' + ((transcribedAudioText || text || '').trim() || '[media]')
-                        });
-                      } catch (e) { /* owner alert optional */ }
-                    }
-                    return;
-                  }
-
-                  const forceDraftReason = officeDecision && officeDecision.action === 'draft' ? officeDecision.reason : '';
-                  const forceDefault = !!(officeDecision && officeDecision.action === 'fallback');
-
-                  const replyText = await generateWaWebAutoBotReply(remoteJid, (transcribedAudioText || text || '').trim(), null, mediaData, null, { forceDefault, senderName: (isGroup ? (msg.pushName || '') : '') });
-                  if (!replyText || !replyText.trim()) {
-                    console.warn('[WA-WEB AUTO-REPLY] No reply text generated by AI model.');
-                    return;
-                  }
-                  // 📖 Rule Book guard: never send Devanagari (Hindi script). Romanise instead.
-                  const scriptFixed = romaniseScript(replyText.trim());
-                  if (scriptFixed.changed) console.log('[WA-WEB RULEBOOK] 🔤 Devanagari detected in the reply — converted to Roman script.');
-                  // 🔒 Language lock backstop: the brain card's language wins over whatever
-                  // language the model drifted into (e.g. "Pure Urdu text" answered in English).
-                  const lockedReply = await ensureReplyLanguage(scriptFixed.text.trim(), brain && brain.language);
-                  if (lockedReply !== scriptFixed.text.trim()) console.log('[WA-WEB BRAIN] 🔒 Reply re-written in the contact\'s set language (' + (brain && brain.language) + ')');
-                  const finalReply = lockedReply.trim();
-                  // 👥 Group etiquette: the AI may decide the message needs no answer from it
-                  if (/^\[?\s*NO[_ ]?REPLY\s*\]?\.?$/i.test(finalReply)) {
-                    console.log('[WA-WEB GROUP] 🤫 No reply needed in ' + remoteJid + ' (AI chose to stay silent)');
-                    return;
-                  }
-                  // Escalation: the brain says hands-off — save alert + WhatsApp alert to the owner, never send to the contact
-                  if (/^ESCALATE\b/i.test(finalReply)) {
-                    await escalateBrain({ jid: remoteJid, name: brain && brain.name, detail: (transcribedAudioText || text || '').trim() || '[media]' });
-                    console.log('[WA-WEB BRAIN] 🚨 ESCALATE for ' + remoteJid + ' - no reply sent, owner alerted');
-                    return;
-                  }
-                  // Draft mode: save the reply for approval; nothing leaves the phone
-                  if ((brain && brain.mode === 'draft_only') || forceDraftReason) {
-                    await saveBrainDraft({
-                      jid: remoteJid, name: brain.name, kind: 'draft',
-                      incoming: (transcribedAudioText || text || '').trim() || '[' + (mediaType || 'message') + ']',
-                      draft: finalReply, reason: forceDraftReason || 'draft_only'
-                    });
-                    console.log('[WA-WEB BRAIN] 📥 Draft saved for approval (' + remoteJid + ') - nothing sent');
-                    return;
-                  }
-                  // Human pacing: 1–3 short messages, typing indicator, natural pause.
-                  // brain.humanDelay adds a longer first pause (4–12 s).
-                  await sendHumanizedReply(remoteJid, finalReply, { initialDelay: !!(brain && brain.humanDelay) });
-                  console.log('[WA-WEB AUTO-REPLY] 🟢 Successfully Auto-replied to ' + remoteJid + ': ' + finalReply);
-
-                  // 🏢 Office bookkeeping for the staff member who actually answered.
-                  try {
-                    const answeredBy = getLastWaWebReplyAgent() || (officeDecision && officeDecision.staffId) || '';
-                    if (answeredBy) {
-                      recordUsage(answeredBy, { messages: 1 }).catch(() => {});
-                      touchClientActivity(answeredBy, remoteJid, brain && brain.name, remoteJid.endsWith('@g.us') ? 'group' : 'person').catch(() => {});
-                      audit(answeredBy, {
-                        action: 'replied', summary: 'Replied to ' + ((brain && brain.name) || 'chat'),
-                        chat: remoteJid, status: 'ok', feed: false
-                      }).catch(() => {});
-                    }
-                  } catch (e) { /* bookkeeping is best effort */ }
-                } catch (e) {
-                  console.warn('[WA-WEB AUTO-REPLY] Failed to auto-reply:', e.message);
-                }
-              }, 400);
+              setTimeout(() => {
+                runCustomerAutoReply(remoteJid, effectiveText, {
+                  mediaData, mediaType,
+                  senderName: isGroup ? (msg.pushName || '') : '',
+                  rawText: text || mediaType
+                });
+              }, 100);
             } catch (e) {
               console.warn('[WA-WEB AUTO-REPLY] Error processing message:', e.message);
             }
@@ -6199,7 +6152,7 @@ export async function sendWaWebMessage(to, text) {
 /**
  * Send an AI reply the way a person would: clean the text, split it into short
  * messages, show “typing…” and pause naturally between them.
- * initialDelay adds the optional per-contact 4–12 s pause before the first part.
+ * initialDelay adds the optional per-contact short pause (~1–2.5 s) before the first part.
  */
 export async function sendHumanizedReply(to, text, opts = {}) {
   const jid = String(to || '').includes('@')
@@ -6209,14 +6162,130 @@ export async function sendHumanizedReply(to, text, opts = {}) {
   let last = null;
   for (let i = 0; i < parts.length; i++) {
     try { if (sock && waWebState.status === 'connected') await sock.sendPresenceUpdate('composing', jid); } catch (e) { /* presence optional */ }
+    // Fast pacing: enough of a typing beat to look natural, no multi-second waits.
     const wait = (i === 0 && opts.initialDelay)
-      ? (4000 + Math.floor(Math.random() * 8000))
-      : Math.min(1800, Math.max(400, Math.round(String(parts[i] || '').length * 8)));
+      ? (1000 + Math.floor(Math.random() * 1500))
+      : Math.min(450, Math.max(80, Math.round(String(parts[i] || '').length * 2)));
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     last = await sendWaWebMessage(jid, parts[i]);
     try { if (sock && waWebState.status === 'connected') await sock.sendPresenceUpdate('paused', jid); } catch (e) { /* presence optional */ }
   }
   return last;
+}
+
+// Customer auto-reply path (brain mode -> office policy -> generate -> guard -> send).
+// Shared by the normal inbound path and by the cooldown burst coalescer so a burst of
+// rapid follow-up messages is answered once with all of them combined.
+async function runCustomerAutoReply(remoteJid, incomingText, opts = {}) {
+  const incoming = String(incomingText || '').trim();
+  const mediaType = opts.mediaType || 'message';
+  try {
+    // 🧠 CONTACT BRAIN: per-contact control before anything is generated or sent
+    let brain = null;
+    try { brain = await getBrainForReply(remoteJid, resolveContactName(remoteJid)); } catch (e) { /* non-fatal */ }
+    if (brain && (brain.mode === 'silent' || brain.mode === 'alert_only')) {
+      await saveBrainDraft({
+        jid: remoteJid, name: brain.name, kind: 'alert',
+        incoming: incoming || '[' + mediaType + ']',
+        reason: brain.mode
+      });
+      console.log('[WA-WEB BRAIN] 🧠 ' + brain.mode + ' for ' + remoteJid + ' - alert saved, NO auto-reply sent');
+      return;
+    }
+    console.log('[WA-WEB AUTO-REPLY] Generating AI reply for: ' + remoteJid + ' -> "' + (opts.rawText || incoming || mediaType) + '"');
+
+    // 🏢 OFFICE CONTROL GATE: emergency stop, limits, hours, tripwires, autonomy.
+    let officeDecision = null;
+    try {
+      const staffId = (brain && (brain.handledBy || brain.agentId)) || DEFAULT_AGENT_ID;
+      const staff = await getAgent(staffId);
+      officeDecision = evaluateReplyPolicy({ staff, brain, incoming });
+      if (officeDecision && officeDecision.action !== 'reply') {
+        console.log('[WA-WEB OFFICE] ' + staffId + ' -> ' + officeDecision.action + ' (' + officeDecision.reason + ')');
+      }
+    } catch (e) { console.warn('[WA-WEB OFFICE] policy check failed: ' + (e.message || '').slice(0, 120)); }
+
+    if (officeDecision && (officeDecision.action === 'alert' || officeDecision.action === 'pause')) {
+      await saveBrainDraft({
+        jid: remoteJid, name: brain && brain.name, kind: 'alert',
+        incoming: incoming || '[' + mediaType + ']',
+        reason: officeDecision.action + ':' + officeDecision.reason
+      });
+      try {
+        await audit(officeDecision.staffId, {
+          action: officeDecision.action === 'pause' ? 'paused_reply' : 'alerted_reply',
+          summary: 'No reply sent: ' + officeDecision.reason, reason: officeDecision.reason,
+          chat: remoteJid, status: officeDecision.action === 'pause' ? 'attention' : 'ok'
+        });
+      } catch (e) { /* audit is best effort */ }
+      if (officeDecision.action === 'pause') {
+        try {
+          await escalateBrain({
+            jid: remoteJid, name: brain && brain.name,
+            detail: '(' + officeDecision.reason + ') ' + (incoming || '[media]')
+          });
+        } catch (e) { /* owner alert optional */ }
+      }
+      return;
+    }
+
+    const forceDraftReason = officeDecision && officeDecision.action === 'draft' ? officeDecision.reason : '';
+    const forceDefault = !!(officeDecision && officeDecision.action === 'fallback');
+
+    const replyText = await generateWaWebAutoBotReply(remoteJid, incoming, null, opts.mediaData || null, null, { forceDefault, senderName: opts.senderName || '' });
+    if (!replyText || !replyText.trim()) {
+      console.warn('[WA-WEB AUTO-REPLY] No reply text generated by AI model.');
+      return;
+    }
+    // 📖 Rule Book guard: never send Devanagari (Hindi script). Romanise instead.
+    const scriptFixed = romaniseScript(replyText.trim());
+    if (scriptFixed.changed) console.log('[WA-WEB RULEBOOK] 🔤 Devanagari detected in the reply — converted to Roman script.');
+    // 🔒 Language lock backstop: the brain card's language wins over whatever
+    // language the model drifted into (e.g. "Pure Urdu text" answered in English).
+    const lockedReply = await ensureReplyLanguage(scriptFixed.text.trim(), brain && brain.language);
+    if (lockedReply !== scriptFixed.text.trim()) console.log('[WA-WEB BRAIN] 🔒 Reply re-written in the contact\'s set language (' + (brain && brain.language) + ')');
+    const finalReply = lockedReply.trim();
+    // 👥 Group etiquette: the AI may decide the message needs no answer from it
+    if (/^\[?\s*NO[_ ]?REPLY\s*\]?\.?$/i.test(finalReply)) {
+      console.log('[WA-WEB GROUP] 🤫 No reply needed in ' + remoteJid + ' (AI chose to stay silent)');
+      return;
+    }
+    // Escalation: the brain says hands-off — save alert + WhatsApp alert to the owner, never send to the contact
+    if (/^ESCALATE\b/i.test(finalReply)) {
+      await escalateBrain({ jid: remoteJid, name: brain && brain.name, detail: incoming || '[media]' });
+      console.log('[WA-WEB BRAIN] 🚨 ESCALATE for ' + remoteJid + ' - no reply sent, owner alerted');
+      return;
+    }
+    // Draft mode: save the reply for approval; nothing leaves the phone
+    if ((brain && brain.mode === 'draft_only') || forceDraftReason) {
+      await saveBrainDraft({
+        jid: remoteJid, name: (brain && brain.name) || '', kind: 'draft',
+        incoming: incoming || '[' + mediaType + ']',
+        draft: finalReply, reason: forceDraftReason || 'draft_only'
+      });
+      console.log('[WA-WEB BRAIN] 📥 Draft saved for approval (' + remoteJid + ') - nothing sent');
+      return;
+    }
+    // Fast human pacing: 1–3 short messages, brief typing indicator, minimal pause.
+    // brain.humanDelay adds a short (~1–2.5 s) first pause.
+    await sendHumanizedReply(remoteJid, finalReply, { initialDelay: !!(brain && brain.humanDelay) });
+    console.log('[WA-WEB AUTO-REPLY] 🟢 Successfully Auto-replied to ' + remoteJid + ': ' + finalReply);
+
+    // 🏢 Office bookkeeping for the staff member who actually answered.
+    try {
+      const answeredBy = getLastWaWebReplyAgent() || (officeDecision && officeDecision.staffId) || '';
+      if (answeredBy) {
+        recordUsage(answeredBy, { messages: 1 }).catch(() => {});
+        touchClientActivity(answeredBy, remoteJid, brain && brain.name, remoteJid.endsWith('@g.us') ? 'group' : 'person').catch(() => {});
+        audit(answeredBy, {
+          action: 'replied', summary: 'Replied to ' + ((brain && brain.name) || 'chat'),
+          chat: remoteJid, status: 'ok', feed: false
+        }).catch(() => {});
+      }
+    } catch (e) { /* bookkeeping is best effort */ }
+  } catch (e) {
+    console.warn('[WA-WEB AUTO-REPLY] Failed to auto-reply:', e.message);
+  }
 }
 
 // Helper: Logout & reset
@@ -6279,14 +6348,37 @@ export function triggerWaWebForceSync() {
   return getWaWebSyncStats();
 }
 
+// All messages for a chat, merged across its LID/phone alias copies (deduped by id, oldest first).
+function mergedWaChatMessages(jid) {
+  if (!jid) return [];
+  const aliasKey = waChatAliasKey(jid);
+  const byId = new Map();
+  for (const c of waWebState.chats.values()) {
+    if (!c || waChatAliasKey(c.id) !== aliasKey) continue;
+    for (const m of (c.messages || [])) {
+      if (!m) continue;
+      const id = m.id || ('t' + (m.timestamp || 0) + '_' + (m.fromMe ? 'me' : 'them') + '_' + String(m.text || '').slice(0, 32));
+      const prior = byId.get(id);
+      if (!prior || (m.timestamp || 0) >= (prior.timestamp || 0)) byId.set(id, m);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+}
+
 // Helper: Get rich context for AI Copilot and Auto-Reply with full TWO-WAY dialogue understanding
 // (bounded to the recent tail - see WA_PROMPT_TRANSCRIPT_MESSAGES - so prompt cost stays flat)
 export function getWaWebChatContext(jid) {
   if (!jid) return null;
-  const chat = waWebState.chats.get(jid);
+  let chat = waWebState.chats.get(jid);
+  if (!chat) {
+    const aliasKey = waChatAliasKey(jid);
+    for (const c of waWebState.chats.values()) {
+      if (c && waChatAliasKey(c.id) === aliasKey) { chat = c; break; }
+    }
+  }
   if (!chat) return null;
 
-  const msgs = chat.messages || [];
+  const msgs = mergedWaChatMessages(jid);
   const recent = msgs.slice(-WA_PROMPT_TRANSCRIPT_MESSAGES);
   let transcript = recent.map(m => {
     const time = m.timestamp ? new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -7007,9 +7099,8 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     // "New enquiry" = nobody has ever replied to them. This node does not receive the phone's address
     // book, so a long-standing customer would otherwise be re-treated as a stranger on every message.
     // Once we have written to the chat at least once, it is no longer a first-time enquiry.
-    const liveChat = waWebState.chats.get(jid);
-    const priorOwnerMessages = (liveChat && Array.isArray(liveChat.messages) ? liveChat.messages : [])
-      .filter(m => m && m.key && m.key.fromMe).length;
+    const priorOwnerMessages = mergedWaChatMessages(jid)
+      .filter(m => m && (m.fromMe || (m.key && m.key.fromMe))).length;
     const isUnsaved = aiStateForChat.kind === 'new' && priorOwnerMessages === 0;
 
     // 🧠 The brain card decides whether this is family or business — loaded once, cached, and
@@ -7145,7 +7236,8 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
         '3. DO NOT contradict what the Owner/Boss said. DO NOT ask questions the contact or Owner/Boss already answered.\n' +
         '4. Synthesize the conversation and formulate the most intelligent, helpful, natural WhatsApp response.\n' +
         '5. The conversation transcript comes AFTER these rules, at the end of this message — read it there.\n' +
-        '6. The transcript may omit very old messages; when a needed detail is absent, ask or say you will confirm instead of inventing it.');
+        '6. The transcript may omit very old messages; when a needed detail is absent, ask or say you will confirm instead of inventing it.\n' +
+        '7. If the contact sent several messages in a row, address every question in one concise reply — never ignore a question.');
 
       semiParts.push('--- 🔄 RECENT TWO-WAY CONVERSATION CONTEXT ---\n' +
         'Customer / Contact: ' + (chatContext?.name || 'Customer') + ' (' + jid + ')' + specialGuidance);
