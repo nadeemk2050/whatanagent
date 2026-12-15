@@ -1295,6 +1295,7 @@ function App() {
   const [loadingSectionSuggestion, setLoadingSectionSuggestion] = useState(null);
   const [themeControllerStatus, setThemeControllerStatus] = useState(null);
   const [themeControllerBusy, setThemeControllerBusy] = useState(false);
+  const [publishingGridKey, setPublishingGridKey] = useState(null);
   const [shippingPolicyBusy, setShippingPolicyBusy] = useState(false);
   const [shippingRuleBusy, setShippingRuleBusy] = useState(false);
   const [shippingRuleResult, setShippingRuleResult] = useState(null);
@@ -4671,7 +4672,7 @@ Brands Point AE
     patchThemeHeading('customProductGrids', next);
   };
 
-  const renderProductGridEditor = ({ key, label, values, onChange, onRemove, onMoveUp, onMoveDown, showActive = false }) => {
+  const renderProductGridEditor = ({ key, label, values, onChange, onRemove, onMoveUp, onMoveDown, showActive = false, onSavePublish, saving = false, busy = false }) => {
     const collections = themeControllerStatus?.collections || [];
     const collectionValue = String(values.collection || '').trim();
     const collectionOptions = [...collections];
@@ -4690,6 +4691,18 @@ Brands Point AE
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
           <strong style={{ fontSize: '0.75rem' }}>{label}</strong>
           <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            {onSavePublish && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={onSavePublish}
+                disabled={saving || busy}
+                title="Save these grid settings and publish them to the live Shopify theme"
+                style={{ padding: '0.18rem 0.55rem', fontSize: '0.68rem', whiteSpace: 'nowrap' }}
+              >
+                {saving ? '⏳ Publishing…' : '⚡ Save & Publish'}
+              </button>
+            )}
             {showActive && (
               <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
                 <input type="checkbox" checked={active} onChange={(e) => onChange('active', e.target.checked)} /> Show
@@ -4867,6 +4880,17 @@ Brands Point AE
       showToast(error.message || 'Theme deployment failed.', 'error');
     } finally {
       setThemeControllerBusy(false);
+    }
+  };
+
+  // Per-grid Save & Publish: persists the current layout and pushes it to the live
+  // Shopify theme immediately, without needing the global Save/Publish buttons.
+  const saveAndPublishProductGrid = async (gridKey) => {
+    setPublishingGridKey(gridKey);
+    try {
+      await deployBrandLoversTheme();
+    } finally {
+      setPublishingGridKey(null);
     }
   };
 
@@ -12315,6 +12339,121 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                   >
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
 
+                    {(() => {
+                      const t = homepageLayout?.theme || {};
+                      const effect = ['none', 'shadow', '3d', 'glow', 'outline'].includes(String(t.headingEffect)) ? String(t.headingEffect) : 'none';
+                      const effectColor = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(String(t.headingEffectColor || '')) ? String(t.headingEffectColor) : '#DB2777';
+                      const headingColor = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(String(t.headingColor || '')) ? String(t.headingColor) : '#111827';
+                      const bgOn = t.headingBgEnabled === true || t.headingBgEnabled === 'true';
+                      const bgColor = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(String(t.headingBg || '')) ? String(t.headingBg) : '#FFFFFF';
+                      const font = t.headingFont || FONT_OPTIONS[0][0];
+                      const size = Number(t.headingFontSize) || 22;
+                      const weight = Number(t.headingFontWeight) || 700;
+                      const letterSpacing = Number.isFinite(Number(t.headingLetterSpacing)) ? Number(t.headingLetterSpacing) : 0;
+                      const previewStyle = {
+                        margin: 0,
+                        display: 'inline-block',
+                        fontFamily: font,
+                        fontSize: `${size}px`,
+                        fontWeight: weight,
+                        fontStyle: t.headingFontStyle === 'italic' ? 'italic' : 'normal',
+                        color: headingColor,
+                        textTransform: t.headingTransform || 'none',
+                        letterSpacing: `${letterSpacing}px`,
+                        lineHeight: 1.2,
+                        background: bgOn ? bgColor : 'transparent',
+                        padding: bgOn ? '4px 14px' : 0,
+                        borderRadius: bgOn ? '10px' : 0,
+                        ...(effect === 'shadow' ? { textShadow: '0 2px 4px rgba(17,24,39,0.25)' } : {}),
+                        ...(effect === '3d' ? { textShadow: `0 1px 0 ${effectColor}, 0 2px 0 ${effectColor}, 0 3px 0 ${effectColor}, 0 4px 0 ${effectColor}, 0 6px 12px rgba(17,24,39,0.22)` } : {}),
+                        ...(effect === 'glow' ? { textShadow: `0 0 6px ${effectColor}, 0 0 18px ${effectColor}` } : {}),
+                        ...(effect === 'outline' ? { color: 'transparent', WebkitTextStroke: `1.5px ${effectColor}`, textShadow: 'none' } : {}),
+                      };
+                      const gridStyle = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: '0.45rem' };
+                      const labelStyle = { fontSize: '0.66rem', color: 'var(--text-muted)' };
+                      return (
+                        <div style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.6rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: '0.75rem' }}>Heading font, colour, background & 3D style</strong>
+                            <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>Applies to every product grid heading (Viral &amp; Trending, Glow Recipe, Hot Deals &amp; extra grids)</span>
+                          </div>
+                          <div style={gridStyle}>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Heading font</label>
+                              <select className="form-input" value={font} onChange={(e) => patchThemeHeading('headingFont', e.target.value)} style={{ fontSize: '0.72rem' }}>
+                                {FONT_OPTIONS.map(([value, label]) => (<option key={value} value={value}>{label}</option>))}
+                              </select>
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Font weight</label>
+                              <select className="form-input" value={weight} onChange={(e) => patchThemeHeading('headingFontWeight', Number(e.target.value))} style={{ fontSize: '0.72rem' }}>
+                                {[400, 500, 600, 700, 800, 900].map((w) => (<option key={w} value={w}>{w}</option>))}
+                              </select>
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Font style</label>
+                              <select className="form-input" value={t.headingFontStyle === 'italic' ? 'italic' : 'normal'} onChange={(e) => patchThemeHeading('headingFontStyle', e.target.value)} style={{ fontSize: '0.72rem' }}>
+                                <option value="normal">Normal</option>
+                                <option value="italic">Italic</option>
+                              </select>
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Text case</label>
+                              <select className="form-input" value={t.headingTransform || 'none'} onChange={(e) => patchThemeHeading('headingTransform', e.target.value)} style={{ fontSize: '0.72rem' }}>
+                                <option value="none">As typed</option>
+                                <option value="uppercase">UPPERCASE</option>
+                                <option value="capitalize">Capitalize</option>
+                                <option value="lowercase">lowercase</option>
+                              </select>
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>3D / heading effect</label>
+                              <select className="form-input" value={effect} onChange={(e) => patchThemeHeading('headingEffect', e.target.value)} style={{ fontSize: '0.72rem' }}>
+                                <option value="none">None (flat)</option>
+                                <option value="shadow">Soft shadow</option>
+                                <option value="3d">3D raised</option>
+                                <option value="glow">Neon glow</option>
+                                <option value="outline">Outline</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div style={gridStyle}>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Font size — {size}px</label>
+                              <input type="range" min="14" max="72" step="1" value={size} onChange={(e) => patchThemeHeading('headingFontSize', Number(e.target.value))} style={{ width: '100%' }} />
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Letter spacing — {letterSpacing}px</label>
+                              <input type="range" min="-2" max="10" step="1" value={letterSpacing} onChange={(e) => patchThemeHeading('headingLetterSpacing', Number(e.target.value))} style={{ width: '100%' }} />
+                            </div>
+                          </div>
+                          <div style={gridStyle}>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Heading colour</label>
+                              <input className="form-input" type="color" value={headingColor} onChange={(e) => patchThemeHeading('headingColor', e.target.value)} style={{ height: '30px', padding: '1px 2px' }} />
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>3D / glow / outline colour</label>
+                              <input className="form-input" type="color" value={effectColor} onChange={(e) => patchThemeHeading('headingEffectColor', e.target.value)} style={{ height: '30px', padding: '1px 2px' }} />
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Heading background</label>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.7rem' }}>
+                                  <input type="checkbox" checked={bgOn} onChange={(e) => patchThemeHeading('headingBgEnabled', e.target.checked)} /> Show
+                                </label>
+                                <input className="form-input" type="color" value={bgColor} disabled={!bgOn} onChange={(e) => patchThemeHeading('headingBg', e.target.value)} style={{ height: '30px', padding: '1px 2px', flex: 1, opacity: bgOn ? 1 : 0.5 }} />
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ border: '1px dashed var(--border-color)', borderRadius: '8px', padding: '0.6rem', background: 'rgba(255,255,255,0.02)' }}>
+                            <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>Preview</span>
+                            <h2 style={previewStyle}>Viral &amp; Trending</h2>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {[
                       { key: 'best', label: 'Best Sellers (#15)', prefix: 'bestSellers' },
                       { key: 'glow', label: 'Glow Recipe (#15)', prefix: 'glow' },
@@ -12356,6 +12495,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         label: section.label,
                         values,
                         onChange: (field, value) => patchThemeHeading(keyMap[field], value),
+                        onSavePublish: () => saveAndPublishProductGrid(section.key),
+                        saving: publishingGridKey === section.key,
+                        busy: themeControllerBusy,
                       });
                     })}
 
@@ -12367,30 +12509,36 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                       {customProductGrids.length === 0 && (
                         <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-muted)' }}>No extra grids yet. Use “+ Add another product grid” to add one.</p>
                       )}
-                      {customProductGrids.map((grid, index) => renderProductGridEditor({
-                        key: grid.id || `custom-grid-${index}`,
-                        label: `Custom grid #${index + 1}${grid.title ? `: ${grid.title}` : ''}`,
-                        values: {
-                          active: grid.active !== false,
-                          title: grid.title || '',
-                          subtitle: grid.subtitle || '',
-                          collection: grid.collection || '',
-                          linkLabel: grid.linkLabel || '',
-                          link: grid.link || '',
-                          limit: grid.limit ?? 8,
-                          desktopColumns: grid.desktopColumns ?? 4,
-                          mobileColumns: grid.mobileColumns ?? 2,
-                          mobileRows: grid.mobileRows ?? 2,
-                          slide: grid.slide || 'none',
-                          slideDirection: grid.slideDirection || 'rtl',
-                          slideSpeed: grid.slideSpeed ?? 20,
-                        },
-                        showActive: true,
-                        onChange: (field, value) => updateCustomProductGrid(index, field, value),
-                        onMoveUp: () => moveCustomProductGrid(index, -1),
-                        onMoveDown: () => moveCustomProductGrid(index, 1),
-                        onRemove: () => removeCustomProductGrid(index),
-                      }))}
+                      {customProductGrids.map((grid, index) => {
+                        const gridKey = grid.id || `custom-grid-${index}`;
+                        return renderProductGridEditor({
+                          key: gridKey,
+                          label: `Custom grid #${index + 1}${grid.title ? `: ${grid.title}` : ''}`,
+                          values: {
+                            active: grid.active !== false,
+                            title: grid.title || '',
+                            subtitle: grid.subtitle || '',
+                            collection: grid.collection || '',
+                            linkLabel: grid.linkLabel || '',
+                            link: grid.link || '',
+                            limit: grid.limit ?? 8,
+                            desktopColumns: grid.desktopColumns ?? 4,
+                            mobileColumns: grid.mobileColumns ?? 2,
+                            mobileRows: grid.mobileRows ?? 2,
+                            slide: grid.slide || 'none',
+                            slideDirection: grid.slideDirection || 'rtl',
+                            slideSpeed: grid.slideSpeed ?? 20,
+                          },
+                          showActive: true,
+                          onChange: (field, value) => updateCustomProductGrid(index, field, value),
+                          onMoveUp: () => moveCustomProductGrid(index, -1),
+                          onMoveDown: () => moveCustomProductGrid(index, 1),
+                          onRemove: () => removeCustomProductGrid(index),
+                          onSavePublish: () => saveAndPublishProductGrid(gridKey),
+                          saving: publishingGridKey === gridKey,
+                          busy: themeControllerBusy,
+                        });
+                      })}
                     </div>
                     <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
                       Movement options: running right to left, running left to right, or pause → move → pause. Press “Save Settings” or “Publish Fast Theme” to save and push.

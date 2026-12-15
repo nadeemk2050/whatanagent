@@ -889,6 +889,22 @@ const DEFAULT_SECTION_HEADINGS = {
   hotLink: ''
 };
 
+// Typography / colour / background / 3D effect for every section heading
+// (.bl-fast-section-heading h2). Shared by all product grids on the homepage.
+const DEFAULT_HEADING_STYLE = {
+  headingFont: 'system-ui, -apple-system, Segoe UI, sans-serif',
+  headingFontSize: 22,
+  headingFontWeight: 700,
+  headingFontStyle: 'normal',
+  headingColor: '#111827',
+  headingBgEnabled: false,
+  headingBg: '#FFFFFF',
+  headingTransform: 'none',
+  headingLetterSpacing: 0,
+  headingEffect: 'none',
+  headingEffectColor: '#DB2777'
+};
+
 // Numeric/choice guards for product grid (#15) settings. The same bounds are mirrored
 // in the Shopify section schema so the theme editor and the controller stay in sync.
 const gridInt = (value, min, max, fallback) => {
@@ -998,6 +1014,7 @@ let homepageLayout = {
   theme: {
     enabled: false,
     ...DEFAULT_SECTION_HEADINGS,
+    ...DEFAULT_HEADING_STYLE,
     accentPrimary: "#EC4899",
     accentHover: "#DB2777",
     announcementBadge: "FLASH DEAL",
@@ -1108,7 +1125,7 @@ function saveHomepageLayout() {
 // missing pieces once (marker persisted) without touching the live theme: nothing is
 // published until the user presses Publish Fast Theme.
 function ensureHomepageLayoutShape() {
-  homepageLayout.theme = { ...DEFAULT_SECTION_HEADINGS, ...(homepageLayout.theme || {}) };
+  homepageLayout.theme = { ...DEFAULT_SECTION_HEADINGS, ...DEFAULT_HEADING_STYLE, ...(homepageLayout.theme || {}) };
 
   let changed = false;
   let banners = Array.isArray(homepageLayout.heroBanners)
@@ -3805,6 +3822,13 @@ const LIVE_THEME_TEXT_SETTINGS = [
   ['hot_slide_direction', 'hotSlideDirection'],
   ['accent_primary', 'accentPrimary'],
   ['accent_hover', 'accentHover'],
+  ['heading_font', 'headingFont'],
+  ['heading_font_style', 'headingFontStyle'],
+  ['heading_color', 'headingColor'],
+  ['heading_bg', 'headingBg'],
+  ['heading_transform', 'headingTransform'],
+  ['heading_effect', 'headingEffect'],
+  ['heading_effect_color', 'headingEffectColor'],
 ];
 
 const LIVE_THEME_NUMBER_SETTINGS = [
@@ -3824,6 +3848,13 @@ const LIVE_THEME_NUMBER_SETTINGS = [
   ['hot_mobile_columns', 'hotMobileColumns'],
   ['hot_mobile_rows', 'hotMobileRows'],
   ['hot_slide_speed', 'hotSlideSpeed'],
+  ['heading_font_size', 'headingFontSize'],
+  ['heading_font_weight', 'headingFontWeight'],
+  ['heading_letter_spacing', 'headingLetterSpacing'],
+];
+
+const LIVE_THEME_BOOLEAN_SETTINGS = [
+  ['heading_bg_enabled', 'headingBgEnabled'],
 ];
 
 function findBrandLoversSection(indexTemplate) {
@@ -3871,6 +3902,11 @@ function liveThemePatchFromSection(section, collections = []) {
     if (!has(shopifyKey)) return;
     const raw = Number(settings[shopifyKey]);
     if (Number.isFinite(raw)) patch[themeKey] = raw;
+  });
+  LIVE_THEME_BOOLEAN_SETTINGS.forEach(([shopifyKey, themeKey]) => {
+    if (!has(shopifyKey)) return;
+    const raw = settings[shopifyKey];
+    patch[themeKey] = raw === true || raw === 'true' || raw === 1 || raw === '1';
   });
 
   // bl-product-grid renders the collection title when the heading is blank:
@@ -4337,6 +4373,11 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
       const text = String(value || '').trim();
       return /^(\/|https?:\/\/)/i.test(text) ? text : '';
     };
+    // Shopify `color` settings expect a valid hex value.
+    const safeColor = (value, fallback) => {
+      const text = String(value || '').trim();
+      return /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(text) ? text : fallback;
+    };
     // A promo block's `image` is an image_picker setting: Shopify only accepts
     // Shopify-hosted images there. External URLs go through the block's plain
     // `image_url` text setting instead, so the whole index.json PUT never 422s.
@@ -4464,6 +4505,17 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             promo_font_family: promo.fontFamily,
             accent_primary: theme.accentPrimary || '#EC4899',
             accent_hover: theme.accentHover || '#DB2777',
+            heading_font: String(theme.headingFont || DEFAULT_HEADING_STYLE.headingFont).slice(0, 120),
+            heading_font_size: gridInt(theme.headingFontSize, 14, 72, 22),
+            heading_font_weight: gridInt(theme.headingFontWeight, 300, 900, 700),
+            heading_font_style: String(theme.headingFontStyle) === 'italic' ? 'italic' : 'normal',
+            heading_color: safeColor(theme.headingColor, '#111827'),
+            heading_bg_enabled: theme.headingBgEnabled === true || theme.headingBgEnabled === 'true',
+            heading_bg: safeColor(theme.headingBg, '#FFFFFF'),
+            heading_transform: ['none', 'uppercase', 'lowercase', 'capitalize'].includes(String(theme.headingTransform)) ? String(theme.headingTransform) : 'none',
+            heading_letter_spacing: gridInt(theme.headingLetterSpacing, -2, 10, 0),
+            heading_effect: ['none', 'shadow', '3d', 'glow', 'outline'].includes(String(theme.headingEffect)) ? String(theme.headingEffect) : 'none',
+            heading_effect_color: safeColor(theme.headingEffectColor, '#DB2777'),
             category_boxes_enabled: true,
             category_title: String(theme.categoryTitle || 'Shop by Category').slice(0, 80),
             category_subtitle: String(theme.categorySubtitle || 'Explore BrandLovers curated collections').slice(0, 160),

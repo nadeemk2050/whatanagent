@@ -10,8 +10,10 @@
 {% assign promo_link = section.settings.promo_link | default: section.settings.announcement_link %}
 {% assign promo_marquee = section.settings.promo_marquee | default: 'none' %}
 {% assign promo_text_flat = promo_text | newline_to_br | replace: '<br />', ' · ' | strip_html %}
+{% assign bl_heading_effect = section.settings.heading_effect | default: 'none' %}
+{% assign bl_heading_bg_on = section.settings.heading_bg_enabled %}
 
-<section class="bl-fast-theme" style="--bl-accent: {{ section.settings.accent_primary | default: '#EC4899' }}; --bl-accent-hover: {{ section.settings.accent_hover | default: '#DB2777' }};">
+<section class="bl-fast-theme" data-bl-heading-effect="{{ bl_heading_effect }}" style="--bl-accent: {{ section.settings.accent_primary | default: '#EC4899' }}; --bl-accent-hover: {{ section.settings.accent_hover | default: '#DB2777' }}; --bl-heading-font: {{ section.settings.heading_font | default: 'system-ui, -apple-system, Segoe UI, sans-serif' | escape }}; --bl-heading-size: {{ section.settings.heading_font_size | default: 22 }}px; --bl-heading-weight: {{ section.settings.heading_font_weight | default: 700 }}; --bl-heading-style: {{ section.settings.heading_font_style | default: 'normal' }}; --bl-heading-color: {{ section.settings.heading_color | default: '#111827' }}; --bl-heading-transform: {{ section.settings.heading_transform | default: 'none' }}; --bl-heading-spacing: {{ section.settings.heading_letter_spacing | default: 0 }}px; --bl-heading-effect-color: {{ section.settings.heading_effect_color | default: '#DB2777' }}; --bl-heading-bg: {% if bl_heading_bg_on %}{{ section.settings.heading_bg | default: '#FFFFFF' }}{% else %}transparent{% endif %}; --bl-heading-pad: {% if bl_heading_bg_on %}4px 14px{% else %}0px{% endif %}; --bl-heading-radius: {% if bl_heading_bg_on %}10px{% else %}0px{% endif %};">
   {% if promo_enabled %}
     {% if promo_badge != blank or promo_text != blank %}
       {% if promo_marquee == 'left' or promo_marquee == 'right' %}
@@ -229,7 +231,11 @@
   .bl-fast-promo a { align-self:flex-start; background:#fff; color:var(--bl-accent-hover); text-decoration:none; font-size:12px; font-weight:800; padding:8px 12px; border-radius:999px; }
   .bl-fast-section { margin-top:34px; }
   .bl-fast-section-heading { display:flex; justify-content:space-between; align-items:flex-end; gap:12px; margin-bottom:14px; }
-  .bl-fast-section-heading h2 { margin:0; font-size:22px; line-height:1.2; }
+  .bl-fast-section-heading h2 { margin:0; display:inline-block; font-family:var(--bl-heading-font, system-ui, -apple-system, "Segoe UI", sans-serif); font-size:var(--bl-heading-size, 22px); font-weight:var(--bl-heading-weight, 700); font-style:var(--bl-heading-style, normal); color:var(--bl-heading-color, #111827); text-transform:var(--bl-heading-transform, none); letter-spacing:var(--bl-heading-spacing, 0px); line-height:1.2; background:var(--bl-heading-bg, transparent); padding:var(--bl-heading-pad, 0px); border-radius:var(--bl-heading-radius, 0px); }
+  .bl-fast-theme[data-bl-heading-effect="shadow"] .bl-fast-section-heading h2 { text-shadow:0 2px 4px rgba(17,24,39,.25); }
+  .bl-fast-theme[data-bl-heading-effect="3d"] .bl-fast-section-heading h2 { text-shadow:0 1px 0 var(--bl-heading-effect-color,#DB2777),0 2px 0 var(--bl-heading-effect-color,#DB2777),0 3px 0 var(--bl-heading-effect-color,#DB2777),0 4px 0 var(--bl-heading-effect-color,#DB2777),0 6px 12px rgba(17,24,39,.22); }
+  .bl-fast-theme[data-bl-heading-effect="glow"] .bl-fast-section-heading h2 { text-shadow:0 0 6px var(--bl-heading-effect-color,#DB2777),0 0 18px var(--bl-heading-effect-color,#DB2777); }
+  .bl-fast-theme[data-bl-heading-effect="outline"] .bl-fast-section-heading h2 { color:transparent; -webkit-text-stroke:1.5px var(--bl-heading-effect-color,#DB2777); text-shadow:none; }
   .bl-fast-section-heading p { margin:4px 0 0; color:#6b7280; font-size:12px; }
   .bl-fast-section-heading a { color:var(--bl-accent-hover); font-size:12px; font-weight:800; white-space:nowrap; }
   .bl-fast-categories { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px; }
@@ -581,6 +587,17 @@
     {"type":"text","id":"promo_font_family","label":"Font family","default":"system-ui, -apple-system, Segoe UI, sans-serif"},
     {"type":"color","id":"accent_primary","label":"Primary accent","default":"#EC4899"},
     {"type":"color","id":"accent_hover","label":"Hover accent","default":"#DB2777"},
+    {"type":"text","id":"heading_font","label":"Section heading font","default":"system-ui, -apple-system, Segoe UI, sans-serif"},
+    {"type":"range","id":"heading_font_size","label":"Section heading font size (px)","min":14,"max":72,"step":1,"default":22},
+    {"type":"range","id":"heading_font_weight","label":"Section heading font weight","min":300,"max":900,"step":100,"default":700},
+    {"type":"select","id":"heading_font_style","label":"Section heading font style","default":"normal","options":[{"value":"normal","label":"Normal"},{"value":"italic","label":"Italic"}]},
+    {"type":"color","id":"heading_color","label":"Section heading colour","default":"#111827"},
+    {"type":"checkbox","id":"heading_bg_enabled","label":"Show heading background","default":false},
+    {"type":"color","id":"heading_bg","label":"Heading background colour","default":"#FFFFFF"},
+    {"type":"select","id":"heading_transform","label":"Section heading text case","default":"none","options":[{"value":"none","label":"As typed"},{"value":"uppercase","label":"UPPERCASE"},{"value":"lowercase","label":"lowercase"},{"value":"capitalize","label":"Capitalize"}]},
+    {"type":"range","id":"heading_letter_spacing","label":"Section heading letter spacing (px)","min":-2,"max":10,"step":1,"default":0},
+    {"type":"select","id":"heading_effect","label":"Section heading effect","default":"none","options":[{"value":"none","label":"None (flat)"},{"value":"shadow","label":"Soft shadow"},{"value":"3d","label":"3D raised"},{"value":"glow","label":"Neon glow"},{"value":"outline","label":"Outline"}]},
+    {"type":"color","id":"heading_effect_color","label":"Heading 3D / glow / outline colour","default":"#DB2777"},
     {"type":"checkbox","id":"category_boxes_enabled","label":"Use editable category boxes","default":false},
     {"type":"text","id":"category_title","label":"Category section title (hidden on the homepage)","default":"Shop by Category"},
     {"type":"text","id":"category_subtitle","label":"Category section subtitle (hidden on the homepage)","default":"Explore BrandLovers curated collections"},
