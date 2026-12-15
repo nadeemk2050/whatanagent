@@ -212,6 +212,43 @@
         %}
       {% endif %}
     {% endfor %}
+
+    <section class="bl-fast-faq" aria-labelledby="bl-fast-faq-title">
+      <h2 id="bl-fast-faq-title">Frequently asked questions</h2>
+      <details>
+        <summary>Do you offer cash on delivery (COD)?</summary>
+        <p>Yes. Cash on delivery is available in Karachi. For other cities across Pakistan, orders are shipped with a flat Rs. 299 shipping charge and our team confirms payment options on WhatsApp.</p>
+      </details>
+      <details>
+        <summary>How much is shipping across Pakistan?</summary>
+        <p>Shipping is a flat Rs. 299 per order anywhere in Pakistan, regardless of order size.</p>
+      </details>
+      <details>
+        <summary>What is your return and refund policy?</summary>
+        <p>If you receive a damaged, wrong or expired item, contact us on WhatsApp within 7 days of delivery with your order number and photos. Unopened, unused products in original packaging can be returned for an exchange or refund; opened cosmetics cannot be returned for hygiene reasons unless faulty.</p>
+      </details>
+      <details>
+        <summary>Are the products 100% authentic?</summary>
+        <p>Yes. Brand Lovers stocks genuine imported cosmetics and skincare. If you have any authenticity question about an item, message us on WhatsApp before or after ordering.</p>
+      </details>
+      <details>
+        <summary>How do I track my order?</summary>
+        <p>We share tracking details on WhatsApp once your parcel is dispatched. You can also reach us on WhatsApp at +92 315 2504604 for order updates.</p>
+      </details>
+    </section>
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      "mainEntity": [
+        { "@type": "Question", "name": "Do you offer cash on delivery (COD)?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Cash on delivery is available in Karachi. For other cities across Pakistan, orders are shipped with a flat Rs. 299 shipping charge and our team confirms payment options on WhatsApp." } },
+        { "@type": "Question", "name": "How much is shipping across Pakistan?", "acceptedAnswer": { "@type": "Answer", "text": "Shipping is a flat Rs. 299 per order anywhere in Pakistan, regardless of order size." } },
+        { "@type": "Question", "name": "What is your return and refund policy?", "acceptedAnswer": { "@type": "Answer", "text": "If you receive a damaged, wrong or expired item, contact us on WhatsApp within 7 days of delivery with your order number and photos. Unopened, unused products in original packaging can be returned for an exchange or refund; opened cosmetics cannot be returned for hygiene reasons unless faulty." } },
+        { "@type": "Question", "name": "Are the products 100% authentic?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Brand Lovers stocks genuine imported cosmetics and skincare. If you have any authenticity question about an item, message us on WhatsApp before or after ordering." } },
+        { "@type": "Question", "name": "How do I track my order?", "acceptedAnswer": { "@type": "Answer", "text": "We share tracking details on WhatsApp once your parcel is dispatched. You can also reach us on WhatsApp at +92 315 2504604 for order updates." } }
+      ]
+    }
+    </script>
   </div>
 </section>
 
@@ -260,6 +297,11 @@
   .bl-fast-product span { display:block; color:var(--bl-accent-hover); font-weight:800; margin-top:7px; }
   .bl-fast-add-form { padding:0 12px 12px; }
   .bl-fast-add-form button { width:100%; min-height:38px; border:1px solid #FBCFE8; border-radius:10px; background:#FFF7FA; color:var(--bl-accent-hover); font-size:12px; font-weight:800; cursor:pointer; }
+  .bl-fast-faq { margin-top:34px; background:#fff; border:1px solid #f3dce5; border-radius:14px; padding:18px; }
+  .bl-fast-faq h2 { margin:0 0 10px; font-size:18px; line-height:1.25; }
+  .bl-fast-faq details { border-top:1px solid #fce7f3; padding:10px 0; }
+  .bl-fast-faq summary { cursor:pointer; font-weight:700; font-size:13px; }
+  .bl-fast-faq p { margin:8px 0 0; color:#4b5563; font-size:12px; line-height:1.55; }
   @media (max-width:989px) { .bl-fast-promos{grid-template-columns:repeat(2,minmax(0,1fr));} .bl-fast-categories{grid-template-columns:repeat(3,minmax(0,1fr));} .bl-fast-products{grid-template-columns:repeat(var(--bl-grid-tablet-cols,3),minmax(0,1fr));} }
   @media (max-width:749px) { .bl-fast-wrap{padding:12px 12px 32px;} .bl-fast-promos{grid-template-columns:repeat(2,minmax(0,1fr));} .bl-fast-promo{min-height:185px;padding:12px;} .bl-fast-promo h2{font-size:15px;} .bl-fast-promo p{font-size:10px;} .bl-fast-promo img{width:58px;height:58px;} .bl-fast-categories{grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:calc((100% - 20px)/3);overflow-x:auto;scroll-snap-type:x mandatory;} .bl-fast-category{scroll-snap-align:start;} .bl-fast-products{grid-template-columns:repeat(var(--bl-grid-mobile-cols,2),minmax(0,1fr));} }
 </style>

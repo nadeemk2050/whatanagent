@@ -11,6 +11,12 @@
 //
 // Exchanges the Dev Dashboard client ID + secret for a 24-hour Admin token, so no
 // long-lived credential is needed here.
+//
+// FIX can also be a comma-separated list of extra workshop tasks to run in the same
+// workflow dispatch: policies, alt, faq, h1 (add 1 for the SEO repair).
+//   FIX=policies,faq,h1 node scripts/brandlovers-seo.mjs
+
+import { spawnSync } from 'node:child_process';
 
 const API_VERSION = '2026-10';
 const STORE = (process.env.BRANDLOVERS_STORE_URL || 'brandloversofficial.myshopify.com')
@@ -18,7 +24,9 @@ const STORE = (process.env.BRANDLOVERS_STORE_URL || 'brandloversofficial.myshopi
   .replace(/\/+$/, '');
 const CLIENT_ID = String(process.env.BRANDLOVERS_CLIENT_ID || '').trim();
 const CLIENT_SECRET = String(process.env.BRANDLOVERS_CLIENT_SECRET || '').trim();
-const FIX = String(process.env.FIX || '') === '1';
+const FIX_RAW = String(process.env.FIX || '').trim();
+const FIX_TOKENS = FIX_RAW.split(',').map((s) => s.trim()).filter(Boolean);
+const FIX = FIX_TOKENS.includes('1');
 const MAX_WRITES = Number(process.env.MAX_WRITES || 0);   // 0 = no cap
 
 if (!CLIENT_ID || !CLIENT_SECRET) {
@@ -330,10 +338,28 @@ console.log(`Pages               ${pages.length}`);
 console.log(`Need SEO repair     ${repairList.length}`);
 console.log('═══════════════════════════════════\n');
 
+// ── extra workshop tasks (policies / alt text / theme FAQ / theme H1) ─────────
+const runTask = (names, script, args = [], extraEnv = {}) => {
+  if (!names.some((name) => FIX_TOKENS.includes(name))) return;
+  console.log(`\n── ${script} ${args.join(' ')} ──`);
+  const result = spawnSync(process.execPath, [script, ...args], {
+    stdio: 'inherit',
+    env: { ...process.env, ...extraEnv }
+  });
+  if (result.status !== 0) {
+    console.log(`Task ${script} exited with status ${result.status}`);
+    process.exitCode = 1;
+  }
+};
+runTask(['policies'], 'scripts/brandlovers-policies.mjs');
+runTask(['alt'], 'scripts/brandlovers-alt-text.mjs', [], { APPLY: 'true' });
+runTask(['faq'], 'scripts/brandlovers-push-theme.mjs', ['--section']);
+runTask(['h1'], 'scripts/brandlovers-push-theme.mjs', ['--h1']);
+
 // ── optional repair ─────────────────────────────────────────────────────────
 if (!FIX) {
-  console.log('Audit only. Re-run with FIX=1 to write the missing SEO titles/descriptions.');
-  process.exit(0);
+  console.log('Audit only' + (FIX_TOKENS.length ? ` (extra tasks: ${FIX_TOKENS.join(', ')})` : '') + '. Re-run with FIX=1 to write the missing SEO titles/descriptions.');
+  process.exit(process.exitCode || 0);
 }
 
 if (!repairList.length) {
