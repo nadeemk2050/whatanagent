@@ -899,11 +899,46 @@ const DEFAULT_HEADING_STYLE = {
   headingColor: '#111827',
   headingBgEnabled: false,
   headingBg: '#FFFFFF',
+  headingBgPaddingX: 14,
+  headingBgPaddingY: 4,
+  headingBgRadius: 10,
   headingTransform: 'none',
   headingLetterSpacing: 0,
+  headingLineHeight: 1.2,
+  headingDecoration: 'none',
   headingEffect: 'none',
-  headingEffectColor: '#DB2777'
+  headingEffectColor: '#DB2777',
+  headingEffectDepth: 2
 };
+
+const TEXT_EFFECTS = ['none', 'shadow', '2d', 'emboss', '3d', 'glow', 'outline'];
+const safeHex = (value, fallback) => {
+  const text = String(value || '').trim();
+  return /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(text) ? text : fallback;
+};
+
+// CSS rules for the shared 2D/3D text effects on the header pieces (#4 announcement,
+// #5 header, #6 menu). The promo bar applies the same effects inside its section CSS.
+function textEffectRules(selector, effect, color, depth) {
+  const d = Math.min(6, Math.max(1, Math.round(Number(depth) || 2)));
+  const c = safeHex(color, '#DB2777');
+  switch (String(effect || 'none')) {
+    case 'shadow':
+      return `${selector} { text-shadow: 0 2px 6px rgba(17,24,39,.30); }`;
+    case '2d':
+      return `${selector} { text-shadow: ${d}px ${d}px 0 ${c}; }`;
+    case 'emboss':
+      return `${selector} { text-shadow: 1px 1px 0 rgba(255,255,255,.65), -1px -1px 0 rgba(17,24,39,.35); }`;
+    case '3d':
+      return `${selector} { text-shadow: 0 ${d}px 0 ${c}, 0 ${d * 2}px 0 ${c}, 0 ${d * 3}px 0 ${c}, 0 ${d * 4}px 0 ${c}, 0 ${d * 5}px 0 ${c}, 0 ${d * 6}px 8px rgba(17,24,39,.24); }`;
+    case 'glow':
+      return `${selector} { text-shadow: 0 0 6px ${c}, 0 0 16px ${c}; }`;
+    case 'outline':
+      return `${selector} { -webkit-text-stroke: ${Math.max(1, d * 0.75)}px ${c}; text-shadow: none; }`;
+    default:
+      return `${selector} { text-shadow: none; }`;
+  }
+}
 
 // Numeric/choice guards for product grid (#15) settings. The same bounds are mirrored
 // in the Shopify section schema so the theme editor and the controller stay in sync.
@@ -3827,6 +3862,7 @@ const LIVE_THEME_TEXT_SETTINGS = [
   ['heading_color', 'headingColor'],
   ['heading_bg', 'headingBg'],
   ['heading_transform', 'headingTransform'],
+  ['heading_decoration', 'headingDecoration'],
   ['heading_effect', 'headingEffect'],
   ['heading_effect_color', 'headingEffectColor'],
 ];
@@ -3851,6 +3887,11 @@ const LIVE_THEME_NUMBER_SETTINGS = [
   ['heading_font_size', 'headingFontSize'],
   ['heading_font_weight', 'headingFontWeight'],
   ['heading_letter_spacing', 'headingLetterSpacing'],
+  ['heading_line_height', 'headingLineHeight'],
+  ['heading_effect_depth', 'headingEffectDepth'],
+  ['heading_bg_padding_x', 'headingBgPaddingX'],
+  ['heading_bg_padding_y', 'headingBgPaddingY'],
+  ['heading_bg_radius', 'headingBgRadius'],
 ];
 
 const LIVE_THEME_BOOLEAN_SETTINGS = [
@@ -4292,6 +4333,10 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     const hsAnnounce = headerSettings.announcement;
     const hsHeader = headerSettings.header;
     const hsMenu = headerSettings.menu;
+    const announceEffectCss = textEffectRules('.bl-fast-announcement-global', hsAnnounce.textEffect, hsAnnounce.effectColor, hsAnnounce.effectDepth);
+    const headerTextSelector = '.bl-fast-header-main, .bl-fast-header-main .bl-fast-search-input, .bl-fast-header-main .bl-fast-account, .bl-fast-header-main .bl-fast-bag';
+    const headerEffectCss = textEffectRules(headerTextSelector, hsHeader.textEffect, hsHeader.effectColor, hsHeader.effectDepth);
+    const menuEffectCss = textEffectRules('.bl-fast-category-nav a', hsMenu.textEffect, hsMenu.effectColor, hsMenu.effectDepth);
     const headerCss = `
   .bl-fast-announcement-global {
     background: ${hsAnnounce.bg};
@@ -4301,6 +4346,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
     border-bottom: ${hsAnnounce.borderWidth}px solid ${hsAnnounce.borderColor};
     border-radius: ${hsAnnounce.radius}px;
     font-family: ${hsAnnounce.fontFamily};
+    font-style: ${hsAnnounce.fontStyle};
     font-size: ${hsAnnounce.fontSize}px;
     font-weight: ${hsAnnounce.fontWeight};
     letter-spacing: ${hsAnnounce.letterSpacing}px;
@@ -4309,10 +4355,13 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
   }
   .bl-fast-announcement-global .bl-fast-badge { background: ${hsAnnounce.badgeBg}; color: ${hsAnnounce.badgeColor}; }
   .bl-fast-announcement-global a { color: ${hsAnnounce.color}; }
+  ${announceEffectCss}
   .bl-fast-announcement-marquee { display: block; overflow: hidden; padding: 0; }
   .bl-fast-announcement-track { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; padding: 10px 0; animation-name: bl-marquee; animation-timing-function: linear; animation-iteration-count: infinite; }
   @keyframes bl-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-  .bl-fast-header-main { background: ${hsHeader.bg}; border-bottom-color: ${hsHeader.borderColor}; position: ${hsHeader.sticky ? 'sticky' : 'relative'}; }
+  .bl-fast-header-main { background: ${hsHeader.bg}; border-bottom-color: ${hsHeader.borderColor}; position: ${hsHeader.sticky ? 'sticky' : 'relative'}; font-family: ${hsHeader.fontFamily}; font-style: ${hsHeader.fontStyle}; }
+  ${headerTextSelector} { font-family: ${hsHeader.fontFamily}; font-style: ${hsHeader.fontStyle}; }
+  ${headerEffectCss}
   @media (min-width: 768px) { .bl-fast-header-row { height: ${hsHeader.height}px; padding: 0 ${hsHeader.paddingX}px; } }
   .bl-fast-brand img { max-height: ${hsHeader.logoHeight}px; }
   .bl-fast-search-wrap.is-hidden { visibility: hidden; pointer-events: none; }
@@ -4321,9 +4370,10 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
   .bl-fast-bag { background: ${hsHeader.bagBg}; color: ${hsHeader.bagColor}; border-radius: ${hsHeader.bagRadius}px; }
   .bl-fast-category-nav { background: ${hsMenu.bg}; height: ${hsMenu.height}px; }
   .bl-fast-category-nav-inner { gap: ${hsMenu.gap}px; justify-content: ${hsMenu.align}; }
-  .bl-fast-category-nav a { color: ${hsMenu.color}; font-size: ${hsMenu.fontSize}px; font-weight: ${hsMenu.fontWeight}; letter-spacing: ${hsMenu.letterSpacing}px; text-transform: ${hsMenu.transform}; }
+  .bl-fast-category-nav a { color: ${hsMenu.color}; font-family: ${hsMenu.fontFamily}; font-style: ${hsMenu.fontStyle}; font-size: ${hsMenu.fontSize}px; font-weight: ${hsMenu.fontWeight}; letter-spacing: ${hsMenu.letterSpacing}px; text-transform: ${hsMenu.transform}; }
   .bl-fast-category-nav a:hover, .bl-fast-category-nav a.active { color: ${hsMenu.hoverColor}; }
   .bl-fast-category-nav a.hot { color: ${hsMenu.activeColor}; }
+  ${menuEffectCss}
   @media (max-width: 767px) { .bl-fast-announcement-global { min-height: ${hsAnnounce.height}px; font-size: ${hsAnnounce.fontSize}px; } .bl-fast-category-nav { height: auto; } }`;
 
     const announceBadge = String(hsAnnounce.badge || '').trim();
@@ -4492,6 +4542,7 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             promo_padding: promo.paddingX,
             promo_font_size: promo.fontSize,
             promo_font_weight: promo.fontWeight,
+            promo_font_style: promo.fontStyle === 'italic' ? 'italic' : 'normal',
             promo_letter_spacing: promo.letterSpacing,
             promo_border_width: promo.borderWidth,
             promo_radius: promo.radius,
@@ -4503,6 +4554,9 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             promo_transform: promo.transform,
             promo_align: promo.align,
             promo_font_family: promo.fontFamily,
+            promo_text_effect: TEXT_EFFECTS.includes(String(promo.textEffect)) ? String(promo.textEffect) : 'none',
+            promo_effect_color: safeHex(promo.effectColor, '#FFFFFF'),
+            promo_effect_depth: gridInt(promo.effectDepth, 1, 6, 2),
             accent_primary: theme.accentPrimary || '#EC4899',
             accent_hover: theme.accentHover || '#DB2777',
             heading_font: String(theme.headingFont || DEFAULT_HEADING_STYLE.headingFont).slice(0, 120),
@@ -4512,10 +4566,19 @@ app.post('/api/shopify/theme/brandlovers/deploy', async (req, res) => {
             heading_color: safeColor(theme.headingColor, '#111827'),
             heading_bg_enabled: theme.headingBgEnabled === true || theme.headingBgEnabled === 'true',
             heading_bg: safeColor(theme.headingBg, '#FFFFFF'),
+            heading_bg_padding_x: gridInt(theme.headingBgPaddingX, 0, 40, 14),
+            heading_bg_padding_y: gridInt(theme.headingBgPaddingY, 0, 24, 4),
+            heading_bg_radius: gridInt(theme.headingBgRadius, 0, 40, 10),
             heading_transform: ['none', 'uppercase', 'lowercase', 'capitalize'].includes(String(theme.headingTransform)) ? String(theme.headingTransform) : 'none',
             heading_letter_spacing: gridInt(theme.headingLetterSpacing, -2, 10, 0),
-            heading_effect: ['none', 'shadow', '3d', 'glow', 'outline'].includes(String(theme.headingEffect)) ? String(theme.headingEffect) : 'none',
+            heading_line_height: (() => {
+              const lh = Number(theme.headingLineHeight);
+              return (Number.isFinite(lh) ? Math.min(2, Math.max(0.9, lh)) : 1.2).toFixed(2);
+            })(),
+            heading_decoration: ['none', 'underline', 'overline', 'line-through'].includes(String(theme.headingDecoration)) ? String(theme.headingDecoration) : 'none',
+            heading_effect: TEXT_EFFECTS.includes(String(theme.headingEffect)) ? String(theme.headingEffect) : 'none',
             heading_effect_color: safeColor(theme.headingEffectColor, '#DB2777'),
+            heading_effect_depth: gridInt(theme.headingEffectDepth, 1, 6, 2),
             category_boxes_enabled: true,
             category_title: String(theme.categoryTitle || 'Shop by Category').slice(0, 80),
             category_subtitle: String(theme.categorySubtitle || 'Explore BrandLovers curated collections').slice(0, 160),

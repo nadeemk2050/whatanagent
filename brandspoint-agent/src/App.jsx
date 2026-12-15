@@ -4,7 +4,7 @@ import html2pdf from 'html2pdf.js';
 import * as XLSX from 'xlsx';
 import { normaliseProductName } from '../../otaccount-ui/src/utils/productName.js';
 import { THEME_GLOSSARY } from './themeGlossary.js';
-import { DEFAULT_HEADER_SETTINGS, FONT_OPTIONS, normalizeHeaderSettings, messageText } from '../themeHeaderSettings.js';
+import { DEFAULT_HEADER_SETTINGS, FONT_OPTIONS, TEXT_EFFECT_OPTIONS, normalizeHeaderSettings, messageText } from '../themeHeaderSettings.js';
 
 // ── Variant-aware stock helpers ───────────────────────────────────────────────
 // Shopify tracks inventory per variant. A product is only out of stock when every
@@ -4224,6 +4224,17 @@ Brands Point AE
     const promoBar = header.promo;
     const ap = theme.accentPrimary || '#EC4899';
     const ah = theme.accentHover || '#DB2777';
+    const textEffectCss = (effect, color, depth) => {
+      const d = Math.min(6, Math.max(1, Math.round(Number(depth) || 2)));
+      const c = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(String(color || '')) ? String(color) : '#DB2777';
+      if (effect === 'shadow') return 'text-shadow:0 2px 6px rgba(17,24,39,.30);';
+      if (effect === '2d') return `text-shadow:${d}px ${d}px 0 ${c};`;
+      if (effect === 'emboss') return 'text-shadow:1px 1px 0 rgba(255,255,255,.65), -1px -1px 0 rgba(17,24,39,.35);';
+      if (effect === '3d') return `text-shadow:0 ${d}px 0 ${c}, 0 ${d * 2}px 0 ${c}, 0 ${d * 3}px 0 ${c}, 0 ${d * 4}px 0 ${c}, 0 ${d * 5}px 0 ${c}, 0 ${d * 6}px 8px rgba(17,24,39,.24);`;
+      if (effect === 'glow') return `text-shadow:0 0 6px ${c}, 0 0 16px ${c};`;
+      if (effect === 'outline') return `-webkit-text-stroke:${Math.max(1, d * 0.75)}px ${c};text-shadow:none;`;
+      return 'text-shadow:none;';
+    };
 
     const barInner = (bar, badgeClass) => {
       const badge = String(bar.badge || '').trim();
@@ -4231,7 +4242,7 @@ Brands Point AE
       if (!bar.enabled || (!badge && !text)) return '';
       return `${badge ? `<span class="${badgeClass}">${esc(badge)}</span>` : ''}${text ? (bar.link ? `<a href="${esc(bar.link)}">${esc(text)}</a>` : `<span>${esc(text)}</span>`) : ''}`;
     };
-    const barStyle = (bar) => `background:${bar.bg};color:${bar.color};min-height:${bar.height}px;padding:0 ${bar.paddingX}px;border-bottom:${bar.borderWidth}px solid ${bar.borderColor};border-radius:${bar.radius}px;font-family:${bar.fontFamily};font-size:${bar.fontSize}px;font-weight:${bar.fontWeight};letter-spacing:${bar.letterSpacing}px;text-transform:${bar.transform};text-align:${bar.align};display:flex;align-items:center;justify-content:center;gap:8px;`;
+    const barStyle = (bar) => `background:${bar.bg};color:${bar.color};min-height:${bar.height}px;padding:0 ${bar.paddingX}px;border-bottom:${bar.borderWidth}px solid ${bar.borderColor};border-radius:${bar.radius}px;font-family:${bar.fontFamily};font-style:${bar.fontStyle};font-size:${bar.fontSize}px;font-weight:${bar.fontWeight};letter-spacing:${bar.letterSpacing}px;text-transform:${bar.transform};text-align:${bar.align};${textEffectCss(bar.textEffect, bar.effectColor, bar.effectDepth)}display:flex;align-items:center;justify-content:center;gap:8px;`;
 
     const globalInner = barInner(announce, 'bl-fast-badge');
     const sectionInner = barInner(promoBar, 'bl-fast-announcement-badge');
@@ -4253,7 +4264,8 @@ Brands Point AE
     const menu = header.menu;
     const hdr = header.header;
     const previewStyles = `<style id="bl-theme-preview-settings">
-      .bl-fast-header-main{background:${hdr.bg};border-bottom-color:${hdr.borderColor};position:${hdr.sticky ? 'sticky' : 'relative'};}
+      .bl-fast-header-main{background:${hdr.bg};border-bottom-color:${hdr.borderColor};position:${hdr.sticky ? 'sticky' : 'relative'};font-family:${hdr.fontFamily};font-style:${hdr.fontStyle};}
+      .bl-fast-header-main,.bl-fast-header-main .bl-fast-search-input,.bl-fast-header-main .bl-fast-account,.bl-fast-header-main .bl-fast-bag{font-family:${hdr.fontFamily};font-style:${hdr.fontStyle};${textEffectCss(hdr.textEffect, hdr.effectColor, hdr.effectDepth)}}
       .bl-fast-header-row{height:${hdr.height}px;padding:0 ${hdr.paddingX}px;}
       .bl-fast-brand img{max-height:${hdr.logoHeight}px;}
       .bl-fast-search-input{background:${hdr.searchBg};color:${hdr.searchText};border-color:${hdr.searchBorder};border-radius:${hdr.searchRadius}px;}
@@ -4265,7 +4277,7 @@ Brands Point AE
       ${menu.show ? '' : '.bl-fast-category-nav{display:none;}'}
       .bl-fast-category-nav{background:${menu.bg};height:${menu.height}px;}
       .bl-fast-category-nav-inner{gap:${menu.gap}px;justify-content:${menu.align};}
-      .bl-fast-category-nav a{color:${menu.color};font-size:${menu.fontSize}px;font-weight:${menu.fontWeight};letter-spacing:${menu.letterSpacing}px;text-transform:${menu.transform};}
+      .bl-fast-category-nav a{color:${menu.color};font-family:${menu.fontFamily};font-style:${menu.fontStyle};font-size:${menu.fontSize}px;font-weight:${menu.fontWeight};letter-spacing:${menu.letterSpacing}px;text-transform:${menu.transform};${textEffectCss(menu.textEffect, menu.effectColor, menu.effectDepth)}}
       .bl-fast-category-nav a:hover,.bl-fast-category-nav a.active{color:${menu.hoverColor};}
       .bl-fast-category-nav a.hot{color:${menu.activeColor};}
       @media(max-width:767px){.bl-fast-header-row{height:auto;}}
@@ -12080,6 +12092,12 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             select('announcement', 'align', 'Alignment', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']]),
                           )}
                           {select('announcement', 'fontFamily', 'Font', FONT_OPTIONS)}
+                          {grid(
+                            select('announcement', 'fontStyle', 'Font style', [['normal', 'Normal'], ['italic', 'Italic']]),
+                            select('announcement', 'textEffect', '2D / 3D text effect', TEXT_EFFECT_OPTIONS),
+                            color('announcement', 'effectColor', 'Effect colour'),
+                            field('announcement', 'effectDepth', 'Effect depth (px)', { type: 'number', min: 1, max: 6, step: 1 }),
+                          )}
                           <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
                             Each line is one announcement. In marquee mode they are joined and repeated; loop time controls speed.
                           </p>
@@ -12114,6 +12132,13 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             field('header', 'searchRadius', 'Search radius (px)', { type: 'number', min: 0, max: 999 }),
                             field('header', 'bagRadius', 'Bag radius (px)', { type: 'number', min: 0, max: 999 }),
                           )}
+                          {select('header', 'fontFamily', 'Font', FONT_OPTIONS)}
+                          {grid(
+                            select('header', 'fontStyle', 'Font style', [['normal', 'Normal'], ['italic', 'Italic']]),
+                            select('header', 'textEffect', '2D / 3D text effect', TEXT_EFFECT_OPTIONS),
+                            color('header', 'effectColor', 'Effect colour'),
+                            field('header', 'effectDepth', 'Effect depth (px)', { type: 'number', min: 1, max: 6, step: 1 }),
+                          )}
                         </div>
                       )}
 
@@ -12136,6 +12161,13 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             field('menu', 'letterSpacing', 'Letter spacing (px)', { type: 'number', min: -2, max: 10, step: 0.5 }),
                             field('menu', 'gap', 'Gap (px)', { type: 'number', min: 0, max: 80 }),
                             field('menu', 'height', 'Height (px)', { type: 'number', min: 28, max: 100 }),
+                          )}
+                          {select('menu', 'fontFamily', 'Font', FONT_OPTIONS)}
+                          {grid(
+                            select('menu', 'fontStyle', 'Font style', [['normal', 'Normal'], ['italic', 'Italic']]),
+                            select('menu', 'textEffect', '2D / 3D text effect', TEXT_EFFECT_OPTIONS),
+                            color('menu', 'effectColor', 'Effect colour'),
+                            field('menu', 'effectDepth', 'Effect depth (px)', { type: 'number', min: 1, max: 6, step: 1 }),
                           )}
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.2rem' }}>
                             <strong style={{ fontSize: '0.72rem' }}>Menu items</strong>
@@ -12185,6 +12217,12 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                             select('promo', 'align', 'Alignment', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']]),
                           )}
                           {select('promo', 'fontFamily', 'Font', FONT_OPTIONS)}
+                          {grid(
+                            select('promo', 'fontStyle', 'Font style', [['normal', 'Normal'], ['italic', 'Italic']]),
+                            select('promo', 'textEffect', '2D / 3D text effect', TEXT_EFFECT_OPTIONS),
+                            color('promo', 'effectColor', 'Effect colour'),
+                            field('promo', 'effectDepth', 'Effect depth (px)', { type: 'number', min: 1, max: 6, step: 1 }),
+                          )}
                           <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-muted)' }}>
                             The promo bar is the pink strip below the menu. Each line is one message; marquee repeats them.
                           </p>
@@ -12341,7 +12379,7 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
 
                     {(() => {
                       const t = homepageLayout?.theme || {};
-                      const effect = ['none', 'shadow', '3d', 'glow', 'outline'].includes(String(t.headingEffect)) ? String(t.headingEffect) : 'none';
+                      const effect = ['none', 'shadow', '2d', 'emboss', '3d', 'glow', 'outline'].includes(String(t.headingEffect)) ? String(t.headingEffect) : 'none';
                       const effectColor = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(String(t.headingEffectColor || '')) ? String(t.headingEffectColor) : '#DB2777';
                       const headingColor = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(String(t.headingColor || '')) ? String(t.headingColor) : '#111827';
                       const bgOn = t.headingBgEnabled === true || t.headingBgEnabled === 'true';
@@ -12350,6 +12388,13 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                       const size = Number(t.headingFontSize) || 22;
                       const weight = Number(t.headingFontWeight) || 700;
                       const letterSpacing = Number.isFinite(Number(t.headingLetterSpacing)) ? Number(t.headingLetterSpacing) : 0;
+                      const lineHeight = Number.isFinite(Number(t.headingLineHeight)) ? Number(t.headingLineHeight) : 1.2;
+                      const decoration = ['none', 'underline', 'overline', 'line-through'].includes(String(t.headingDecoration)) ? String(t.headingDecoration) : 'none';
+                      const effectDepth = Math.min(6, Math.max(1, Math.round(Number(t.headingEffectDepth) || 2)));
+                      const bgPaddingX = Number.isFinite(Number(t.headingBgPaddingX)) ? Number(t.headingBgPaddingX) : 14;
+                      const bgPaddingY = Number.isFinite(Number(t.headingBgPaddingY)) ? Number(t.headingBgPaddingY) : 4;
+                      const bgRadius = Number.isFinite(Number(t.headingBgRadius)) ? Number(t.headingBgRadius) : 10;
+                      const threeDShadow = Array.from({ length: 6 }, (_, i) => `0 ${effectDepth * (i + 1)}px 0 ${effectColor}`).join(', ');
                       const previewStyle = {
                         margin: 0,
                         display: 'inline-block',
@@ -12360,21 +12405,27 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                         color: headingColor,
                         textTransform: t.headingTransform || 'none',
                         letterSpacing: `${letterSpacing}px`,
-                        lineHeight: 1.2,
+                        lineHeight,
+                        textDecorationLine: decoration,
+                        textDecorationThickness: '2px',
+                        textUnderlineOffset: '6px',
+                        textDecorationColor: effectColor,
                         background: bgOn ? bgColor : 'transparent',
-                        padding: bgOn ? '4px 14px' : 0,
-                        borderRadius: bgOn ? '10px' : 0,
-                        ...(effect === 'shadow' ? { textShadow: '0 2px 4px rgba(17,24,39,0.25)' } : {}),
-                        ...(effect === '3d' ? { textShadow: `0 1px 0 ${effectColor}, 0 2px 0 ${effectColor}, 0 3px 0 ${effectColor}, 0 4px 0 ${effectColor}, 0 6px 12px rgba(17,24,39,0.22)` } : {}),
+                        padding: bgOn ? `${bgPaddingY}px ${bgPaddingX}px` : 0,
+                        borderRadius: bgOn ? `${bgRadius}px` : 0,
+                        ...(effect === 'shadow' ? { textShadow: '0 3px 8px rgba(17,24,39,0.30)' } : {}),
+                        ...(effect === '2d' ? { textShadow: `${effectDepth}px ${effectDepth}px 0 ${effectColor}` } : {}),
+                        ...(effect === 'emboss' ? { textShadow: '1px 1px 0 rgba(255,255,255,0.65), -1px -1px 0 rgba(17,24,39,0.35)' } : {}),
+                        ...(effect === '3d' ? { textShadow: `${threeDShadow}, 0 ${effectDepth * 6}px 8px rgba(17,24,39,0.24)` } : {}),
                         ...(effect === 'glow' ? { textShadow: `0 0 6px ${effectColor}, 0 0 18px ${effectColor}` } : {}),
-                        ...(effect === 'outline' ? { color: 'transparent', WebkitTextStroke: `1.5px ${effectColor}`, textShadow: 'none' } : {}),
+                        ...(effect === 'outline' ? { color: 'transparent', WebkitTextStroke: `${Math.max(1, effectDepth * 0.75)}px ${effectColor}`, textShadow: 'none' } : {}),
                       };
                       const gridStyle = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: '0.45rem' };
                       const labelStyle = { fontSize: '0.66rem', color: 'var(--text-muted)' };
                       return (
                         <div style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.6rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                            <strong style={{ fontSize: '0.75rem' }}>Heading font, colour, background & 3D style</strong>
+                            <strong style={{ fontSize: '0.75rem' }}>Heading font, colour, background &amp; 2D / 3D style</strong>
                             <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>Applies to every product grid heading (Viral &amp; Trending, Glow Recipe, Hot Deals &amp; extra grids)</span>
                           </div>
                           <div style={gridStyle}>
@@ -12407,13 +12458,9 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                               </select>
                             </div>
                             <div className="form-group" style={{ margin: 0 }}>
-                              <label style={labelStyle}>3D / heading effect</label>
+                              <label style={labelStyle}>2D / 3D heading effect</label>
                               <select className="form-input" value={effect} onChange={(e) => patchThemeHeading('headingEffect', e.target.value)} style={{ fontSize: '0.72rem' }}>
-                                <option value="none">None (flat)</option>
-                                <option value="shadow">Soft shadow</option>
-                                <option value="3d">3D raised</option>
-                                <option value="glow">Neon glow</option>
-                                <option value="outline">Outline</option>
+                                {TEXT_EFFECT_OPTIONS.map(([value, label]) => (<option key={value} value={value}>{label}</option>))}
                               </select>
                             </div>
                           </div>
@@ -12426,6 +12473,14 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                               <label style={labelStyle}>Letter spacing — {letterSpacing}px</label>
                               <input type="range" min="-2" max="10" step="1" value={letterSpacing} onChange={(e) => patchThemeHeading('headingLetterSpacing', Number(e.target.value))} style={{ width: '100%' }} />
                             </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Line height — {lineHeight}</label>
+                              <input type="range" min="0.9" max="2" step="0.05" value={lineHeight} onChange={(e) => patchThemeHeading('headingLineHeight', Number(e.target.value))} style={{ width: '100%' }} />
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Effect depth — {effectDepth}px</label>
+                              <input type="range" min="1" max="6" step="1" value={effectDepth} onChange={(e) => patchThemeHeading('headingEffectDepth', Number(e.target.value))} style={{ width: '100%' }} />
+                            </div>
                           </div>
                           <div style={gridStyle}>
                             <div className="form-group" style={{ margin: 0 }}>
@@ -12433,9 +12488,20 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                               <input className="form-input" type="color" value={headingColor} onChange={(e) => patchThemeHeading('headingColor', e.target.value)} style={{ height: '30px', padding: '1px 2px' }} />
                             </div>
                             <div className="form-group" style={{ margin: 0 }}>
-                              <label style={labelStyle}>3D / glow / outline colour</label>
+                              <label style={labelStyle}>2D / 3D / glow / outline colour</label>
                               <input className="form-input" type="color" value={effectColor} onChange={(e) => patchThemeHeading('headingEffectColor', e.target.value)} style={{ height: '30px', padding: '1px 2px' }} />
                             </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Decoration</label>
+                              <select className="form-input" value={decoration} onChange={(e) => patchThemeHeading('headingDecoration', e.target.value)} style={{ fontSize: '0.72rem' }}>
+                                <option value="none">None</option>
+                                <option value="underline">Underline</option>
+                                <option value="overline">Overline</option>
+                                <option value="line-through">Line through</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div style={gridStyle}>
                             <div className="form-group" style={{ margin: 0 }}>
                               <label style={labelStyle}>Heading background</label>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -12444,6 +12510,18 @@ Filter: ${campaignResult.googleAdsConfig.adGroups?.[0]?.shoppingFilter || 'N/A'}
                                 </label>
                                 <input className="form-input" type="color" value={bgColor} disabled={!bgOn} onChange={(e) => patchThemeHeading('headingBg', e.target.value)} style={{ height: '30px', padding: '1px 2px', flex: 1, opacity: bgOn ? 1 : 0.5 }} />
                               </div>
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Bg padding X — {bgPaddingX}px</label>
+                              <input type="range" min="0" max="40" step="1" value={bgPaddingX} onChange={(e) => patchThemeHeading('headingBgPaddingX', Number(e.target.value))} style={{ width: '100%' }} />
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Bg padding Y — {bgPaddingY}px</label>
+                              <input type="range" min="0" max="24" step="1" value={bgPaddingY} onChange={(e) => patchThemeHeading('headingBgPaddingY', Number(e.target.value))} style={{ width: '100%' }} />
+                            </div>
+                            <div className="form-group" style={{ margin: 0 }}>
+                              <label style={labelStyle}>Bg corner radius — {bgRadius}px</label>
+                              <input type="range" min="0" max="40" step="1" value={bgRadius} onChange={(e) => patchThemeHeading('headingBgRadius', Number(e.target.value))} style={{ width: '100%' }} />
                             </div>
                           </div>
                           <div style={{ border: '1px dashed var(--border-color)', borderRadius: '8px', padding: '0.6rem', background: 'rgba(255,255,255,0.02)' }}>

@@ -1,6 +1,18 @@
 // Settings for the storefront parts #4–#7 (announcement bar, header, menu,
 // promo/marquee bar). Shared by the Theme Controller UI and the theme deploy so
 // the editor and the live snippet can never drift apart.
+export const TEXT_EFFECT_OPTIONS = [
+  ['none', 'None (flat)'],
+  ['shadow', 'Soft shadow (2D)'],
+  ['2d', 'Hard offset (2D)'],
+  ['emboss', 'Emboss (2D)'],
+  ['3d', '3D raised'],
+  ['glow', 'Neon glow'],
+  ['outline', 'Outline'],
+];
+const TEXT_EFFECT_VALUES = TEXT_EFFECT_OPTIONS.map(([value]) => value);
+const FONT_STYLE_VALUES = ['normal', 'italic'];
+
 export const DEFAULT_HEADER_SETTINGS = {
   announcement: {
     enabled: true,
@@ -19,16 +31,25 @@ export const DEFAULT_HEADER_SETTINGS = {
     borderWidth: 0,
     radius: 0,
     fontFamily: 'system-ui, -apple-system, Segoe UI, sans-serif',
+    fontStyle: 'normal',
     fontSize: 13,
     fontWeight: 700,
     letterSpacing: 0,
     transform: 'none',
     align: 'center',
+    textEffect: 'none',
+    effectColor: '#DB2777',
+    effectDepth: 2,
   },
   header: {
     bg: '#FFFFFF',
     color: '#111827',
     borderColor: '#FCE7F3',
+    fontFamily: 'system-ui, -apple-system, Segoe UI, sans-serif',
+    fontStyle: 'normal',
+    textEffect: 'none',
+    effectColor: '#EC4899',
+    effectDepth: 2,
     sticky: true,
     height: 78,
     paddingX: 24,
@@ -63,12 +84,17 @@ export const DEFAULT_HEADER_SETTINGS = {
     color: '#4B5563',
     hoverColor: '#DB2777',
     activeColor: '#DB2777',
+    fontFamily: 'system-ui, -apple-system, Segoe UI, sans-serif',
+    fontStyle: 'normal',
     fontSize: 14,
     fontWeight: 600,
     letterSpacing: 0,
     transform: 'none',
     gap: 30,
     height: 52,
+    textEffect: 'none',
+    effectColor: '#DB2777',
+    effectDepth: 2,
   },
   promo: {
     enabled: true,
@@ -87,11 +113,15 @@ export const DEFAULT_HEADER_SETTINGS = {
     borderWidth: 0,
     radius: 0,
     fontFamily: 'system-ui, -apple-system, Segoe UI, sans-serif',
+    fontStyle: 'normal',
     fontSize: 12,
     fontWeight: 700,
     letterSpacing: 0,
     transform: 'uppercase',
     align: 'center',
+    textEffect: 'none',
+    effectColor: '#FFFFFF',
+    effectDepth: 2,
   },
 };
 
@@ -138,6 +168,9 @@ const align = (value, fallback) => safeEnum(value, ['left', 'center', 'right'], 
 const transform = (value, fallback) => safeEnum(value, ['none', 'uppercase', 'lowercase', 'capitalize'], fallback);
 const marquee = (value) => safeEnum(value, ['none', 'left', 'right'], 'none');
 const weight = (value, fallback) => clampNumber(value, 300, 900, fallback);
+const fontStyle = (value, fallback) => safeEnum(value, FONT_STYLE_VALUES, fallback);
+const textEffect = (value, fallback) => safeEnum(value, TEXT_EFFECT_VALUES, fallback);
+const effectDepth = (value, fallback) => clampNumber(value, 1, 6, fallback);
 
 const normalizeItems = (value) => {
   const input = Array.isArray(value) ? value : DEFAULT_HEADER_SETTINGS.menu.items;
@@ -176,16 +209,25 @@ export function normalizeHeaderSettings(input) {
       borderWidth: clampNumber(announcement.borderWidth, 0, 10, d.announcement.borderWidth),
       radius: clampNumber(announcement.radius, 0, 60, d.announcement.radius),
       fontFamily: safeFont(announcement.fontFamily, d.announcement.fontFamily),
+      fontStyle: fontStyle(announcement.fontStyle, d.announcement.fontStyle),
       fontSize: clampNumber(announcement.fontSize, 8, 32, d.announcement.fontSize),
       fontWeight: weight(announcement.fontWeight, d.announcement.fontWeight),
       letterSpacing: clampNumber(announcement.letterSpacing, -2, 10, d.announcement.letterSpacing),
       transform: transform(announcement.transform, d.announcement.transform),
       align: align(announcement.align, d.announcement.align),
+      textEffect: textEffect(announcement.textEffect, d.announcement.textEffect),
+      effectColor: safeColor(announcement.effectColor, d.announcement.effectColor),
+      effectDepth: effectDepth(announcement.effectDepth, d.announcement.effectDepth),
     },
     header: {
       bg: safeColor(header.bg, d.header.bg),
       color: safeColor(header.color, d.header.color),
       borderColor: safeColor(header.borderColor, d.header.borderColor),
+      fontFamily: safeFont(header.fontFamily, d.header.fontFamily),
+      fontStyle: fontStyle(header.fontStyle, d.header.fontStyle),
+      textEffect: textEffect(header.textEffect, d.header.textEffect),
+      effectColor: safeColor(header.effectColor, d.header.effectColor),
+      effectDepth: effectDepth(header.effectDepth, d.header.effectDepth),
       sticky: safeBool(header.sticky, d.header.sticky),
       height: clampNumber(header.height, 44, 160, d.header.height),
       paddingX: clampNumber(header.paddingX, 0, 80, d.header.paddingX),
@@ -210,12 +252,17 @@ export function normalizeHeaderSettings(input) {
       color: safeColor(menu.color, d.menu.color),
       hoverColor: safeColor(menu.hoverColor, d.menu.hoverColor),
       activeColor: safeColor(menu.activeColor, d.menu.activeColor),
+      fontFamily: safeFont(menu.fontFamily, d.menu.fontFamily),
+      fontStyle: fontStyle(menu.fontStyle, d.menu.fontStyle),
       fontSize: clampNumber(menu.fontSize, 8, 28, d.menu.fontSize),
       fontWeight: weight(menu.fontWeight, d.menu.fontWeight),
       letterSpacing: clampNumber(menu.letterSpacing, -2, 10, d.menu.letterSpacing),
       transform: transform(menu.transform, d.menu.transform),
       gap: clampNumber(menu.gap, 0, 80, d.menu.gap),
       height: clampNumber(menu.height, 28, 100, d.menu.height),
+      textEffect: textEffect(menu.textEffect, d.menu.textEffect),
+      effectColor: safeColor(menu.effectColor, d.menu.effectColor),
+      effectDepth: effectDepth(menu.effectDepth, d.menu.effectDepth),
     },
     promo: {
       enabled: safeBool(promo.enabled, d.promo.enabled),
@@ -234,11 +281,15 @@ export function normalizeHeaderSettings(input) {
       borderWidth: clampNumber(promo.borderWidth, 0, 10, d.promo.borderWidth),
       radius: clampNumber(promo.radius, 0, 60, d.promo.radius),
       fontFamily: safeFont(promo.fontFamily, d.promo.fontFamily),
+      fontStyle: fontStyle(promo.fontStyle, d.promo.fontStyle),
       fontSize: clampNumber(promo.fontSize, 8, 32, d.promo.fontSize),
       fontWeight: weight(promo.fontWeight, d.promo.fontWeight),
       letterSpacing: clampNumber(promo.letterSpacing, -2, 10, d.promo.letterSpacing),
       transform: transform(promo.transform, d.promo.transform),
       align: align(promo.align, d.promo.align),
+      textEffect: textEffect(promo.textEffect, d.promo.textEffect),
+      effectColor: safeColor(promo.effectColor, d.promo.effectColor),
+      effectDepth: effectDepth(promo.effectDepth, d.promo.effectDepth),
     },
   };
 }
