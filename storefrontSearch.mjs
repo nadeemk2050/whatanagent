@@ -341,6 +341,20 @@ function prepareProduct(r) {
 function loadCatalogFromDb() {
   if (!db) { catalog = []; return; }
   try {
+    const expected = resolveShopifyAdmin();
+    const savedStore = metaGet('catalog_store') || '';
+    if (expected && savedStore !== expected.domain) {
+      // The cached rows belong to another store (or predate store tagging). Never
+      // serve a different shop's products/prices; wait for the fresh sync.
+      const hadRows = !!metaGet('catalog_synced_at');
+      catalog = [];
+      catalogUpdatedAt = 0;
+      catalogVersion++;
+      if (hadRows || savedStore) {
+        console.warn(`[SEARCH] ignoring cached catalog from ${savedStore || 'unknown store'}; syncing ${expected.domain}`);
+      }
+      return;
+    }
     const rows = db.prepare('SELECT id, title, handle, product_type, vendor, tags, description, price, available, image FROM products').all();
     catalog = rows.map(prepareProduct);
     catalogUpdatedAt = Number(metaGet('catalog_synced_at') || 0);
@@ -427,37 +441,106 @@ function localSearch(query, limit = 8) {
 // ---------------------------------------------------------------------------
 // Shopify credentials + catalog sync + storefront suggest
 // ---------------------------------------------------------------------------
+// Storefront AI search always belongs to Brand Lovers (brandloversofficialpk.com).
+// Resolve ONLY that store's credentials — never fall back to SHOPIFY_STORE_URL
+// because that is the default store (brandspoint.ae) and would index/serve the
+// wrong shop's products and prices.
+function cleanShopDomain(v) {
+  return String(v || '').trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .replace(/\/+$/, '')
+    .toLowerCase();
+}
+
 function resolveShopifyAdmin() {
-  const clean = (v) => String(v || '').replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
   let parsed = {};
   if (process.env.SHOPIFY_STORES) {
     try { parsed = JSON.parse(process.env.SHOPIFY_STORES); } catch (e) { /* ignore */ }
   }
   for (const [key, value] of Object.entries(parsed)) {
     if (!value || typeof value !== 'object') continue;
-    const hay = (key + ' ' + (value.domain || '')).toLowerCase();
+    const hay = (key + ' ' + (value.domain || value.store || '')).toLowerCase();
     if (!hay.includes('brandlover')) continue;
-    const domain = clean(value.domain || value.store || '');
+    const domain = cleanShopDomain(value.domain || value.store || '');
     const token = String(value.token || '').trim();
-    if (domain && token) return { base: 'https://' + domain, token, storeKey: key };
+    const clientId = String(value.clientId || '').trim();
+    const clientSecret = String(value.clientSecret || '').trim();
+    if (!domain) continue;
+    if (!token && !(clientId && clientSecret)) continue;
+    return { base: 'https://' + domain, domain, token, clientId, clientSecret, storeKey: key };
   }
-  const domain = clean(process.env.SHOPIFY_STORE_URL || '');
-  const token = String(process.env.SHOPIFY_ACCESS_TOKEN || '').trim();
-  if (domain && token) return { base: 'https://' + domain, token, storeKey: domain };
+
+  // Also support the dedicated BRANDLOVERS_* values written by deploy/set-shopify-env.sh.
+  const envDomain = cleanShopDomain(
+    process.env.BRANDLOVERS_STORE_URL ||
+    process.env.SHOPIFY_THEME_STORE ||
+    ''
+  );
+  const envToken = String(process.env.BRANDLOVERS_ACCESS_TOKEN || '').trim();
+  const envClientId = String(process.env.BRANDLOVERS_CLIENT_ID || '').trim();
+  const envClientSecret = String(process.env.BRANDLOVERS_CLIENT_SECRET || '').trim();
+  if (envDomain && (envToken || (envClientId && envClientSecret))) {
+    return {
+      base: 'https://' + envDomain,
+      domain: envDomain,
+      token: envToken,
+      clientId: envClientId,
+      clientSecret: envClientSecret,
+      storeKey: 'brandloversofficialpk.com'
+    };
+  }
   return null;
+}
+
+// Client-credential stores (Dev Dashboard apps) issue 24h tokens. Cache per domain.
+const SHOPIFY_TOKEN_CACHE = new Map();
+async function getShopifyAdminToken(shop) {
+  if (!shop) throw new Error('Brand Lovers Shopify admin credentials are not configured');
+  if (shop.token) return shop.token;
+  const cached = SHOPIFY_TOKEN_CACHE.get(shop.domain);
+  if (cached && cached.expiresAt > Date.now() + 5000) return cached.token;
+  if (!shop.clientId || !shop.clientSecret) {
+    throw new Error('Brand Lovers Shopify store has neither an admin token nor client credentials');
+  }
+  if (!/\.myshopify\.com$/i.test(shop.domain)) {
+    throw new Error(`Brand Lovers client credentials require a *.myshopify.com domain (got "${shop.domain}")`);
+  }
+  const res = await fetch(`https://${shop.domain}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: shop.clientId,
+      client_secret: shop.clientSecret
+    }),
+    signal: AbortSignal.timeout(20000)
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Shopify token request failed ${res.status}: ${text.replace(/\s+/g, ' ').slice(0, 160)}`);
+  let json = {};
+  try { json = JSON.parse(text); } catch (e) { throw new Error('Shopify token endpoint returned non-JSON'); }
+  if (!json.access_token) throw new Error('Shopify token response had no access_token');
+  const ttl = Number(json.expires_in) || 86399;
+  SHOPIFY_TOKEN_CACHE.set(shop.domain, {
+    token: json.access_token,
+    expiresAt: Date.now() + Math.max(60, ttl - 300) * 1000
+  });
+  return json.access_token;
 }
 
 let lastSyncError = '';
 async function syncCatalog() {
   const shop = resolveShopifyAdmin();
-  if (!shop) throw new Error('Shopify admin credentials are not configured');
+  if (!shop) throw new Error('Brand Lovers Shopify admin credentials are not configured');
+  const token = await getShopifyAdminToken(shop);
   const started = Date.now();
   let url = `${shop.base}/admin/api/${API_VERSION}/products.json?limit=250&fields=id,title,handle,product_type,vendor,tags,variants,images,body_html,updated_at`;
   const all = [];
   let pages = 0;
   while (url && pages < 80) {
     const res = await fetch(url, {
-      headers: { 'X-Shopify-Access-Token': shop.token, Accept: 'application/json' },
+      headers: { 'X-Shopify-Access-Token': token, Accept: 'application/json' },
       signal: AbortSignal.timeout(20000)
     });
     if (!res.ok) throw new Error('Shopify Admin HTTP ' + res.status);
@@ -511,8 +594,11 @@ async function syncCatalog() {
   lastSyncError = '';
   metaSet('catalog_synced_at', catalogUpdatedAt);
   metaSet('catalog_count', rows.length);
-  console.log(`[SEARCH] catalog synced: ${rows.length} products in ${Date.now() - started}ms (pages: ${pages})`);
-  return { count: rows.length, ms: Date.now() - started, pages };
+  metaSet('catalog_store', shop.domain);
+  metaSet('catalog_store_key', shop.storeKey || shop.domain);
+  cache.clear();
+  console.log(`[SEARCH] catalog synced from ${shop.storeKey || shop.domain} (${shop.domain}): ${rows.length} products in ${Date.now() - started}ms (pages: ${pages})`);
+  return { count: rows.length, ms: Date.now() - started, pages, store: shop.storeKey || shop.domain, domain: shop.domain };
 }
 
 let lastSuggestError = '';
@@ -908,6 +994,11 @@ export function getSearchStatus() {
     dailyCost: { date: todayKey(), usd: +dailyCostUsd().toFixed(6), capUsd: DAILY_CAP_USD, aiAllowed: aiAllowed() },
     upstream: {
       shopifyAdminConfigured: !!resolveShopifyAdmin(),
+      shopifyStore: (() => {
+        const shop = resolveShopifyAdmin();
+        return shop ? { key: shop.storeKey, domain: shop.domain, auth: shop.token ? 'admin-token' : 'client-credentials' } : null;
+      })(),
+      catalogStore: metaGet('catalog_store') || null,
       qwenKeyConfigured: !!(process.env.QWEN_API_KEY || process.env.DASHSCOPE_API_KEY),
       storefrontBase: process.env.STOREFRONT_SEARCH_BASE || 'https://brandloversofficialpk.com',
       lastSuggestError: lastSuggestError || null,
