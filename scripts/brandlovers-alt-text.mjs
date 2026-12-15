@@ -71,22 +71,18 @@ async function gqlWithRetry(fn, attempt = 0) {
 // Does this API version expose productUpdateMedia / fileUpdate?
 let hasUpdateMedia = false;
 try {
-  const intro = await gql(`{ __schema { mutationType { name fields { name args { name type { kind name ofType { kind name ofType { kind name } } } } } } }`);
+  const intro = await gql(`{ __schema { mutationType { name fields { name } } } }`);
   const mt = intro.__schema && intro.__schema.mutationType;
-  const fields = (mt && mt.fields) || [];
-  const names = fields.map((f) => f.name);
+  const names = ((mt && mt.fields) || []).map((f) => f.name);
   console.log('mutation root:', mt && mt.name, '| media/image/alt mutations:', names.filter((n) => /media|image|alt/i.test(n)).join(', ') || 'none');
   console.log('file/product update mutations:', names.filter((n) => /file|product.*update|update.*product/i.test(n)).join(', ') || 'none');
   hasUpdateMedia = names.includes('productUpdateMedia');
-  for (const fieldName of ['fileUpdate', 'productUpdateMedia', 'productUpdate']) {
-    const f = fields.find((x) => x.name === fieldName);
-    if (f) console.log(fieldName + ' args:', JSON.stringify(f.args));
-  }
-  for (const typeName of ['FileUpdateInput', 'ProductUpdateInput', 'MediaUpdateInput', 'UpdateMediaInput']) {
-    try {
-      const t = await gql(`{ __type(name: "${typeName}") { kind fields { name } inputFields { name } } }`);
-      if (t.__type) console.log(typeName + ':', JSON.stringify({ kind: t.__type.kind, fields: (t.__type.fields || []).map((x) => x.name).filter((n) => /media|image|alt/i.test(n)), inputFields: (t.__type.inputFields || []).map((x) => x.name).filter((n) => /media|image|alt/i.test(n)) }));
-    } catch (e) { /* ignore */ }
+  for (const typeName of ['FileUpdateInput', 'ProductUpdateInput', 'MediaUpdateInput', 'UpdateMediaInput', 'MediaImage']) {
+    const t = await gql(`{ __type(name: "${typeName}") { kind fields { name } inputFields { name } } }`);
+    if (t.__type) {
+      const namesList = (t.__type.inputFields || t.__type.fields || []).map((x) => x.name);
+      console.log(typeName + ':', namesList.filter((n) => /media|image|alt|file/i.test(n)).join(', ') || 'none');
+    }
   }
 } catch (e) {
   console.log('introspection failed, will use REST:', e.message);
