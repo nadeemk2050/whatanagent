@@ -31,6 +31,7 @@ import { registerOfficeRoutes, maybeStaffDailyReport } from './officeApi.mjs';
 import { registerWorkshopRoutes, hydrateAppNames } from './workshopApi.mjs';
 import { registerAppProcessRoutes } from './appProcessApi.mjs';
 import { registerPricesRoutes } from './pricesApi.mjs';
+import { registerStorefrontSearchRoutes } from './storefrontSearch.mjs';
 import { registerBannerRoutes } from './bannerApi.mjs';
 import { registerRuleBookRoutes } from './ruleBookApi.mjs';
 import { registerBusinessRoutes } from './businessTankApi.mjs';
@@ -270,6 +271,9 @@ registerAlignRoutes(app);
 // 🛍️ OhhWowGo — the WordPress classifieds theme calls this server-side for AI drafts;
 // the shared secret and the provider key stay on the server, never in the browser.
 registerOhhwowgoAiRoutes(app);
+// 🔎 Storefront AI search assistant (brandloversofficialpk.com): dictionary, cache, catalog index,
+// voice search, query log and approval queue — shared with the optimisation agent on this VPS.
+registerStorefrontSearchRoutes(app, db);
 
 // 🛒 BrandsPoint e-commerce agent — the full shopifybrandsai app, mounted at /ecommerce.
 // Its API requires the admin token (same x-admin-token as admin.html). The SPA bundle is
