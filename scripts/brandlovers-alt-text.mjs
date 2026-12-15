@@ -70,6 +70,7 @@ async function gqlWithRetry(fn, attempt = 0) {
 
 // Does this API version expose productUpdateMedia / fileUpdate?
 let hasUpdateMedia = false;
+let hasFileUpdate = false;
 try {
   const intro = await gql(`{ __schema { mutationType { name fields { name } } } }`);
   const mt = intro.__schema && intro.__schema.mutationType;
@@ -77,6 +78,7 @@ try {
   console.log('mutation root:', mt && mt.name, '| media/image/alt mutations:', names.filter((n) => /media|image|alt/i.test(n)).join(', ') || 'none');
   console.log('file/product update mutations:', names.filter((n) => /file|product.*update|update.*product/i.test(n)).join(', ') || 'none');
   hasUpdateMedia = names.includes('productUpdateMedia');
+  hasFileUpdate = names.includes('fileUpdate');
   for (const typeName of ['FileUpdateInput', 'ProductUpdateInput', 'MediaUpdateInput', 'UpdateMediaInput', 'MediaImage']) {
     const t = await gql(`{ __type(name: "${typeName}") { kind fields { name } inputFields { name } } }`);
     if (t.__type) {
@@ -87,7 +89,7 @@ try {
 } catch (e) {
   console.log('introspection failed, will use REST:', e.message);
 }
-console.log('productUpdateMedia available:', hasUpdateMedia);
+console.log('productUpdateMedia available:', hasUpdateMedia, '| fileUpdate available:', hasFileUpdate);
 
 const PRODUCTS_QUERY = `
 query Products($cursor: String) {
@@ -117,6 +119,14 @@ mutation UpdateMedia($productId: ID!, $media: [UpdateMediaInput!]!) {
   productUpdateMedia(productId: $productId, media: $media) {
     media { ... on MediaImage { id alt image { altText } } }
     mediaUserErrors { field message code }
+  }
+}`;
+
+const FILE_UPDATE_MUTATION = `
+mutation FileUpdate($files: [FileUpdateInput!]!) {
+  fileUpdate(files: $files) {
+    files { ... on MediaImage { id alt } }
+    userErrors { field message code }
   }
 }`;
 
@@ -153,13 +163,29 @@ for (;;) {
         done = true;
       } catch (e) {
         if (/productUpdateMedia|UpdateMediaInput|Field|Unknown argument|input/i.test(String(e.message || ''))) {
-          console.log('GraphQL productUpdateMedia failed, switching to REST:', e.message.slice(0, 200));
+          console.log('GraphQL productUpdateMedia failed, switching to fileUpdate/REST:', e.message.slice(0, 200));
           useGraphql = false;
         } else {
           failed += lacking.length;
           console.log(`FAILED product ${p.handle}: ${e.message.slice(0, 200)}`);
           done = true;
         }
+      }
+    }
+    if (!done && hasFileUpdate) {
+      try {
+        const res = await gqlWithRetry(() => gql(FILE_UPDATE_MUTATION, {
+          files: lacking.map((m) => ({ id: m.id, alt }))
+        }));
+        const errs = (res.fileUpdate && res.fileUpdate.userErrors) || [];
+        if (errs.length) throw new Error(JSON.stringify(errs).slice(0, 300));
+        updated += lacking.length;
+        productsChanged++;
+        done = true;
+      } catch (e) {
+        failed += lacking.length;
+        console.log(`FAILED product ${p.handle} (fileUpdate): ${e.message.slice(0, 200)}`);
+        done = true;
       }
     }
     if (!done) {
