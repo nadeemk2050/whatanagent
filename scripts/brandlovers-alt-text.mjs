@@ -71,9 +71,18 @@ async function gqlWithRetry(fn, attempt = 0) {
 // Does this API version expose productUpdateMedia + UpdateMediaInput?
 let hasUpdateMedia = false;
 try {
-  const intro = await gql(`{ __type(name: "Mutation") { fields { name } } }`);
-  const fields = (intro.__type && intro.__type.fields) || [];
-  hasUpdateMedia = fields.some((f) => f.name === 'productUpdateMedia');
+  const intro = await gql(`{ __schema { mutationType { name fields { name } } } }`);
+  const mt = intro.__schema && intro.__schema.mutationType;
+  const names = ((mt && mt.fields) || []).map((f) => f.name);
+  console.log('mutation root:', mt && mt.name, '| media/image mutations:', names.filter((n) => /media|image|alt/i.test(n)).join(', ') || 'none');
+  hasUpdateMedia = names.includes('productUpdateMedia');
+  if (!hasUpdateMedia) {
+    try {
+      const pu = await gql(`{ __type(name: "ProductUpdateInput") { fields { name } } }`);
+      const pnames = ((pu.__type && pu.__type.fields) || []).map((f) => f.name);
+      console.log('ProductUpdateInput media-ish fields:', pnames.filter((n) => /media|image/i.test(n)).join(', ') || 'none');
+    } catch (e) { /* ignore */ }
+  }
 } catch (e) {
   console.log('introspection failed, will use REST:', e.message);
 }
