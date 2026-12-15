@@ -1,4 +1,4 @@
-import makeWASocketPkg, { DisconnectReason, useMultiFileAuthState, fetchLatestBaileysVersion, downloadMediaMessage } from '@whiskeysockets/baileys';
+import makeWASocketPkg, { DisconnectReason, useMultiFileAuthState, fetchLatestBaileysVersion, downloadMediaMessage, proto } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
 import pino from 'pino';
 import crypto from 'crypto';
@@ -3041,6 +3041,17 @@ const WA_PROMPT_TRANSCRIPT_MESSAGES = Math.max(
 );
 const WA_PROMPT_TRANSCRIPT_CHARS = 14000;
 
+// Live history sync window: only the last N days are replayed over the socket; older history
+// stays in the Firestore vault restored before connect. Set WA_HISTORY_SYNC_DAYS=0 to disable
+// the cap, and WA_SYNC_FULL_HISTORY=1 to request the full history sync again.
+const WA_HISTORY_SYNC_DAYS = (() => {
+  const raw = process.env.WA_HISTORY_SYNC_DAYS;
+  if (raw === undefined || raw === '') return 30;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.min(3650, Math.round(n)) : 30;
+})();
+const WA_SYNC_FULL_HISTORY = /^(1|true|yes|on)$/i.test(String(process.env.WA_SYNC_FULL_HISTORY || ''));
+
 // Calculate live sync metrics, storage footprint & date ranges
 // Cached size of the auth folder. This used to re-stat 40,000+ files on EVERY message
 // (calculateSyncStats is called from 8 hot paths), which was a measurable slowdown.
@@ -5009,7 +5020,8 @@ export async function initWaWeb(db = null) {
       logger: pino({ level: 'silent' }),
       printQRInTerminal: false,
       browser: ['WhatAnAgent Web', 'Chrome', '1.0.0'],
-      syncFullHistory: true
+      syncFullHistory: WA_SYNC_FULL_HISTORY,
+      shouldSyncHistoryMessage: ({ syncType }) => WA_SYNC_FULL_HISTORY || syncType !== proto.HistorySync.HistorySyncType.FULL
     });
     const thisSock = sock;
 
@@ -5143,10 +5155,18 @@ export async function initWaWeb(db = null) {
         }
 
         if (messages && Array.isArray(messages)) {
+          const historyCutoffMs = WA_HISTORY_SYNC_DAYS > 0 ? Date.now() - WA_HISTORY_SYNC_DAYS * 86400000 : 0;
+          let skippedOld = 0;
           for (let i = 0; i < messages.length; i++) {
+            const msgTs = Number(messages[i] && messages[i].messageTimestamp) * 1000;
+            if (historyCutoffMs && Number.isFinite(msgTs) && msgTs > 0 && msgTs < historyCutoffMs) {
+              skippedOld++;
+              continue;
+            }
             upsertMessageToChat(messages[i], true);
             if (i % 250 === 249) await new Promise(r => setImmediate(r));   // let live messages through
           }
+          if (skippedOld) console.log(`[WA-WEB HISTORY] Skipped ${skippedOld} messages older than ${WA_HISTORY_SYNC_DAYS} days (vault keeps older history)`);
         }
 
         // Re-resolve chat names + phone numbers across all chats (LID mappings may have grown)
@@ -6963,6 +6983,40 @@ export function waReplyMaxTokens() {
   return 900;
 }
 
+// Text-call timeout: shorter than the old 18s so a stuck provider fails over faster.
+export function waTextTimeoutMs() {
+  const n = Number(process.env.WA_TEXT_TIMEOUT_MS);
+  if (Number.isFinite(n) && n >= 3000) return Math.min(60000, Math.round(n));
+  return 10000;
+}
+
+// Cached provider clients: reuse HTTP keep-alive connections instead of creating a new
+// OpenAI/Gemini client (and TLS handshake) on every message.
+const waOpenAiClients = new Map();
+async function getWaOpenAiClient({ apiKey, baseURL, timeoutMs }) {
+  const key = [baseURL || 'default', timeoutMs || 0, crypto.createHash('sha1').update(String(apiKey || '')).digest('hex')].join('|');
+  let client = waOpenAiClients.get(key);
+  if (!client) {
+    const { default: OpenAI } = await import('openai');
+    client = new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}), timeout: timeoutMs || 18000 });
+    if (waOpenAiClients.size >= 32) waOpenAiClients.clear();
+    waOpenAiClients.set(key, client);
+  }
+  return client;
+}
+const waGeminiClients = new Map();
+async function getWaGeminiClient(apiKey) {
+  const key = crypto.createHash('sha1').update(String(apiKey || '')).digest('hex');
+  let client = waGeminiClients.get(key);
+  if (!client) {
+    const { GoogleGenerativeAI } = await import('@google/generative-ai');
+    client = new GoogleGenerativeAI(apiKey);
+    if (waGeminiClients.size >= 8) waGeminiClients.clear();
+    waGeminiClients.set(key, client);
+  }
+  return client;
+}
+
 // 📚 FAQ library size at which the prompt switches from "inline everything" to "retrieve what
 // THIS message needs". A small library stays inline (byte-identical prompt, best cache hit); a
 // large one would cost more, answer slower and get LESS accurate if dumped whole.
@@ -7332,8 +7386,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
         if (p === 'gemini' && geminiKey) {
           for (const gm of GEMINI_TEXT_CHAIN) {
             try {
-              const { GoogleGenerativeAI } = await import('@google/generative-ai');
-              const genAI = new GoogleGenerativeAI(geminiKey);
+              const genAI = await getWaGeminiClient(geminiKey);
               const model = genAI.getGenerativeModel({ model: gm, generationConfig: { maxOutputTokens: replyMaxTokens } });
               const res = await model.generateContent({ contents: [{ role: 'user', parts: [{ text: systemPrompt + '\n\nUser message: ' + userText }] }] });
               const t = (res.response.text() || '').trim();
@@ -7343,8 +7396,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
         } else if (p === 'deepseek' && deepseekKey) {
           for (const dm of [deepseekModel]) {
             try {
-              const { default: OpenAI } = await import('openai');
-              const openai = new OpenAI({ baseURL: deepseekBase, apiKey: deepseekKey, timeout: 18000 });
+              const openai = await getWaOpenAiClient({ baseURL: deepseekBase, apiKey: deepseekKey, timeoutMs: waTextTimeoutMs() });
               const comp = await openai.chat.completions.create({
                 messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userText }],
                 model: dm,
@@ -7359,8 +7411,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
         } else if (p === 'openai' && openaiKey) {
           // GPT-6 Luna: `max_tokens` and non-default temperature are rejected by this family, so
           // only max_completion_tokens is sent.
-          const { default: OpenAI } = await import('openai');
-          const openai = new OpenAI({ apiKey: openaiKey, timeout: 18000 });
+          const openai = await getWaOpenAiClient({ apiKey: openaiKey, timeoutMs: waTextTimeoutMs() });
           try {
             const comp = await openai.chat.completions.create({
               messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userText }],
@@ -7371,8 +7422,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
             if (t) { console.log('[WA-WEB AI] ⛑️ Recovered via GPT-6 Luna fallback'); return t; }
           } catch (e) { noteProviderError('openai', e); console.warn('[WA-WEB AI] Luna fallback failed: ' + (e.message || '').substring(0, 110)); }
         } else if (p === 'qwen' && qwenKey) {
-          const { default: OpenAI } = await import('openai');
-          const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 18000 });
+          const openai = await getWaOpenAiClient({ baseURL: qwenBase, apiKey: qwenKey, timeoutMs: waTextTimeoutMs() });
           for (const qm of qwenCandidates) {
             try {
               const comp = await openai.chat.completions.create({
@@ -7436,8 +7486,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
         const extractPrompt = 'Extract ALL information from this attachment as plain text. For invoices/documents list every field (names, companies, phones, emails, amounts, dates, items). If it is just a greeting image, output exactly: GREETING IMAGE. No commentary.';
         if (mediaData.mediaType === 'image' && qwenKey) {
           try {
-            const { default: OpenAI } = await import('openai');
-            const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 60000 });
+            const openai = await getWaOpenAiClient({ baseURL: qwenBase, apiKey: qwenKey, timeoutMs: 60000 });
             const vModel = settings.QWEN_VISION_MODEL || process.env.QWEN_VISION_MODEL || 'qwen3.8-omni-flash';
             const comp = await openai.chat.completions.create({
               messages: [{ role: 'user', content: [
@@ -7453,8 +7502,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
         if (geminiKey) {
           for (const gm of GEMINI_TEXT_CHAIN) {
             try {
-              const { GoogleGenerativeAI } = await import('@google/generative-ai');
-              const genAI = new GoogleGenerativeAI(geminiKey);
+              const genAI = await getWaGeminiClient(geminiKey);
               const model = genAI.getGenerativeModel({ model: gm, generationConfig: { maxOutputTokens: 1400 } });
               const res = await model.generateContent({ contents: [{ role: 'user', parts: [
                 { text: extractPrompt },
@@ -7492,8 +7540,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       // Try Qwen vision FIRST for images (Qwen key has quota; Gemini's free vision/audio quota is easily exhausted)
       if (mediaData.mediaType === 'image' && qwenKey) {
         try {
-          const { default: OpenAI } = await import('openai');
-          const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 60000 });
+          const openai = await getWaOpenAiClient({ baseURL: qwenBase, apiKey: qwenKey, timeoutMs: 60000 });
           const qwenVisionModel = settings.QWEN_VISION_MODEL || process.env.QWEN_VISION_MODEL || 'qwen3.8-omni-flash';
           const imgInstruction = 'Customer sent an IMAGE' + (mediaData.caption ? ' (Caption: "' + mediaData.caption + '")' : '') + '. Inspect the image carefully (invoice, product list, payment receipt, business card, document screenshot, etc.) and reply helpfully following our business knowledge and rules. If it contains contact details, list every phone number you can see.';
           const comp = await openai.chat.completions.create({
@@ -7525,8 +7572,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
           : GEMINI_TEXT_CHAIN;
         for (const geminiModelName of geminiCandidates) {
         try {
-          const { GoogleGenerativeAI } = await import('@google/generative-ai');
-          const genAI = new GoogleGenerativeAI(geminiKey);
+          const genAI = await getWaGeminiClient(geminiKey);
           const model = genAI.getGenerativeModel({ model: geminiModelName, generationConfig: { maxOutputTokens: replyMaxTokens } });
 
           let mediaInstruction = 'Customer sent a ' + (mediaData.mediaType || 'file') + '.';
@@ -7567,8 +7613,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       // OpenAI Multimodal Fallback
       if (openaiKey) {
         try {
-          const { default: OpenAI } = await import('openai');
-          const openai = new OpenAI({ apiKey: openaiKey, timeout: 18000 });
+          const openai = await getWaOpenAiClient({ apiKey: openaiKey, timeoutMs: 18000 });
 
           if (mediaData.mediaType === 'image') {
             const base64Data = mediaData.buffer.toString('base64');
@@ -7596,8 +7641,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
 
     // 2. TEXT-BASED AI AUTO-REPLY (Dynamic Model Selection)
     if (chosenModel.startsWith('deepseek') && deepseekKey && providerHealthy('deepseek')) {
-      const { default: OpenAI } = await import('openai');
-      const openai = new OpenAI({ baseURL: deepseekBase, apiKey: deepseekKey, timeout: 18000 });
+      const openai = await getWaOpenAiClient({ baseURL: deepseekBase, apiKey: deepseekKey, timeoutMs: waTextTimeoutMs() });
       const comp = await openai.chat.completions.create({
         messages: [
           { role: 'system', content: systemPrompt },
@@ -7622,8 +7666,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       });
       return t;
     } else if (chosenModel.startsWith('gemini') && geminiKey && providerHealthy('gemini')) {
-      const { GoogleGenerativeAI } = await import('@google/generative-ai');
-      const genAI = new GoogleGenerativeAI(geminiKey);
+      const genAI = await getWaGeminiClient(geminiKey);
       const geminiModel = chosenModel || GEMINI_TEXT_CHAIN[0];
       const model = genAI.getGenerativeModel({ model: geminiModel, generationConfig: { maxOutputTokens: replyMaxTokens } });
       const res = await model.generateContent({ contents: [{ role: 'user', parts: [{ text: systemPrompt + '\n\nUser message: ' + customerMessage }] }] });
@@ -7643,8 +7686,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       throw new Error('Gemini returned an empty reply');
     } else if ((chosenModel.startsWith('qwen') || chosenModel === 'qwen') && qwenKey && providerHealthy('qwen')) {
       // Qwen3.8-Flash (Alibaba Model Studio, OpenAI-compatible) - smart multilingual text engine
-      const { default: OpenAI } = await import('openai');
-      const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 18000 });
+      const openai = await getWaOpenAiClient({ baseURL: qwenBase, apiKey: qwenKey, timeoutMs: waTextTimeoutMs() });
       const qm = chosenModel === 'qwen' ? qwenModelId : chosenModel;
       const comp = await openai.chat.completions.create({
         messages: [
@@ -7673,8 +7715,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     } else if ((chosenModel.startsWith('gpt') || chosenModel.startsWith('o')) && openaiKey && providerHealthy('openai')) {
       // 💸 GPT-6 Luna, direct from OpenAI. Measured quirks: `max_tokens` is rejected (must be
       // `max_completion_tokens`) and `temperature` only accepts its default — so neither is sent.
-      const { default: OpenAI } = await import('openai');
-      const openai = new OpenAI({ apiKey: openaiKey, timeout: 18000 });
+      const openai = await getWaOpenAiClient({ apiKey: openaiKey, timeoutMs: waTextTimeoutMs() });
       const comp = await openai.chat.completions.create({
         messages: [
           { role: 'system', content: systemPrompt },
@@ -7699,8 +7740,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     } else if (qwenKey && providerHealthy('qwen')) {
       // Automatic Fallback 1: Qwen (cheapest competent engine — $0.47/M out against DeepSeek's
       // $1.20 and Gemini's $3.75, so it backs up Luna before either of them is tried).
-      const { default: OpenAI } = await import('openai');
-      const openai = new OpenAI({ baseURL: qwenBase, apiKey: qwenKey, timeout: 18000 });
+      const openai = await getWaOpenAiClient({ baseURL: qwenBase, apiKey: qwenKey, timeoutMs: waTextTimeoutMs() });
       for (const qm of qwenCandidates) {
         try {
           const comp = await openai.chat.completions.create({
@@ -7728,8 +7768,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       }
     } else if (deepseekKey && providerHealthy('deepseek')) {
       // Automatic Fallback 2: DeepSeek
-      const { default: OpenAI } = await import('openai');
-      const openai = new OpenAI({ baseURL: deepseekBase, apiKey: deepseekKey, timeout: 18000 });
+      const openai = await getWaOpenAiClient({ baseURL: deepseekBase, apiKey: deepseekKey, timeoutMs: waTextTimeoutMs() });
       const comp = await openai.chat.completions.create({
         messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: customerMessage }],
         model: deepseekModel,
@@ -7753,8 +7792,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     } else if (geminiKey && providerHealthy('gemini')) {
       // Automatic Fallback 3: Gemini (the media engine — only reached when Luna, Qwen and DeepSeek
       // are all unavailable).
-      const { GoogleGenerativeAI } = await import('@google/generative-ai');
-      const genAI = new GoogleGenerativeAI(geminiKey);
+      const genAI = await getWaGeminiClient(geminiKey);
       const model = genAI.getGenerativeModel({ model: GEMINI_TEXT_CHAIN[0], generationConfig: { maxOutputTokens: replyMaxTokens } });
       const res = await model.generateContent({ contents: [{ role: 'user', parts: [{ text: systemPrompt + '\n\nUser message: ' + customerMessage }] }] });
       const t = res.response.text() || null;
@@ -7794,8 +7832,7 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     }
     if (openaiKey) {
       try {
-        const { default: OpenAI } = await import('openai');
-        const openai = new OpenAI({ apiKey: openaiKey, timeout: 18000 });
+        const openai = await getWaOpenAiClient({ apiKey: openaiKey, timeoutMs: waTextTimeoutMs() });
         const comp = await openai.chat.completions.create({
           messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: txtIn }],
           model: LUNA_TEXT_MODEL,
