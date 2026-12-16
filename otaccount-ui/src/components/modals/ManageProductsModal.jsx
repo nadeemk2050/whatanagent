@@ -9,9 +9,10 @@ import { logProductActivity } from "../../connectivity/productLog";
 import { optimizeProductFields } from "../../connectivity/productOptimize";
 import { MAX_PRODUCT_IMAGES, prepareProductImages, productImagesOf, preparedImagePayload } from "../../connectivity/productImages";
 import { findProductNameMatches } from "../../connectivity/productDuplicates";
+import { findDuplicatePairs } from "../../connectivity/inventorySync";
 import { normaliseProductName } from "../../utils/productName";
 import { matchesSearch } from "../../utils/searchMatch";
-import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt, FaImage } from "react-icons/fa";
+import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt, FaImage, FaCopy, FaBan } from "react-icons/fa";
 
 /** Optional multi-image picker shared by the add forms and the edit dialog. */
 function ProductImagesField({ images, onPick, onRemove, disabled = false, busy = false }) {
@@ -72,6 +73,9 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
 
     const [newProductName, setNewProductName] = useState("");
     const [searchTerm, setSearchTerm] = useState("");
+    const [showNotOnWebsite, setShowNotOnWebsite] = useState(false);
+    const [showDuplicates, setShowDuplicates] = useState(false);
+    const [showZeroStock, setShowZeroStock] = useState(false);
     const [editingProduct, setEditingProduct] = useState(null);
     const [editName, setEditName] = useState("");
     const [editPrice, setEditPrice] = useState("");
@@ -168,18 +172,50 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         ? userProfile.name
         : (currentUser?.displayName || currentUser?.email || "Unknown");
 
+    const duplicateMatches = useMemo(() => {
+        const map = new Map();
+        if (!isOpen) return map;
+        const add = (id, name) => {
+            if (!id || !name) return;
+            const list = map.get(id) || [];
+            if (!list.includes(name)) list.push(name);
+            map.set(id, list);
+        };
+        for (const pair of findDuplicatePairs(products || [])) {
+            if (!pair.itemA || !pair.itemB) continue;
+            add(pair.itemA.id, pair.itemB.name);
+            add(pair.itemB.id, pair.itemA.name);
+        }
+        return map;
+    }, [products, isOpen]);
+
+    const notOnWebsiteCount = useMemo(
+        () => (products || []).filter(p => !p.websiteProductId).length,
+        [products]
+    );
+
+    const zeroStockCount = useMemo(
+        () => (products || []).filter(p => (Number(p.stock) || 0) <= 0).length,
+        [products]
+    );
+
     const filteredProducts = useMemo(() => {
         if (!isOpen) return [];
-        return products.filter(p => matchesSearch(searchTerm, [
-            p.name,
-            p.id,
-            p.sku,
-            p.barcode,
-            p.tags,
-            p.vendor,
-            p.productType,
-        ])).sort((a, b) => a.name.localeCompare(b.name));
-    }, [products, searchTerm, isOpen]);
+        return products.filter(p => {
+            if (showNotOnWebsite && p.websiteProductId) return false;
+            if (showDuplicates && !duplicateMatches.has(p.id)) return false;
+            if (showZeroStock && (Number(p.stock) || 0) > 0) return false;
+            return matchesSearch(searchTerm, [
+                p.name,
+                p.id,
+                p.sku,
+                p.barcode,
+                p.tags,
+                p.vendor,
+                p.productType,
+            ]);
+        }).sort((a, b) => a.name.localeCompare(b.name));
+    }, [products, searchTerm, isOpen, showNotOnWebsite, showDuplicates, showZeroStock, duplicateMatches]);
 
     const totalStock = useMemo(() => {
         let stock = 0;
@@ -669,22 +705,63 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                             <span className="mp-shown">{filteredProducts.length.toLocaleString()} shown</span>
                         </div>
 
+                        <div className="mp-filter-row" role="group" aria-label="Product filters">
+                            <button
+                                type="button"
+                                className={`mp-filter-btn${showNotOnWebsite ? " active" : ""}`}
+                                aria-pressed={showNotOnWebsite}
+                                onClick={() => setShowNotOnWebsite(v => !v)}
+                                title="Show only products that are not yet uploaded to the website"
+                            >
+                                <FaCloudUploadAlt size={12} />
+                                Show items not on website
+                                <span className="mp-filter-count">{notOnWebsiteCount}</span>
+                            </button>
+                            <button
+                                type="button"
+                                className={`mp-filter-btn${showDuplicates ? " active" : ""}`}
+                                aria-pressed={showDuplicates}
+                                onClick={() => setShowDuplicates(v => !v)}
+                                title="Show products that have a duplicate or near-duplicate name"
+                            >
+                                <FaCopy size={12} />
+                                Show any duplicate products list
+                                <span className="mp-filter-count">{duplicateMatches.size}</span>
+                            </button>
+                            <button
+                                type="button"
+                                className={`mp-filter-btn${showZeroStock ? " active" : ""}`}
+                                aria-pressed={showZeroStock}
+                                onClick={() => setShowZeroStock(v => !v)}
+                                title="Show only products with zero stock"
+                            >
+                                <FaBan size={12} />
+                                Show zero stock products only
+                                <span className="mp-filter-count">{zeroStockCount}</span>
+                            </button>
+                        </div>
+
                         <div className="mp-list">
                             {filteredProducts.length === 0 ? (
                                 <div className="mp-empty">
                                     <FaBoxOpen size={38} />
                                     <div className="mp-empty-title">
-                                        {products.length === 0 ? "No products yet" : "No products match your search"}
+                                        {products.length === 0
+                                            ? "No products yet"
+                                            : (searchTerm || showNotOnWebsite || showDuplicates || showZeroStock)
+                                                ? "No products match your search or filters"
+                                                : "No products found"}
                                     </div>
                                     <p>
                                         {products.length === 0
                                             ? "Use the form on the left to add your first product."
-                                            : "Try a different name or product ID."}
+                                            : "Try a different name or product ID, or turn off a filter."}
                                     </p>
                                 </div>
                             ) : (
                                 filteredProducts.map(product => {
                                     const thumb = productImagesOf(product)[0]?.src || "";
+                                    const duplicateOf = duplicateMatches.get(product.id) || [];
                                     return (
                                         <div className="mp-row" key={product.id}>
                                             <div className="mp-row-thumb">
@@ -697,6 +774,14 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                                     <span className="mp-chip">Stock {Number(product.stock) || 0}</span>
                                                     {product.websiteProductId && (
                                                         <span className="mp-chip mp-chip-live">On website</span>
+                                                    )}
+                                                    {duplicateOf.length > 0 && (
+                                                        <span
+                                                            className="mp-chip mp-chip-duplicate"
+                                                            title={`Also matches: ${duplicateOf.join(", ")}`}
+                                                        >
+                                                            Duplicate{duplicateOf.length > 1 ? ` ×${duplicateOf.length + 1}` : ""}
+                                                        </span>
                                                     )}
                                                 </div>
                                             </div>

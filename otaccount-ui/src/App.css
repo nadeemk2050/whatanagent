@@ -2054,6 +2054,59 @@ textarea {
     border-radius: 999px;
 }
 
+.mp-filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+    flex-shrink: 0;
+}
+
+.mp-filter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #475569;
+    border-radius: 999px;
+    padding: 7px 12px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.mp-filter-btn:hover {
+    border-color: #c7d2fe;
+    background: #f8faff;
+}
+
+.mp-filter-btn.active {
+    border-color: #6366f1;
+    background: #eef2ff;
+    color: #4338ca;
+}
+
+.mp-filter-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #475569;
+    font-size: 0.7rem;
+    font-weight: 700;
+}
+
+.mp-filter-btn.active .mp-filter-count {
+    background: #6366f1;
+    color: #ffffff;
+}
+
 .mp-list {
     flex: 1 1 auto;
     min-height: 0;
@@ -2160,6 +2213,11 @@ textarea {
     border-radius: 50%;
     background: #10b981;
     vertical-align: middle;
+}
+
+.mp-chip-duplicate {
+    color: #b45309;
+    background: #fffbeb;
 }
 
 .mp-row-actions {

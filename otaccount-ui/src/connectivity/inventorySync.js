@@ -349,6 +349,12 @@ function findNearPairs(items, nameOf) {
   return out;
 }
 
+/** Duplicate pairs inside one catalogue list (spacing/spelling, not size variants). */
+export function findDuplicatePairs(products = []) {
+  return findNearPairs(products, (product) => String(product?.name || ""))
+    .filter((pair) => pair.kind !== "digits");
+}
+
 /**
  * Website vs OTACCOUNT report. Quantities are compared only on exact name matches.
  * Returns: exact (with qty diff), qtyMismatch, near (cross-side near duplicates),
