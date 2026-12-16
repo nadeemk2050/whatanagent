@@ -14820,7 +14820,7 @@
         try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { }
     }
 
-    function siteSwitch(view) { WS.siteView = view; renderSitePage(); if (view === 'google' || view === 'workspace') ensureGoogle(WS.siteKey); }
+    function siteSwitch(view) { WS.siteView = view; renderSitePage(); if (view === 'google' || view === 'workspace') ensureGoogle(WS.siteKey); if (view === 'workspace') ensureCustomers(WS.siteKey); }
 
     function renderSitePage() {
         if (!WS.siteKey || !$('wsSiteBody')) return;
@@ -14856,6 +14856,7 @@
                     : WS.siteView === 'soon' ? soonHtml(s)
                         : processHtml(s.key);
         if (WS.siteView === 'google' || WS.siteView === 'workspace') ensureGoogle(s.key);
+        if (WS.siteView === 'workspace') ensureCustomers(s.key);
         if (WS.siteView === 'prices') ensurePricesData();
         if (WS.siteView === 'doc') ensureDoc(s.key);
         if (WS.siteView === 'otaccount') ensureOtConnection(s.key);
@@ -15627,8 +15628,451 @@
                 '<h3 class="ws-h3">\ud83d\udc77 People on this website</h3>' +
                 '<div class="ws-row" style="margin-top:12px;">' + engs + '</div>' +
             '</div>' +
+            customersSectionHtml(s) +
             rankPagesHtml(s.key) +
             (s.notes ? '<div class="ws-card"><h3 class="ws-h3">\ud83d\uddd2 Notes for the manager</h3><div class="ws-site-notes">' + esc(s.notes) + '</div></div>' : '');
+    }
+
+    /* ---------------- 👥 Customers Data and Interaction ---------------- */
+    function ensureCustomers(key) {
+        if (!key) return;
+        WS.customers = WS.customers || {};
+        var st = WS.customers[key];
+        if (st && (st.loading || st.loaded)) return;
+        loadCustomers(key);
+    }
+
+    async function loadCustomers(key) {
+        WS.customers = WS.customers || {};
+        var prev = WS.customers[key] || {};
+        WS.customers[key] = Object.assign({}, prev, { loading: true, error: '' });
+        if (WS.siteView === 'workspace' && WS.siteKey === key) renderSitePage();
+        try {
+            var r = await api('/customers?key=' + encodeURIComponent(key));
+            WS.customers[key] = {
+                loading: false,
+                loaded: true,
+                fetching: false,
+                error: '',
+                connected: !!r.connected,
+                shopDomain: r.shopDomain || '',
+                currency: r.currency || '',
+                lastFetchedAt: r.lastFetchedAt || 0,
+                customers: Array.isArray(r.customers) ? r.customers : [],
+                stats: r.stats || {},
+                q: prev.q || '',
+                statusFilter: prev.statusFilter || '',
+                sourceFilter: prev.sourceFilter || ''
+            };
+        } catch (e) {
+            WS.customers[key] = Object.assign({}, prev, { loading: false, loaded: true, error: e.message });
+        }
+        if (WS.siteView === 'workspace' && WS.siteKey === key) renderSitePage();
+    }
+
+    async function fetchCustomersFromSite(key) {
+        if (!key) return;
+        WS.customers = WS.customers || {};
+        var prev = WS.customers[key] || {};
+        WS.customers[key] = Object.assign({}, prev, { fetching: true, error: '', msg: '' });
+        if (WS.siteView === 'workspace' && WS.siteKey === key) renderSitePage();
+        try {
+            var r = await api('/customers/fetch', { method: 'POST', body: { key: key } });
+            WS.customers[key] = Object.assign({}, prev, {
+                loading: false,
+                loaded: true,
+                fetching: false,
+                connected: true,
+                error: '',
+                msg: '✅ Fetched ' + (r.fetched || 0) + ' customers from ' + (r.shopDomain || key) + '.',
+                shopDomain: r.shopDomain || prev.shopDomain || '',
+                currency: r.currency || prev.currency || '',
+                lastFetchedAt: r.lastFetchedAt || Date.now(),
+                customers: Array.isArray(r.customers) ? r.customers : [],
+                stats: r.stats || {}
+            });
+        } catch (e) {
+            WS.customers[key] = Object.assign({}, prev, { fetching: false, error: e.message });
+        }
+        if (WS.siteView === 'workspace' && WS.siteKey === key) renderSitePage();
+    }
+
+    function setCustomerFilter(key, field, val) {
+        WS.customers = WS.customers || {};
+        if (!WS.customers[key]) WS.customers[key] = {};
+        WS.customers[key][field] = val;
+        if (WS.siteView === 'workspace' && WS.siteKey === key) {
+            var wrap = $('wsCustTableWrap');
+            if (wrap) wrap.innerHTML = customersTableHtml(key);
+        }
+    }
+
+    function waDigits(phone) {
+        return String(phone || '').replace(/[^\d]/g, '');
+    }
+
+    function ixStatusBadge(status) {
+        var st = String(status || 'new').toLowerCase();
+        var map = {
+            'new': { bg: '#f1f5f9', fg: '#475569', label: 'New' },
+            'contacted': { bg: '#dbeafe', fg: '#1d4ed8', label: 'Contacted' },
+            'follow-up': { bg: '#fef3c7', fg: '#b45309', label: 'Follow-up' },
+            'vip': { bg: '#f3e8ff', fg: '#7e22ce', label: 'VIP' },
+            'resolved': { bg: '#dcfce7', fg: '#15803d', label: 'Resolved' }
+        };
+        var cfg = map[st] || map['new'];
+        return '<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:' + cfg.bg + ';color:' + cfg.fg + ';">' + esc(cfg.label) + '</span>';
+    }
+
+    function filteredCustomers(key) {
+        var st = (WS.customers && WS.customers[key]) || {};
+        var list = Array.isArray(st.customers) ? st.customers : [];
+        var q = String(st.q || '').trim().toLowerCase();
+        var sf = String(st.statusFilter || '').trim().toLowerCase();
+        var src = String(st.sourceFilter || '').trim().toLowerCase();
+        return list.filter(function (c) {
+            if (sf && String(c.interactionStatus || 'new').toLowerCase() !== sf) return false;
+            if (src && String(c.source || '').toLowerCase() !== src) return false;
+            if (!q) return true;
+            var hay = [c.name, c.email, c.phone, c.city, c.country, c.tags, c.note, c.lastOrderName, c.shopifyId].join(' ').toLowerCase();
+            return hay.indexOf(q) >= 0;
+        });
+    }
+
+    function customersTableHtml(key) {
+        var st = (WS.customers && WS.customers[key]) || {};
+        var list = filteredCustomers(key);
+        if (st.loading && !(st.customers && st.customers.length)) {
+            return '<div class="ws-empty"><div class="big">⏳</div><b>Loading customers…</b></div>';
+        }
+        if (!list.length) {
+            var hasAny = (st.customers && st.customers.length);
+            return '<div class="ws-empty" style="padding:26px 16px;">' +
+                '<div class="big">👥</div>' +
+                '<b>' + (hasAny ? 'No customers match your filter' : 'No customers loaded yet for ' + esc(key)) + '</b>' +
+                '<div style="margin-top:6px;">' + (hasAny
+                    ? 'Try clearing your search or status filter.'
+                    : 'Click <b>Fetch All Customers from ' + esc(key) + '</b> on the top right to pull all Shopify customer records, or click <b>Add Manually New Customer</b>.') + '</div>' +
+            '</div>';
+        }
+
+        var rows = list.slice(0, 500).map(function (c, idx) {
+            var digits = waDigits(c.phone);
+            var loc = [c.city, c.province, c.country].filter(Boolean).join(', ');
+            var cur = c.currency || st.currency || '';
+            var lastIx = (c.interactions && c.interactions[0]) || null;
+            var ixCount = (c.interactions && c.interactions.length) || 0;
+            var mktBits = [];
+            if (c.emailMarketing === 'subscribed') mktBits.push('<span class="ws-pill ok" style="font-size:10px;padding:1px 6px;">Email ✓</span>');
+            if (c.smsMarketing === 'subscribed') mktBits.push('<span class="ws-pill ok" style="font-size:10px;padding:1px 6px;">SMS ✓</span>');
+            if (!mktBits.length && c.emailMarketing) mktBits.push('<span class="ws-pill mut" style="font-size:10px;padding:1px 6px;">' + esc(c.emailMarketing) + '</span>');
+
+            var tagsHtml = c.tags
+                ? String(c.tags).split(',').slice(0, 4).map(function (t) {
+                    return '<span class="ws-pill mut" style="font-size:10px;padding:1px 6px;margin:1px 2px 1px 0;">' + esc(t.trim()) + '</span>';
+                }).join('')
+                : '';
+
+            return '<tr style="border-bottom:1px solid #f1f5f9;font-size:12.5px;vertical-align:top;">' +
+                '<td style="padding:9px 8px;color:#64748b;">' + (idx + 1) + '</td>' +
+                '<td style="padding:9px 8px;min-width:150px;">' +
+                    '<div style="font-weight:700;color:#0f172a;">' + esc(c.name || '—') + '</div>' +
+                    '<div style="font-size:11px;color:#64748b;margin-top:2px;">' +
+                        (c.source === 'manual'
+                            ? '<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:4px;font-weight:700;">Manual</span>'
+                            : '<span style="background:#ecfdf5;color:#065f46;padding:1px 6px;border-radius:4px;font-weight:700;">Shopify</span> #' + esc(c.shopifyId || '')) +
+                        (c.state && c.state !== 'manual' ? ' · ' + esc(c.state) : '') +
+                    '</div>' +
+                '</td>' +
+                '<td style="padding:9px 8px;min-width:160px;word-break:break-word;">' +
+                    (c.email
+                        ? '<a href="mailto:' + esc(c.email) + '" style="color:#0369a1;text-decoration:none;font-weight:600;">' + esc(c.email) + '</a>' +
+                          (c.verifiedEmail ? ' <span title="Verified email" style="color:#16a34a;">✓</span>' : '')
+                        : '<span style="color:#94a3b8;">—</span>') +
+                '</td>' +
+                '<td style="padding:9px 8px;min-width:140px;">' +
+                    (c.phone
+                        ? '<div style="font-weight:600;">' + esc(c.phone) + '</div>' +
+                          '<div style="margin-top:3px;display:flex;gap:6px;flex-wrap:wrap;">' +
+                            (digits ? '<a href="https://wa.me/' + esc(digits) + '" target="_blank" rel="noopener" style="font-size:11px;font-weight:700;color:#15803d;text-decoration:none;background:#dcfce7;padding:1px 6px;border-radius:4px;">💬 WA</a>' : '') +
+                            '<a href="tel:' + esc(c.phone) + '" style="font-size:11px;font-weight:700;color:#1d4ed8;text-decoration:none;background:#dbeafe;padding:1px 6px;border-radius:4px;">📞 Call</a>' +
+                          '</div>'
+                        : '<span style="color:#94a3b8;">—</span>') +
+                '</td>' +
+                '<td style="padding:9px 8px;min-width:130px;">' +
+                    (loc ? '<div style="font-weight:600;">' + esc(loc) + '</div>' : '<span style="color:#94a3b8;">—</span>') +
+                    (c.address1 ? '<div style="font-size:11px;color:#64748b;">' + esc(c.address1) + '</div>' : '') +
+                '</td>' +
+                '<td style="padding:9px 8px;text-align:center;">' +
+                    '<div style="font-weight:700;">' + esc(String(c.ordersCount || 0)) + '</div>' +
+                    (c.lastOrderName ? '<div style="font-size:11px;color:#64748b;">Last: ' + esc(c.lastOrderName) + '</div>' : '') +
+                '</td>' +
+                '<td style="padding:9px 8px;font-weight:700;color:#0f766e;white-space:nowrap;">' +
+                    esc((cur ? cur + ' ' : '') + (c.totalSpent || '0.00')) +
+                '</td>' +
+                '<td style="padding:9px 8px;">' + (mktBits.join(' ') || '<span style="color:#94a3b8;">—</span>') + '</td>' +
+                '<td style="padding:9px 8px;min-width:140px;max-width:220px;">' +
+                    tagsHtml +
+                    (c.note ? '<div style="font-size:11px;color:#475569;margin-top:2px;">' + esc(c.note.slice(0, 100)) + (c.note.length > 100 ? '…' : '') + '</div>' : (!tagsHtml ? '<span style="color:#94a3b8;">—</span>' : '')) +
+                '</td>' +
+                '<td style="padding:9px 8px;white-space:nowrap;font-size:11.5px;color:#64748b;">' +
+                    (c.createdAt ? esc(String(c.createdAt).slice(0, 10)) : '—') +
+                '</td>' +
+                '<td style="padding:9px 8px;min-width:180px;">' +
+                    '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                        ixStatusBadge(c.interactionStatus) +
+                        '<button class="ws-btn sm" onclick="wshopOpenInteraction(\'' + esc(key) + '\',\'' + esc(c.id) + '\')">💬 ' + (ixCount ? 'Log (' + ixCount + ')' : 'Interact') + '</button>' +
+                    '</div>' +
+                    (lastIx ? '<div style="font-size:11px;color:#475569;margin-top:4px;"><b>' + esc(lastIx.channel) + ':</b> ' + esc(lastIx.summary.slice(0, 70)) + (lastIx.summary.length > 70 ? '…' : '') + '</div>' : '') +
+                '</td>' +
+            '</tr>';
+        }).join('');
+
+        return '<div class="ws-tblwrap" style="max-height:540px;overflow:auto;">' +
+            '<table class="ws-tbl"><thead><tr style="position:sticky;top:0;background:#f8fafc;z-index:1;">' +
+                '<th>#</th><th>Customer</th><th>Email</th><th>Phone / WhatsApp</th><th>Location</th>' +
+                '<th>Orders</th><th>Total Spent</th><th>Marketing</th><th>Tags &amp; Note</th><th>Joined</th><th>Interaction</th>' +
+            '</tr></thead><tbody>' + rows + '</tbody></table>' +
+            (list.length > 500 ? '<div class="ws-hint" style="padding:8px;">Showing first 500 of ' + list.length + ' matching customers. Use search to narrow down.</div>' : '') +
+        '</div>';
+    }
+
+    function customersSectionHtml(s) {
+        var key = s.key;
+        var st = (WS.customers && WS.customers[key]) || {};
+        var stats = st.stats || {};
+        var siteLabel = key || s.name || 'this website';
+        var cur = st.currency || '';
+
+        return '<div class="ws-card" style="margin-top:16px;">' +
+            '<div class="ws-row" style="justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">' +
+                '<div style="flex:1;min-width:260px;">' +
+                    '<h3 class="ws-h3">👥 Customers Data and Interaction</h3>' +
+                    '<p class="ws-hint" style="margin:6px 0 0 0;">Detailed customer profiles, order totals, contact actions, and interaction logs for <b>' + esc(s.name || key) + '</b> (' + esc(key) + ').</p>' +
+                '</div>' +
+                '<div class="ws-row" style="gap:8px;flex-wrap:wrap;">' +
+                    '<button class="ws-btn primary" ' + (st.fetching ? 'disabled ' : '') + 'onclick="wshopFetchCustomers(\'' + esc(key) + '\')">' +
+                        (st.fetching ? '⏳ Fetching from ' + esc(siteLabel) + '…' : '🔄 Fetch All Customers from ' + esc(siteLabel)) +
+                    '</button>' +
+                    '<button class="ws-btn dark" onclick="wshopOpenAddCustomer(\'' + esc(key) + '\')">➕ Add Manually New Customer</button>' +
+                '</div>' +
+            '</div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">' +
+                '<span class="ws-chip">Store: <b>' + (st.connected ? '✅ ' + esc(st.shopDomain || key) : '⚠️ Not connected') + '</b></span>' +
+                '<span class="ws-chip">Customers: <b>' + esc(String(stats.total || (st.customers ? st.customers.length : 0))) + '</b></span>' +
+                '<span class="ws-chip">Total Orders: <b>' + esc(String(stats.totalOrders || 0)) + '</b></span>' +
+                '<span class="ws-chip">Total Spent: <b>' + esc((cur ? cur + ' ' : '') + (stats.totalSpent || '0.00')) + '</b></span>' +
+                '<span class="ws-chip">With Interactions: <b>' + esc(String(stats.withInteractions || 0)) + '</b></span>' +
+                '<span class="ws-chip">Last Fetched: <b>' + (st.lastFetchedAt ? esc(when(st.lastFetchedAt)) : 'Never') + '</b></span>' +
+            '</div>' +
+            (st.error ? '<div class="ws-note" style="background:#fef2f2;border-color:#fecaca;color:#991b1b;margin-bottom:10px;">❌ ' + esc(st.error) + '</div>' : '') +
+            (st.msg ? '<div class="ws-note" style="background:#ecfdf5;border-color:#a7f3d0;color:#065f46;margin-bottom:10px;">' + esc(st.msg) + '</div>' : '') +
+            '<div class="ws-row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px;">' +
+                '<input class="ws-input" style="flex:1;min-width:220px;" placeholder="Search name, email, phone, city, tags, order #…" value="' + esc(st.q || '') + '" oninput="wshopCustFilter(\'' + esc(key) + '\',\'q\',this.value)">' +
+                '<select class="ws-select" style="width:auto;" onchange="wshopCustFilter(\'' + esc(key) + '\',\'statusFilter\',this.value)">' +
+                    '<option value="">All interaction statuses</option>' +
+                    '<option value="new"' + (st.statusFilter === 'new' ? ' selected' : '') + '>New</option>' +
+                    '<option value="contacted"' + (st.statusFilter === 'contacted' ? ' selected' : '') + '>Contacted</option>' +
+                    '<option value="follow-up"' + (st.statusFilter === 'follow-up' ? ' selected' : '') + '>Follow-up</option>' +
+                    '<option value="vip"' + (st.statusFilter === 'vip' ? ' selected' : '') + '>VIP</option>' +
+                    '<option value="resolved"' + (st.statusFilter === 'resolved' ? ' selected' : '') + '>Resolved</option>' +
+                '</select>' +
+                '<select class="ws-select" style="width:auto;" onchange="wshopCustFilter(\'' + esc(key) + '\',\'sourceFilter\',this.value)">' +
+                    '<option value="">All sources</option>' +
+                    '<option value="shopify"' + (st.sourceFilter === 'shopify' ? ' selected' : '') + '>Shopify</option>' +
+                    '<option value="manual"' + (st.sourceFilter === 'manual' ? ' selected' : '') + '>Manual</option>' +
+                '</select>' +
+                '<button class="ws-btn sm" onclick="wshopExportCustomersCsv(\'' + esc(key) + '\')">📥 Export CSV</button>' +
+            '</div>' +
+            '<div id="wsCustTableWrap">' + customersTableHtml(key) + '</div>' +
+        '</div>';
+    }
+
+    function openAddCustomerModal(key) {
+        var st = (WS.customers && WS.customers[key]) || {};
+        var existing = $('wsCustModalBack');
+        if (existing) existing.remove();
+        var back = document.createElement('div');
+        back.id = 'wsCustModalBack';
+        back.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+        back.onclick = function (ev) { if (ev.target === back) back.remove(); };
+        back.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:620px;width:100%;max-height:90vh;overflow:auto;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.25);">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
+                '<h3 class="ws-h3" style="margin:0;">➕ Add Manually New Customer — ' + esc(key) + '</h3>' +
+                '<button class="ws-btn sm" onclick="document.getElementById(\'wsCustModalBack\').remove()">✕</button>' +
+            '</div>' +
+            '<div class="ws-grid2">' +
+                '<div class="ws-field"><label>First Name *</label><input id="wsCustFirst" class="ws-input" placeholder="e.g. Ayesha"></div>' +
+                '<div class="ws-field"><label>Last Name</label><input id="wsCustLast" class="ws-input" placeholder="e.g. Khan"></div>' +
+                '<div class="ws-field"><label>Email</label><input id="wsCustEmail" class="ws-input" type="email" placeholder="customer@example.com"></div>' +
+                '<div class="ws-field"><label>Phone / WhatsApp</label><input id="wsCustPhone" class="ws-input" placeholder="+92 300 1234567"></div>' +
+                '<div class="ws-field"><label>City</label><input id="wsCustCity" class="ws-input" placeholder="e.g. Lahore"></div>' +
+                '<div class="ws-field"><label>Country</label><input id="wsCustCountry" class="ws-input" placeholder="e.g. Pakistan"></div>' +
+                '<div class="ws-field" style="grid-column:1/-1;"><label>Address</label><input id="wsCustAddr" class="ws-input" placeholder="Street / area"></div>' +
+                '<div class="ws-field"><label>Tags (comma-separated)</label><input id="wsCustTags" class="ws-input" placeholder="vip, wholesale, instagram"></div>' +
+                '<div class="ws-field"><label>Interaction Status</label><select id="wsCustStatus" class="ws-select">' +
+                    '<option value="new">New</option><option value="contacted">Contacted</option><option value="follow-up">Follow-up</option><option value="vip">VIP</option><option value="resolved">Resolved</option>' +
+                '</select></div>' +
+                '<div class="ws-field" style="grid-column:1/-1;"><label>Customer Note</label><textarea id="wsCustNote" class="ws-textarea" rows="2" placeholder="Preferences, skin type, order notes…"></textarea></div>' +
+                '<div class="ws-field" style="grid-column:1/-1;"><label>Initial Interaction Summary (optional)</label><input id="wsCustIx" class="ws-input" placeholder="e.g. Called on WhatsApp regarding shade match"></div>' +
+            '</div>' +
+            '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;font-weight:600;color:#334155;">' +
+                '<input type="checkbox" id="wsCustSyncShopify"' + (st.connected ? ' checked' : '') + '> Also save this customer to Shopify (' + esc(key) + ')' +
+            '</label>' +
+            '<div id="wsCustModalMsg" style="margin-top:10px;font-size:12.5px;"></div>' +
+            '<div class="ws-row" style="justify-content:flex-end;gap:8px;margin-top:14px;">' +
+                '<button class="ws-btn" onclick="document.getElementById(\'wsCustModalBack\').remove()">Cancel</button>' +
+                '<button class="ws-btn dark" id="wsCustSaveBtn" onclick="wshopSaveManualCustomer(\'' + esc(key) + '\')">💾 Save Customer</button>' +
+            '</div>' +
+        '</div>';
+        document.body.appendChild(back);
+    }
+
+    async function saveManualCustomer(key) {
+        var msg = $('wsCustModalMsg');
+        var btn = $('wsCustSaveBtn');
+        var firstName = ($('wsCustFirst') && $('wsCustFirst').value || '').trim();
+        if (!firstName) {
+            if (msg) msg.innerHTML = '<span style="color:#b91c1c;">First name is required.</span>';
+            return;
+        }
+        if (btn) btn.disabled = true;
+        if (msg) msg.textContent = 'Saving customer…';
+        try {
+            var r = await api('/customers/add', {
+                method: 'POST',
+                body: {
+                    key: key,
+                    firstName: firstName,
+                    lastName: ($('wsCustLast') && $('wsCustLast').value || '').trim(),
+                    email: ($('wsCustEmail') && $('wsCustEmail').value || '').trim(),
+                    phone: ($('wsCustPhone') && $('wsCustPhone').value || '').trim(),
+                    city: ($('wsCustCity') && $('wsCustCity').value || '').trim(),
+                    country: ($('wsCustCountry') && $('wsCustCountry').value || '').trim(),
+                    address1: ($('wsCustAddr') && $('wsCustAddr').value || '').trim(),
+                    tags: ($('wsCustTags') && $('wsCustTags').value || '').trim(),
+                    note: ($('wsCustNote') && $('wsCustNote').value || '').trim(),
+                    interactionStatus: ($('wsCustStatus') && $('wsCustStatus').value) || 'new',
+                    initialInteraction: ($('wsCustIx') && $('wsCustIx').value || '').trim(),
+                    syncToShopify: !!($('wsCustSyncShopify') && $('wsCustSyncShopify').checked)
+                }
+            });
+            WS.customers = WS.customers || {};
+            var prev = WS.customers[key] || {};
+            WS.customers[key] = Object.assign({}, prev, {
+                loaded: true,
+                customers: Array.isArray(r.customers) ? r.customers : prev.customers || [],
+                stats: r.stats || prev.stats || {},
+                msg: r.shopifySynced ? '✅ Customer added and synced to Shopify.' : ('✅ Customer added locally.' + (r.shopifyError ? ' (Shopify note: ' + r.shopifyError + ')' : ''))
+            });
+            var back = $('wsCustModalBack');
+            if (back) back.remove();
+            if (WS.siteView === 'workspace' && WS.siteKey === key) renderSitePage();
+        } catch (e) {
+            if (msg) msg.innerHTML = '<span style="color:#b91c1c;">❌ ' + esc(e.message) + '</span>';
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    function openInteractionModal(key, customerId) {
+        var st = (WS.customers && WS.customers[key]) || {};
+        var cust = (st.customers || []).filter(function (c) { return String(c.id) === String(customerId); })[0];
+        if (!cust) return;
+        var existing = $('wsCustModalBack');
+        if (existing) existing.remove();
+        var historyHtml = (cust.interactions && cust.interactions.length)
+            ? cust.interactions.map(function (ix) {
+                return '<div style="padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:8px;font-size:12px;">' +
+                    '<div style="display:flex;justify-content:space-between;color:#64748b;font-size:11px;margin-bottom:3px;">' +
+                        '<span><b>' + esc(ix.channel || 'note') + '</b> · ' + ixStatusBadge(ix.status) + '</span>' +
+                        '<span>' + esc(when(ix.at)) + (ix.by ? ' · ' + esc(ix.by) : '') + '</span>' +
+                    '</div>' +
+                    '<div style="color:#0f172a;">' + esc(ix.summary) + '</div>' +
+                '</div>';
+            }).join('')
+            : '<div class="ws-hint">No interactions logged for this customer yet.</div>';
+
+        var back = document.createElement('div');
+        back.id = 'wsCustModalBack';
+        back.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+        back.onclick = function (ev) { if (ev.target === back) back.remove(); };
+        back.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:600px;width:100%;max-height:90vh;overflow:auto;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.25);">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
+                '<h3 class="ws-h3" style="margin:0;">💬 Customer Interaction — ' + esc(cust.name) + '</h3>' +
+                '<button class="ws-btn sm" onclick="document.getElementById(\'wsCustModalBack\').remove()">✕</button>' +
+            '</div>' +
+            '<div style="font-size:12px;color:#475569;margin-bottom:12px;">' +
+                (cust.email ? '📧 ' + esc(cust.email) + ' &nbsp;·&nbsp; ' : '') +
+                (cust.phone ? '📞 ' + esc(cust.phone) + ' &nbsp;·&nbsp; ' : '') +
+                'Orders: <b>' + esc(String(cust.ordersCount || 0)) + '</b>' +
+            '</div>' +
+            '<div class="ws-grid2">' +
+                '<div class="ws-field"><label>Channel</label><select id="wsIxChannel" class="ws-select">' +
+                    '<option value="whatsapp">WhatsApp</option><option value="call">Phone Call</option><option value="email">Email</option><option value="note">Internal Note</option><option value="other">Other</option>' +
+                '</select></div>' +
+                '<div class="ws-field"><label>Status</label><select id="wsIxStatus" class="ws-select">' +
+                    '<option value="new"' + (cust.interactionStatus === 'new' ? ' selected' : '') + '>New</option>' +
+                    '<option value="contacted"' + (cust.interactionStatus === 'contacted' ? ' selected' : '') + '>Contacted</option>' +
+                    '<option value="follow-up"' + (cust.interactionStatus === 'follow-up' ? ' selected' : '') + '>Follow-up</option>' +
+                    '<option value="vip"' + (cust.interactionStatus === 'vip' ? ' selected' : '') + '>VIP</option>' +
+                    '<option value="resolved"' + (cust.interactionStatus === 'resolved' ? ' selected' : '') + '>Resolved</option>' +
+                '</select></div>' +
+                '<div class="ws-field" style="grid-column:1/-1;"><label>Interaction Summary / Follow-up Note</label><textarea id="wsIxSummary" class="ws-textarea" rows="3" placeholder="What was discussed or resolved?"></textarea></div>' +
+            '</div>' +
+            '<div id="wsIxMsg" style="margin-top:8px;font-size:12px;"></div>' +
+            '<div class="ws-row" style="justify-content:flex-end;gap:8px;margin-top:10px;">' +
+                '<button class="ws-btn" onclick="document.getElementById(\'wsCustModalBack\').remove()">Close</button>' +
+                '<button class="ws-btn dark" onclick="wshopSaveInteraction(\'' + esc(key) + '\',\'' + esc(cust.id) + '\')">💾 Save Interaction</button>' +
+            '</div>' +
+            '<hr style="border:none;border-top:1px solid #e2e8f0;margin:14px 0;">' +
+            '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:8px;">Interaction History</div>' +
+            '<div style="max-height:220px;overflow:auto;">' + historyHtml + '</div>' +
+        '</div>';
+        document.body.appendChild(back);
+    }
+
+    async function saveInteraction(key, customerId) {
+        var msg = $('wsIxMsg');
+        var channel = ($('wsIxChannel') && $('wsIxChannel').value) || 'note';
+        var status = ($('wsIxStatus') && $('wsIxStatus').value) || '';
+        var summary = ($('wsIxSummary') && $('wsIxSummary').value || '').trim();
+        if (!summary && !status) {
+            if (msg) msg.innerHTML = '<span style="color:#b91c1c;">Enter a summary or choose a status.</span>';
+            return;
+        }
+        if (msg) msg.textContent = 'Saving…';
+        try {
+            var r = await api('/customers/interaction', {
+                method: 'POST',
+                body: { key: key, customerId: customerId, channel: channel, status: status, summary: summary }
+            });
+            WS.customers = WS.customers || {};
+            var st = WS.customers[key];
+            if (st && Array.isArray(st.customers) && r.customer) {
+                st.customers = st.customers.map(function (c) { return String(c.id) === String(customerId) ? r.customer : c; });
+                if (r.stats) st.stats = r.stats;
+            }
+            var back = $('wsCustModalBack');
+            if (back) back.remove();
+            if (WS.siteView === 'workspace' && WS.siteKey === key) renderSitePage();
+        } catch (e) {
+            if (msg) msg.innerHTML = '<span style="color:#b91c1c;">❌ ' + esc(e.message) + '</span>';
+        }
+    }
+
+    function exportCustomersCsv(key) {
+        var list = filteredCustomers(key);
+        if (!list.length) return;
+        var cols = ['Name', 'Source', 'ShopifyID', 'Email', 'Phone', 'City', 'Province', 'Country', 'Address', 'Orders', 'TotalSpent', 'Currency', 'LastOrder', 'Tags', 'Note', 'InteractionStatus', 'Joined'];
+        var csvCell = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+        var lines = [cols.map(csvCell).join(',')].concat(list.map(function (c) {
+            return [c.name, c.source, c.shopifyId, c.email, c.phone, c.city, c.province, c.country, c.address1, c.ordersCount, c.totalSpent, c.currency, c.lastOrderName, c.tags, c.note, c.interactionStatus, c.createdAt].map(csvCell).join(',');
+        }));
+        var blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'customers-' + key + '.csv';
+        a.click();
     }
 
     /* ---------------- 🔎 Google Index ---------------- */
@@ -16047,6 +16491,13 @@
     window.wshopProcPromote = procPromote;
     window.wshopProcessRefresh = procRefresh;
     window.wshopNeedToggle = needToggle;
+    window.wshopFetchCustomers = fetchCustomersFromSite;
+    window.wshopOpenAddCustomer = openAddCustomerModal;
+    window.wshopSaveManualCustomer = saveManualCustomer;
+    window.wshopOpenInteraction = openInteractionModal;
+    window.wshopSaveInteraction = saveInteraction;
+    window.wshopCustFilter = setCustomerFilter;
+    window.wshopExportCustomersCsv = exportCustomersCsv;
     window.wshopModalClose = function (ev) {
         if (ev && ev.target && ev.target.id !== 'wsModalBack') return;
         closeModal();

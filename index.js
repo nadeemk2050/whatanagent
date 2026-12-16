@@ -245,7 +245,11 @@ registerContactIntelRoutes(app, db);
 // Ã°Å¸ÂÂ¢ Offices of Staff (offices, controls, audit, model switcher, meeting room, reports)
 registerOfficeRoutes(app, db);
 // Ã°Å¸Ââ€”Ã¯Â¸Â Websites Workshop (site takeover inspection, manager + engineers, health checks)
-registerWorkshopRoutes(app, db);
+registerWorkshopRoutes(app, db, {
+  getStoreCredentials: (siteKey) => brandspointModule && typeof brandspointModule.getStoreCredentials === 'function'
+    ? brandspointModule.getStoreCredentials(siteKey)
+    : null
+});
 // Mirror the Workshop's fixed app names onto the VPS so manifests and PWA shells can
 // read them without a Firestore round trip. Fire-and-forget: boot never waits on it.
 hydrateAppNames(db);

@@ -586,6 +586,25 @@ const getRequestConfig = (req) => {
 };
 
 // What the UI may know: which stores exist and whether each has a token. No secrets.
+export async function getStoreCredentials(siteKey) {
+  const clean = (v) => String(v || '').replace(/^https?:\/\//, '').replace(/\/+$/, '').toLowerCase();
+  const raw = clean(siteKey);
+  const bare = raw.replace(/^www\./, '');
+  let store = STORE_REGISTRY.get(raw) || STORE_REGISTRY.get(bare) || null;
+  if (!store) {
+    for (const candidate of STORE_REGISTRY.values()) {
+      if (candidate.domain === raw || candidate.domain === bare) {
+        store = candidate;
+        break;
+      }
+    }
+  }
+  if (!store) return null;
+  const token = await ensureStoreToken(store);
+  if (!token) return null;
+  return { key: store.key, domain: store.domain, token, currency: store.currency || '' };
+}
+
 export function storeStatus() {
   return [...STORE_REGISTRY.values()].map((s) => {
     const cached = TOKEN_CACHE.get(s.key);

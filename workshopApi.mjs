@@ -477,7 +477,8 @@ const PROCESS_STEPS = [
   // ---- Conversion ----
   { id: 'whatsapp-cta',    group: 'Conversion', label: 'WhatsApp CTA on every page',                 owner: 'workshop', why: 'A scrap enquiry starts with a photo on WhatsApp. Put the button where the thumb already is.' },
   { id: 'lead-form',       group: 'Conversion', label: 'Quote form with spam protection',              owner: 'workshop', why: 'Some buyers will not use WhatsApp. A short form (material, quantity, country) catches them without a phone number exposed.' },
-  { id: 'scrap-market',    group: 'Conversion', label: 'Recycle Scrap Market published',              owner: 'workshop', why: 'B2B scrap marketplace with open posting, search, WhatsApp enquiry and photo pipeline.' }
+  { id: 'scrap-market',    group: 'Conversion', label: 'Recycle Scrap Market published',              owner: 'workshop', why: 'B2B scrap marketplace with open posting, search, WhatsApp enquiry and photo pipeline.' },
+  { id: 'merchant-center', group: 'Conversion', label: 'Configure Merchant Center access',             owner: 'owner',    why: 'Add the indexing service account as Admin and enable the Content API for Shopping.' }
 ];
 
 const PROCESS_SEED = {
@@ -767,7 +768,8 @@ async function wpUpload(site, key, photo) {
   return { status: res.status, data };
 }
 
-export function registerWorkshopRoutes(app, db) {
+export function registerWorkshopRoutes(app, db, opts = {}) {
+  const getStoreCredentials = typeof opts.getStoreCredentials === 'function' ? opts.getStoreCredentials : null;
   attachAgentsDb(db);
   const guard = makeAdminGuard({ adminToken: process.env.ADMIN_TOKEN, label: 'workshop' });
   const api = '/api/workshop';
@@ -2105,6 +2107,478 @@ export function registerWorkshopRoutes(app, db) {
       bad(res, msg);
     } catch (e) {
       console.error('[WORKSHOP] list posts failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 👥 Customers Data & Interaction (Shopify + manual customers per site)
+  // ---------------------------------------------------------------------------
+  const CUSTOMERS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data', 'workshop-customers');
+  const SHOPIFY_API_VER = process.env.SHOPIFY_API_VERSION || '2024-04';
+
+  function customersFileFor(key) {
+    const safe = String(key || '').toLowerCase().replace(/^www\./, '').replace(/[^a-z0-9.-]/g, '_');
+    return path.join(CUSTOMERS_DIR, (safe || 'default') + '.json');
+  }
+
+  function readSiteCustomers(key) {
+    const file = customersFileFor(key);
+    try {
+      if (fs.existsSync(file)) {
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (parsed && Array.isArray(parsed.customers)) return parsed;
+      }
+    } catch (e) {
+      console.warn('[WORKSHOP] readSiteCustomers failed:', e.message);
+    }
+    return { siteKey: key, shopDomain: '', currency: '', lastFetchedAt: 0, customers: [] };
+  }
+
+  function writeSiteCustomers(key, data) {
+    fs.mkdirSync(CUSTOMERS_DIR, { recursive: true });
+    const file = customersFileFor(key);
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  }
+
+  function extractShopifyDomainFromSite(site, key) {
+    const adminUrl = String((site && site.cmsAdminUrl) || '').trim();
+    if (adminUrl) {
+      const adminMatch = adminUrl.match(/admin\.shopify\.com\/store\/([a-z0-9-]+)/i);
+      if (adminMatch) return adminMatch[1].toLowerCase() + '.myshopify.com';
+      try {
+        const host = new URL(/^https?:\/\//i.test(adminUrl) ? adminUrl : 'https://' + adminUrl).hostname.toLowerCase();
+        if (host.endsWith('.myshopify.com')) return host;
+      } catch (e) { /* ignore */ }
+    }
+    const urlStr = String((site && site.url) || '').trim();
+    if (urlStr) {
+      try {
+        const host = new URL(/^https?:\/\//i.test(urlStr) ? urlStr : 'https://' + urlStr).hostname.toLowerCase();
+        if (host.endsWith('.myshopify.com')) return host;
+      } catch (e) { /* ignore */ }
+    }
+    return String(key || '').toLowerCase().replace(/^www\./, '');
+  }
+
+  async function resolveShopifyCreds(key, seoSite) {
+    const cleanKey = String(key || '').toLowerCase().trim();
+    const bareKey = cleanKey.replace(/^www\./, '');
+    const candidates = [cleanKey, bareKey];
+    if (seoSite && seoSite.url) {
+      try {
+        const h = new URL(seoSite.url).hostname.toLowerCase();
+        if (!candidates.includes(h)) candidates.push(h);
+        const hb = h.replace(/^www\./, '');
+        if (!candidates.includes(hb)) candidates.push(hb);
+      } catch (e) { /* ignore */ }
+    }
+
+    if (getStoreCredentials) {
+      for (const c of candidates) {
+        try {
+          const cred = await getStoreCredentials(c);
+          if (cred && cred.domain && cred.token) return cred;
+        } catch (e) {
+          console.warn('[WORKSHOP] getStoreCredentials failed for', c, e.message);
+        }
+      }
+    }
+
+    if (seoSite && seoSite.cmsPassword) {
+      const plat = String(seoSite.cmsPlatform || '').toLowerCase();
+      const pass = String(seoSite.cmsPassword || '').trim();
+      if (plat === 'shopify' || /^shp(at|ca|ua)_/i.test(pass)) {
+        return {
+          key: bareKey,
+          domain: extractShopifyDomainFromSite(seoSite, bareKey),
+          token: pass,
+          currency: ''
+        };
+      }
+    }
+
+    const envDomain = String(process.env.SHOPIFY_STORE_URL || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase();
+    const envToken = String(process.env.SHOPIFY_ACCESS_TOKEN || '').trim();
+    if (envDomain && envToken && (candidates.includes(envDomain) || candidates.includes(envDomain.replace(/^www\./, '')))) {
+      return { key: bareKey, domain: envDomain, token: envToken, currency: '' };
+    }
+
+    return null;
+  }
+
+  function normalizeShopifyCustomer(c, defaultCurrency = '') {
+    const addr = c.default_address || (Array.isArray(c.addresses) && c.addresses[0]) || {};
+    const first = sstr(c.first_name, 100);
+    const last = sstr(c.last_name, 100);
+    const full = [first, last].filter(Boolean).join(' ').trim() || sstr(addr.name, 160) || sstr(c.email, 160) || 'Customer #' + c.id;
+    const emailMkt = (c.email_marketing_consent && c.email_marketing_consent.state) || (c.accepts_marketing ? 'subscribed' : 'not_subscribed');
+    const smsMkt = (c.sms_marketing_consent && c.sms_marketing_consent.state) || '';
+    return {
+      id: 'shopify_' + String(c.id),
+      shopifyId: String(c.id),
+      source: 'shopify',
+      firstName: first,
+      lastName: last,
+      name: full,
+      email: sstr(c.email, 200),
+      phone: sstr(c.phone || addr.phone || '', 60),
+      city: sstr(addr.city, 100),
+      province: sstr(addr.province, 100),
+      country: sstr(addr.country || addr.country_name, 100),
+      address1: sstr(addr.address1, 200),
+      zip: sstr(addr.zip, 30),
+      ordersCount: Number(c.orders_count) || 0,
+      totalSpent: Number(c.total_spent || 0).toFixed(2),
+      currency: sstr(c.currency || defaultCurrency, 12),
+      lastOrderId: c.last_order_id ? String(c.last_order_id) : '',
+      lastOrderName: sstr(c.last_order_name, 40),
+      state: sstr(c.state || 'enabled', 30),
+      verifiedEmail: !!c.verified_email,
+      emailMarketing: sstr(emailMkt, 40),
+      smsMarketing: sstr(smsMkt, 40),
+      tags: sstr(c.tags, 400),
+      note: sstr(c.note, 1000),
+      createdAt: sstr(c.created_at, 40),
+      updatedAt: sstr(c.updated_at, 40),
+      interactionStatus: 'new',
+      lastInteractionAt: 0,
+      interactions: []
+    };
+  }
+
+  function nextPageInfoFromLink(linkHeader) {
+    if (!linkHeader) return '';
+    const m = /<([^>]+)>;\s*rel="next"/i.exec(linkHeader);
+    if (!m) return '';
+    try { return new URL(m[1]).searchParams.get('page_info') || ''; } catch (e) { return ''; }
+  }
+
+  async function shopifyFetchAllCustomers(cred) {
+    const all = [];
+    let pageInfo = '';
+    const maxPages = 20;
+    for (let page = 0; page < maxPages; page++) {
+      const qs = pageInfo
+        ? `limit=250&page_info=${encodeURIComponent(pageInfo)}`
+        : 'limit=250';
+      const url = `https://${cred.domain}/admin/api/${SHOPIFY_API_VER}/customers.json?${qs}`;
+      let res = await fetch(url, {
+        headers: {
+          'X-Shopify-Access-Token': cred.token,
+          'Accept': 'application/json'
+        },
+        signal: AbortSignal.timeout(25000)
+      });
+      if (res.status === 429) {
+        const retrySec = Math.min(5, Number(res.headers.get('retry-after')) || 2);
+        await new Promise(r => setTimeout(r, retrySec * 1000));
+        res = await fetch(url, {
+          headers: { 'X-Shopify-Access-Token': cred.token, 'Accept': 'application/json' },
+          signal: AbortSignal.timeout(25000)
+        });
+      }
+      const rawText = await res.text();
+      let json = {};
+      try { json = rawText ? JSON.parse(rawText) : {}; } catch (e) { /* ignore */ }
+      if (!res.ok) {
+        const detail = json.errors ? (typeof json.errors === 'string' ? json.errors : JSON.stringify(json.errors)) : rawText.slice(0, 200);
+        throw new Error(`Shopify returned HTTP ${res.status}: ${detail || 'request failed'}`);
+      }
+      const batch = Array.isArray(json.customers) ? json.customers : [];
+      for (const c of batch) all.push(normalizeShopifyCustomer(c, cred.currency || ''));
+      const next = nextPageInfoFromLink(res.headers.get('link'));
+      if (!next || !batch.length) break;
+      pageInfo = next;
+      const limitHdr = res.headers.get('x-shopify-shop-api-call-limit') || '';
+      const parts = limitHdr.split('/');
+      if (parts.length === 2 && Number(parts[0]) >= Number(parts[1]) - 5) {
+        await new Promise(r => setTimeout(r, 500));
+      }
+    }
+    return all;
+  }
+
+  function customerStats(list) {
+    const arr = Array.isArray(list) ? list : [];
+    let totalSpent = 0;
+    let totalOrders = 0;
+    let withInteractions = 0;
+    let manualCount = 0;
+    for (const c of arr) {
+      totalSpent += Number(c.totalSpent) || 0;
+      totalOrders += Number(c.ordersCount) || 0;
+      if ((c.interactions && c.interactions.length) || (c.interactionStatus && c.interactionStatus !== 'new')) withInteractions++;
+      if (c.source === 'manual') manualCount++;
+    }
+    return {
+      total: arr.length,
+      totalOrders,
+      totalSpent: totalSpent.toFixed(2),
+      withInteractions,
+      manualCount
+    };
+  }
+
+  app.get(api + '/customers', async (req, res) => {
+    try {
+      const key = sstr((req.query || {}).key, 200).trim().toLowerCase();
+      if (!key) return bad(res, 'Website key is required.');
+      const seoSites = await readSeoSites(db);
+      const seoSite = seoSites[key] || null;
+      const cred = await resolveShopifyCreds(key, seoSite);
+      const stored = readSiteCustomers(key);
+      res.json({
+        ok: true,
+        siteKey: key,
+        connected: !!cred,
+        shopDomain: (cred && cred.domain) || stored.shopDomain || '',
+        currency: (cred && cred.currency) || stored.currency || '',
+        lastFetchedAt: stored.lastFetchedAt || 0,
+        customers: stored.customers || [],
+        stats: customerStats(stored.customers || [])
+      });
+    } catch (e) {
+      console.error('[WORKSHOP] get customers failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  app.post(api + '/customers/fetch', async (req, res) => {
+    try {
+      const key = sstr((req.body || {}).key, 200).trim().toLowerCase();
+      if (!key) return bad(res, 'Website key is required.');
+      const seoSites = await readSeoSites(db);
+      const seoSite = seoSites[key] || null;
+      const cred = await resolveShopifyCreds(key, seoSite);
+      if (!cred) {
+        return bad(res, 'No Shopify Admin API credentials found for ' + key + '. Add the Shopify token in the Workshop or configure SHOPIFY_STORES on the server.');
+      }
+      const fetched = await shopifyFetchAllCustomers(cred);
+      const prev = readSiteCustomers(key);
+      const prevByShopify = new Map();
+      const manualOnly = [];
+      for (const old of (prev.customers || [])) {
+        if (old.shopifyId) prevByShopify.set(String(old.shopifyId), old);
+        else manualOnly.push(old);
+      }
+      const mergedShopify = fetched.map((c) => {
+        const old = prevByShopify.get(String(c.shopifyId));
+        if (!old) return c;
+        return {
+          ...c,
+          interactionStatus: old.interactionStatus || 'new',
+          lastInteractionAt: old.lastInteractionAt || 0,
+          interactions: Array.isArray(old.interactions) ? old.interactions : []
+        };
+      });
+      const merged = [...manualOnly, ...mergedShopify];
+      const payload = {
+        siteKey: key,
+        shopDomain: cred.domain,
+        currency: cred.currency || prev.currency || (mergedShopify[0] && mergedShopify[0].currency) || '',
+        lastFetchedAt: Date.now(),
+        customers: merged
+      };
+      writeSiteCustomers(key, payload);
+      res.json({
+        ok: true,
+        fetched: fetched.length,
+        ...payload,
+        stats: customerStats(merged)
+      });
+    } catch (e) {
+      console.error('[WORKSHOP] fetch customers failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  app.post(api + '/customers/add', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).trim().toLowerCase();
+      if (!key) return bad(res, 'Website key is required.');
+      const firstName = sstr(b.firstName, 100).trim();
+      const lastName = sstr(b.lastName, 100).trim();
+      if (!firstName) return bad(res, 'First name is required.');
+
+      const email = sstr(b.email, 200).trim();
+      const phone = sstr(b.phone, 60).trim();
+      const city = sstr(b.city, 100).trim();
+      const province = sstr(b.province, 100).trim();
+      const country = sstr(b.country, 100).trim();
+      const address1 = sstr(b.address1, 200).trim();
+      const tags = sstr(b.tags, 400).trim();
+      const note = sstr(b.note, 1000).trim();
+      const interactionStatus = ['new', 'contacted', 'follow-up', 'vip', 'resolved'].includes(b.interactionStatus)
+        ? b.interactionStatus : 'new';
+      const initialInteraction = sstr(b.initialInteraction, 600).trim();
+
+      const seoSites = await readSeoSites(db);
+      const seoSite = seoSites[key] || null;
+      const cred = await resolveShopifyCreds(key, seoSite);
+
+      let shopifySynced = false;
+      let shopifyError = '';
+      let customerRecord = null;
+
+      if (b.syncToShopify !== false && cred) {
+        try {
+          const shopifyBody = {
+            customer: {
+              first_name: firstName,
+              last_name: lastName,
+              email: email || undefined,
+              phone: phone || undefined,
+              note: note || undefined,
+              tags: tags || undefined,
+              verified_email: !!email,
+              addresses: (city || country || address1 || province)
+                ? [{ address1, city, province, country, phone: phone || undefined, default: true }]
+                : undefined
+            }
+          };
+          const sRes = await fetch(`https://${cred.domain}/admin/api/${SHOPIFY_API_VER}/customers.json`, {
+            method: 'POST',
+            headers: {
+              'X-Shopify-Access-Token': cred.token,
+              'Content-Type': 'application/json',
+              'Accept': 'application/json'
+            },
+            body: JSON.stringify(shopifyBody),
+            signal: AbortSignal.timeout(20000)
+          });
+          const sText = await sRes.text();
+          let sJson = {};
+          try { sJson = sText ? JSON.parse(sText) : {}; } catch (e) { /* ignore */ }
+          if (!sRes.ok || !sJson.customer) {
+            const detail = sJson.errors ? (typeof sJson.errors === 'string' ? sJson.errors : JSON.stringify(sJson.errors)) : sText.slice(0, 200);
+            throw new Error(detail || ('Shopify returned HTTP ' + sRes.status));
+          }
+          shopifySynced = true;
+          customerRecord = normalizeShopifyCustomer(sJson.customer, cred.currency || '');
+          customerRecord.interactionStatus = interactionStatus;
+        } catch (e) {
+          if (b.syncToShopify === true) {
+            return bad(res, 'Could not add customer to Shopify: ' + e.message);
+          }
+          shopifyError = e.message;
+        }
+      } else if (b.syncToShopify === true && !cred) {
+        return bad(res, 'Shopify credentials are not configured for ' + key + '.');
+      }
+
+      if (!customerRecord) {
+        const nowIso = new Date().toISOString();
+        customerRecord = {
+          id: 'manual_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex'),
+          shopifyId: '',
+          source: 'manual',
+          firstName,
+          lastName,
+          name: [firstName, lastName].filter(Boolean).join(' '),
+          email,
+          phone,
+          city,
+          province,
+          country,
+          address1,
+          zip: '',
+          ordersCount: 0,
+          totalSpent: '0.00',
+          currency: (cred && cred.currency) || '',
+          lastOrderId: '',
+          lastOrderName: '',
+          state: 'manual',
+          verifiedEmail: false,
+          emailMarketing: '',
+          smsMarketing: '',
+          tags,
+          note,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          interactionStatus,
+          lastInteractionAt: 0,
+          interactions: []
+        };
+      }
+
+      if (initialInteraction) {
+        const now = Date.now();
+        customerRecord.lastInteractionAt = now;
+        customerRecord.interactions = [{
+          id: 'ix_' + now + '_' + crypto.randomBytes(2).toString('hex'),
+          at: now,
+          channel: sstr(b.interactionChannel || 'note', 30) || 'note',
+          summary: initialInteraction,
+          status: interactionStatus,
+          by: sstr(b.by || 'Workshop', 60)
+        }];
+      }
+
+      const prev = readSiteCustomers(key);
+      const nextCustomers = [customerRecord, ...(prev.customers || [])];
+      const payload = {
+        siteKey: key,
+        shopDomain: (cred && cred.domain) || prev.shopDomain || '',
+        currency: (cred && cred.currency) || prev.currency || '',
+        lastFetchedAt: prev.lastFetchedAt || 0,
+        customers: nextCustomers
+      };
+      writeSiteCustomers(key, payload);
+      res.json({
+        ok: true,
+        customer: customerRecord,
+        shopifySynced,
+        shopifyError,
+        ...payload,
+        stats: customerStats(nextCustomers)
+      });
+    } catch (e) {
+      console.error('[WORKSHOP] add customer failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  app.post(api + '/customers/interaction', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).trim().toLowerCase();
+      const customerId = sstr(b.customerId, 120).trim();
+      const summary = sstr(b.summary, 1000).trim();
+      const channel = sstr(b.channel || 'note', 30).trim() || 'note';
+      const status = ['new', 'contacted', 'follow-up', 'vip', 'resolved'].includes(b.status) ? b.status : '';
+      if (!key || !customerId) return bad(res, 'Website key and customerId are required.');
+      if (!summary && !status) return bad(res, 'Enter an interaction note or choose a status.');
+
+      const prev = readSiteCustomers(key);
+      const list = prev.customers || [];
+      const idx = list.findIndex(c => String(c.id) === customerId);
+      if (idx === -1) return bad(res, 'Customer not found.');
+
+      const cust = { ...list[idx] };
+      const now = Date.now();
+      if (status) cust.interactionStatus = status;
+      if (summary) {
+        const entry = {
+          id: 'ix_' + now + '_' + crypto.randomBytes(2).toString('hex'),
+          at: now,
+          channel,
+          summary,
+          status: cust.interactionStatus || 'new',
+          by: sstr(b.by || 'Workshop', 60)
+        };
+        cust.interactions = [entry, ...(Array.isArray(cust.interactions) ? cust.interactions : [])].slice(0, 100);
+        cust.lastInteractionAt = now;
+      }
+      list[idx] = cust;
+      const payload = { ...prev, customers: list };
+      writeSiteCustomers(key, payload);
+      res.json({ ok: true, customer: cust, stats: customerStats(list) });
+    } catch (e) {
+      console.error('[WORKSHOP] customer interaction failed:', e.message);
       bad(res, e.message);
     }
   });
