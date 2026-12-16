@@ -305,6 +305,17 @@ async function removeStrayEmail() {
         const pi = updated.indexOf('+92 315 2504604');
         console.log('CONTACT TEMPLATE PHONE CONTEXT: ' + updated.slice(Math.max(0, pi - 260), pi + 260).replace(/\s+/g, ' '));
         console.log('CONTACT TEMPLATE HAS ADDRESS: ' + updated.includes('ANAM BUILDING'));
+        if (!updated.includes('ANAM BUILDING')) {
+          const phoneJson = '"block_texticon": "+92 315 2504604"';
+          const addr = 'Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan';
+          if (updated.includes(phoneJson)) {
+            updated = updated.replace(phoneJson, '"block_texticon": "+92 315 2504604<br>' + addr + '"');
+            reasons.push('contact-address');
+          } else if (updated.includes('+92 315 2504604')) {
+            updated = updated.replace('+92 315 2504604', '+92 315 2504604<br>' + addr);
+            reasons.push('contact-address');
+          }
+        }
       }
       if (!reasons.length) continue;
       console.log(`MATCH ${key} (${reasons.join(',')})`);
