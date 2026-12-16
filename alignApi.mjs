@@ -1363,6 +1363,10 @@ export function registerAlignRoutes(app) {
           patch.completedAt = new Date();
           patch.completedByUid = req.staff.uid;
           patch.completedByName = req.staff.name;
+        } else {
+          patch.completedAt = null;
+          patch.completedByUid = null;
+          patch.completedByName = null;
         }
       }
       await alignDb().doc(`${ALIGN_BASE}/users/${req.staff.uid}/personal_tasks/${req.params.id}`).set(patch, { merge: true });
