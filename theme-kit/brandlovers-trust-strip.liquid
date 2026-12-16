@@ -1,0 +1,73 @@
+{% comment %}
+  Brand Lovers PK — Product page trust & conversion strip.
+  Rendered directly below the Add to Cart form in snippets/product-details-sidebar.liquid.
+{% endcomment %}
+<div class="bl-trust-strip" role="region" aria-label="Store guarantees">
+  <div class="bl-trust-item">
+    <span class="bl-trust-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+    </span>
+    <span><strong>100% Original</strong> Imported</span>
+  </div>
+  <div class="bl-trust-item">
+    <span class="bl-trust-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg>
+    </span>
+    <span><strong>Cash on Delivery</strong> in Karachi</span>
+  </div>
+  <div class="bl-trust-item">
+    <span class="bl-trust-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17h4V5H2v12h3"/><path d="M20 17h2v-3.34a4 4 0 0 0-1.17-2.83L19 9h-5"/><circle cx="7.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>
+    </span>
+    <span><strong>Rs. 299 Flat Shipping</strong> All Over Pakistan</span>
+  </div>
+</div>
+<style>
+  .bl-trust-strip {
+    margin: 14px 0 12px;
+    padding: 12px 14px;
+    background: #fff7fa;
+    border: 1px solid #fbcfe8;
+    border-radius: 12px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 12px;
+  }
+  .bl-trust-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #1f2937;
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+  .bl-trust-item strong {
+    color: #831843;
+    font-weight: 700;
+  }
+  .bl-trust-icon {
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: #fce7f3;
+    color: #db2777;
+    display: grid;
+    place-items: center;
+  }
+  .bl-trust-icon svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+  }
+  @media (max-width: 767px) {
+    .bl-trust-strip {
+      grid-template-columns: 1fr;
+      gap: 8px;
+      padding: 11px 12px;
+    }
+    .bl-trust-item {
+      font-size: 13px;
+    }
+  }
+</style>

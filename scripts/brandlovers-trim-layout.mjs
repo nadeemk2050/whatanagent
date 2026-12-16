@@ -104,6 +104,15 @@ after = after.replace(
   `  {% if template contains 'blog' %}\n  <script src="{{ 'masonry.pkgd.min.js' | asset_url }}" defer></script>\n  {% endif %}`
 );
 
+// 9. Prevent indexing of search, cart, customer account, and tag-filtered pages
+//    that Shopify's robots.txt disallows (resolves "Indexed, though blocked by robots").
+if (!/name="robots"\s+content="noindex/i.test(after)) {
+  after = after.replace(
+    /(<link\s+rel="canonical"\s+href="\{\{\s*canonical_url\s*\}\}">[ \t]*\r?\n)/,
+    `$1  {% if template.name == 'search' or template.name == 'cart' or template.directory == 'customers' or current_tags %}\n  <meta name="robots" content="noindex, follow">\n  {% endif %}\n`
+  );
+}
+
 if (after === before) {
   console.log('layout/theme.liquid already trimmed (no changes).');
   console.log('CHANGED_FILES=');
