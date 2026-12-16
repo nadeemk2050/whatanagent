@@ -264,8 +264,10 @@ async function removeStrayEmail() {
 
   const STRAY_EMAIL = 'mllegeorgesand@gmail.com';
   const OLD_PHONE = /\+971[\s-]*50[\s-]*450[\s-]*4831|00971[\s-]*50[\s-]*450[\s-]*4831/g;
-  const TEXT_EXT = /\.(liquid|json)$/i;
-  const keys = (ASSETS.assets || []).map(a => a.key).filter(k => TEXT_EXT.test(k));
+  const TARGET_KEYS = /(^templates\/page\.contact-us|footer|config\/settings_data\.json|linked-options|layout\/theme\.liquid|header)/i;
+  const keys = (ASSETS.assets || []).map(a => a.key).filter(k => TARGET_KEYS.test(k));
+  console.log(`Targeted asset scan: ${keys.length} file(s)`);
+  const FOOTER_NAP = '<p class="bl-footer-nap" style="margin:0;color:#374151;font-size:12.5px;line-height:1.45">Brand Lovers PK · ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan · <a href="https://wa.me/923152504604">+92 315 2504604</a></p>';
   let changed = 0;
 
   for (const key of keys) {
@@ -275,17 +277,37 @@ async function removeStrayEmail() {
       }, key);
       const value = resp?.asset?.value;
       if (typeof value !== 'string') continue;
-      if (value.includes('All Rights Reserved') || value.includes('Original Imported Beauty')) {
-        console.log(`FOOTER CANDIDATE ${key}`);
-        const fi = Math.max(value.indexOf('All Rights Reserved'), value.indexOf('Original Imported Beauty'));
-        console.log('  snippet: ' + value.slice(Math.max(0, fi - 350), fi + 250).replace(/\s+/g, ' ').slice(0, 600));
+
+      let updated = value;
+      let reasons = [];
+      if (updated.includes(STRAY_EMAIL)) {
+        OLD_PHONE.lastIndex = 0;
+        updated = updated.replace(new RegExp(STRAY_EMAIL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), 'info.brandloverspk@gmail.com');
+        reasons.push('stray-email');
       }
-      if (!value.includes(STRAY_EMAIL) && !/\+971[\s-]*50[\s-]*450[\s-]*4831|00971[\s-]*50[\s-]*450[\s-]*4831/i.test(value)) continue;
-      console.log(`MATCH ${key}`);
-      OLD_PHONE.lastIndex = 0;
-      const updated = value
-        .replace(new RegExp(STRAY_EMAIL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), 'info.brandloverspk@gmail.com')
-        .replace(OLD_PHONE, '+92 315 2504604');
+      if (/\+971[\s-]*50[\s-]*450[\s-]*4831|00971[\s-]*50[\s-]*450[\s-]*4831/i.test(updated)) {
+        OLD_PHONE.lastIndex = 0;
+        updated = updated.replace(OLD_PHONE, '+92 315 2504604');
+        reasons.push('old-phone');
+      }
+      if (key === 'sections/footer.liquid' && !updated.includes('ANAM BUILDING')) {
+        const tag = '<p class="bl-footer-tagline">100% Original Imported Beauty Products, Delivered Across Pakistan</p>';
+        if (updated.includes(tag)) {
+          updated = updated.replace(tag, tag + '\n          ' + FOOTER_NAP);
+        } else if (/<p class="text-copyright[^>]*>/.test(updated)) {
+          updated = updated.replace(/(<p class="text-copyright[^>]*>)/, FOOTER_NAP + '\n          $1');
+        } else {
+          updated = updated.replace('</footer>', FOOTER_NAP + '\n</footer>');
+        }
+        reasons.push('footer-nap');
+      }
+      if (key === 'templates/page.contact-us-v2.json') {
+        const pi = updated.indexOf('+92 315 2504604');
+        console.log('CONTACT TEMPLATE PHONE CONTEXT: ' + updated.slice(Math.max(0, pi - 260), pi + 260).replace(/\s+/g, ' '));
+        console.log('CONTACT TEMPLATE HAS ADDRESS: ' + updated.includes('ANAM BUILDING'));
+      }
+      if (!reasons.length) continue;
+      console.log(`MATCH ${key} (${reasons.join(',')})`);
       const put = await restJson(`https://${STORE}/admin/api/${API_VERSION}/themes/${mainTheme.id}/assets.json`, {
         method: 'PUT',
         headers: {
@@ -296,7 +318,7 @@ async function removeStrayEmail() {
       }, `PUT ${key}`);
       if (put.errors) throw new Error(JSON.stringify(put.errors));
       changed++;
-      console.log(`REPLACED stray email/old phone in ${key}`);
+      console.log(`REPLACED ${reasons.join('+')} in ${key}`);
     } catch (e) {
       console.error(`SCAN FAILED ${key}: ${e.message}`);
     }
