@@ -37,6 +37,24 @@ async function gql(query, variables) {
 }
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+async function restJson(url, opts = {}, label = '') {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await sleep(1200);
+    const res = await fetch(url, opts);
+    if (res.status === 429 || res.status === 430) {
+      const wait = Number(res.headers.get('Retry-After') || 3);
+      await sleep((wait + 1) * 1000);
+      continue;
+    }
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(`${label || url} returned non-JSON (HTTP ${res.status}): ${text.slice(0, 160)}`);
+    }
+  }
+  throw new Error(`rate limited after retries: ${label || url}`);
+}
 const CONTACT = `Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan. WhatsApp +92 315 2504604 or email info.brandloverspk@gmail.com`;
 
 async function updateContactPage() {
@@ -233,52 +251,55 @@ async function updateOrganizationSchema() {
 
 async function removeStrayEmail() {
   // Scanning live theme assets via REST API
-  const THEMES_QUERY = `GET /admin/api/${API_VERSION}/themes.json`;
-  const themes = await fetch(`https://${STORE}/admin/api/${API_VERSION}/themes.json`, {
+  const themes = await restJson(`https://${STORE}/admin/api/${API_VERSION}/themes.json`, {
     headers: { 'X-Shopify-Access-Token': token }
-  }).then(r => r.json());
+  }, 'themes');
   const mainTheme = themes.themes.find(t => t.role === 'main');
   if (!mainTheme) throw new Error('Main theme not found');
 
   // List all assets
-  const ASSETS = await fetch(`https://${STORE}/admin/api/${API_VERSION}/themes/${mainTheme.id}/assets.json`, {
+  const ASSETS = await restJson(`https://${STORE}/admin/api/${API_VERSION}/themes/${mainTheme.id}/assets.json`, {
     headers: { 'X-Shopify-Access-Token': token }
-  }).then(r => r.json());
+  }, 'assets');
 
   const STRAY_EMAIL = 'mllegeorgesand@gmail.com';
   const OLD_PHONE = /\+971[\s-]*50[\s-]*450[\s-]*4831|00971[\s-]*50[\s-]*450[\s-]*4831/g;
-  const TEXT_EXT = /\.(liquid|json|css|js|html)$/i;
+  const TEXT_EXT = /\.(liquid|json)$/i;
   const keys = (ASSETS.assets || []).map(a => a.key).filter(k => TEXT_EXT.test(k));
   let changed = 0;
 
   for (const key of keys) {
     try {
-      const resp = await fetch(`https://${STORE}/admin/api/${API_VERSION}/themes/${mainTheme.id}/assets.json?asset[key]=${encodeURIComponent(key)}`, {
+      const resp = await restJson(`https://${STORE}/admin/api/${API_VERSION}/themes/${mainTheme.id}/assets.json?asset[key]=${encodeURIComponent(key)}`, {
         headers: { 'X-Shopify-Access-Token': token }
-      }).then(r => r.json());
+      }, key);
       const value = resp?.asset?.value;
       if (typeof value !== 'string') continue;
+      if (value.includes('All Rights Reserved') || value.includes('Original Imported Beauty')) {
+        console.log(`FOOTER CANDIDATE ${key}`);
+        const fi = Math.max(value.indexOf('All Rights Reserved'), value.indexOf('Original Imported Beauty'));
+        console.log('  snippet: ' + value.slice(Math.max(0, fi - 350), fi + 250).replace(/\s+/g, ' ').slice(0, 600));
+      }
       if (!value.includes(STRAY_EMAIL) && !/\+971[\s-]*50[\s-]*450[\s-]*4831|00971[\s-]*50[\s-]*450[\s-]*4831/i.test(value)) continue;
       console.log(`MATCH ${key}`);
       OLD_PHONE.lastIndex = 0;
       const updated = value
         .replace(new RegExp(STRAY_EMAIL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), 'info.brandloverspk@gmail.com')
         .replace(OLD_PHONE, '+92 315 2504604');
-      const put = await fetch(`https://${STORE}/admin/api/${API_VERSION}/themes/${mainTheme.id}/assets.json`, {
+      const put = await restJson(`https://${STORE}/admin/api/${API_VERSION}/themes/${mainTheme.id}/assets.json`, {
         method: 'PUT',
         headers: {
           'X-Shopify-Access-Token': token,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({ asset: { key, value: updated } })
-      }).then(r => r.json());
+      }, `PUT ${key}`);
       if (put.errors) throw new Error(JSON.stringify(put.errors));
       changed++;
       console.log(`REPLACED stray email/old phone in ${key}`);
     } catch (e) {
       console.error(`SCAN FAILED ${key}: ${e.message}`);
     }
-    await sleep(650);
   }
   console.log(`Stray email scan complete, ${changed} asset(s) updated.`);
 }
