@@ -8,6 +8,7 @@ import { pushLocalProducts, syncNote, createWebsiteProduct, deleteWebsiteProduct
 import { logProductActivity } from "../../connectivity/productLog";
 import { optimizeProductFields } from "../../connectivity/productOptimize";
 import { MAX_PRODUCT_IMAGES, prepareProductImages, productImagesOf, preparedImagePayload } from "../../connectivity/productImages";
+import { findProductNameMatches } from "../../connectivity/productDuplicates";
 import { normaliseProductName } from "../../utils/productName";
 import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt, FaImage } from "react-icons/fa";
 
@@ -54,6 +55,13 @@ function ProductImagesField({ images, onPick, onRemove, disabled = false, busy =
             </p>
         </div>
     );
+}
+
+function similarNameMessage(name, matches, action = "add") {
+    const listed = matches.slice(0, 3).map((match) => `"${match.product.name}"`).join(", ");
+    const more = matches.length > 3 ? ` and ${matches.length - 3} more` : "";
+    const verb = action === "edit" ? "save" : "add";
+    return `A product with a similar name already exists: ${listed}${more}. Do you still want to ${verb} "${name}"?`;
 }
 
 export default function ManageProductsModal({ isOpen, onClose, isOverlay = false, autoCloseOnAdd = false }) {
@@ -215,10 +223,23 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         const name = normaliseProductName(newProductName.trim());
         if (!name) return showMessageBox("Input Error", "Product name cannot be empty.");
 
-        if (products.some(p => p.name.toLowerCase() === name.toLowerCase())) {
-            return showMessageBox("Duplicate Product", "A product with this name already exists.");
+        const matches = findProductNameMatches(name, products);
+        const exact = matches.find((match) => match.kind === "exact");
+        if (exact) {
+            return showMessageBox("Duplicate Product", `A product named "${exact.product.name}" already exists.`);
         }
+        if (matches.length) {
+            return showMessageBox(
+                "Similar Product Found",
+                similarNameMessage(name, matches, "add"),
+                "confirm",
+                () => { runAddProduct(name); },
+            );
+        }
+        return runAddProduct(name);
+    }
 
+    async function runAddProduct(name) {
         const productsPath = `artifacts/${appId}/users/${targetScope}/products`;
 
         const startedAt = startOptimizeProgress(name);
@@ -359,14 +380,28 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         if (!editingProduct) return;
         const name = normaliseProductName(editName.trim(), editingProduct.vendor || "");
         if (!name) return showMessageBox("Input Error", "Product name cannot be empty.");
-        if (products.some(p => p.id !== editingProduct.id && p.name.toLowerCase() === name.toLowerCase())) {
-            return showMessageBox("Duplicate Product", "A product with this name already exists.");
-        }
         const rawPrice = editPrice.trim();
         const price = rawPrice === "" ? undefined : Number(rawPrice);
         if (price !== undefined && (!Number.isFinite(price) || price < 0)) {
             return showMessageBox("Input Error", "Enter a valid non-negative price.");
         }
+        const matches = findProductNameMatches(name, products, { excludeId: editingProduct.id });
+        const exact = matches.find((match) => match.kind === "exact");
+        if (exact) {
+            return showMessageBox("Duplicate Product", `A product named "${exact.product.name}" already exists.`);
+        }
+        if (matches.length) {
+            return showMessageBox(
+                "Similar Product Found",
+                similarNameMessage(name, matches, "edit"),
+                "confirm",
+                () => { applyProductEdit(name, price); },
+            );
+        }
+        return applyProductEdit(name, price);
+    }
+
+    async function applyProductEdit(name, price) {
         setImageBusy(true);
         try {
             const newPayloads = editNewImages
