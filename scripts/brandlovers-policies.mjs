@@ -1,5 +1,7 @@
-// Brand Lovers PK — write the store's legal policies (privacy, refund, shipping, terms).
-// Run in GitHub Actions where BRANDLOVERS_CLIENT_ID + BRANDLOVERS_CLIENT_SECRET exist.
+/**
+ * Brand Lovers PK — update legal policies with full NAP
+ * Run in GitHub Actions where BRANDLOVERS_CLIENT_ID + BRANDLOVERS_CLIENT_SECRET exist.
+ */
 const API_VERSION = '2026-10';
 const STORE = (process.env.BRANDLOVERS_STORE_URL || 'brandloversofficial.myshopify.com').replace(/^https?:\/\//, '').replace(/\/+$/, '');
 const CLIENT_ID = String(process.env.BRANDLOVERS_CLIENT_ID || '').trim();
@@ -19,6 +21,7 @@ async function getToken() {
   return json.access_token;
 }
 const token = await getToken();
+
 async function gql(query, variables) {
   const res = await fetch(`https://${STORE}/admin/api/${API_VERSION}/graphql.json`, {
     method: 'POST',
@@ -40,7 +43,7 @@ mutation ShopPolicyUpdate($shopPolicy: ShopPolicyInput!) {
   }
 }`;
 
-const CONTACT = 'WhatsApp +92 315 2504604 or email info.brandloverspk@gmail.com';
+const CONTACT = `Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan. WhatsApp +92 315 2504604 or email info.brandloverspk@gmail.com`;
 
 const POLICIES = [
   {
@@ -67,8 +70,7 @@ const POLICIES = [
 <h2>Your rights</h2>
 <p>You can ask to access, correct or delete your personal information, or withdraw marketing consent, by contacting ${CONTACT}. We will respond as required by applicable law.</p>
 <h2>Changes</h2>
-<p>We may update this policy from time to time. The latest version will always be posted on this page.</p>
-<p>Contact: ${CONTACT}.</p>`
+<p>We may update this policy from time to time. The latest version will always be posted on this page.</p>`
   },
   {
     type: 'REFUND_POLICY',
@@ -90,7 +92,7 @@ const POLICIES = [
 <p>You can request cancellation before your order is dispatched by contacting us on WhatsApp. Once an order has been handed to the courier it cannot be cancelled; please use the returns process instead.</p>
 <h2>Non-returnable items</h2>
 <p>Sale or clearance items are final sale unless damaged or faulty. Promotional items must be returned with the product.</p>
-<p>Contact: ${CONTACT}.</p>`
+<p>${CONTACT}</p>`
   },
   {
     type: 'SHIPPING_POLICY',
@@ -113,7 +115,7 @@ const POLICIES = [
 </ul>
 <h2>Damage or missing items</h2>
 <p>If your parcel arrives damaged or any item is missing, contact us on WhatsApp within 48 hours of delivery with photos of the outer packaging and contents so we can resolve it quickly.</p>
-<p>Contact: ${CONTACT}.</p>`
+<p>${CONTACT}</p>`
   },
   {
     type: 'TERMS_OF_SERVICE',
@@ -137,7 +139,7 @@ const POLICIES = [
 <p>To the extent permitted by law, Brand Lovers PK is not liable for indirect or consequential losses arising from use of this website. Nothing in these terms limits rights you have under applicable consumer law.</p>
 <h2>Governing law</h2>
 <p>These terms are governed by the laws of Pakistan. Any dispute will be subject to the competent courts in Karachi, Pakistan.</p>
-<p>Contact: ${CONTACT}.</p>`
+<p>${CONTACT}</p>`
   }
 ];
 

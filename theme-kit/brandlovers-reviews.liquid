@@ -369,7 +369,7 @@
   loadReviews();
 })();
 </script>
-{% elsif template.name == 'index' %}
+{% elsif template.name == 'index' or template.name == 'collection' or template.name == 'search' %}
 <style>
   .bl-card-rating { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #374151; margin: 4px 0 2px; line-height: 1.2; }
   .bl-card-rating .stars { color: #f59e0b; letter-spacing: .5px; font-size: 12.5px; }
@@ -383,13 +383,13 @@
   for (const a of cards) {
     const m = (a.getAttribute('href') || '').match(/\/products\/([^?#]+)/);
     if (!m) continue;
-    const card = a.closest('.bl-fast-card, .product-item-v1, .item-product, article, .grid__item');
+    const card = a.closest('.bl-fast-product-card, .bl-fast-card, .product-item-v1, .product-grid-item, .item-product, article, .grid__item');
     if (!card || card.querySelector('.bl-card-rating')) continue;
     const h = m[1];
     if (!byHandle.has(h)) byHandle.set(h, []);
     byHandle.get(h).push(card);
   }
-  const handles = Array.from(byHandle.keys()).slice(0, 40);
+  const handles = Array.from(byHandle.keys()).slice(0, 60);
   if (!handles.length) return;
   fetch(`${API_SUMMARY}?handles=${encodeURIComponent(handles.join(','))}`)
     .then((r) => r.json())
@@ -400,7 +400,7 @@
         const stars = '★'.repeat(Math.round(info.average)) + '☆'.repeat(5 - Math.round(info.average));
         for (const card of byHandle.get(h) || []) {
           if (card.querySelector('.bl-card-rating')) continue;
-          const anchor = card.querySelector('.bl-fast-card-title, .title-product, h3, h4, .bl-fast-card-price, .price-product');
+          const anchor = card.querySelector('.bl-fast-product-info strong, .bl-fast-card-title, .title-product, h4, h3, .bl-fast-card-price, .price-product');
           if (!anchor) continue;
           const badge = document.createElement('div');
           badge.className = 'bl-card-rating';
