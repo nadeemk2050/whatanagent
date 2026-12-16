@@ -1,0 +1,415 @@
+{% comment %}
+  Brand Lovers PK — Customer Reviews (Colorshow-style summary, Roman Urdu + English
+  reviews, customer photo upload, and main-page product card star badges).
+  Backend: https://whatanagent.duckdns.org/api/bl/reviews
+{% endcomment %}
+{% if template.name == 'product' %}
+<section id="bl-reviews-section" class="bl-rev-wrap" data-handle="{{ product.handle | escape }}">
+  <div class="bl-rev-inner">
+    <h2 class="bl-rev-heading">Customer Reviews</h2>
+
+    <div class="bl-rev-summary">
+      <div class="bl-rev-score-col">
+        <div class="bl-rev-stars-big" id="blRevAvgStars" aria-label="Average rating">★★★★★</div>
+        <div class="bl-rev-score-line"><strong id="blRevAvgNum">—</strong> <span>out of 5</span></div>
+        <div class="bl-rev-count-line" id="blRevTotalText">Loading reviews…</div>
+      </div>
+
+      <div class="bl-rev-bars-col" id="blRevBars">
+        {% for s in (1..5) reversed %}
+        <button type="button" class="bl-rev-bar-row" data-filter-star="{{ s }}">
+          <span class="bl-rev-bar-stars">{% for i in (1..5) %}{% if i <= s %}★{% else %}☆{% endif %}{% endfor %}</span>
+          <span class="bl-rev-bar-track"><span class="bl-rev-bar-fill" data-bar="{{ s }}" style="width:0%"></span></span>
+          <span class="bl-rev-bar-num" data-bar-count="{{ s }}">0</span>
+        </button>
+        {% endfor %}
+        <button type="button" class="bl-rev-see-all" id="blRevResetFilter" hidden>See all reviews</button>
+      </div>
+
+      <div class="bl-rev-cta-col">
+        <button type="button" class="bl-rev-write-btn" id="blRevToggleForm">Write a review</button>
+      </div>
+    </div>
+
+    <form id="blRevForm" class="bl-rev-form" hidden>
+      <div class="bl-rev-form-head">
+        <strong>Write a Customer Review</strong>
+        <span>English or Roman Urdu — both welcome!</span>
+      </div>
+      <div class="bl-rev-form-grid">
+        <label class="bl-rev-field">
+          <span>Your Rating *</span>
+          <div class="bl-rev-star-picker" id="blRevPicker" role="radiogroup" aria-label="Select rating">
+            {% for i in (1..5) %}
+            <button type="button" class="bl-rev-pick-star active" data-val="{{ i }}" aria-label="{{ i }} stars">★</button>
+            {% endfor %}
+          </div>
+          <input type="hidden" id="blRevRating" value="5">
+        </label>
+        <label class="bl-rev-field">
+          <span>Your Name *</span>
+          <input type="text" id="blRevName" placeholder="e.g. Ayesha K." maxlength="60" required>
+        </label>
+        <label class="bl-rev-field">
+          <span>City</span>
+          <input type="text" id="blRevCity" placeholder="e.g. Karachi / Lahore" maxlength="40">
+        </label>
+      </div>
+      <label class="bl-rev-field">
+        <span>Review Title</span>
+        <input type="text" id="blRevTitle" placeholder="e.g. 100% original product!" maxlength="120">
+      </label>
+      <label class="bl-rev-field">
+        <span>Your Review *</span>
+        <textarea id="blRevBody" rows="3" placeholder="Share your experience in English or Roman Urdu..." maxlength="1500" required></textarea>
+      </label>
+      <div class="bl-rev-field">
+        <span>Add Photos (optional, up to 3)</span>
+        <label class="bl-rev-upload-box">
+          <input type="file" id="blRevPhotos" accept="image/*" multiple>
+          <span>📷 Choose product photos</span>
+        </label>
+        <div class="bl-rev-previews" id="blRevPreviews"></div>
+      </div>
+      <div class="bl-rev-form-actions">
+        <button type="submit" class="bl-rev-submit-btn" id="blRevSubmitBtn">Submit Review</button>
+        <span class="bl-rev-status" id="blRevStatus" role="status"></span>
+      </div>
+    </form>
+
+    <div class="bl-rev-toolbar">
+      <span class="bl-rev-tab active">Reviews (<span id="blRevTabCount">0</span>)</span>
+      <select id="blRevSort" aria-label="Sort reviews">
+        <option value="recent">Most Recent</option>
+        <option value="highest">Highest Rating</option>
+        <option value="lowest">Lowest Rating</option>
+        <option value="photos">With Photos</option>
+      </select>
+    </div>
+
+    <div id="blRevList" class="bl-rev-list"></div>
+  </div>
+</section>
+
+<div id="blRevLightbox" class="bl-rev-lightbox" hidden>
+  <button type="button" class="bl-rev-lb-close" aria-label="Close photo">×</button>
+  <img id="blRevLbImg" src="" alt="Customer review photo">
+</div>
+
+<style>
+  .bl-rev-wrap { max-width: 1180px; margin: 28px auto 40px; padding: 0 16px; font-family: 'Plus Jakarta Sans', -apple-system, sans-serif; }
+  .bl-rev-inner { background: #fff; border: 1px solid #f3e8ee; border-radius: 16px; padding: 26px 24px; }
+  .bl-rev-heading { text-align: center; font-size: 22px; font-weight: 700; color: #111827; margin: 0 0 22px; }
+  .bl-rev-summary { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 20px; align-items: center; padding-bottom: 22px; border-bottom: 1px solid #f1f5f9; }
+  .bl-rev-score-col { text-align: center; }
+  .bl-rev-stars-big { color: #111827; font-size: 20px; letter-spacing: 2px; margin-bottom: 4px; }
+  .bl-rev-score-line { font-size: 15px; color: #374151; }
+  .bl-rev-score-line strong { font-size: 18px; color: #111827; }
+  .bl-rev-count-line { font-size: 13px; color: #6b7280; margin-top: 2px; }
+  .bl-rev-bars-col { display: flex; flex-direction: column; gap: 5px; border-left: 1px solid #f1f5f9; border-right: 1px solid #f1f5f9; padding: 0 22px; }
+  .bl-rev-bar-row { display: grid; grid-template-columns: 78px 1fr 28px; align-items: center; gap: 8px; background: none; border: 0; padding: 2px 4px; cursor: pointer; text-align: left; border-radius: 6px; }
+  .bl-rev-bar-row:hover, .bl-rev-bar-row.active { background: #fff7fa; }
+  .bl-rev-bar-stars { font-size: 12px; color: #111827; letter-spacing: 1px; }
+  .bl-rev-bar-track { height: 9px; background: #e5e7eb; border-radius: 999px; overflow: hidden; }
+  .bl-rev-bar-fill { display: block; height: 100%; background: #4b5563; border-radius: 999px; transition: width .25s ease; }
+  .bl-rev-bar-num { font-size: 12px; color: #6b7280; text-align: right; }
+  .bl-rev-see-all { align-self: center; margin-top: 4px; background: none; border: 0; color: #db2777; font-size: 12.5px; font-weight: 600; text-decoration: underline; cursor: pointer; }
+  .bl-rev-cta-col { display: flex; justify-content: center; }
+  .bl-rev-write-btn { background: #fff; color: #111827; border: 1.5px solid #111827; border-radius: 999px; padding: 10px 26px; font-size: 14px; font-weight: 700; cursor: pointer; transition: all .15s ease; }
+  .bl-rev-write-btn:hover { background: #111827; color: #fff; }
+  .bl-rev-form { margin-top: 20px; padding: 18px; background: #fff7fa; border: 1px solid #fbcfe8; border-radius: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .bl-rev-form-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .bl-rev-form-head span { font-size: 12.5px; color: #831843; }
+  .bl-rev-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .bl-rev-field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; color: #1f2937; margin: 0; }
+  .bl-rev-field input[type="text"], .bl-rev-field textarea { border: 1px solid #e5e7eb; border-radius: 8px; padding: 9px 11px; font-size: 13.5px; background: #fff; font-weight: 400; width: 100%; }
+  .bl-rev-star-picker { display: flex; gap: 4px; }
+  .bl-rev-pick-star { background: none; border: 0; font-size: 22px; color: #d1d5db; cursor: pointer; padding: 0 2px; line-height: 1; }
+  .bl-rev-pick-star.active { color: #f59e0b; }
+  .bl-rev-upload-box { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; background: #fff; border: 1px dashed #ec4899; border-radius: 8px; cursor: pointer; font-size: 13px; color: #831843; width: fit-content; }
+  .bl-rev-upload-box input { display: none; }
+  .bl-rev-previews { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .bl-rev-previews img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid #fbcfe8; }
+  .bl-rev-form-actions { display: flex; align-items: center; gap: 12px; }
+  .bl-rev-submit-btn { background: #ec4899; color: #fff; border: 0; border-radius: 999px; padding: 10px 22px; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+  .bl-rev-submit-btn:hover { background: #db2777; }
+  .bl-rev-status { font-size: 13px; color: #374151; }
+  .bl-rev-toolbar { display: flex; justify-content: space-between; align-items: center; margin: 18px 0 12px; padding-bottom: 10px; border-bottom: 1px solid #f1f5f9; }
+  .bl-rev-tab { background: #f3f4f6; color: #111827; padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+  #blRevSort { border: 1px solid #e5e7eb; border-radius: 8px; padding: 6px 10px; font-size: 13px; background: #fff; }
+  .bl-rev-list { display: flex; flex-direction: column; gap: 14px; }
+  .bl-rev-card { padding: 14px 4px; border-bottom: 1px solid #f3f4f6; }
+  .bl-rev-card:last-child { border-bottom: 0; }
+  .bl-rev-card-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 4px; }
+  .bl-rev-author { font-size: 13.5px; font-weight: 700; color: #111827; }
+  .bl-rev-city { font-weight: 500; color: #6b7280; font-size: 12.5px; }
+  .bl-rev-date { font-size: 12px; color: #9ca3af; }
+  .bl-rev-card-stars { color: #111827; font-size: 14px; letter-spacing: 1px; margin-bottom: 4px; }
+  .bl-rev-card-title { font-size: 14px; font-weight: 700; color: #111827; margin: 0 0 4px; }
+  .bl-rev-card-body { font-size: 13.5px; color: #374151; line-height: 1.5; margin: 0; }
+  .bl-rev-card-photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .bl-rev-card-photos img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid #e5e7eb; cursor: zoom-in; }
+  .bl-rev-title-badge { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 13px; color: #111827; text-decoration: none; cursor: pointer; }
+  .bl-rev-title-badge .stars { color: #f59e0b; letter-spacing: 1px; }
+  .bl-rev-lightbox { position: fixed; inset: 0; z-index: 10060; background: rgba(17,24,39,.82); display: grid; place-items: center; padding: 20px; }
+  .bl-rev-lightbox[hidden] { display: none; }
+  .bl-rev-lightbox img { max-width: 92vw; max-height: 86vh; border-radius: 12px; }
+  .bl-rev-lb-close { position: absolute; top: 18px; right: 22px; width: 38px; height: 38px; border-radius: 50%; border: 0; background: #fff; font-size: 24px; cursor: pointer; }
+  @media (max-width: 767px) {
+    .bl-rev-inner { padding: 18px 14px; }
+    .bl-rev-summary { grid-template-columns: 1fr; gap: 14px; }
+    .bl-rev-bars-col { border-left: 0; border-right: 0; border-top: 1px solid #f1f5f9; border-bottom: 1px solid #f1f5f9; padding: 12px 0; }
+    .bl-rev-form-grid { grid-template-columns: 1fr; }
+  }
+</style>
+
+<script>
+(() => {
+  const API = 'https://whatanagent.duckdns.org/api/bl/reviews';
+  const root = document.getElementById('bl-reviews-section');
+  if (!root) return;
+  const handle = root.dataset.handle;
+  let allReviews = [];
+  let activeStar = 0;
+  let pendingImages = [];
+
+  const esc = (v) => String(v || '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  const starsHtml = (n) => '★'.repeat(Math.round(n)) + '☆'.repeat(5 - Math.round(n));
+
+  function resizeFile(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const max = 1000;
+          let w = img.width, h = img.height;
+          if (w > max || h > max) {
+            if (w >= h) { h = Math.round(h * max / w); w = max; }
+            else { w = Math.round(w * max / h); h = max; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.onerror = () => resolve(null);
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderSummary(avg, count, counts) {
+    document.getElementById('blRevAvgNum').textContent = count ? avg.toFixed(2) : '0.00';
+    document.getElementById('blRevAvgStars').textContent = count ? starsHtml(avg) : '☆☆☆☆☆';
+    document.getElementById('blRevTotalText').textContent = count ? `Based on ${count} reviews` : 'Be the first to review this item';
+    document.getElementById('blRevTabCount').textContent = String(count);
+    for (let s = 1; s <= 5; s++) {
+      const c = (counts && counts[s]) || 0;
+      const pct = count ? Math.round((c / count) * 100) : 0;
+      const fill = root.querySelector(`[data-bar="${s}"]`);
+      const num = root.querySelector(`[data-bar-count="${s}"]`);
+      if (fill) fill.style.width = `${pct}%`;
+      if (num) num.textContent = String(c);
+    }
+
+    // Inject compact star badge below product title once.
+    if (count && !document.querySelector('.bl-rev-title-badge')) {
+      const titleEl = document.querySelector('.product-title, h1.title_prod, .detail-info h1, .product-info h1');
+      if (titleEl) {
+        const badge = document.createElement('a');
+        badge.href = '#bl-reviews-section';
+        badge.className = 'bl-rev-title-badge';
+        badge.innerHTML = `<span class="stars">${starsHtml(avg)}</span><span>${avg.toFixed(1)} (${count} reviews)</span>`;
+        titleEl.insertAdjacentElement('afterend', badge);
+      }
+    }
+  }
+
+  function renderList() {
+    const sort = document.getElementById('blRevSort').value;
+    let items = activeStar ? allReviews.filter((r) => Number(r.rating) === activeStar) : allReviews.slice();
+    if (sort === 'highest') items.sort((a, b) => b.rating - a.rating);
+    else if (sort === 'lowest') items.sort((a, b) => a.rating - b.rating);
+    else if (sort === 'photos') items = items.filter((r) => Array.isArray(r.images) && r.images.length > 0);
+    else items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+
+    const listEl = document.getElementById('blRevList');
+    if (!items.length) {
+      listEl.innerHTML = '<p style="color:#6b7280;font-size:13.5px;margin:8px 0;">No reviews match this filter yet.</p>';
+      return;
+    }
+    listEl.innerHTML = items.map((r) => {
+      const d = r.createdAt ? new Date(r.createdAt).toLocaleDateString('en-PK', { year:'numeric', month:'short', day:'numeric' }) : '';
+      const photos = (r.images || []).map((u) => `<img src="${esc(u)}" alt="Customer photo" loading="lazy">`).join('');
+      return `
+        <article class="bl-rev-card">
+          <div class="bl-rev-card-top">
+            <div class="bl-rev-author">${esc(r.name)}${r.city ? ` <span class="bl-rev-city">· ${esc(r.city)}</span>` : ''}</div>
+            <div class="bl-rev-date">${esc(d)}</div>
+          </div>
+          <div class="bl-rev-card-stars">${starsHtml(r.rating)}</div>
+          <h3 class="bl-rev-card-title">${esc(r.title)}</h3>
+          <p class="bl-rev-card-body">${esc(r.body)}</p>
+          ${photos ? `<div class="bl-rev-card-photos">${photos}</div>` : ''}
+        </article>`;
+    }).join('');
+  }
+
+  async function loadReviews() {
+    try {
+      const res = await fetch(`${API}?handle=${encodeURIComponent(handle)}`);
+      const data = await res.json();
+      if (!data.ok) return;
+      allReviews = data.reviews || [];
+      renderSummary(data.average || 0, data.count || 0, data.counts || {});
+      renderList();
+    } catch (_) {}
+  }
+
+  // Events
+  document.getElementById('blRevToggleForm').addEventListener('click', () => {
+    const f = document.getElementById('blRevForm');
+    f.hidden = !f.hidden;
+  });
+
+  document.getElementById('blRevPicker').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-val]');
+    if (!btn) return;
+    const val = Number(btn.dataset.val);
+    document.getElementById('blRevRating').value = String(val);
+    root.querySelectorAll('.bl-rev-pick-star').forEach((s) => {
+      s.classList.toggle('active', Number(s.dataset.val) <= val);
+    });
+  });
+
+  document.getElementById('blRevPhotos').addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []).slice(0, 3);
+    const prev = document.getElementById('blRevPreviews');
+    prev.innerHTML = '';
+    pendingImages = [];
+    for (const f of files) {
+      const dataUrl = await resizeFile(f);
+      if (dataUrl) {
+        pendingImages.push(dataUrl);
+        const img = document.createElement('img');
+        img.src = dataUrl;
+        prev.appendChild(img);
+      }
+    }
+  });
+
+  document.getElementById('blRevForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('blRevSubmitBtn');
+    const status = document.getElementById('blRevStatus');
+    btn.disabled = true;
+    status.textContent = 'Submitting...';
+    try {
+      const res = await fetch(API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          handle,
+          name: document.getElementById('blRevName').value.trim(),
+          city: document.getElementById('blRevCity').value.trim(),
+          rating: Number(document.getElementById('blRevRating').value),
+          title: document.getElementById('blRevTitle').value.trim(),
+          body: document.getElementById('blRevBody').value.trim(),
+          images: pendingImages
+        })
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || 'Failed');
+      allReviews.unshift(data.review);
+      renderSummary(data.average, data.count, data.counts);
+      renderList();
+      e.target.reset();
+      pendingImages = [];
+      document.getElementById('blRevPreviews').innerHTML = '';
+      document.getElementById('blRevForm').hidden = true;
+      status.textContent = 'Thank you! Your review is live.';
+    } catch (err) {
+      status.textContent = err.message || 'Could not submit review.';
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('blRevBars').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-filter-star]');
+    if (!row) return;
+    activeStar = Number(row.dataset.filterStar);
+    root.querySelectorAll('.bl-rev-bar-row').forEach((r) => r.classList.toggle('active', Number(r.dataset.filterStar) === activeStar));
+    document.getElementById('blRevResetFilter').hidden = false;
+    renderList();
+  });
+
+  document.getElementById('blRevResetFilter').addEventListener('click', () => {
+    activeStar = 0;
+    root.querySelectorAll('.bl-rev-bar-row').forEach((r) => r.classList.remove('active'));
+    document.getElementById('blRevResetFilter').hidden = true;
+    renderList();
+  });
+
+  document.getElementById('blRevSort').addEventListener('change', renderList);
+
+  const lb = document.getElementById('blRevLightbox');
+  document.getElementById('blRevList').addEventListener('click', (e) => {
+    if (e.target.tagName === 'IMG' && e.target.closest('.bl-rev-card-photos')) {
+      document.getElementById('blRevLbImg').src = e.target.src;
+      lb.hidden = false;
+    }
+  });
+  lb.addEventListener('click', (e) => {
+    if (e.target === lb || e.target.classList.contains('bl-rev-lb-close')) lb.hidden = true;
+  });
+
+  loadReviews();
+})();
+</script>
+{% elsif template.name == 'index' %}
+<style>
+  .bl-card-rating { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #374151; margin: 4px 0 2px; line-height: 1.2; }
+  .bl-card-rating .stars { color: #f59e0b; letter-spacing: .5px; font-size: 12.5px; }
+  .bl-card-rating .cnt { color: #6b7280; font-size: 11.5px; }
+</style>
+<script>
+(() => {
+  const API_SUMMARY = 'https://whatanagent.duckdns.org/api/bl/reviews/summary';
+  const cards = Array.from(document.querySelectorAll('a[href*="/products/"]'));
+  const byHandle = new Map();
+  for (const a of cards) {
+    const m = (a.getAttribute('href') || '').match(/\/products\/([^?#]+)/);
+    if (!m) continue;
+    const card = a.closest('.bl-fast-card, .product-item-v1, .item-product, article, .grid__item');
+    if (!card || card.querySelector('.bl-card-rating')) continue;
+    const h = m[1];
+    if (!byHandle.has(h)) byHandle.set(h, []);
+    byHandle.get(h).push(card);
+  }
+  const handles = Array.from(byHandle.keys()).slice(0, 40);
+  if (!handles.length) return;
+  fetch(`${API_SUMMARY}?handles=${encodeURIComponent(handles.join(','))}`)
+    .then((r) => r.json())
+    .then((data) => {
+      if (!data.ok || !data.summaries) return;
+      for (const [h, info] of Object.entries(data.summaries)) {
+        if (!info || !info.count) continue;
+        const stars = '★'.repeat(Math.round(info.average)) + '☆'.repeat(5 - Math.round(info.average));
+        for (const card of byHandle.get(h) || []) {
+          if (card.querySelector('.bl-card-rating')) continue;
+          const anchor = card.querySelector('.bl-fast-card-title, .title-product, h3, h4, .bl-fast-card-price, .price-product');
+          if (!anchor) continue;
+          const badge = document.createElement('div');
+          badge.className = 'bl-card-rating';
+          badge.innerHTML = `<span class="stars">${stars}</span><span>${info.average.toFixed(1)}</span><span class="cnt">(${info.count})</span>`;
+          anchor.insertAdjacentElement('afterend', badge);
+        }
+      }
+    })
+    .catch(() => {});
+})();
+</script>
+{% endif %}
