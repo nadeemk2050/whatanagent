@@ -485,6 +485,43 @@ export function websiteUrlFor(siteBase, product = {}) {
   return `${base}/products/${encodeURIComponent(handle)}`;
 }
 
+const DATA_URL_RE = /^data:([^;,]+)?;base64,(.*)$/i;
+
+/** Raw base64 for Shopify's image `attachment` field (any data URL prefix removed). */
+export function imageAttachmentFromValue(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const match = DATA_URL_RE.exec(text);
+  return String(match ? match[2] : text).trim();
+}
+
+/**
+ * One Shopify image descriptor from a stored image value. Accepts a URL string,
+ * a data URL, a prepared `{ attachment, filename, alt }` upload or a local
+ * `{ src, alt }` pair. Returns null when there is nothing usable to send.
+ */
+export function buildImagePayload(image, fallbackAlt = "") {
+  if (!image) return null;
+  const source = typeof image === "string" ? { src: image } : image;
+  if (!source || typeof source !== "object") return null;
+  const alt = String(source.alt || source.altText || fallbackAlt || "").trim();
+  const raw = String(source.attachment || source.image || source.dataUrl || "").trim();
+  const src = String(source.src || source.url || "").trim();
+  if (src && DATA_URL_RE.test(src)) return buildImagePayload({ ...source, attachment: src, src: "" }, alt);
+  const value = raw;
+  if (value) {
+    const attachment = imageAttachmentFromValue(value);
+    if (!attachment) return null;
+    const providedName = String(source.filename || source.name || "").trim();
+    if (providedName) return { attachment, filename: providedName, ...(alt ? { alt } : {}) };
+    const mime = (DATA_URL_RE.exec(value) || [])[1] || "";
+    const ext = /png/i.test(mime) ? "png" : /webp/i.test(mime) ? "webp" : "jpg";
+    return { attachment, filename: `${slugId(alt || "product")}.${ext}`, ...(alt ? { alt } : {}) };
+  }
+  if (src && /^https?:\/\//i.test(src)) return { src, ...(alt ? { alt } : {}) };
+  return null;
+}
+
 /**
  * Shopify payload for a brand-new product created from a stock row (manual or
  * from the cosmetics catalogue). Only defined fields are sent, and the price is
@@ -493,10 +530,13 @@ export function websiteUrlFor(siteBase, product = {}) {
 export function buildWebsiteProductPayload({
   title, sku = "", barcode = "", price = "", descriptionHtml = "", vendor = "",
   productType = "", tags = "", imageUrl = "", imageAttachment = "", imageFilename = "",
+  images = null,
 } = {}) {
   const name = String(title || "").trim();
   if (!name) throw new Error("A product title is required.");
-  const variant = { price: budgetPrice(price) };
+  // Keep inventory tracking on: the storefront only shows a stock number for a
+  // tracked variant, and OTACCOUNT owns the quantity pushed to it afterwards.
+  const variant = { price: budgetPrice(price), inventory_management: "shopify" };
   if (sku) variant.sku = String(sku).trim();
   if (barcode) variant.barcode = String(barcode).trim();
 
@@ -505,15 +545,19 @@ export function buildWebsiteProductPayload({
   if (vendor) payload.vendor = String(vendor).trim();
   if (productType) payload.product_type = String(productType).trim();
   if (tags) payload.tags = Array.isArray(tags) ? tags.join(", ") : String(tags);
-  if (imageAttachment) {
-    payload.images = [{
-      attachment: String(imageAttachment),
-      filename: imageFilename || `${slugId(name)}.png`,
-      alt: name,
-    }];
-  } else if (imageUrl) {
-    payload.images = [{ src: String(imageUrl).trim(), alt: name }];
+  const imageList = [];
+  for (const image of (Array.isArray(images) ? images : (images ? [images] : []))) {
+    const entry = buildImagePayload(image, name);
+    if (entry) imageList.push(entry);
   }
+  if (!imageList.length && imageAttachment) {
+    const entry = buildImagePayload({ attachment: imageAttachment, filename: imageFilename, alt: name }, name);
+    if (entry) imageList.push(entry);
+  } else if (!imageList.length && imageUrl) {
+    const entry = buildImagePayload({ src: imageUrl, alt: name }, name);
+    if (entry) imageList.push(entry);
+  }
+  if (imageList.length) payload.images = imageList;
   return payload;
 }
 

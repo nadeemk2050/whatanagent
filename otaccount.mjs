@@ -249,7 +249,6 @@ function storeProductDoc(product, site, nowIso) {
   const barcode = String(variant.barcode || '').trim();
   const image = storeImageUrl(product);
   const price = Number(variant.price);
-  const stock = Number(variant.inventory_quantity);
   const handle = String(product?.handle || '');
   return {
     name: normaliseProductName(title || sku || ('web-' + String(product?.id || '')), product?.vendor),
@@ -277,7 +276,6 @@ function storeMergeProductDoc(data, product, site, nowIso) {
   const barcode = String(variant.barcode || '').trim();
   const image = storeImageUrl(product);
   const price = Number(variant.price);
-  const stock = Number(variant.inventory_quantity);
   const handle = String(product?.handle || '');
   const patch = {};
   if (title) patch.name = normaliseProductName(title, product?.vendor);
@@ -442,23 +440,6 @@ export function applyShopifyStoreEvent({ site, topic, payload, meta = {} } = {})
     return { ok: true, topic, created: 1 };
   }
 
-  if (topic === 'inventory_levels/update') {
-    // The level is per location; the workspace keeps the variant total. With more than
-    // one location, leave it to the periodic mirror, which reads the summed quantity.
-    if (Number(meta.locationCount) > 1) return { ok: true, skipped: 'multi-location' };
-    const itemId = String(payload?.inventory_item_id || '');
-    const available = Number(payload?.available);
-    if (!itemId || !Number.isFinite(available)) return { ok: false, error: 'missing inventory level' };
-    for (const [key, entry] of Object.entries(state.docs)) {
-      if (!key.startsWith(prefix)) continue;
-      if (String(entry.data?.websiteInventoryItemId || '') !== itemId) continue;
-      if (Number(entry.data?.stock) === available) return { ok: true, topic, unchanged: 1 };
-      entry.data = { ...(entry.data || {}), stock: available, websiteSyncedAt: nowIso };
-      touch(resolved);
-      return { ok: true, topic, updated: 1 };
-    }
-    return { ok: true, skipped: 'inventory-item-not-linked' };
-  }
 
   return { ok: true, skipped: 'ignored-topic' };
 }
@@ -1380,11 +1361,13 @@ export function registerOtAccountRoutes(app) {
   });
 
   // ---- live mirror: Shopify -> this workspace ----------------------------
-  // Shopify is the live source for a product's name, price, photos, handle and the
-  // stock number a storefront sale or the Shopify admin shows. Webhooks update the
-  // workspace instantly; this periodic pass is the safety net for a missed webhook or
-  // a store whose Admin API cannot register one. The agent caches the store listing
-  // for two minutes, so the safety net does not hammer Shopify.
+  // Shopify is the source for a product's name, price, photos, handle and links.
+  // Stock is the opposite: OTACCOUNT owns the quantity, so the mirror never copies a
+  // Shopify quantity into the workspace and instead pushes any drifted OTACCOUNT
+  // quantity back to the website. Webhooks update the workspace instantly; this
+  // periodic pass is the safety net for a missed webhook or a store whose Admin API
+  // cannot register one. The agent caches the store listing for two minutes, so the
+  // safety net does not hammer Shopify.
   const SYNC_INTERVAL_MS = Math.max(0, Number(process.env.OT_SYNC_INTERVAL_MS || 600000));
   const SYNC_MIN_GAP_MS = Math.max(5000, Number(process.env.OT_SYNC_MIN_GAP_MS || 45000));
   const SYNC_FRESH_GAP_MS = Math.max(30000, Number(process.env.OT_SYNC_FRESH_GAP_MS || 60000));
@@ -1471,6 +1454,10 @@ export function registerOtAccountRoutes(app) {
       let adopted = 0;
       let created = 0;
       let missing = 0;
+      // Linked products whose OTACCOUNT quantity differs from Shopify's. OTACCOUNT is
+      // the master, so these are pushed back to the website after the read finishes.
+      const stockPushes = [];
+      const skipStockPush = new Set();
 
       for (const product of products) {
         const websiteId = String(product.id || '');
@@ -1482,7 +1469,6 @@ export function registerOtAccountRoutes(app) {
         const barcode = String(variant.barcode || '').trim();
         const image = productImageUrl(product);
         const price = Number(variant.price);
-        const stock = Number(variant.inventory_quantity);
         const handle = String(product.handle || '');
 
         let entry = linked.get(websiteId) || null;
@@ -1501,6 +1487,7 @@ export function registerOtAccountRoutes(app) {
             linked.set(websiteId, entry);
             if (sku) unlinkedBySku.delete(mirrorSku(sku));
             if (title) unlinkedByName.delete(mirrorName(title));
+            skipStockPush.add(websiteId);
             adopted += 1;
           }
         }
@@ -1531,6 +1518,7 @@ export function registerOtAccountRoutes(app) {
             },
             updatedAt: nowIso,
           };
+          skipStockPush.add(websiteId);
           created += 1;
           continue;
         }
@@ -1569,6 +1557,27 @@ export function registerOtAccountRoutes(app) {
           entry.data = { ...data, ...patch, websiteSyncedAt: nowIso };
           updated += 1;
         }
+
+        // OTACCOUNT owns the stock number, so a Shopify quantity that drifted (an
+        // order, a manual edit, a previously untracked variant) is corrected back to
+        // the OTACCOUNT value. Products that were just created/adopted this pass are
+        // skipped so a website-only product is never reset to 0 before it is linked.
+        const finalData = entry.data || {};
+        const localStock = Number(finalData.stock);
+        const remoteStock = Number(variant.inventory_quantity);
+        const variantId = String(finalData.websiteVariantId || variant.id || '');
+        if (!skipStockPush.has(websiteId)
+          && variantId
+          && Number.isFinite(localStock)
+          && Number.isFinite(remoteStock)
+          && Math.trunc(localStock) !== Math.trunc(remoteStock)) {
+          const inventoryItemId = variant.inventory_item_id || finalData.websiteInventoryItemId;
+          stockPushes.push({
+            variantId,
+            ...(inventoryItemId ? { inventoryItemId: String(inventoryItemId) } : {}),
+            available: Math.max(0, Math.trunc(localStock)),
+          });
+        }
       }
 
       // A product removed from Shopify stays in the ledger (its stock may still be on
@@ -1581,9 +1590,36 @@ export function registerOtAccountRoutes(app) {
         missing += 1;
       }
 
+      let stockPushed = 0;
+      let stockPushFailed = 0;
+      let stockPushError = '';
+      for (let index = 0; index < stockPushes.length; index += 250) {
+        const items = stockPushes.slice(index, index + 250);
+        try {
+          const pushed = await ecommerceCall('/store/inventory/bulk-set', {
+            site,
+            method: 'POST',
+            body: { items },
+            timeout: 180000,
+          });
+          for (const row of (pushed.results || [])) {
+            if (row?.ok) stockPushed += 1;
+            else stockPushFailed += 1;
+          }
+        } catch (e) {
+          stockPushFailed += items.length;
+          stockPushError = e.message;
+        }
+      }
+
       if (updated || adopted || created || missing) touch(site);
       lastSyncAt.set(site, Date.now());
-      return { ok: true, updated, adopted, created, missing, total: products.length, fresh: canGoFresh };
+      return {
+        ok: true, updated, adopted, created, missing,
+        ...(stockPushed ? { stockPushed } : {}),
+        ...(stockPushFailed ? { stockPushFailed, stockPushError } : {}),
+        total: products.length, fresh: canGoFresh,
+      };
     } finally {
       syncingSites.delete(site);
     }
@@ -1599,10 +1635,6 @@ export function registerOtAccountRoutes(app) {
     const owner = connectivityOwner(ctx.site);
     const isOwner = !!owner && !ctx.sess.shared && owner.uid === ctx.sess.uid;
     try {
-      const result = await syncSiteProducts(ctx.site, {
-        bypassGap: isOwner && req.query.fresh === 'true',
-        fresh: isOwner && req.query.fresh === 'true',
-      });
       let policy = null;
       if (isOwner) {
         try {
@@ -1615,6 +1647,10 @@ export function registerOtAccountRoutes(app) {
           policy = { ok: false, error: e.message };
         }
       }
+      const result = await syncSiteProducts(ctx.site, {
+        bypassGap: isOwner && req.query.fresh === 'true',
+        fresh: isOwner && req.query.fresh === 'true',
+      });
       res.json({ ok: true, ...result, ...(policy ? { stockPolicy: policy } : {}) });
     } catch (e) { res.status(502).json({ ok: false, error: e.message }); }
   });
@@ -1633,12 +1669,12 @@ export function registerOtAccountRoutes(app) {
         try { state = load(site); } catch (e) { continue; }
         if (!state.binding?.connected) continue;
         try {
-          await syncSiteProducts(site);
           await ecommerceCall('/store/stock-policy/no-order-deductions', {
             site,
             method: 'POST',
             body: {},
           });
+          await syncSiteProducts(site);
         } catch (e) {
           console.error('[OTACCOUNT] live mirror failed for ' + site + ': ' + e.message);
         }

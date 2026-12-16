@@ -33,7 +33,7 @@
     </script>
     <style>
         :root {
-            --primary: #25D366; 
+            --primary: #25D366;
             --bg-color: #f0f2f5;
             --card-bg: #ffffff;
             --text-main: #111b21;
@@ -42,7 +42,7 @@
             --sidebar-width: 250px;
         }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; }
-        
+
         /* Auth UI */
         #authContainer { display: flex; justify-content: center; align-items: center; height: 100vh; }
         .auth-card { background: var(--card-bg); padding: 40px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); width: 100%; max-width: 400px; text-align: center; }
@@ -55,7 +55,7 @@
         #appContainer { display: none; }
         .topbar { background: var(--card-bg); padding: 15px 20px; display: flex; align-items: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
         .menu-btn { background: none; border: none; font-size: 24px; cursor: pointer; margin-right: 20px; }
-        
+
         /* Sidebar */
         .sidebar { position: fixed; top: 0; left: -250px; width: var(--sidebar-width); height: 100%; background: var(--card-bg); box-shadow: 2px 0 5px rgba(0,0,0,0.1); transition: 0.3s; z-index: 3500; padding: 10px 0 34px 0; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: rgba(0,0,0,0.20) transparent; }
         .sidebar::-webkit-scrollbar { width: 6px; }
@@ -76,7 +76,7 @@
         @keyframes goldFlashDown { 0% { background: #fadbd6; } 100% { background: transparent; } }
         .gold-flash-up { animation: goldFlashUp 1.4s ease-out; border-radius: 4px; }
         .gold-flash-down { animation: goldFlashDown 1.4s ease-out; border-radius: 4px; }
-        
+
         /* Content Layout */
         .container { max-width: 800px; margin: 40px auto; padding: 0 20px; transition: max-width 0.3s ease; }
         .container.chat-mode { max-width: 100%; margin: 10px auto; padding: 0 10px; }
@@ -85,10 +85,10 @@
         label { display: block; font-weight: 600; margin-bottom: 8px; }
         textarea { width: 100%; padding: 15px; border: 1px solid var(--border); border-radius: 8px; font-family: inherit; font-size: 15px; resize: vertical; min-height: 100px; box-sizing: border-box; }
         .btn-save { background-color: var(--primary); color: white; border: none; padding: 15px 30px; font-size: 16px; font-weight: 600; border-radius: 8px; cursor: pointer; width: 100%; }
-        
+
         .contact-item { display: flex; justify-content: space-between; padding: 15px; border-bottom: 1px solid var(--border); }
         .contact-date { color: var(--text-muted); font-size: 14px; text-align: right; }
-        
+
         /* Chat UI */
         .chat-container { display: flex; height: calc(100vh - 130px); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; position: relative; }
         .chat-sidebar { width: 30%; background: #fff; border-right: 1px solid var(--border); overflow-y: auto; transition: 0.3s; }
@@ -105,7 +105,7 @@
         .chat-contact { padding: 15px; border-bottom: 1px solid #f0f2f5; cursor: pointer; font-weight: bold; }
         .chat-contact:hover { background: #f5f6f6; }
         .chat-contact.active { background: #ebebeb; }
-        
+
         /* Sections */
         .app-section { display: none; }
         .app-section.active { display: block; }
@@ -192,19 +192,19 @@
             .container { margin: 10px auto; padding: 0 10px; }
             .card { padding: 15px; }
             .topbar { justify-content: space-between; }
-            
+
             /* Sidebar takes whole screen */
             .sidebar { width: 100% !important; left: -100% !important; }
             .sidebar.open { left: 0 !important; }
-            
+
             /* Chat responsive layout: overlay sliding drawer */
             .chat-container { height: calc(100vh - 120px); border: none; border-radius: 0; }
             .chat-sidebar { width: 100%; position: absolute; left: 0; top: 0; height: 100%; z-index: 10; }
             .chat-main { width: 100%; position: absolute; left: 100%; top: 0; height: 100%; z-index: 20; }
-            
+
             .chat-container.chat-open .chat-sidebar { left: -100%; }
             .chat-container.chat-open .chat-main { left: 0; }
-            
+
             .chat-back-btn { display: block; }
         }
 
@@ -707,7 +707,7 @@
         .ap-item-actions .ws-psel { font-size: 11.5px; padding: 5px 7px; }
         .ap-sug.transferred, .ap-sug.cancelled { opacity: .72; }
     </style>
-    
+
     <!-- Firebase SDKs -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.3/firebase-app.js";
@@ -805,7 +805,7 @@
             </form>
             <div class="toggle-link" onclick="toggleAuth('signup')">Don't have an account? Sign Up</div>
         </div>
-        
+
         <div class="auth-card" id="signupCard" style="display: none;">
             <h2>Create Account</h2>
             <div id="signupError" class="error-msg"></div>
@@ -820,7 +820,7 @@
 
     <!-- MAIN APP CONTAINER -->
     <div id="appContainer">
-        
+
         <!-- Topbar -->
         <div class="topbar" style="display: flex; justify-content: space-between; width: 100%; box-sizing: border-box;">
             <div style="display: flex; align-items: center;">
@@ -890,7 +890,7 @@
             <div class="menu-item" onclick="window.location.href='/storefront-search'" title="Storefront AI Search — dictionary, catalog index, voice search, query log and pending approvals" style="display:flex; justify-content:space-between; align-items:center; background: rgba(219, 39, 119, 0.08); border-left: 4px solid #db2777; cursor:pointer;">
                 <span>🔍 Storefront AI Search</span>
                 <span style="font-size:8px; padding:1px 7px; border-radius:12px; background:#db2777; color:#fff; font-weight:bold;">NEW</span>
-            </div>
+            </div></span>
             <div class="menu-item" onclick="showSection('aiide')" style="display:flex; justify-content:space-between; align-items:center; background: rgba(59, 130, 246, 0.08); border-left: 4px solid #3b82f6; cursor:pointer;">
                 <span>💻 AI IDE WORKSPACE</span>
                 <span style="font-size:8px; padding:1px 7px; border-radius:12px; background:#3b82f6; color:#fff; font-weight:bold;">NEW</span>
@@ -967,7 +967,7 @@
 
         <!-- ===== WHATSAPP WEB (FULL PAGE EMBEDDED QR & CHAT CLIENT) ===== -->
         <div id="waWebPage" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:#111b21; color:#e9edef; z-index:2800; flex-direction:column; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-            
+
             <!-- WhatsApp Web Top Bar -->
             <div style="background:#202c33; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #2a3942; z-index:10; flex-wrap:wrap; gap:10px;">
                 <div style="display:flex; align-items:center; gap:12px;">
@@ -1046,12 +1046,12 @@
             <!-- VIEW 1: QR CODE PAIRING VIEW (when not connected) -->
             <div id="waWebQrSection" style="display:flex; flex:1; justify-content:center; align-items:center; padding:30px; background:#111b21; overflow-y:auto;">
                 <div style="background:#202c33; border-radius:16px; padding:40px; max-width:850px; width:100%; display:flex; gap:40px; flex-wrap:wrap; box-shadow:0 8px 24px rgba(0,0,0,0.4); border:1px solid #2a3942;">
-                    
+
                     <!-- Instructions Left Column -->
                     <div style="flex:1; min-width:300px;">
                         <h2 style="margin-top:0; font-size:24px; color:#e9edef;">Use WhatsApp on WhatAnAgent</h2>
                         <p style="color:#8696a0; font-size:14px; line-height:1.5;">Link any standard or personal WhatsApp number. No Meta Cloud API or Facebook Business verification required.</p>
-                        
+
                         <div style="margin-top:25px; display:flex; flex-direction:column; gap:18px;">
                             <div style="display:flex; gap:14px; align-items:flex-start;">
                                 <div style="width:26px; height:26px; border-radius:50%; background:#00a884; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:13px; flex-shrink:0;">1</div>
@@ -1106,10 +1106,10 @@
 
             <!-- VIEW 2: LIVE WHATSAPP WEB CHAT VIEW (when connected) -->
             <div id="waWebChatSection" style="display:none; flex:1; height:calc(100vh - 61px); overflow:hidden;">
-                
+
                 <!-- Left Sidebar: Conversations List -->
                 <div style="width:360px; background:#111b21; border-right:1px solid #2a3942; display:flex; flex-direction:column; height:100%;">
-                    
+
                     <!-- Search & Start Chat Header -->
                     <div style="padding:10px 14px; background:#202c33; display:flex; gap:8px; align-items:center; border-bottom:1px solid #2a3942;">
                         <input id="waWebSearchInput" type="text" placeholder="Search all chats & 5-year history..." oninput="filterWaWebChats()" onkeydown="if(event.key==='Enter') searchWaWebGlobalHistory(this.value)" style="flex:1; background:#111b21; border:none; outline:none; color:#e9edef; padding:8px 12px; border-radius:8px; font-size:13px;">
@@ -1127,7 +1127,7 @@
 
                 <!-- Right Main Area: Active Chat Window -->
                 <div id="waWebMainChat" style="flex:1; display:flex; flex-direction:column; background:#0b141a; height:100%; position:relative;">
-                    
+
                     <!-- Placeholder when no chat is selected -->
                     <div id="waWebEmptyPlaceholder" style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:20px; color:#8696a0;">
                         <div style="width:80px; height:80px; border-radius:50%; background:#202c33; display:flex; align-items:center; justify-content:center; font-size:40px; margin-bottom:20px;">
@@ -1142,7 +1142,7 @@
 
                     <!-- Active Selected Chat Container -->
                     <div id="waWebActiveChatBox" style="display:none; flex-direction:column; height:100%;">
-                        
+
                         <!-- Chat Header -->
                         <div style="background:#202c33; padding:10px 18px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #2a3942;">
                             <div style="display:flex; align-items:center; gap:12px;">
@@ -1228,14 +1228,14 @@
 
         </div>
 
-        
-        
+
+
         <!-- ===== MODAL: DEDICATED WHATSAPP WEB AI KNOWLEDGE BASE & AUTO-PILOT ===== -->
-        
+
         <!-- ===== MODAL: BOSS KNOWLEDGE BASE (BOSS KB) ===== -->
         <div id="waWebBossKbModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.85); z-index:3700; align-items:center; justify-content:center; padding:20px; backdrop-filter:blur(6px);">
             <div style="background:#0f172a; border:2px solid #f59e0b; border-radius:18px; width:100%; max-width:860px; max-height:92vh; display:flex; flex-direction:column; box-shadow:0 20px 60px rgba(245,158,11,0.25); overflow:hidden;">
-                
+
                 <!-- Modal Header -->
                 <div style="background:linear-gradient(135deg, #1e293b, #0f172a); padding:16px 24px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #334155;">
                     <div style="display:flex; align-items:center; gap:12px;">
@@ -1255,7 +1255,7 @@
 
                 <!-- Modal Body -->
                 <div style="flex:1; overflow-y:auto; padding:22px; background:#0b141a; display:flex; flex-direction:column; gap:18px;">
-                    
+
                     <!-- Section 1: Boss Contact & Authentication -->
                     <div style="background:#1e293b; border:1px solid #475569; border-radius:12px; padding:16px; display:flex; flex-direction:column; gap:12px;">
                         <div style="font-size:14px; font-weight:bold; color:#f8fafc; display:flex; align-items:center; gap:8px;">
@@ -1346,7 +1346,7 @@
 
         <div id="waWebKnowledgeBaseModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.8); z-index:3600; align-items:center; justify-content:center; padding:20px; backdrop-filter:blur(5px);">
             <div style="background:#111b21; border:1px solid #2a3942; border-radius:16px; width:100%; max-width:880px; max-height:92vh; display:flex; flex-direction:column; box-shadow:0 16px 50px rgba(0,0,0,0.7); overflow:hidden;">
-                
+
                 <!-- Modal Header -->
                 <div style="background:#202c33; padding:16px 24px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #2a3942;">
                     <div style="display:flex; align-items:center; gap:12px;">
@@ -1389,10 +1389,10 @@
 
                 <!-- Modal Body Scroll Container -->
                 <div style="flex:1; overflow-y:auto; padding:22px; background:#0b141a;">
-                    
+
                     <!-- TAB 1: INSTRUCTIONS & PERSONA -->
                     <div id="waWebKbTab_instructions" style="display:flex; flex-direction:column; gap:16px;">
-                        
+
                         <!-- AI AGENT MODEL SELECTOR CARD (AREA 1) -->
                         <div style="background:linear-gradient(135deg, #1e293b 0%, #0f172a 100%); border:1px solid #3b82f6; border-radius:12px; padding:12px 18px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; box-shadow:0 4px 16px rgba(59,130,246,0.2);">
                             <div style="display:flex; align-items:center; gap:12px;">
@@ -1484,7 +1484,7 @@
 
                     <!-- TAB: RULES & BOSS PROTOCOL -->
                     <div id="waWebKbTab_rules" style="display:none; flex-direction:column; gap:18px;">
-                        
+
                         <!-- BOSS PROTOCOL SECTION -->
                         <div style="background:linear-gradient(135deg, #1e293b 0%, #0f172a 100%); border:1px solid #f59e0b; border-radius:12px; padding:16px; display:flex; flex-direction:column; gap:12px; box-shadow:0 4px 20px rgba(245,158,11,0.15);">
                             <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -1573,7 +1573,7 @@
 
                     <!-- TAB 4: 24/7 AUTO-PILOT BOT -->
                     <div id="waWebKbTab_autopilot" style="display:none; flex-direction:column; gap:18px;">
-                        
+
                         <!-- Toggle Card -->
                         <div style="background:#202c33; padding:16px 18px; border-radius:12px; border:1px solid #2a3942; display:flex; justify-content:space-between; align-items:center;">
                             <div>
@@ -1646,7 +1646,7 @@
                         <div style="background:#202c33; padding:14px; border-radius:10px; border:1px solid #2a3942;">
                             <h4 style="margin:0 0 6px 0; font-size:14px; color:#e9edef;">🧪 Live AI Knowledge Base Simulator</h4>
                             <div style="font-size:12px; color:#8696a0;">Type a sample customer question to test how the WhatsApp Web AI Bot answers before going live.</div>
-                            
+
                             <div style="display:flex; gap:10px; margin-top:12px;">
                                 <input id="waWebKbSandboxInput" type="text" placeholder="E.g. What are your delivery charges and business hours?" onkeydown="if(event.key==='Enter') runWaWebKbSandboxTest()" style="flex:1; background:#111b21; border:1px solid #2a3942; color:#e9edef; padding:10px 14px; border-radius:8px; font-size:13px;">
                                 <button onclick="runWaWebKbSandboxTest()" id="waWebKbSandboxBtn" style="background:#00a884; border:none; color:#fff; padding:10px 18px; border-radius:8px; font-weight:bold; font-size:13px; cursor:pointer;">
@@ -1685,7 +1685,7 @@
         <!-- ===== MODAL: SAVING & SYNCING HISTORY ===== -->
         <div id="waWebSyncHistoryModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.75); z-index:3000; align-items:center; justify-content:center; padding:20px; backdrop-filter:blur(4px);">
             <div style="background:#111b21; border:1px solid #2a3942; border-radius:16px; width:100%; max-width:820px; max-height:90vh; display:flex; flex-direction:column; box-shadow:0 12px 40px rgba(0,0,0,0.6); overflow:hidden;">
-                
+
                 <!-- Modal Header -->
                 <div style="background:#202c33; padding:16px 22px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #2a3942;">
                     <div style="display:flex; align-items:center; gap:10px;">
@@ -1700,7 +1700,7 @@
 
                 <!-- Modal Body -->
                 <div style="flex:1; overflow-y:auto; padding:22px; display:flex; flex-direction:column; gap:20px;">
-                    
+
                     <!-- 4 Summary KPI Cards -->
                     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:14px;">
                         <!-- Card 1: Storage -->
@@ -1830,7 +1830,7 @@
 
         <!-- ===== AI ASSISTANT / COPILOT DRAWER ===== -->
         <div id="waWebAiCopilotPanel" style="display:none; position:fixed; top:0; right:0; width:480px; max-width:92vw; height:100%; background:#111b21; border-left:1px solid #2a3942; z-index:3500; flex-direction:column; box-shadow:-8px 0 30px rgba(0,0,0,0.6); transition:transform 0.3s ease;">
-            
+
             <!-- AI Header -->
             <div style="background:#202c33; padding:14px 18px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #2a3942;">
                 <div style="display:flex; align-items:center; gap:10px;">
@@ -1894,7 +1894,7 @@
 
             <!-- AI Messages Thread Container -->
             <div id="waWebAiThreadContainer" style="flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:12px; background:#0b141a;">
-                
+
                 <!-- Welcome Message -->
                 <div style="background:#202c33; color:#e9edef; padding:12px 14px; border-radius:12px; font-size:13px; line-height:1.5; border-left:3px solid #00a884;">
                     <div style="font-weight:bold; color:#00a884; margin-bottom:4px; display:flex; align-items:center; gap:6px;">
@@ -2022,7 +2022,7 @@
                             Coming economic events in Dubai time (🔴 high · 🟠 medium · 🟡 low). ⭐ = key gold catalysts.
                             <b>Fixed table columns show expected Gold (XAU/USD) &amp; USD reactions if actual data beats expectations, plus 4-history volatility estimates (powered by Qwen AI).</b>
                         </div>
-                        
+
                         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin:10px 0 12px 0;">
                             <div style="display:flex; gap:6px; flex-wrap:wrap;">
                                 <button id="goldViewBtnTable" onclick="goldSwitchEventsView('table')" style="padding:6px 12px; border-radius:8px; font-size:11.5px; font-weight:bold; cursor:pointer; background:#b8860b; color:#fff; border:1px solid #b8860b;">📊 Table View (Fixed Columns &amp; AI Forecasts)</button>
@@ -2079,7 +2079,7 @@
         </div>
 
         <div class="container">
-            
+
             <!-- Dashboard Section -->
             <div id="dashboardSection" class="app-section active">
                 <div class="card" style="display: flex; gap: 20px; justify-content: space-around; flex-wrap: wrap; margin-bottom: 20px;">
@@ -2234,7 +2234,7 @@
                         <button type="submit" class="btn-save" id="saveBtn">Save & Sync AI</button>
                     </form>
                 </div>
-                
+
                 <div class="card">
                     <h2>Import Data From Website</h2>
                     <p class="subtitle" style="margin-bottom: 20px;">Paste a website link. The AI will read the page and save it into its memory above.</p>
@@ -2282,7 +2282,7 @@
                     </div>
                     <textarea id="prodComment" placeholder="Product Comments/Special Info to tell customers (e.g. Clean material, 99.9% purity, photos available)..." style="padding: 12px; border: 1px solid var(--border); border-radius: 8px; height: 80px; width: 100%; box-sizing: border-box; margin-bottom: 10px; resize: vertical;"></textarea>
                     <button onclick="addProduct()" style="padding: 12px; background: var(--primary); color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; width: 100%;">Add Product to Catalog</button>
-                    
+
                     <div id="productsListGrid" style="margin-top: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 15px;">
                         <!-- Products will load here -->
                     </div>
@@ -2362,7 +2362,7 @@
                     <h2>📡 Browsing News Agent</h2>
                     <div style="font-size:13px; color:#546e7a; margin-top:4px;">Auto-browses <b>5 websites</b> → top <b>5 business news</b> each → merged → <b>non-repeated every 5 hours</b></div>
                 </div>
-                
+
                 <div class="card" style="margin-bottom:20px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                         <div>
@@ -2440,9 +2440,9 @@
                 </div>
 
                 <div id="naRaw" style="margin-top:20px;"></div>
-                    
+
                     <!-- (config row removed - agent uses built-in sources) -->
-                    
+
                     <!-- (old agent buttons removed - controls are in the card above) -->
 
             </div>
@@ -2453,14 +2453,14 @@
                     <h2>📅 Follow Up Management</h2>
                     <button onclick="openFollowUpModal()" style="background:var(--primary); color:white; border:none; padding:12px 20px; border-radius:8px; font-weight:bold; cursor:pointer; font-size:15px; display:flex; align-items:center; gap:8px;">➕ New Follow Up</button>
                 </div>
-                
+
                 <div class="followup-stats" id="followupStats">
                     <div class="stat-box"><h3 id="fuStatTotal">0</h3><span>Total</span></div>
                     <div class="stat-box"><h3 id="fuStatPending">0</h3><span>Pending</span></div>
                     <div class="stat-box"><h3 id="fuStatInProgress">0</h3><span>In Progress</span></div>
                     <div class="stat-box"><h3 id="fuStatCompleted">0</h3><span>Completed</span></div>
                 </div>
-                
+
                 <div style="margin-bottom:15px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
                     <input type="text" id="fuSearchInput" placeholder="🔍 Search by name, phone, or ask..." oninput="renderFollowUps()" style="flex:1; min-width:200px; padding:10px 15px; border:1px solid var(--border); border-radius:8px; font-size:14px; box-sizing:border-box;">
                     <select id="fuFilterType" onchange="renderFollowUps()" style="padding:10px 15px; border:1px solid var(--border); border-radius:8px; font-size:14px;">
@@ -2477,7 +2477,7 @@
                         <option value="completed">Completed</option>
                     </select>
                 </div>
-                
+
                 <div class="followup-grid" id="followupGrid">
                     <div class="followup-empty"><h3>📋 No Follow Ups Yet</h3><p>Click "New Follow Up" to add your first task!</p></div>
                 </div>
@@ -3878,7 +3878,7 @@
         <div class="card" style="width:100%; max-width:450px; padding:25px; box-sizing:border-box;">
             <h3 style="margin-top:0;">📝 Edit Contact Details</h3>
             <div id="manualDetailsContactNum" style="font-weight:bold; color:var(--primary); margin-bottom:15px;"></div>
-            
+
             <div class="form-group">
                 <label>Name (by us)</label>
                 <input type="text" id="manNameInput" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px; box-sizing:border-box;">
@@ -3895,7 +3895,7 @@
                 <label>Remarks</label>
                 <textarea id="manRemarksInput" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px; box-sizing:border-box; height:80px; resize:vertical;"></textarea>
             </div>
-            
+
             <div style="display:flex; gap:10px; margin-top:20px;">
                 <button onclick="saveManualDetails()" style="flex:1; padding:12px; background:var(--primary); color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">Save</button>
                 <button onclick="closeManualDetailsModal()" style="flex:1; padding:12px; background:#e0e0e0; color:#333; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">Cancel</button>
@@ -3937,7 +3937,7 @@
             <!-- SCHEDULING SECTION -->
             <div style="border-top:2px solid var(--primary); padding-top:18px; margin-top:10px;">
                 <h4 style="margin:0 0 15px 0; color:var(--text-main); display:flex; align-items:center; gap:8px;">⏰ Schedule Auto-Send</h4>
-                
+
                 <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
                     <div class="form-group">
                         <label>📅 Start Date</label>
@@ -4022,7 +4022,7 @@
         <div class="card" style="width:100%; max-width:450px; padding:25px; box-sizing:border-box;">
             <h3 style="margin-top:0;">🤖 AI Fetched Leads Info</h3>
             <div id="aiFetchedContactNum" style="font-weight:bold; color:#ef6c00; margin-bottom:15px;"></div>
-            
+
             <div style="background:#f9f9f9; padding:15px; border-radius:8px; border:1px solid var(--border); display:flex; flex-direction:column; gap:10px; font-size:14px;">
                 <div><b>👤 Name (Customer):</b> <span id="aiLeadName">N/A</span></div>
                 <div><b>🏢 Company:</b> <span id="aiLeadCompany">N/A</span></div>
@@ -4030,7 +4030,7 @@
                 <div><b>📦 Products:</b> <span id="aiLeadProducts">N/A</span></div>
                 <div><b>🌐 Website:</b> <span id="aiLeadWebsite">N/A</span></div>
             </div>
-            
+
             <button onclick="closeAiFetchedModal()" style="width:100%; padding:12px; background:#e0e0e0; color:#333; border:none; border-radius:8px; font-weight:bold; cursor:pointer; margin-top:20px;">Close</button>
         </div>
     </div>
@@ -4072,7 +4072,7 @@
                 document.getElementById('loginError').innerText = error.message;
             }
         }
-        
+
         async function handleSignup() {
             try {
                 const e = document.getElementById('signupEmail').value;
@@ -4101,12 +4101,12 @@
             const sec = document.getElementById(id + 'Section');
             if (sec) sec.classList.add('active');
             document.body.classList.toggle('ws-bleed', id === 'workshop' || id === 'appproc' || id === 'antigravity');
-            
+
             const container = document.querySelector('.container');
             if (container) {
                 container.classList.remove('chat-mode');
             }
-            
+
             const sidebar = document.getElementById('sidebar');
             if (sidebar && sidebar.classList.contains('open')) {
                 sidebar.classList.remove('open');
@@ -4390,7 +4390,7 @@
             payload.bossMaySeeData = document.getElementById('bossMaySeeData')?.checked !== false;
             payload.bossDataRules = document.getElementById('bossDataRules')?.value || '';
             await fetch('api/knowledge', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
-            
+
             const n = document.getElementById('notification');
             n.innerText = '✅ Knowledge Base Saved!';
             n.classList.add('show');
@@ -4400,19 +4400,19 @@
         async function scrapeWebsite() {
             const url = document.getElementById('scrapeUrl').value.trim();
             if(!url) return alert("Please enter a valid URL.");
-            
+
             const n = document.getElementById('notification');
             n.innerText = '⏳ Fetching website data...';
             n.classList.add('show');
-            
+
             try {
-                const res = await fetch('api/scrape', { 
-                    method: 'POST', 
-                    headers:{'Content-Type':'application/json'}, 
-                    body: JSON.stringify({ url }) 
+                const res = await fetch('api/scrape', {
+                    method: 'POST',
+                    headers:{'Content-Type':'application/json'},
+                    body: JSON.stringify({ url })
                 });
                 const data = await res.json();
-                
+
                 if (data.success) {
                     await loadKnowledge(); // refresh UI
                     n.innerText = '✅ Website Scraped & Saved!';
@@ -4439,7 +4439,7 @@
                 BLOCK_COMPETITORS: document.getElementById('guardBlockCompetitors').checked
             };
             await postAdmin('api/env', payload);
-            
+
             const n = document.getElementById('notification');
             n.innerText = '✅ Settings Saved & Sync Complete!';
             n.classList.add('show');
@@ -4451,12 +4451,12 @@
             const faqs = await res.json();
             const faqListDiv = document.getElementById('faqList');
             faqListDiv.innerHTML = '';
-            
+
             if(!faqs || faqs.length === 0) {
                 faqListDiv.innerHTML = '<i style="color:#667781;">No custom Q&As added yet.</i>';
                 return;
             }
-            
+
             faqs.forEach((faq, idx) => {
                 if (editingFaqIndex === idx) {
                     faqListDiv.innerHTML += `
@@ -4519,18 +4519,18 @@
             const q = document.getElementById('faqQuestion').value.trim();
             const a = document.getElementById('faqAnswer').value.trim();
             if(!q || !a) return alert("Please enter both a question and an answer.");
-            
+
             const res = await fetch('api/faqs');
             let faqs = await res.json();
             if(!Array.isArray(faqs)) faqs = [];
             faqs.push({ question: q, answer: a });
-            
+
             await fetch('api/faqs', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ faqs })
             });
-            
+
             document.getElementById('faqQuestion').value = '';
             document.getElementById('faqAnswer').value = '';
             await loadFAQs();
@@ -4541,7 +4541,7 @@
             let faqs = await res.json();
             if(!Array.isArray(faqs)) return;
             faqs.splice(index, 1);
-            
+
             await fetch('api/faqs', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -4614,12 +4614,12 @@
             const container = document.getElementById('faqDraftContainer');
             const list = document.getElementById('faqDraftList');
             list.innerHTML = '';
-            
+
             if (activeDrafts.length === 0) {
                 container.style.display = 'none';
                 return;
             }
-            
+
             container.style.display = 'block';
             activeDrafts.forEach((draft, idx) => {
                 list.innerHTML += `
@@ -4640,23 +4640,23 @@
             const q = document.getElementById(`draft-q-${idx}`).value.trim();
             const a = document.getElementById(`draft-a-${idx}`).value.trim();
             if(!q || !a) return alert("Please enter both a question and answer.");
-            
+
             const n = document.getElementById('notification');
             n.innerText = '⏳ Saving approved FAQ...';
             n.classList.add('show');
-            
+
             try {
                 const res = await fetch('api/faqs');
                 let faqs = await res.json();
                 if(!Array.isArray(faqs)) faqs = [];
                 faqs.push({ question: q, answer: a });
-                
+
                 await fetch('api/faqs', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ faqs })
                 });
-                
+
                 // Remove from drafts
                 activeDrafts.splice(idx, 1);
                 renderDrafts();
@@ -4739,12 +4739,12 @@
             const products = await res.json();
             const grid = document.getElementById('productsListGrid');
             grid.innerHTML = '';
-            
+
             if(!products || products.length === 0) {
                 grid.innerHTML = '<i style="color:#667781; grid-column: 1/-1;">No products added to catalog yet.</i>';
                 return;
             }
-            
+
             products.forEach((prod, idx) => {
                 if (editingProductIndex === idx) {
                     grid.innerHTML += `
@@ -4824,25 +4824,25 @@
             const buyCap = document.getElementById('prodBuyCap').value.trim();
             const sellCap = document.getElementById('prodSellCap').value.trim();
             const comment = document.getElementById('prodComment').value.trim();
-            
+
             if(!name) return alert("Please enter at least a Product Name.");
-            
+
             const res = await fetch('api/products');
             let products = await res.json();
             if(!Array.isArray(products)) products = [];
             products.push({ name, qty, rate, buyCap, sellCap, comment });
-            
+
             await fetch('api/products', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ products })
             });
-            
+
             // clear inputs
             ['prodName','prodQty','prodRate','prodBuyCap','prodSellCap','prodComment'].forEach(id => {
                 document.getElementById(id).value = '';
             });
-            
+
             await loadProducts();
         }
 
@@ -4851,7 +4851,7 @@
             let products = await res.json();
             if(!Array.isArray(products)) return;
             products.splice(index, 1);
-            
+
             await fetch('api/products', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
@@ -4863,11 +4863,11 @@
         async function autoSuggestProduct() {
             const prod = prompt("Enter the Product Name you want to generate details for (e.g. Copper Wire Millberry Scrap):");
             if (!prod) return;
-            
+
             const n = document.getElementById('notification');
             n.innerText = '⏳ AI is suggesting product specs...';
             n.classList.add('show');
-            
+
             try {
                 const res = await fetch('api/ai/suggest', {
                     method: 'POST',
@@ -4876,14 +4876,14 @@
                 });
                 const data = await res.json();
                 const suggestion = JSON.parse(data.text);
-                
+
                 document.getElementById('prodName').value = prod;
                 document.getElementById('prodQty').value = suggestion.qty || '';
                 document.getElementById('prodRate').value = suggestion.rate || '';
                 document.getElementById('prodBuyCap').value = suggestion.buyCap || '';
                 document.getElementById('prodSellCap').value = suggestion.sellCap || '';
                 document.getElementById('prodComment').value = suggestion.comment || '';
-                
+
                 n.innerText = '✅ Suggested specs ready! Verify and click Add Product.';
                 setTimeout(() => n.classList.remove('show'), 4000);
             } catch(e) {
@@ -4901,16 +4901,16 @@
             }
             selectedDetailsNum = num;
             document.getElementById('manualDetailsContactNum').innerText = `+${num}`;
-            
+
             const res = await fetch('api/contacts');
             const contacts = await res.json();
             const info = contacts[num] || {};
-            
+
             document.getElementById('manNameInput').value = info.manualName || '';
             document.getElementById('manCountryInput').value = info.manualCountry || '';
             document.getElementById('manActivityInput').value = info.manualActivity || '';
             document.getElementById('manRemarksInput').value = info.manualRemarks || '';
-            
+
             document.getElementById('manualDetailsModal').style.display = 'flex';
         }
 
@@ -4925,25 +4925,25 @@
             const n = document.getElementById('notification');
             n.innerText = '⏳ Saving contact details...';
             n.classList.add('show');
-            
+
             try {
                 const manName = document.getElementById('manNameInput').value.trim();
                 const manCountry = document.getElementById('manCountryInput').value.trim();
                 const manActivity = document.getElementById('manActivityInput').value.trim();
                 const manRemarks = document.getElementById('manRemarksInput').value.trim();
-                
+
                 const contactsRef = window.doc(window.firebaseDb, "appData", "contacts");
                 const contactsSnap = await window.getDoc(contactsRef);
                 let contacts = contactsSnap.exists() ? contactsSnap.data() : {};
-                
+
                 if (!contacts[num]) contacts[num] = {};
                 contacts[num].manualName = manName;
                 contacts[num].manualCountry = manCountry;
                 contacts[num].manualActivity = manActivity;
                 contacts[num].manualRemarks = manRemarks;
-                
+
                 await window.setDoc(contactsRef, contacts);
-                
+
                 n.innerText = '✅ Contact details saved!';
                 setTimeout(() => n.classList.remove('show'), 2000);
                 closeManualDetailsModal();
@@ -4961,17 +4961,17 @@
                 event.preventDefault();
             }
             document.getElementById('aiFetchedContactNum').innerText = `+${num}`;
-            
+
             const res = await fetch('api/contacts');
             const contacts = await res.json();
             const info = contacts[num] || {};
-            
+
             document.getElementById('aiLeadName').innerText = info.leadName || 'N/A';
             document.getElementById('aiLeadCompany').innerText = info.leadCompany || 'N/A';
             document.getElementById('aiLeadEmail').innerText = info.leadEmail || 'N/A';
             document.getElementById('aiLeadProducts').innerText = info.leadProducts || 'N/A';
             document.getElementById('aiLeadWebsite').innerText = info.leadWebsite || 'N/A';
-            
+
             document.getElementById('aiFetchedModal').style.display = 'flex';
         }
 
@@ -5043,7 +5043,7 @@
 
                 const card = document.createElement('div');
                 card.className = `followup-card ${statusClass}`;
-                
+
                 // Type badge + Actions
                 let statusActionsHtml = '';
                 if (f.status === 'pending') {
@@ -5069,7 +5069,7 @@
                     const repeatLabel = repeatLabels[f.repeatType] || 'Once';
                     const timesLabel = f.repeatCount > 0 ? `× ${f.repeatCount}` : '∞ Unlimited';
                     const sentLabel = f.repeatSent > 0 ? ` (${f.repeatSent} sent)` : '';
-                    
+
                     scheduleHtml = `
                         <div style="margin-top:10px; padding-top:8px; border-top:1px dashed var(--border); font-size:12px; color:var(--text-muted);">
                             <div>📅 ${f.scheduleDate} at ${f.scheduleTime}</div>
@@ -5153,7 +5153,7 @@
             const type = document.getElementById('fuType').value;
             const editId = document.getElementById('fuEditId').value;
             const status = document.getElementById('fuStatus').value;
-            
+
             // Schedule fields
             const scheduleDate = document.getElementById('fuScheduleDate').value;
             const scheduleTime = document.getElementById('fuScheduleTime').value;
@@ -5184,11 +5184,11 @@
             n.classList.add('show');
 
             try {
-                const payload = { 
-                    phoneNumber: phone, 
-                    customerName: name, 
-                    askAbout, 
-                    startWords, 
+                const payload = {
+                    phoneNumber: phone,
+                    customerName: name,
+                    askAbout,
+                    startWords,
                     type,
                     scheduleDate,
                     scheduleTime,      // original local time (for display)
@@ -5198,7 +5198,7 @@
                     repeatInterval,
                     repeatCount
                 };
-                
+
                 if (editId) {
                     payload.status = status;
                     await fetch(`api/followups/${editId}`, {
@@ -5215,7 +5215,7 @@
                     });
                     n.innerText = '✅ Follow-up saved!';
                 }
-                
+
                 setTimeout(() => n.classList.remove('show'), 2000);
                 closeFollowUpModal();
                 await loadFollowUps();
@@ -5237,7 +5237,7 @@
             document.getElementById('fuStartWords').value = f.startWords || '';
             document.getElementById('fuType').value = f.type || 'sales';
             document.getElementById('fuStatus').value = f.status || 'pending';
-            
+
             // Load schedule fields
             document.getElementById('fuScheduleDate').value = f.scheduleDate || '';
             document.getElementById('fuScheduleTime').value = f.scheduleTime || '09:00';
@@ -5246,7 +5246,7 @@
             document.getElementById('fuRepeatCount').value = f.repeatCount ?? 0;
             setSelectedDays(f.repeatDays || []);
             toggleRepeatOptions();
-            
+
             document.getElementById('fuStatusGroup').style.display = 'block';
             document.getElementById('fuModalOverlay').style.display = 'flex';
         }
@@ -7051,7 +7051,7 @@
 
                 html += '<div id="goldDay_' + k + '" style="display:' + (isOpen ? 'block' : 'none') + '; overflow-x:auto;">';
                 html += '<table style="width:100%; border-collapse:collapse; min-width:980px; text-align:left; font-size:12px;">';
-                
+
                 // Fixed column header bar
                 html += '<thead><tr style="background:#f1f5f9; color:#475569; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; border-bottom:2px solid #cbd5e1;">'
                     + '<th style="padding:9px 8px; width:75px; text-align:center;">TIME (GST)</th>'
@@ -7398,7 +7398,7 @@
             if (metaEl) metaEl.textContent = (ev.ccy || 'USD') + ' · Forecast: ' + (ev.forecast || 'N/A') + ' · Previous: ' + (ev.previous || 'N/A') + ' · ' + (ev.impact || 'High') + ' Impact';
             var spotEl = document.getElementById('goldSimCurrentSpot');
             if (spotEl) spotEl.textContent = '$' + spot.toFixed(2);
-            
+
             var inp = document.getElementById('goldSimInput');
             if (inp) inp.value = ev.forecast && ev.forecast !== '—' ? ev.forecast : (ev.previous || '0');
 
@@ -7458,7 +7458,7 @@
                 if (s1) s1.textContent = res.supportS1;
                 var targetEl = document.getElementById('goldSimProjTarget');
                 if (targetEl) targetEl.textContent = res.projectedTarget;
-                
+
                 var moveEl = document.getElementById('goldSimProjMove');
                 if (moveEl) {
                     moveEl.textContent = res.estMoveDollars + ' / oz move';
@@ -7512,7 +7512,7 @@
                         aiUpdateControlUI();
                     }
                 }).catch(function() {});
-            
+
             // Also fetch summary stats to update the cost badge
             fetch('/api/ai/activity-log?limit=1')
                 .then(function(r) { return r.json(); })
@@ -8808,7 +8808,7 @@
             const page = document.getElementById('waWebPage');
             if (!page) return;
             page.style.display = 'flex';
-            
+
             // Close sidebar if open
             const sidebar = document.getElementById('sidebar');
             if (sidebar && sidebar.classList.contains('open')) {
@@ -8968,7 +8968,7 @@
                     navBadge.style.background = '#00a884';
                 }
                 if (headerSub) headerSub.innerText = `Active Session: ${data.user?.name || phoneLabel}`;
-                
+
                 if (qrSection) qrSection.style.display = 'none';
                 if (chatSection) chatSection.style.display = 'flex';
                 if (logoutBtn) logoutBtn.style.display = 'block';
@@ -9123,14 +9123,14 @@
             listEl.innerHTML = html;
         }
 
-        
+
         let waWebOfflineArchiveActive = false;
 
         async function openWaWebOfflineArchiveMode() {
             waWebOfflineArchiveActive = true;
             document.getElementById('waWebQrSection').style.display = 'none';
             document.getElementById('waWebChatSection').style.display = 'flex';
-            
+
             // Show Vault Notice in Top Bar
             const statusPill = document.getElementById('waWebStatusPill');
             if (statusPill) {
@@ -9191,8 +9191,8 @@
                 renderWaWebChatList(waWebCachedChats);
                 return;
             }
-            const filtered = waWebCachedChats.filter(c => 
-                (c.name || '').toLowerCase().includes(query) || 
+            const filtered = waWebCachedChats.filter(c =>
+                (c.name || '').toLowerCase().includes(query) ||
                 (c.phone || '').toLowerCase().includes(query) ||
                 (c.lastMessage || '').toLowerCase().includes(query)
             );
@@ -9332,7 +9332,7 @@
 
         async function selectWaWebChat(jid, name, phone) {
             waWebCurrentJid = jid;
-            
+
             document.getElementById('waWebEmptyPlaceholder').style.display = 'none';
             const activeBox = document.getElementById('waWebActiveChatBox');
             activeBox.style.display = 'flex';
@@ -9735,7 +9735,7 @@
             }
         }
 
-        
+
         // ==========================================
         // WHATSAPP WEB SYNC STATS & PROGRESS BAR
         // ==========================================
@@ -9805,7 +9805,7 @@
             if (!stats) return;
             document.getElementById('waWebModalStorage').innerText = (stats.storage?.totalMb || '0.00') + ' MB (' + (stats.storage?.totalKb || 0) + ' KB)';
             document.getElementById('waWebModalStorageSub').innerText = 'Auth: ' + (stats.storage?.authSessionKb || 0) + ' KB | Chats: ' + (stats.storage?.chatHistoryKb || 0) + ' KB';
-            
+
             const earliest = stats.dateRange?.earliestFormatted || 'N/A';
             const latest = stats.dateRange?.latestFormatted || 'N/A';
             document.getElementById('waWebModalDateRange').innerText = earliest + ' → ' + latest;
@@ -9866,7 +9866,7 @@
         // ==========================================
         // WHATSAPP WEB AI ASSISTANT / COPILOT
         // ==========================================
-        
+
         function changeWaWebCopilotModel(val) {
             localStorage.setItem('waWebCopilotModel', val);
             console.log('[COPILOT] Switched model to:', val);
@@ -9948,10 +9948,10 @@
             if (input && !customPrompt) input.value = '';
 
             const container = document.getElementById('waWebAiThreadContainer');
-            
+
             // Render user bubble
             const userMsg = promptText || (mode === 'summarize' ? '📝 Summarize this conversation' : (mode === 'draft_reply' ? '💬 Draft the best reply' : (mode === 'action_items' ? '📌 Extract action items' : (mode === 'pricing' ? '💰 Extract pricing & quotes' : '🧠 Analyze mood & sentiment'))));
-            
+
             waWebAiHistory.push({ role: 'user', content: userMsg });
 
             if (container) {
@@ -10073,12 +10073,12 @@
 
         // PWA Installation & Service Worker Integration
         let deferredPrompt;
-        
+
         // Check if on iOS Safari
         function isIOS() {
             return /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
         }
-        
+
         // Show install button
         function showInstallButtons() {
             const installBtns = document.querySelectorAll('.btn-pwa-install');
@@ -10126,7 +10126,7 @@
                 sidebarBtn.style.display = 'block';
             }
         }, 1000);
-    
+
         // ==========================================
         // WHATSAPP WEB AI KNOWLEDGE BASE & AUTO-PILOT
         // ==========================================
@@ -10402,7 +10402,7 @@
             }
         }
 
-        
+
         function renderWaWebKbRules(rules) {
             const container = document.getElementById('waWebKbRulesList');
             if (!container) return;
@@ -12652,7 +12652,7 @@
         </div>
 
         <div style="flex:1; overflow-y:auto; padding:20px; background:#f8fafc; display:flex; flex-direction:column; gap:16px;">
-          
+
           <!-- Live Spot and Dynamic Price Targets Bar -->
           <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
             <div style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:12px; text-align:center;">
@@ -12737,7 +12737,7 @@
     <!-- ==================== 🤖 WHAT DID WHICH AI DO & AUTO-FETCH AUDIT MODAL ==================== -->
     <div id="aiActivityModal" style="display:none; position:fixed; inset:0; z-index:2100; background:rgba(15,23,42,0.75); backdrop-filter:blur(6px); align-items:center; justify-content:center; padding:16px;">
       <div style="background:#fff; width:min(920px, 96vw); max-height:92vh; border-radius:16px; box-shadow:0 24px 54px rgba(0,0,0,0.4); display:flex; flex-direction:column; overflow:hidden; border:1px solid #cbd5e1;">
-        
+
         <!-- Header -->
         <div style="padding:16px 20px; background:linear-gradient(135deg, #0f172a, #1e1b4b, #312e81); color:#fff; display:flex; align-items:center; justify-content:space-between; gap:12px; border-bottom:1px solid #334155;">
           <div>
@@ -12758,7 +12758,7 @@
 
         <!-- KPI Stats Overview Cards -->
         <div style="padding:14px 20px; background:#f8fafc; border-bottom:1px solid #e2e8f0; display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px;">
-          
+
           <div style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px;">
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <span style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">🟣 DeepSeek Spend</span>
@@ -12847,7 +12847,7 @@
     <!-- ⚡ MODAL: CHAT AI POWERS & MODALITY PERMISSIONS -->
     <div id="chatAiPowersModal" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:rgba(0,0,0,0.78); backdrop-filter:blur(6px); z-index:999999; justify-content:center; align-items:center;">
       <div style="background:#0f172a; border:1px solid #38bdf8; border-radius:16px; width:92%; max-width:620px; max-height:90vh; display:flex; flex-direction:column; box-shadow:0 20px 50px rgba(0,0,0,0.6); overflow:hidden; font-family:system-ui, -apple-system, sans-serif; color:#f8fafc;">
-        
+
         <!-- Header -->
         <div style="padding:16px 20px; background:linear-gradient(135deg, #1e293b, #0f172a); border-bottom:1px solid #334155; display:flex; justify-content:space-between; align-items:center;">
           <div>
@@ -12865,7 +12865,7 @@
 
         <!-- Body Content -->
         <div style="padding:18px 22px; overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:18px;">
-          
+
           <!-- 1. AI Operating Mode -->
           <div style="background:#1e293b; border:1px solid #334155; border-radius:12px; padding:14px 16px;">
             <div style="font-size:13px; font-weight:700; color:#38bdf8; margin-bottom:10px; display:flex; align-items:center; gap:6px;">
@@ -12909,7 +12909,7 @@
               <span>🎛️ 2. Allowed Input Modalities (What can AI process in this chat?)</span>
             </div>
             <div style="display:flex; flex-direction:column; gap:8px;">
-              
+
               <label style="display:flex; align-items:center; justify-content:space-between; background:#0f172a; padding:9px 12px; border-radius:8px; border:1px solid #334155; cursor:pointer;">
                 <div style="display:flex; align-items:center; gap:10px;">
                   <span style="font-size:16px;">🎙️</span>
@@ -13043,7 +13043,7 @@
             const uiChatName = (document.getElementById('waWebChatName') && document.getElementById('waWebChatName').innerText.trim()) || '';
             const finalName = (uiChatName && uiChatName !== 'Unsaved WhatsApp contact') ? uiChatName : (data.name || (typeof resolveContactName === 'function' ? resolveContactName(jid) : 'Contact'));
             document.getElementById('aiPowersContactName').textContent = finalName;
-            
+
             // Mode
             const mode = data.mode || 'auto';
             if (mode === 'auto') document.getElementById('aiModeAuto').checked = true;
@@ -13273,7 +13273,7 @@
                 st.activeId = id;
                 attachModel(tab);
                 renderTabs(); renderCrumbs(tab); window.idevLoadFiles();
-                setMsg(''); 
+                setMsg('');
             })
             .catch(function (e) { setMsg('Open failed'); toast('Open failed: ' + e.message); });
     };

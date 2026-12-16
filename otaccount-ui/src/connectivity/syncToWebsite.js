@@ -13,7 +13,7 @@
 // plain Node: see scripts/otaccount-website-sync-test.mjs.
 // ============================================================================
 
-import { buildWebsiteProductPayload, cleanName, cleanSku, websiteUrlFor } from "./inventorySync.js";
+import { buildImagePayload, buildWebsiteProductPayload, cleanName, cleanSku, websiteUrlFor } from "./inventorySync.js";
 
 const productPath = (appId, scope) => `artifacts/${appId}/users/${scope}/products`;
 
@@ -124,7 +124,33 @@ export async function pushLocalProducts({ appId, scope, productIds = [], fields 
  * Returns { linked: true, name, websiteProductId, websiteVariantId?, websiteUrl? }
  * or { linked: false, reason }.
  */
-export async function createWebsiteProduct({ appId, scope, productId, name, price = "", sku = "", barcode = "", descriptionHtml = "", vendor = "", productType = "", tags = "" } = {}) {
+function imageSourceFromItem(item) {
+  if (!item) return "";
+  if (typeof item === "string") return item.trim();
+  return String(item.src || item.url || "").trim();
+}
+
+function websiteImageSources(product) {
+  const images = Array.isArray(product?.images) ? product.images : [];
+  return images.map(imageSourceFromItem).filter(Boolean);
+}
+
+/** Local copies of the picked images, used only when Shopify echoes no image URLs back. */
+function fallbackImageSources(images = []) {
+  const list = Array.isArray(images) ? images : (images ? [images] : []);
+  return list.map((image) => {
+    if (!image) return "";
+    if (typeof image === "string") return image.trim();
+    if (image.preview) return String(image.preview);
+    const src = imageSourceFromItem(image);
+    if (src) return src;
+    const attachment = String(image.attachment || image.image || "").trim();
+    if (attachment) return attachment.startsWith("data:") ? attachment : `data:image/jpeg;base64,${attachment}`;
+    return "";
+  }).filter(Boolean);
+}
+
+export async function createWebsiteProduct({ appId, scope, productId, name, price = "", sku = "", barcode = "", descriptionHtml = "", vendor = "", productType = "", tags = "", stock = undefined, images = [] } = {}) {
   if (!syncAvailable() || typeof window.OT.connectivity.store !== "function") {
     return { linked: false, reason: "the website is not connected" };
   }
@@ -133,8 +159,7 @@ export async function createWebsiteProduct({ appId, scope, productId, name, pric
 
   let product;
   try {
-    const payload = buildWebsiteProductPayload({ title, sku, barcode, price, descriptionHtml, vendor, productType, tags });
-    // A new variant starts at zero stock on Shopify, so no separate set-stock call is needed.
+    const payload = buildWebsiteProductPayload({ title, sku, barcode, price, descriptionHtml, vendor, productType, tags, images });
     const created = await window.OT.connectivity.store("products", { method: "POST", body: payload });
     product = created?.product;
     if (!product?.id) throw new Error("The website did not return the new product.");
@@ -148,6 +173,23 @@ export async function createWebsiteProduct({ appId, scope, productId, name, pric
   }
 
   const variantId = product?.variants?.[0]?.id;
+  // A new Shopify variant starts at zero, so send the OTACCOUNT quantity as the
+  // absolute stock value right away. Failure here must never undo the create.
+  let stockNote = "";
+  if (variantId && stock !== undefined && stock !== null && Number.isFinite(Number(stock))
+    && typeof window.OT.connectivity.setStock === "function") {
+    try {
+      await window.OT.connectivity.setStock({
+        variantId: String(variantId),
+        available: Math.max(0, Math.trunc(Number(stock))),
+      });
+    } catch (error) {
+      stockNote = `its website quantity could not be set (${error.message})`;
+    }
+  }
+
+  const createdImages = websiteImageSources(product);
+  const localImages = createdImages.length ? createdImages : fallbackImageSources(images);
   const url = websiteUrlFor(websiteBase(), { handle: product.handle });
   const link = {
     linked: true,
@@ -156,6 +198,7 @@ export async function createWebsiteProduct({ appId, scope, productId, name, pric
     ...(variantId ? { websiteVariantId: String(variantId) } : {}),
     ...(product.handle ? { websiteHandle: product.handle } : {}),
     ...(url ? { websiteUrl: url } : {}),
+    ...(localImages.length ? { image: localImages[0], images: localImages } : {}),
   };
 
   if (appId && scope && productId) {
@@ -166,6 +209,7 @@ export async function createWebsiteProduct({ appId, scope, productId, name, pric
         ...(link.websiteVariantId ? { websiteVariantId: link.websiteVariantId } : {}),
         ...(link.websiteHandle ? { websiteHandle: link.websiteHandle } : {}),
         ...(link.websiteUrl ? { websiteUrl: link.websiteUrl } : {}),
+        ...(localImages.length ? { image: localImages[0], images: localImages } : {}),
         websiteSyncedAt: new Date().toISOString(),
       });
     } catch (error) {
@@ -173,7 +217,80 @@ export async function createWebsiteProduct({ appId, scope, productId, name, pric
       link.note = `its local link was not saved (${error.message})`;
     }
   }
+  if (stockNote) link.note = link.note ? `${link.note}; ${stockNote}` : stockNote;
   return link;
+}
+
+/**
+ * Applies image additions/removals to an already linked website product. New
+ * images are uploaded first, removals go through the product-images endpoint,
+ * and the product is re-read so the caller stores the website's final list.
+ *
+ * Returns { uploaded, deleted, failed, images, skipped?, reason? } where
+ * `images` is [{ id?, src, alt?, position? }] from Shopify. Single-image failures
+ * are reported in `failed`; a product that is not linked is skipped.
+ */
+export async function syncWebsiteProductImages(product, { add = [], remove = [] } = {}) {
+  const outcome = { uploaded: [], deleted: [], failed: [], images: [], read: false };
+  const productId = product?.websiteProductId ? String(product.websiteProductId) : "";
+  if (!productId) return { ...outcome, skipped: true, reason: "the product is not linked to the website" };
+  if (!syncAvailable() || typeof window.OT.connectivity.store !== "function") {
+    return { ...outcome, skipped: true, reason: "the website is not connected" };
+  }
+  const productPath = `products/${encodeURIComponent(productId)}`;
+  const readImages = async () => {
+    const data = await window.OT.connectivity.store(productPath);
+    const list = Array.isArray(data?.product?.images) ? data.product.images : [];
+    return list.map((image) => ({
+      ...(image?.id ? { id: String(image.id) } : {}),
+      src: String(image?.src || "").trim(),
+      ...(image?.alt ? { alt: String(image.alt) } : {}),
+      ...(image?.position !== undefined && image?.position !== null ? { position: image.position } : {}),
+    })).filter((image) => image.src || image.id);
+  };
+
+  let existing = [];
+  try { existing = await readImages(); }
+  catch (error) {
+    return { ...outcome, skipped: true, reason: error?.message || "the website product could not be read" };
+  }
+  const alt = String(product?.name || product?.title || "").trim();
+
+  const removeList = Array.isArray(remove) ? remove : (remove ? [remove] : []);
+  for (const item of removeList) {
+    const wanted = typeof item === "string" ? { src: item } : (item || {});
+    const target = wanted.id
+      ? existing.find((image) => String(image.id) === String(wanted.id))
+      : existing.find((image) => image.src === String(wanted.src || ""));
+    if (!target?.id) continue;
+    try {
+      await window.OT.connectivity.store(`${productPath}/images/${encodeURIComponent(String(target.id))}`, { method: "DELETE" });
+      outcome.deleted.push(String(target.id));
+    } catch (error) {
+      outcome.failed.push({ action: "delete", imageId: String(target.id), error: error?.message || "the website could not remove the image" });
+    }
+  }
+
+  const addList = Array.isArray(add) ? add : (add ? [add] : []);
+  for (const image of addList) {
+    const descriptor = buildImagePayload(image, alt);
+    if (!descriptor) continue;
+    try {
+      const result = await window.OT.connectivity.store(`${productPath}/images`, { method: "POST", body: { image: descriptor } });
+      if (result?.image?.id || result?.image?.src) outcome.uploaded.push(result.image);
+      else outcome.failed.push({ action: "upload", error: "the website did not return the uploaded image" });
+    } catch (error) {
+      outcome.failed.push({ action: "upload", error: error?.message || "the website could not add the image" });
+    }
+  }
+
+  try {
+    outcome.images = await readImages();
+    outcome.read = true;
+  } catch (error) {
+    outcome.failed.push({ action: "read", error: error?.message || "the website images could not be re-read" });
+  }
+  return outcome;
 }
 
 /**
@@ -214,7 +331,7 @@ export function createNote(result) {
   if (result.linked) {
     return result.note
       ? ` It was created on the website, but ${result.note}.`
-      : " It was also created on the website with zero stock.";
+      : " It was also created on the website with its current stock.";
   }
   return ` It was saved in OTACCOUNT but not created on the website (${result.reason}).`;
 }

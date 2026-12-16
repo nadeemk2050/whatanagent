@@ -107,10 +107,25 @@ const stub = http.createServer((req, res) => {
         level: { inventoryItemId: '777', locationId: '1', available: body?.available },
       });
     }
+    if (req.method === 'POST' && url.pathname === '/ecommerce/api/store/inventory/bulk-set') {
+      const rows = Array.isArray(body?.items) ? body.items : [];
+      return send(200, {
+        ok: true,
+        results: rows.map((item) => ({
+          ok: true,
+          variantId: item.variantId || null,
+          inventoryItemId: item.inventoryItemId || null,
+          available: Number(item.available),
+          level: { available: Number(item.available) },
+        })),
+        updated: rows.length,
+        failed: 0,
+      });
+    }
     if (req.method === 'POST' && url.pathname === '/ecommerce/api/store/stock-policy/no-order-deductions') {
       return send(200, {
         ok: true,
-        policy: 'no-order-deductions',
+        policy: 'track-inventory',
         updated: 1,
         skipped: 0,
         failed: 0,
@@ -222,8 +237,13 @@ check('a second backfill is a no-op', r.body.scanned === 0 && r.body.updated ===
 // ---------------------------------------------------------------------------
 r = await request('POST', '/connectivity/sync?site=' + SITE, {}, owner);
 check('sync reports the mirrored product', r.status === 200 && r.body.updated >= 1, r.body);
-check('sync applies the no-order-deduction stock policy',
-  r.status === 200 && r.body.stockPolicy?.policy === 'no-order-deductions', r.body.stockPolicy);
+check('sync applies the stock policy that keeps storefront tracking on',
+  r.status === 200 && r.body.stockPolicy?.policy === 'track-inventory', r.body.stockPolicy);
+check('OTACCOUNT stock overrides a drifted Shopify quantity',
+  calls.some((c) => c.path === '/store/inventory/bulk-set'
+    && Array.isArray(c.body?.items)
+    && c.body.items.some((item) => item.variantId === '9001' && item.available === 3)),
+  calls.filter((c) => c.path === '/store/inventory/bulk-set'));
 
 r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=backfill-1', undefined, owner);
 const mirrored = r.body.doc.data;

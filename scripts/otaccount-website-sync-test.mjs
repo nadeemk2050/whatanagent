@@ -41,7 +41,7 @@ globalThis.OT = {
   },
 };
 
-const { pushLocalProducts, pushProduct, syncNote, matchLocalToWebsite, linkLocalProducts, summarisePush } = await import('../otaccount-ui/src/connectivity/syncToWebsite.js');
+const { pushLocalProducts, pushProduct, syncNote, matchLocalToWebsite, linkLocalProducts, summarisePush, createWebsiteProduct, syncWebsiteProductImages } = await import('../otaccount-ui/src/connectivity/syncToWebsite.js');
 
 const deps = {
   readProduct: async (id) => (db.has(id) ? { ...db.get(id) } : null),
@@ -147,6 +147,77 @@ const summary = summarisePush([
 ]);
 check('push summary counts products and units before writing', summary.linked === 2 && summary.unlinked === 1
   && summary.linkedStock === 24 && summary.unlinkedStock === 7, summary);
+
+// ---------------------------------------------------------------------------
+// 6. creating a product with images, and later image edits
+// ---------------------------------------------------------------------------
+const imageCalls = [];
+let websiteImages = [];
+let nextImageId = 3;
+globalThis.OT.connectivity.updateProduct = async () => ({ ok: true });
+globalThis.OT.connectivity.setStock = async (payload) => {
+  imageCalls.push({ kind: 'stock', ...payload });
+  return { ok: true, level: { available: payload.available } };
+};
+globalThis.OT.connectivity.store = async (path, { method = 'GET', body } = {}) => {
+  imageCalls.push({ kind: 'store', path, method, body });
+  if (path === 'products' && method === 'POST') {
+    websiteImages = [
+      { id: '1', src: 'https://cdn.example.com/a.jpg', alt: body.title, position: 1 },
+      { id: '2', src: 'https://cdn.example.com/b.jpg', alt: body.title, position: 2 },
+    ];
+    return { ok: true, product: { id: '601', handle: 'new-product', variants: [{ id: '9101' }], images: websiteImages } };
+  }
+  if (path === 'products/601' && method === 'GET') return { ok: true, product: { id: '601', images: websiteImages } };
+  if (path === 'products/601/images' && method === 'POST') {
+    const image = { id: String(nextImageId++), src: `https://cdn.example.com/${imageCalls.length}.jpg`, alt: body.image.alt || '' };
+    websiteImages.push(image);
+    return { ok: true, image };
+  }
+  if (path.startsWith('products/601/images/') && method === 'DELETE') {
+    const id = path.split('/').pop();
+    websiteImages = websiteImages.filter((image) => image.id !== id);
+    return { ok: true, deleted: true, imageId: id };
+  }
+  return { ok: true };
+};
+
+const created = await createWebsiteProduct({
+  name: 'Test Product With Images',
+  price: '99.5',
+  stock: 4,
+  images: [
+    { attachment: 'BASE64A', filename: 'a.jpg', alt: '' },
+    { attachment: 'data:image/jpeg;base64,BASE64B', filename: 'b.jpg', alt: '' },
+  ],
+});
+const createCall = imageCalls.find((c) => c.kind === 'store' && c.path === 'products' && c.method === 'POST');
+check('create sends every image to the website', created.linked && Array.isArray(createCall.body.images)
+  && createCall.body.images.length === 2 && createCall.body.images[0].attachment === 'BASE64A'
+  && createCall.body.images[1].attachment === 'BASE64B', createCall?.body);
+check('create turns inventory tracking on', createCall.body.variants[0].inventory_management === 'shopify');
+check('create sets the starting stock right away', imageCalls.some((c) => c.kind === 'stock'
+  && c.variantId === '9101' && c.available === 4));
+check('create returns the website images', created.image === 'https://cdn.example.com/a.jpg'
+  && created.images.length === 2, created);
+
+const syncOut = await syncWebsiteProductImages(
+  { id: 'p9', name: 'Test Product With Images', websiteProductId: '601' },
+  {
+    add: [{ attachment: 'BASE64C', filename: 'c.jpg', alt: '' }],
+    remove: [{ src: 'https://cdn.example.com/a.jpg' }],
+  },
+);
+check('editing uploads the new image', syncOut.uploaded.length === 1 && imageCalls.some((c) => c.kind === 'store'
+  && c.path === 'products/601/images' && c.method === 'POST' && c.body.image.attachment === 'BASE64C'), imageCalls);
+check('editing deletes the removed image by its website id', syncOut.deleted.includes('1')
+  && imageCalls.some((c) => c.kind === 'store' && c.method === 'DELETE' && c.path === 'products/601/images/1'), syncOut);
+check('editing returns the final website image list', syncOut.read === true && syncOut.images.length === 2
+  && syncOut.images.some((image) => image.src === 'https://cdn.example.com/b.jpg')
+  && syncOut.images.some((image) => image.id === '3'), syncOut.images);
+
+const unlinkedImages = await syncWebsiteProductImages({ id: 'p10', name: 'Local only' }, { add: [{ attachment: 'X' }] });
+check('an unlinked product skips website image edits', unlinkedImages.skipped === true && unlinkedImages.uploaded.length === 0, unlinkedImages);
 
 // ---------------------------------------------------------------------------
 console.log('\n' + '='.repeat(70));

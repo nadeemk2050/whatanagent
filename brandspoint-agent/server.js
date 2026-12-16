@@ -390,6 +390,9 @@ async function restoreStockNeutralOrder(store, order) {
     const quantity = Number(line?.quantity);
     if (!Number.isInteger(variantId) || !Number.isInteger(quantity) || quantity <= 0) continue;
     try {
+      // Keep Shopify inventory tracking on after restoring the quantity: the
+      // storefront only displays stock for tracked variants. OTACCOUNT remains
+      // the master and never sees the order deduction.
       await shopifyAdmin(store, 'PUT', `variants/${variantId}.json`, {
         variant: { id: variantId, inventory_management: 'shopify' },
       });
@@ -400,9 +403,6 @@ async function restoreStockNeutralOrder(store, order) {
         inventory_item_id: inventoryItemId,
         location_id: Number(location.id),
         available_adjustment: quantity,
-      });
-      await shopifyAdmin(store, 'PUT', `variants/${variantId}.json`, {
-        variant: { id: variantId, inventory_management: null },
       });
       restored += quantity;
     } catch (error) {

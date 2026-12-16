@@ -156,6 +156,21 @@ check('new product payload can use a URL image', createPayload.images[0].src ===
 const uploaded = buildWebsiteProductPayload({ title: 'X', price: 0, imageAttachment: 'BASE64', imageFilename: 'x.png' });
 check('new product payload can use an uploaded image', uploaded.images[0].attachment === 'BASE64'
   && uploaded.images[0].filename === 'x.png' && uploaded.variants[0].price === '0.00', uploaded);
+check('new product payload tracks inventory on Shopify', createPayload.variants[0].inventory_management === 'shopify');
+const multi = buildWebsiteProductPayload({
+  title: 'Multi Image', price: '12.5',
+  images: [
+    { attachment: 'data:image/jpeg;base64,AAA', filename: 'one.jpg', alt: 'One' },
+    { attachment: 'BBB' },
+    { src: 'https://cdn.example.com/three.jpg' },
+  ],
+});
+check('new product payload carries multiple images in order', multi.images.length === 3
+  && multi.images[0].attachment === 'AAA' && multi.images[0].filename === 'one.jpg'
+  && multi.images[1].attachment === 'BBB' && multi.images[1].filename === 'multi-image.jpg'
+  && multi.images[2].src === 'https://cdn.example.com/three.jpg', multi.images);
+check('new product payload turns data URL images into attachments',
+  buildWebsiteProductPayload({ title: 'Data', price: 1, imageUrl: 'data:image/png;base64,CCC' }).images[0].attachment === 'CCC');
 let titleRefused = false;
 try { buildWebsiteProductPayload({ price: 10 }); } catch { titleRefused = true; }
 check('a new product needs a title', titleRefused);

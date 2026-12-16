@@ -233,6 +233,15 @@ function productPayload(body = {}, { creating = false } = {}) {
   if (source.productType !== undefined && payload.product_type === undefined) payload.product_type = source.productType;
   if (source.templateSuffix !== undefined && payload.template_suffix === undefined) payload.template_suffix = source.templateSuffix;
   if (creating && !String(payload.title || '').trim()) throw fail(400, 'title is required to create a product');
+  if (creating && Array.isArray(payload.variants)) {
+    // Shopify only shows and deducts stock for tracked variants, so every
+    // product created from OTACCOUNT starts with inventory tracking on.
+    payload.variants = payload.variants.map((variant) => {
+      const next = variant && typeof variant === 'object' ? { ...variant } : {};
+      if (!next.inventory_management) next.inventory_management = 'shopify';
+      return next;
+    });
+  }
   if (payload.title !== undefined) payload.title = normaliseProductName(payload.title, payload.vendor || source.vendor || '');
   if (!creating && Object.keys(payload).length === 0) throw fail(400, 'Send at least one product field to update');
   return payload;
@@ -254,6 +263,9 @@ function variantPayload(body = {}, { creating = false } = {}) {
       ? null
       : toMoney(payload.compare_at_price, 'compare_at_price');
   }
+  // A new variant starts untracked and then Shopify hides its stock number on the
+  // storefront; every variant created from OTACCOUNT tracks inventory.
+  if (creating && !payload.inventory_management) payload.inventory_management = 'shopify';
   if (!creating && Object.keys(payload).length === 0) throw fail(400, 'Send at least one variant field to update');
   return payload;
 }
@@ -541,6 +553,10 @@ export function createStoreApi({ getConfig, onChange } = {}) {
     send(res, { inventoryItemId, levels: (data.inventory_levels || []).map(mapLevel) });
   }));
 
+  // OTACCOUNT is the master stock list, and Shopify only shows (and enforces) a
+  // quantity when the variant tracks inventory. So instead of turning tracking off,
+  // this policy turns it back on for every variant. Order-time deductions are
+  // reversed by the orders/create webhook, so carts still never change OTACCOUNT.
   router.post('/stock-policy/no-order-deductions', withCred(async (req, res, cred) => {
     let updated = 0;
     let skipped = 0;
@@ -553,13 +569,13 @@ export function createStoreApi({ getConfig, onChange } = {}) {
       if (!products.length) break;
       for (const product of products) {
         for (const variant of product.variants || []) {
-          if (String(variant.inventory_management || '') !== 'shopify') {
+          if (String(variant.inventory_management || '') === 'shopify') {
             skipped += 1;
             continue;
           }
           try {
             await shopifyRequest(cred, 'PUT', `variants/${needId(variant.id, 'variant id')}.json`, {
-              body: { variant: { id: Number(variant.id), inventory_management: null } },
+              body: { variant: { id: Number(variant.id), inventory_management: 'shopify' } },
             });
             updated += 1;
           } catch (error) {
@@ -573,7 +589,7 @@ export function createStoreApi({ getConfig, onChange } = {}) {
       sinceId = lastId;
     }
     send(res, {
-      policy: 'no-order-deductions',
+      policy: 'track-inventory',
       updated,
       skipped,
       failed,
@@ -594,12 +610,6 @@ export function createStoreApi({ getConfig, onChange } = {}) {
     const { data } = await shopifyRequest(cred, 'POST', 'inventory_levels/set.json', {
       body: { inventory_item_id: Number(inventoryItemId), location_id: Number(locationId), available },
     });
-    if (body.variantId) {
-      const variantId = needId(body.variantId, 'variantId');
-      await shopifyRequest(cred, 'PUT', `variants/${variantId}.json`, {
-        body: { variant: { id: Number(variantId), inventory_management: null } },
-      });
-    }
     send(res, { level: mapLevel(data.inventory_level || {}) }, {
       inventoryItemId, locationId, available,
     });
@@ -624,12 +634,6 @@ export function createStoreApi({ getConfig, onChange } = {}) {
         available_adjustment: availableAdjustment,
       },
     });
-    if (body.variantId) {
-      const variantId = needId(body.variantId, 'variantId');
-      await shopifyRequest(cred, 'PUT', `variants/${variantId}.json`, {
-        body: { variant: { id: Number(variantId), inventory_management: null } },
-      });
-    }
     send(res, { level: mapLevel(data.inventory_level || {}) }, {
       inventoryItemId, locationId, availableAdjustment, reason: body.reason || '',
     });
@@ -657,12 +661,6 @@ export function createStoreApi({ getConfig, onChange } = {}) {
         const { data } = await shopifyRequest(cred, 'POST', 'inventory_levels/set.json', {
           body: { inventory_item_id: Number(inventoryItemId), location_id: Number(locationId), available },
         });
-        if (entry.variantId) {
-          const variantId = needId(entry.variantId, 'variantId');
-          await shopifyRequest(cred, 'PUT', `variants/${variantId}.json`, {
-            body: { variant: { id: Number(variantId), inventory_management: null } },
-          });
-        }
         results.push({
           ok: true,
           inventoryItemId,

@@ -4,11 +4,57 @@ import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, addDoc, collection, updateDoc, deleteDoc } from "firebase/firestore";
 import { db } from "../../firebase";
-import { pushLocalProducts, syncNote, createWebsiteProduct, deleteWebsiteProduct, createNote, deleteNote } from "../../connectivity/syncToWebsite";
+import { pushLocalProducts, syncNote, createWebsiteProduct, deleteWebsiteProduct, createNote, deleteNote, syncWebsiteProductImages } from "../../connectivity/syncToWebsite";
 import { logProductActivity } from "../../connectivity/productLog";
 import { optimizeProductFields } from "../../connectivity/productOptimize";
+import { MAX_PRODUCT_IMAGES, prepareProductImages, productImagesOf, preparedImagePayload } from "../../connectivity/productImages";
 import { normaliseProductName } from "../../utils/productName";
-import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt } from "react-icons/fa";
+import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt, FaImage } from "react-icons/fa";
+
+/** Optional multi-image picker shared by the add forms and the edit dialog. */
+function ProductImagesField({ images, onPick, onRemove, disabled = false, busy = false }) {
+    return (
+        <div className="mp-images">
+            <div className="mp-images-head">
+                <span>Product Images <em>optional</em></span>
+                <label className={`mp-image-add${disabled ? " is-disabled" : ""}`}>
+                    <FaImage size={12} /> {busy ? "Preparing…" : (images.length ? "Add more" : "Add images")}
+                    <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={onPick}
+                        disabled={disabled || busy}
+                        style={{ display: "none" }}
+                    />
+                </label>
+            </div>
+            {images.length > 0 && (
+                <div className="mp-image-grid">
+                    {images.map((image, index) => (
+                        <div className="mp-image-tile" key={image.key || `${image.filename || "image"}-${index}`}>
+                            <img src={image.preview} alt={image.name || "Product image"} />
+                            <button
+                                type="button"
+                                className="mp-image-remove"
+                                onClick={() => onRemove(index)}
+                                title="Remove image"
+                                aria-label="Remove image"
+                            >
+                                <FaTimes size={10} />
+                            </button>
+                        </div>
+                    ))}
+                </div>
+            )}
+            <p className="mp-image-hint">
+                {images.length > 0
+                    ? `${images.length} image${images.length === 1 ? "" : "s"} will be uploaded to the website instantly.`
+                    : "Not required — add one or more photos now, or later by editing the product."}
+            </p>
+        </div>
+    );
+}
 
 export default function ManageProductsModal({ isOpen, onClose, isOverlay = false, autoCloseOnAdd = false }) {
     const { products, appId, dataScopeId, ownerId, purchaseInvoices, salesVouchers } = useData();
@@ -21,6 +67,12 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
     const [editName, setEditName] = useState("");
     const [editPrice, setEditPrice] = useState("");
     const [linkingId, setLinkingId] = useState(null);
+    // Optional product images: picked at create time and editable afterwards.
+    const [newImages, setNewImages] = useState([]);
+    const [editImages, setEditImages] = useState([]);
+    const [editRemovedImages, setEditRemovedImages] = useState([]);
+    const [editNewImages, setEditNewImages] = useState([]);
+    const [imageBusy, setImageBusy] = useState(false);
     // `optimizing` drives the blocking progress panel shown while a new product's
     // fields are written and published. It is null whenever no add is running.
     const [optimizing, setOptimizing] = useState(null);
@@ -49,6 +101,52 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
 
     function setOptimizeStep(step) {
         setOptimizing((cur) => (cur ? { ...cur, step } : cur));
+    }
+
+    async function pickImages(files, existingCount, onPrepared) {
+        const picked = Array.from(files || []);
+        if (!picked.length) return;
+        if (existingCount + picked.length > MAX_PRODUCT_IMAGES) {
+            return showMessageBox("Too Many Images", `You can add up to ${MAX_PRODUCT_IMAGES} images per product.`);
+        }
+        setImageBusy(true);
+        try {
+            const prepared = await prepareProductImages(picked, existingCount);
+            onPrepared(prepared);
+        } catch (error) {
+            showMessageBox("Image Error", error.message || "The image could not be prepared.");
+        } finally {
+            setImageBusy(false);
+        }
+    }
+
+    function handleNewImagePick(event) {
+        const files = event.target.files;
+        event.target.value = "";
+        pickImages(files, newImages.length, (prepared) => setNewImages((cur) => [...cur, ...prepared]));
+    }
+
+    function removeNewImage(index) {
+        setNewImages((cur) => cur.filter((_, i) => i !== index));
+    }
+
+    function handleEditImagePick(event) {
+        const files = event.target.files;
+        event.target.value = "";
+        pickImages(files, editImages.length + editNewImages.length,
+            (prepared) => setEditNewImages((cur) => [...cur, ...prepared]));
+    }
+
+    function removeEditImage(index) {
+        if (index < editImages.length) {
+            const target = editImages[index];
+            if (!target) return;
+            setEditImages((cur) => cur.filter((_, i) => i !== index));
+            setEditRemovedImages((list) => [...list, target]);
+            return;
+        }
+        const newIndex = index - editImages.length;
+        setEditNewImages((cur) => cur.filter((_, i) => i !== newIndex));
     }
 
     function finishOptimizeProgress() {
@@ -144,6 +242,10 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                 seoTitle: fields.seoTitle || "",
                 seoDescription: fields.seoDescription || "",
                 handle: fields.handle || "",
+                ...(newImages.length ? {
+                    image: newImages[0].preview,
+                    images: newImages.map((image) => image.preview),
+                } : {}),
                 optimizedAt: new Date().toISOString(),
             };
             const finalId = (await addDoc(collection(db, productsPath), record)).id;
@@ -165,9 +267,12 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                 vendor: record.vendor,
                 productType: record.productType,
                 tags: record.tags,
+                stock: record.stock,
+                images: newImages.map((image) => preparedImagePayload(image, record.name)).filter(Boolean),
             });
 
             setNewProductName("");
+            setNewImages([]);
             finishOptimizeProgress();
             // Let the bar visibly reach 100% and never flash past on a fast reply.
             await new Promise((resolve) => setTimeout(resolve, Math.max(600, MIN_VISIBLE_MS - (Date.now() - startedAt))));
@@ -201,6 +306,16 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         setEditingProduct(product);
         setEditName(product.name || "");
         setEditPrice(product.price === undefined || product.price === null ? "" : String(product.price));
+        setEditImages(productImagesOf(product));
+        setEditRemovedImages([]);
+        setEditNewImages([]);
+    }
+
+    function closeEditDialog() {
+        setEditingProduct(null);
+        setEditImages([]);
+        setEditRemovedImages([]);
+        setEditNewImages([]);
     }
 
     // A product that predates website sync (or whose sync was skipped) has no link yet.
@@ -217,6 +332,12 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                 price: product.price ?? "",
                 sku: product.sku || "",
                 barcode: product.barcode || "",
+                descriptionHtml: product.descriptionHtml || "",
+                vendor: product.vendor || "",
+                productType: product.productType || "",
+                tags: Array.isArray(product.tags) ? product.tags : (product.tags || ""),
+                stock: product.stock,
+                images: productImagesOf(product),
             });
             if (!link.linked) {
                 showMessageBox("Not Created", `"${product.name}" was not created on the website (${link.reason}).`);
@@ -246,15 +367,49 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         if (price !== undefined && (!Number.isFinite(price) || price < 0)) {
             return showMessageBox("Input Error", "Enter a valid non-negative price.");
         }
+        setImageBusy(true);
         try {
+            const newPayloads = editNewImages
+                .map((image) => preparedImagePayload(image, name))
+                .filter(Boolean);
+            const hasImageChanges = newPayloads.length > 0 || editRemovedImages.length > 0;
+            let websiteImages = null;
+            let imageNote = "";
+            if (editingProduct.websiteProductId && hasImageChanges) {
+                const outcome = await syncWebsiteProductImages(editingProduct, {
+                    add: newPayloads,
+                    remove: editRemovedImages,
+                });
+                if (outcome.skipped) {
+                    imageNote = outcome.reason ? ` Images not updated on the website: ${outcome.reason}.` : "";
+                } else {
+                    if (outcome.failed.length) {
+                        imageNote = ` ${outcome.failed.length} image(s) could not be updated on the website (${outcome.failed[0].error}).`;
+                    }
+                    if (outcome.read) websiteImages = outcome.images;
+                }
+            }
+
+            // Keep the matching list locally: the website's own list when it answered,
+            // otherwise the kept local images plus the previews of the new ones.
+            const finalImages = websiteImages
+                ? websiteImages.map((image) => image.src).filter(Boolean)
+                : [
+                    ...editImages.map((image) => image.src),
+                    ...editNewImages.map((image) => image.preview),
+                ];
+
             const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, editingProduct.id);
-            const patch = { name };
+            const patch = { name, image: finalImages[0] || "", images: finalImages };
             if (price !== undefined) patch.price = price;
             await updateDoc(docRef, patch);
             await logProductActivity({
                 appId, scope: targetScope, action: "updated",
                 productId: editingProduct.id, productName: name, stock: editingProduct.stock,
-                fields: price !== undefined ? ["name", "price"] : ["name"], by: actorName,
+                fields: [
+                    ...(price !== undefined ? ["name", "price"] : ["name"]),
+                    ...(hasImageChanges ? ["images"] : []),
+                ], by: actorName,
             });
             const sync = await pushLocalProducts({
                 appId,
@@ -262,10 +417,12 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                 productIds: [editingProduct.id],
                 fields: price !== undefined ? ["name", "price"] : ["name"],
             });
-            setEditingProduct(null);
-            showMessageBox("Success", `Product updated!${syncNote(sync)}`);
+            closeEditDialog();
+            showMessageBox("Success", `Product updated!${syncNote(sync)}${imageNote}`);
         } catch (error) {
             showMessageBox("Error", error.message);
+        } finally {
+            setImageBusy(false);
         }
     }
 
@@ -335,6 +492,13 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                 onChange={(e) => setNewProductName(e.target.value)}
                             />
                         </label>
+                        <ProductImagesField
+                            images={newImages}
+                            onPick={handleNewImagePick}
+                            onRemove={removeNewImage}
+                            disabled={!!optimizing}
+                            busy={imageBusy}
+                        />
                         <button type="submit" className="mp-add-btn" style={{ width: "100%", marginTop: "4px" }}>
                             <FaPlus /> Add Product
                         </button>
@@ -408,6 +572,14 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                 />
                             </label>
 
+                            <ProductImagesField
+                                images={newImages}
+                                onPick={handleNewImagePick}
+                                onRemove={removeNewImage}
+                                disabled={!!optimizing}
+                                busy={imageBusy}
+                            />
+
                             <button type="submit" className="mp-add-btn">
                                 <FaPlus /> Add Product
                             </button>
@@ -472,8 +644,12 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                 </div>
                             ) : (
                                 filteredProducts.map(product => {
+                                    const thumb = productImagesOf(product)[0]?.src || "";
                                     return (
                                         <div className="mp-row" key={product.id}>
+                                            <div className="mp-row-thumb">
+                                                {thumb ? <img src={thumb} alt="" loading="lazy" /> : <FaImage size={14} />}
+                                            </div>
                                             <div className="mp-row-main">
                                                 <div className="mp-row-title" title={product.name}>{product.name}</div>
                                                 <div className="mp-row-meta">
@@ -534,13 +710,13 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                 <span className="mp-card-icon"><FaEdit /></span>
                                 <div>
                                     <h3>Edit Product</h3>
-                                    <p>Name and price are also written to the linked website product.</p>
+                                    <p>Name, price and images are also written to the linked website product.</p>
                                 </div>
                             </div>
                             <button
                                 type="button"
                                 className="mp-icon-btn mp-close"
-                                onClick={() => setEditingProduct(null)}
+                                onClick={closeEditDialog}
                                 aria-label="Close"
                                 title="Close"
                             >
@@ -566,12 +742,31 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                             />
                         </label>
 
+                        <ProductImagesField
+                            images={[
+                                ...editImages.map((image, index) => ({
+                                    key: `existing-${index}`,
+                                    preview: image.src,
+                                    name: `Image ${index + 1}`,
+                                })),
+                                ...editNewImages.map((image, index) => ({
+                                    key: `new-${index}`,
+                                    preview: image.preview,
+                                    name: image.name,
+                                })),
+                            ]}
+                            onPick={handleEditImagePick}
+                            onRemove={removeEditImage}
+                            disabled={!!optimizing}
+                            busy={imageBusy}
+                        />
+
                         <div className="mp-edit-actions">
-                            <button type="button" className="mp-btn-muted" onClick={() => setEditingProduct(null)}>
+                            <button type="button" className="mp-btn-muted" onClick={closeEditDialog}>
                                 Cancel
                             </button>
-                            <button type="button" className="mp-btn-primary" onClick={saveProductEdit}>
-                                Save Changes
+                            <button type="button" className="mp-btn-primary" onClick={saveProductEdit} disabled={imageBusy}>
+                                {imageBusy ? "Saving…" : "Save Changes"}
                             </button>
                         </div>
                     </div>
