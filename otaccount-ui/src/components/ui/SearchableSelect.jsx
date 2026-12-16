@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { matchesSearch } from "../../utils/searchMatch";
 
 export default function SearchableSelect({ options, value, onChange, placeholder = "Select Product", label }) {
     const [searchTerm, setSearchTerm] = useState("");
@@ -18,7 +19,7 @@ export default function SearchableSelect({ options, value, onChange, placeholder
     }, []);
 
     const filteredOptions = options.filter(option =>
-        option.label.toLowerCase().includes(searchTerm.toLowerCase())
+        matchesSearch(searchTerm, [option.label, option.value])
     );
 
     return (

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { FaChevronDown, FaSearch, FaHistory, FaPlus } from "react-icons/fa";
+import { matchesSearch } from "../utils/searchMatch";
 
 export default function SearchableSelect({ options, value, onChange, placeholder = "Select Item", storageKey, onAddNew, addNewLabel = "New (Ctrl+C)", compact = false }) {
     const [isOpen, setIsOpen] = useState(false);
@@ -36,13 +37,16 @@ export default function SearchableSelect({ options, value, onChange, placeholder
     // derived lists
     const recentItems = recentIds.map(id => options.find(opt => opt.id === id)).filter(Boolean);
 
-    // Filter Logic
-    const filteredOptions = options.filter(opt => {
-        if (!searchTerm) return true;
-        const terms = searchTerm.toLowerCase().split(/\s+/).filter(Boolean);
-        const nameLower = opt.name.toLowerCase();
-        return terms.every(term => nameLower.includes(term));
-    });
+    // Filter Logic: punctuation/accent insensitive, so "elf" finds "E.L.F."
+    const filteredOptions = options.filter(opt => matchesSearch(searchTerm, [
+        opt.name,
+        opt.sku,
+        opt.barcode,
+        opt.tags,
+        opt.aliases,
+        opt.vendor,
+        opt.productType,
+    ]));
 
     useEffect(() => {
         if (isOpen && searchInputRef.current) {

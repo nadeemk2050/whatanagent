@@ -4,11 +4,12 @@ import {
     FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight, FaEdit, FaEye,
 } from "react-icons/fa";
 import RowActionSheet from "../ui/RowActionSheet";
+import { matchesSearch } from "../../utils/searchMatch";
 
 const rowQty = (inv) => (inv.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 
 export default function InvoicesView({ isActive, searchTerm, sortOption, onEditInvoice, onViewInvoice }) {
-    const { purchaseInvoices, salesVouchers } = useData();
+    const { purchaseInvoices, salesVouchers, products } = useData();
 
     const [currentPage, setCurrentPage] = useState(1);
     const [actionItem, setActionItem] = useState(null);
@@ -29,12 +30,14 @@ export default function InvoicesView({ isActive, searchTerm, sortOption, onEditI
             ...salesVouchers.map(v => ({ ...v, type: 'Sale', refOrBuyer: v.buyerName }))
         ];
 
-        const filtered = all.filter(inv =>
-            (inv.date && inv.date.includes(searchTerm)) ||
-            (inv.type && inv.type.toLowerCase().includes(searchTerm.toLowerCase())) ||
-            (inv.refOrBuyer && inv.refOrBuyer.toLowerCase().includes(searchTerm.toLowerCase())) ||
-            (inv.narration && inv.narration.toLowerCase().includes(searchTerm.toLowerCase()))
-        );
+        const productName = (id) => (products || []).find(p => p.id === id)?.name || "";
+        const filtered = all.filter(inv => matchesSearch(searchTerm, [
+            inv.date,
+            inv.type,
+            inv.refOrBuyer,
+            inv.narration,
+            ...(inv.items || []).flatMap(item => [item.productId, productName(item.productId)]),
+        ]));
 
         filtered.sort((a, b) => {
             if (sortOption === 'dateDesc') return new Date(b.timestamp) - new Date(a.timestamp);
@@ -47,7 +50,7 @@ export default function InvoicesView({ isActive, searchTerm, sortOption, onEditI
         });
 
         return filtered;
-    }, [purchaseInvoices, salesVouchers, searchTerm, sortOption]);
+    }, [purchaseInvoices, salesVouchers, products, searchTerm, sortOption]);
 
     const totalPages = Math.ceil(invoices.length / itemsPerPage);
     const invoicesToShow = invoices.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);

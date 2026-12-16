@@ -9,6 +9,7 @@ import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import RowActionSheet from "../ui/RowActionSheet";
 import ShareInvoiceModal from "./ShareInvoiceModal";
 import DateFilterModal from "./DateFilterModal";
+import { matchesSearch } from "../../utils/searchMatch";
 
 export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onViewVoucher }) {
     const { salesVouchers, products, appId, dataScopeId, ownerId } = useData();
@@ -69,10 +70,13 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
 
     const filteredVouchers = useMemo(() => {
         if (!isOpen) return [];
-        let filtered = salesVouchers.filter(v =>
-            (v.date && v.date.includes(searchTerm)) ||
-            (v.buyerName && v.buyerName.toLowerCase().includes(searchTerm.toLowerCase()))
-        );
+        const productName = (id) => products.find(p => p.id === id)?.name || "";
+        let filtered = salesVouchers.filter(v => matchesSearch(searchTerm, [
+            v.date,
+            v.buyerName,
+            v.narration,
+            ...(v.items || []).flatMap(item => [item.productId, productName(item.productId)]),
+        ]));
 
         const today = new Date().toISOString().split('T')[0];
         if (dateFilter.type === 'today') {
@@ -106,7 +110,7 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
         });
 
         return filtered;
-    }, [salesVouchers, searchTerm, isOpen, sortConfig, dateFilter]);
+    }, [salesVouchers, products, searchTerm, isOpen, sortConfig, dateFilter]);
 
     const totalQuantity = useMemo(() => {
         return filteredVouchers.reduce((total, v) => {

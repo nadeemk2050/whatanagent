@@ -14,6 +14,7 @@
 //                  live search box and quantity badges on the images.
 // ============================================================================
 import { normaliseSiteBase } from "./inventorySync.js";
+import { compactSearchText, matchesSearch, normaliseSearchText } from "../utils/searchMatch.js";
 
 export const FILTER_FIELDS = [
   { id: "name", label: "Product name", type: "text", ops: ["contains", "not_contains", "starts_with", "equals"] },
@@ -101,11 +102,15 @@ function predicate(row) {
 
   const value = textOf(row.value).trim();
   if (!value) return null;
+  const normalValue = normaliseSearchText(row.value);
+  const compactValue = compactSearchText(row.value);
+  const normalField = (product) => normaliseSearchText(product[definition.id]);
+  const compactField = (product) => compactSearchText(product[definition.id]);
   switch (op) {
-    case "contains": return (product) => textOf(product[definition.id]).includes(value);
-    case "not_contains": return (product) => !textOf(product[definition.id]).includes(value);
-    case "starts_with": return (product) => textOf(product[definition.id]).startsWith(value);
-    case "equals": return (product) => textOf(product[definition.id]) === value;
+    case "contains": return (product) => matchesSearch(row.value, [product[definition.id]]);
+    case "not_contains": return (product) => !matchesSearch(row.value, [product[definition.id]]);
+    case "starts_with": return (product) => normalField(product).startsWith(normalValue) || compactField(product).startsWith(compactValue);
+    case "equals": return (product) => normalField(product) === normalValue || compactField(product) === compactValue;
     default: return null;
   }
 }
@@ -229,7 +234,11 @@ export function buildInteractiveHtml({
   const rows = exportRows(products, siteBase);
   const totalQty = rows.reduce((sum, row) => sum + (Number(row.stock) || 0), 0);
   const generated = new Date().toLocaleString();
-  const searchable = (row) => escapeHtml(`${row.name} ${row.sku}`.toLowerCase());
+  const searchable = (row) => {
+    const normal = normaliseSearchText(`${row.name} ${row.sku || ""}`);
+    const compact = normal.replace(/\s+/g, "");
+    return escapeHtml(`${normal} ${compact}`);
+  };
 
   const thumb = (row, size, isCard = false) => {
     const sizeStyle = isCard
@@ -329,13 +338,49 @@ export function buildInteractiveHtml({
   var counter = document.getElementById('visible');
   var items = Array.prototype.slice.call(document.querySelectorAll('[data-search]'));
   if (!input) return;
+  var GROUPS = [
+    ['ysl', 'yves saint laurent'], ['lrp', 'la roche posay'],
+    ['abh', 'anastasia beverly hills'], ['kvd', 'kat von d'],
+    ['elf', 'e.l.f', 'elf cosmetics'], ['mac', 'm.a.c'],
+    ['colour', 'color'], ['moisturiser', 'moisturizer'],
+    ['cleanser', 'face wash', 'facewash'], ['sunscreen', 'sunblock', 'spf']
+  ];
+  function norm(value) {
+    return String(value == null ? '' : value)
+      .replace(/&amp;/gi, ' and ').replace(/&/g, ' and ')
+      .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')
+      .toLowerCase().replace(/\\.(?=[a-z0-9]|$)/g, '').replace(/['\\u2019]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\\s+/g, ' ');
+  }
+  var synonyms = new Map();
+  GROUPS.forEach(function (group) {
+    var keys = group.map(norm).filter(Boolean);
+    keys.forEach(function (key) {
+      if (!synonyms.has(key)) synonyms.set(key, []);
+      keys.forEach(function (other) { if (other !== key) synonyms.get(key).push(other); });
+    });
+  });
+  function alternatives(term) {
+    var key = norm(term);
+    return [key].concat((key && synonyms.get(key)) || []);
+  }
+  function contains(haystack, needle) {
+    var normal = norm(needle);
+    if (!normal) return false;
+    var compact = normal.replace(/\\s+/g, '');
+    return haystack.indexOf(normal) > -1 || haystack.indexOf(compact) > -1;
+  }
   input.addEventListener('input', function () {
-    var value = input.value.toLowerCase();
+    var raw = norm(input.value);
+    var terms = raw.split(' ').filter(Boolean);
+    var whole = alternatives(raw);
     var shown = 0;
     items.forEach(function (item) {
-      var match = item.getAttribute('data-search').indexOf(value) > -1;
-      item.style.display = match ? '' : 'none';
-      if (match) shown += 1;
+      var haystack = norm(item.getAttribute('data-search'));
+      var itemMatch = raw ? (whole.some(function (phrase) { return contains(haystack, phrase); })
+        || terms.every(function (term) { return alternatives(term).some(function (alt) { return contains(haystack, alt); }); })) : true;
+      item.style.display = itemMatch ? '' : 'none';
+      if (itemMatch) shown += 1;
     });
     counter.textContent = shown + ' shown';
   });

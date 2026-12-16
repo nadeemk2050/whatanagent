@@ -9,6 +9,7 @@ import InventorySyncPanel from "../connectivity/InventorySyncPanel";
 import { linkLocalProducts, pushLocalProducts, summarisePush } from "../../connectivity/syncToWebsite";
 import { compareInventories, buildWebsiteSeedDocs } from "../../connectivity/inventorySync";
 import { logProductActivity } from "../../connectivity/productLog";
+import { matchesSearch } from "../../utils/searchMatch";
 
 const NEAR_LABEL = {
   spacing: "Space or punctuation only",
@@ -106,10 +107,7 @@ export default function ConnectivitySettingsModal({ isOpen, onClose }) {
   // What the next push would actually change for products that are already linked,
   // counted the same way the stock-list sync counts them.
   const pushSummary = useMemo(() => summarisePush(localProducts || []), [localProducts]);
-  const filtered = comparison.filter((row) => {
-    const q = search.toLowerCase();
-    return !q || row.title.toLowerCase().includes(q) || row.sku.toLowerCase().includes(q);
-  });
+  const filtered = comparison.filter((row) => matchesSearch(search, [row.title, row.sku]));
 
   const loadStatus = useCallback(async () => {
     setLoading(true);

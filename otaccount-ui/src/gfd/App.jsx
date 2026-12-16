@@ -24,6 +24,7 @@ import { useData } from "./context/DataContext";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
+import { matchesSearch } from "../utils/searchMatch";
 
 export default function App() {
   const { currentUser } = useAuth();
@@ -53,10 +54,15 @@ export default function App() {
   // Derived filtered products
   const filteredProducts = useMemo(() => {
     if (!products) return [];
-    return products.filter(p =>
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (p.id && p.id.toLowerCase().includes(searchTerm.toLowerCase()))
-    ).sort((a, b) => b.stock - a.stock);
+    return products.filter(p => matchesSearch(searchTerm, [
+      p.name,
+      p.id,
+      p.sku,
+      p.barcode,
+      p.tags,
+      p.vendor,
+      p.productType,
+    ])).sort((a, b) => b.stock - a.stock);
   }, [products, searchTerm]);
 
   const totalStock = products ? products.reduce((sum, p) => sum + p.stock, 0) : 0;

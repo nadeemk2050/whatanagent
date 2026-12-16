@@ -16,6 +16,7 @@ import RolePowersModal from "./components/modals/RolePowersModal";
 import LogHistoryModal from "./components/modals/LogHistoryModal";
 import ConnectivitySettingsModal from "./components/modals/ConnectivitySettingsModal";
 import ProductSearchGroup from "./components/views/ProductSearchGroup";
+import { matchesSearch } from "./utils/searchMatch";
 
 import EditPurchaseModal from "./components/modals/EditPurchaseModal";
 import PurchaseRegisterModal from "./components/modals/PurchaseRegisterModal";
@@ -77,11 +78,17 @@ export default function App() {
   // Derived filtered products: the header search is the only filter.
   const filteredProducts = useMemo(() => {
     if (!products) return [];
-    const term = String(searchTerm || "").trim().toLowerCase();
+    const term = String(searchTerm || "").trim();
     const searched = term
-      ? products.filter(p => String(p.name || "").toLowerCase().includes(term)
-        || String(p.sku || "").toLowerCase().includes(term)
-        || String(p.id || "").toLowerCase().includes(term))
+      ? products.filter(p => matchesSearch(term, [
+        p.name,
+        p.sku,
+        p.id,
+        p.barcode,
+        p.tags,
+        p.vendor,
+        p.productType,
+      ]))
       : products;
     return [...searched].sort((a, b) => (Number(b.stock) || 0) - (Number(a.stock) || 0));
   }, [products, searchTerm]);

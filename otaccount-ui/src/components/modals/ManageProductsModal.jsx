@@ -10,6 +10,7 @@ import { optimizeProductFields } from "../../connectivity/productOptimize";
 import { MAX_PRODUCT_IMAGES, prepareProductImages, productImagesOf, preparedImagePayload } from "../../connectivity/productImages";
 import { findProductNameMatches } from "../../connectivity/productDuplicates";
 import { normaliseProductName } from "../../utils/productName";
+import { matchesSearch } from "../../utils/searchMatch";
 import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt, FaImage } from "react-icons/fa";
 
 /** Optional multi-image picker shared by the add forms and the edit dialog. */
@@ -169,11 +170,15 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
 
     const filteredProducts = useMemo(() => {
         if (!isOpen) return [];
-        const term = searchTerm.toLowerCase();
-        return products.filter(p =>
-            p.name.toLowerCase().includes(term) ||
-            (p.id && p.id.toLowerCase().includes(term))
-        ).sort((a, b) => a.name.localeCompare(b.name));
+        return products.filter(p => matchesSearch(searchTerm, [
+            p.name,
+            p.id,
+            p.sku,
+            p.barcode,
+            p.tags,
+            p.vendor,
+            p.productType,
+        ])).sort((a, b) => a.name.localeCompare(b.name));
     }, [products, searchTerm, isOpen]);
 
     const totalStock = useMemo(() => {

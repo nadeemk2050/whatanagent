@@ -8,6 +8,7 @@ import { db } from "../../firebase";
 import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import RowActionSheet from "../ui/RowActionSheet";
 import ShareInvoiceModal from "./ShareInvoiceModal";
+import { matchesSearch } from "../../utils/searchMatch";
 
 export default function PurchaseRegisterModal({ isOpen, onClose, onEditInvoice, onViewInvoice }) {
     const { purchaseInvoices, products, appId, dataScopeId, ownerId } = useData();
@@ -68,10 +69,13 @@ export default function PurchaseRegisterModal({ isOpen, onClose, onEditInvoice, 
 
     const filteredInvoices = useMemo(() => {
         if (!isOpen) return [];
-        let filtered = purchaseInvoices.filter(inv =>
-            (inv.date && inv.date.includes(searchTerm)) ||
-            (inv.refNo && inv.refNo.toLowerCase().includes(searchTerm.toLowerCase()))
-        );
+        const productName = (id) => products.find(p => p.id === id)?.name || "";
+        let filtered = purchaseInvoices.filter(inv => matchesSearch(searchTerm, [
+            inv.date,
+            inv.refNo,
+            inv.narration,
+            ...(inv.items || []).flatMap(item => [item.productId, productName(item.productId)]),
+        ]));
 
         const today = new Date().toISOString().split('T')[0];
         if (dateFilter.type === 'today') {
@@ -105,7 +109,7 @@ export default function PurchaseRegisterModal({ isOpen, onClose, onEditInvoice, 
         });
 
         return filtered;
-    }, [purchaseInvoices, searchTerm, isOpen, sortConfig, dateFilter]);
+    }, [purchaseInvoices, products, searchTerm, isOpen, sortConfig, dateFilter]);
 
     const totalQuantity = useMemo(() => {
         return filteredInvoices.reduce((total, inv) => {

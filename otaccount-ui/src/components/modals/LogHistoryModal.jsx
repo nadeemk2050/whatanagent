@@ -5,6 +5,7 @@ import { collection, query, onSnapshot } from "firebase/firestore";
 import { db } from "../../firebase";
 import { FaHistory, FaSearch, FaTimes, FaSortAmountDown, FaSortAmountUp, FaFileExcel, FaArrowLeft } from "react-icons/fa";
 import * as XLSX from "xlsx";
+import { matchesSearch } from "../../utils/searchMatch";
 
 export default function LogHistoryModal({ isOpen, onClose }) {
     const { currentUser } = useAuth();
@@ -109,14 +110,17 @@ export default function LogHistoryModal({ isOpen, onClose }) {
     }, [isOpen, currentUser, appId, targetScope]);
 
     const filteredLogs = useMemo(() => {
-        const lower = searchTerm.toLowerCase();
-        const result = logs.filter(log =>
-            (log.partyName && log.partyName.toLowerCase().includes(lower)) ||
-            (log.refNo && log.refNo.toLowerCase().includes(lower)) ||
-            (log.id && log.id.toLowerCase().includes(lower)) ||
-            (log.createdBy && log.createdBy.toLowerCase().includes(lower)) ||
-            (log.lastEditedBy && log.lastEditedBy.toLowerCase().includes(lower))
-        );
+        const result = logs.filter(log => matchesSearch(searchTerm, [
+            log.partyName,
+            log.refNo,
+            log.id,
+            log.createdBy,
+            log.lastEditedBy,
+            log.narration,
+            log.productName,
+            log.type,
+            log.status,
+        ]));
 
         // Apply Sorting
         result.sort((a, b) => {
