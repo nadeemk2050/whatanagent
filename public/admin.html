@@ -15734,7 +15734,7 @@
             if (sf && String(c.interactionStatus || 'new').toLowerCase() !== sf) return false;
             if (src && String(c.source || '').toLowerCase() !== src) return false;
             if (!q) return true;
-            var hay = [c.name, c.email, c.phone, c.city, c.country, c.tags, c.note, c.lastOrderName, c.shopifyId].join(' ').toLowerCase();
+            var hay = [c.name, c.email, c.phone, c.city, c.country, c.tags, c.note, c.lastOrderName, c.shopifyId, c.friendSite].join(' ').toLowerCase();
             return hay.indexOf(q) >= 0;
         });
     }
@@ -15780,7 +15780,9 @@
                     '<div style="font-size:11px;color:#64748b;margin-top:2px;">' +
                         (c.source === 'manual'
                             ? '<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:4px;font-weight:700;">Manual</span>'
-                            : '<span style="background:#ecfdf5;color:#065f46;padding:1px 6px;border-radius:4px;font-weight:700;">Shopify</span> #' + esc(c.shopifyId || '')) +
+                            : c.source === 'friend'
+                                ? '<span style="background:#ede9fe;color:#5b21b6;padding:1px 6px;border-radius:4px;font-weight:700;">Friend · ' + esc(c.friendSite || '') + '</span> #' + esc(c.shopifyId || '')
+                                : '<span style="background:#ecfdf5;color:#065f46;padding:1px 6px;border-radius:4px;font-weight:700;">Shopify</span> #' + esc(c.shopifyId || '')) +
                         (c.state && c.state !== 'manual' ? ' · ' + esc(c.state) : '') +
                     '</div>' +
                 '</td>' +
@@ -15854,6 +15856,7 @@
                     '<button class="ws-btn primary" ' + (st.fetching ? 'disabled ' : '') + 'onclick="wshopFetchCustomers(\'' + esc(key) + '\')">' +
                         (st.fetching ? '⏳ Fetching from ' + esc(siteLabel) + '…' : '🔄 Fetch All Customers from ' + esc(siteLabel)) +
                     '</button>' +
+                    '<button class="ws-btn" style="background:#6d28d9;color:#fff;border-color:#6d28d9;" onclick="wshopOpenFetchFriend(\'' + esc(key) + '\')">🤝 Fetch Customer Data from Friend\'s Websites</button>' +
                     '<button class="ws-btn dark" onclick="wshopOpenAddCustomer(\'' + esc(key) + '\')">➕ Add Manually New Customer</button>' +
                 '</div>' +
             '</div>' +
@@ -15880,12 +15883,75 @@
                 '<select class="ws-select" style="width:auto;" onchange="wshopCustFilter(\'' + esc(key) + '\',\'sourceFilter\',this.value)">' +
                     '<option value="">All sources</option>' +
                     '<option value="shopify"' + (st.sourceFilter === 'shopify' ? ' selected' : '') + '>Shopify</option>' +
+                    '<option value="friend"' + (st.sourceFilter === 'friend' ? ' selected' : '') + '>Friend Website</option>' +
                     '<option value="manual"' + (st.sourceFilter === 'manual' ? ' selected' : '') + '>Manual</option>' +
                 '</select>' +
                 '<button class="ws-btn sm" onclick="wshopExportCustomersCsv(\'' + esc(key) + '\')">📥 Export CSV</button>' +
             '</div>' +
             '<div id="wsCustTableWrap">' + customersTableHtml(key) + '</div>' +
         '</div>';
+    }
+
+    function openFetchFriendModal(key) {
+        var existing = $('wsCustModalBack');
+        if (existing) existing.remove();
+        var back = document.createElement('div');
+        back.id = 'wsCustModalBack';
+        back.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+        back.onclick = function (ev) { if (ev.target === back) back.remove(); };
+        back.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:560px;width:100%;max-height:90vh;overflow:auto;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.25);">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
+                '<h3 class="ws-h3" style="margin:0;">🤝 Fetch Customer Data from Friend\'s Websites</h3>' +
+                '<button class="ws-btn sm" onclick="document.getElementById(\'wsCustModalBack\').remove()">✕</button>' +
+            '</div>' +
+            '<p class="ws-hint" style="margin:0 0 12px 0;">Enter the friend\'s website address (for example <b>www.colorshow.pk</b>). If that website is already connected in the Workshop, it fetches right away; otherwise, paste the friend\'s Shopify Admin API access token below and we will fetch and save all customer details into our database.</p>' +
+            '<div class="ws-field"><label>Friend\'s Website Name / URL *</label><input id="wsFriendUrl" class="ws-input" placeholder="e.g. www.colorshow.pk" onkeydown="if(event.key===\'Enter\'){wshopRunFetchFriend(\'' + esc(key) + '\');}"></div>' +
+            '<div class="ws-grid2" style="margin-top:10px;">' +
+                '<div class="ws-field"><label>Shopify Admin API Token (if not already saved)</label><input id="wsFriendToken" class="ws-input" type="password" autocomplete="new-password" placeholder="shpat_... (optional if in Workshop)"></div>' +
+                '<div class="ws-field"><label>.myshopify.com Domain (optional)</label><input id="wsFriendDomain" class="ws-input" placeholder="auto-detected if left blank"></div>' +
+            '</div>' +
+            '<div id="wsFriendMsg" style="margin-top:10px;font-size:12.5px;"></div>' +
+            '<div class="ws-row" style="justify-content:flex-end;gap:8px;margin-top:14px;">' +
+                '<button class="ws-btn" onclick="document.getElementById(\'wsCustModalBack\').remove()">Cancel</button>' +
+                '<button class="ws-btn" id="wsFriendBtn" style="background:#6d28d9;color:#fff;border-color:#6d28d9;" onclick="wshopRunFetchFriend(\'' + esc(key) + '\')">🔄 Fetch &amp; Save Customers</button>' +
+            '</div>' +
+        '</div>';
+        document.body.appendChild(back);
+        setTimeout(function () { if ($('wsFriendUrl')) $('wsFriendUrl').focus(); }, 30);
+    }
+
+    async function runFetchFriendCustomers(key) {
+        var msg = $('wsFriendMsg');
+        var btn = $('wsFriendBtn');
+        var friendUrl = ($('wsFriendUrl') && $('wsFriendUrl').value || '').trim();
+        var friendToken = ($('wsFriendToken') && $('wsFriendToken').value || '').trim();
+        var friendDomain = ($('wsFriendDomain') && $('wsFriendDomain').value || '').trim();
+        if (!friendUrl) {
+            if (msg) msg.innerHTML = '<span style="color:#b91c1c;">Enter the friend\'s website address first (e.g. www.colorshow.pk).</span>';
+            return;
+        }
+        if (btn) btn.disabled = true;
+        if (msg) msg.textContent = '⏳ Fetching customer data from ' + friendUrl + '…';
+        try {
+            var r = await api('/customers/fetch-friend', {
+                method: 'POST',
+                body: { key: key, friendUrl: friendUrl, friendToken: friendToken, friendDomain: friendDomain }
+            });
+            WS.customers = WS.customers || {};
+            var prev = WS.customers[key] || {};
+            WS.customers[key] = Object.assign({}, prev, {
+                loaded: true,
+                customers: Array.isArray(r.customers) ? r.customers : prev.customers || [],
+                stats: r.stats || prev.stats || {},
+                msg: '✅ Fetched and saved ' + (r.fetched || 0) + ' customers from friend website ' + (r.friendSite || friendUrl) + '.'
+            });
+            var back = $('wsCustModalBack');
+            if (back) back.remove();
+            if (WS.siteView === 'workspace' && WS.siteKey === key) renderSitePage();
+        } catch (e) {
+            if (msg) msg.innerHTML = '<span style="color:#b91c1c;">❌ ' + esc(e.message) + '</span>';
+            if (btn) btn.disabled = false;
+        }
     }
 
     function openAddCustomerModal(key) {
@@ -16492,6 +16558,8 @@
     window.wshopProcessRefresh = procRefresh;
     window.wshopNeedToggle = needToggle;
     window.wshopFetchCustomers = fetchCustomersFromSite;
+    window.wshopOpenFetchFriend = openFetchFriendModal;
+    window.wshopRunFetchFriend = runFetchFriendCustomers;
     window.wshopOpenAddCustomer = openAddCustomerModal;
     window.wshopSaveManualCustomer = saveManualCustomer;
     window.wshopOpenInteraction = openInteractionModal;

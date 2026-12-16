@@ -2359,10 +2359,10 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       const fetched = await shopifyFetchAllCustomers(cred);
       const prev = readSiteCustomers(key);
       const prevByShopify = new Map();
-      const manualOnly = [];
+      const preservedOthers = [];
       for (const old of (prev.customers || [])) {
-        if (old.shopifyId) prevByShopify.set(String(old.shopifyId), old);
-        else manualOnly.push(old);
+        if (old.source === 'friend' || !old.shopifyId) preservedOthers.push(old);
+        else prevByShopify.set(String(old.shopifyId), old);
       }
       const mergedShopify = fetched.map((c) => {
         const old = prevByShopify.get(String(c.shopifyId));
@@ -2374,7 +2374,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
           interactions: Array.isArray(old.interactions) ? old.interactions : []
         };
       });
-      const merged = [...manualOnly, ...mergedShopify];
+      const merged = [...preservedOthers, ...mergedShopify];
       const payload = {
         siteKey: key,
         shopDomain: cred.domain,
@@ -2391,6 +2391,100 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       });
     } catch (e) {
       console.error('[WORKSHOP] fetch customers failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  app.post(api + '/customers/fetch-friend', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).trim().toLowerCase();
+      const rawFriendUrl = sstr(b.friendUrl, 300).trim();
+      const rawFriendDomain = sstr(b.friendDomain, 200).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+      const friendToken = sstr(b.friendToken, 500).trim();
+
+      if (!key) return bad(res, 'Website key is required.');
+      if (!rawFriendUrl) return bad(res, 'Enter the friend\'s website address (for example: www.colorshow.pk).');
+
+      const validatedUrl = await assertPublicUrl(rawFriendUrl);
+      const friendHost = new URL(validatedUrl).hostname.toLowerCase();
+      const bareFriend = friendHost.replace(/^www\./, '');
+
+      const seoSites = await readSeoSites(db);
+      const seoFriend = seoSites[friendHost] || seoSites[bareFriend] || null;
+
+      let cred = null;
+      if (friendToken) {
+        let domain = rawFriendDomain;
+        if (!domain) {
+          try {
+            const probe = await safeGet(validatedUrl, { maxHops: 2, timeout: 9000 });
+            const m = String(probe.body || '').match(/Shopify\.shop\s*=\s*["']([a-z0-9-]+\.myshopify\.com)["']/i)
+              || String(probe.body || '').match(/([a-z0-9-]+\.myshopify\.com)/i);
+            if (m) domain = m[1].toLowerCase();
+          } catch (e) { /* fallback to bareFriend */ }
+        }
+        cred = { key: bareFriend, domain: domain || bareFriend, token: friendToken, currency: '' };
+      } else {
+        cred = await resolveShopifyCreds(friendHost, seoFriend);
+        if (!cred && bareFriend !== friendHost) {
+          cred = await resolveShopifyCreds(bareFriend, seoFriend);
+        }
+      }
+
+      if (!cred) {
+        return res.status(400).json({
+          ok: false,
+          needsCredentials: true,
+          friendSite: bareFriend,
+          error: 'No Shopify Admin API token is saved for ' + bareFriend + ' yet. Please paste your friend\'s Shopify Admin API access token (shpat_...) to fetch customer details.'
+        });
+      }
+
+      const fetched = await shopifyFetchAllCustomers(cred);
+      const prev = readSiteCustomers(key);
+      const prevFriendById = new Map();
+      const others = [];
+      for (const old of (prev.customers || [])) {
+        if (old.source === 'friend' && old.friendSite === bareFriend && old.shopifyId) {
+          prevFriendById.set(String(old.shopifyId), old);
+        } else {
+          others.push(old);
+        }
+      }
+
+      const friendCustomers = fetched.map((c) => {
+        const old = prevFriendById.get(String(c.shopifyId));
+        return {
+          ...c,
+          id: 'friend_' + bareFriend + '_' + String(c.shopifyId),
+          source: 'friend',
+          friendSite: bareFriend,
+          interactionStatus: (old && old.interactionStatus) || 'new',
+          lastInteractionAt: (old && old.lastInteractionAt) || 0,
+          interactions: (old && Array.isArray(old.interactions)) ? old.interactions : []
+        };
+      });
+
+      const merged = [...friendCustomers, ...others];
+      const payload = {
+        siteKey: key,
+        shopDomain: prev.shopDomain || '',
+        currency: prev.currency || '',
+        lastFetchedAt: prev.lastFetchedAt || 0,
+        customers: merged
+      };
+      writeSiteCustomers(key, payload);
+      res.json({
+        ok: true,
+        fetched: friendCustomers.length,
+        friendSite: bareFriend,
+        friendShopDomain: cred.domain,
+        ...payload,
+        stats: customerStats(merged)
+      });
+    } catch (e) {
+      console.error('[WORKSHOP] fetch friend customers failed:', e.message);
       bad(res, e.message);
     }
   });
