@@ -36,6 +36,7 @@ async function gql(query, variables) {
   return json.data;
 }
 
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const CONTACT = `Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan. WhatsApp +92 315 2504604 or email info.brandloverspk@gmail.com`;
 
 async function updateContactPage() {
@@ -53,8 +54,8 @@ async function updateContactPage() {
     newBody += `\n\n${address}`;
   }
 
-  const MUTATION = `\nmutation PageUpdate($page: PageInput!) {\n  pageUpdate(page: $page) {\n    page { id handle title body }\n    userErrors { code field message }\n  }\n}`;
-  const result = await gql(MUTATION, { page: { id: page.id, body: newBody } });
+  const MUTATION = `\nmutation PageUpdate($id: ID!, $page: PageUpdateInput!) {\n  pageUpdate(id: $id, page: $page) {\n    page { id handle title body }\n    userErrors { code field message }\n  }\n}`;
+  const result = await gql(MUTATION, { id: page.id, page: { body: newBody } });
   if (result.pageUpdate.userErrors.length) {
     throw new Error('Contact page update failed: ' + JSON.stringify(result.pageUpdate.userErrors));
   }
@@ -161,6 +162,7 @@ async function updatePolicies() {
   ];
 
   let ok = 0, failed = 0;
+  const MUTATION = `mutation ShopPolicyUpdate($shopPolicy: ShopPolicyInput!) { shopPolicyUpdate(shopPolicy: $shopPolicy) { shopPolicy { id title body url } userErrors { code field message } } }`;
   for (const policy of POLICIES) {
     try {
       const data = await gql(MUTATION, { shopPolicy: { type: policy.type, body: policy.body } });
@@ -190,8 +192,8 @@ async function updateOrganizationSchema() {
   const assets = await fetch(`https://${STORE}/admin/api/${API_VERSION}/themes/${theme.id}/assets.json?asset[key]=snippets/brandlovers-seo-schema.liquid`, {
     headers: { 'X-Shopify-Access-Token': token }
   }).then(r => r.json());
-  const asset = assets.assets[0];
-  if (!asset) throw new Error('Asset snippets/brandlovers-seo-schema.liquid not found');
+  const asset = assets.asset || (assets.assets && assets.assets[0]);
+  if (!asset) throw new Error('Asset snippets/brandlovers-seo-schema.liquid not found: ' + JSON.stringify(assets).slice(0, 200));
 
   // Use local file as source to avoid regex fragility
   const localSchema = fs.readFileSync(path.join(__dirname, '../theme-kit/brandlovers-seo-schema.liquid'), 'utf8');
@@ -275,6 +277,7 @@ async function removeStrayEmail() {
     } catch (e) {
       console.error(`SCAN FAILED ${key}: ${e.message}`);
     }
+    await sleep(650);
   }
   console.log(`Stray email scan complete, ${changed} asset(s) updated.`);
 }
