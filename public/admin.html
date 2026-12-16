@@ -15905,10 +15905,10 @@
                 '<button class="ws-btn sm" onclick="document.getElementById(\'wsCustModalBack\').remove()">✕</button>' +
             '</div>' +
             '<p class="ws-hint" style="margin:0 0 12px 0;">Enter the friend\'s website address (for example <b>www.colorshow.pk</b>). If that website is already connected in the Workshop, it fetches right away; otherwise, paste the friend\'s Shopify Admin API access token below and we will fetch and save all customer details into our database.</p>' +
-            '<div class="ws-field"><label>Friend\'s Website Name / URL *</label><input id="wsFriendUrl" class="ws-input" placeholder="e.g. www.colorshow.pk" onkeydown="if(event.key===\'Enter\'){wshopRunFetchFriend(\'' + esc(key) + '\');}"></div>' +
+            '<div class="ws-field"><label>Friend\'s Website Name / URL *</label><input id="wsFriendUrl" class="ws-input" name="ws_friend_url" autocomplete="off" placeholder="e.g. www.colorshow.pk" onkeydown="if(event.key===\'Enter\'){wshopRunFetchFriend(\'' + esc(key) + '\');}"></div>' +
             '<div class="ws-grid2" style="margin-top:10px;">' +
-                '<div class="ws-field"><label>Shopify Admin API Token (if not already saved)</label><input id="wsFriendToken" class="ws-input" type="password" autocomplete="new-password" placeholder="shpat_... (optional if in Workshop)"></div>' +
-                '<div class="ws-field"><label>.myshopify.com Domain (optional)</label><input id="wsFriendDomain" class="ws-input" placeholder="auto-detected if left blank"></div>' +
+                '<div class="ws-field"><label>Shopify Admin API Token (if not already saved)</label><input id="wsFriendToken" class="ws-input" type="text" name="ws_friend_tok" autocomplete="off" data-lpignore="true" style="-webkit-text-security:disc;" placeholder="shpat_... (optional if in Workshop)"></div>' +
+                '<div class="ws-field"><label>.myshopify.com Domain (optional)</label><input id="wsFriendDomain" class="ws-input" name="ws_friend_dom" autocomplete="off" data-lpignore="true" placeholder="auto-detected if left blank"></div>' +
             '</div>' +
             '<div id="wsFriendMsg" style="margin-top:10px;font-size:12.5px;"></div>' +
             '<div class="ws-row" style="justify-content:flex-end;gap:8px;margin-top:14px;">' +

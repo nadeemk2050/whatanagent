@@ -2416,6 +2416,9 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       let cred = null;
       if (friendToken) {
         let domain = rawFriendDomain;
+        if (domain && (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain) || isPrivateIp(domain))) {
+          return bad(res, 'The .myshopify.com domain "' + domain + '" does not look valid (leave it blank to auto-detect, or enter e.g. storename.myshopify.com).');
+        }
         if (!domain) {
           try {
             const probe = await safeGet(validatedUrl, { maxHops: 2, timeout: 9000 });
