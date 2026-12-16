@@ -303,14 +303,20 @@ check('the deleted product is flagged and unlinked', r.body.doc.data.websiteMiss
   && r.body.doc.data.websiteProductId === null, r.body.doc.data);
 
 // ---------------------------------------------------------------------------
-// 4e. lowercase names are saved in Title Case everywhere
+// 4e. product names are stored exactly as entered, never re-cased or cut
 // ---------------------------------------------------------------------------
+const longProductName = 'Make up for ever Matte Velvet Skin Full coverage foundation new Generation matte life like full coverage  2.5 ml';
 await request('POST', '/docs?path=' + encodeURIComponent(BACKFILL_PATH), {
   id: 'lower-name', data: { name: 'nars natural radiant longwear foundation 30 ml', stock: 1 },
 }, owner);
 r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=lower-name', undefined, owner);
-check('a lowercase product name is saved in Title Case',
-  r.body.doc.data.name === 'Nars Natural Radiant Longwear Foundation 30 ml', r.body.doc.data);
+check('a lowercase product name is saved exactly as entered',
+  r.body.doc.data.name === 'nars natural radiant longwear foundation 30 ml', r.body.doc.data);
+await request('POST', '/docs?path=' + encodeURIComponent(BACKFILL_PATH), {
+  id: 'long-name', data: { name: longProductName, stock: 1 },
+}, owner);
+r = await request('GET', '/docs?path=' + encodeURIComponent(BACKFILL_PATH) + '&id=long-name', undefined, owner);
+check('a long product name is not shortened', r.body.doc.data.name === longProductName, r.body.doc.data);
 check('brand casing is preserved when the brand is known',
   normaliseTest('ysl touche eclat blur primer 30 ml', 'YSL') === 'YSL Touche Eclat Blur Primer 30 ml');
 

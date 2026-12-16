@@ -317,6 +317,7 @@ export default function SearchableSelect({ options, value, onChange, placeholder
             <div
                 className="searchable-select-trigger"
                 onClick={() => setIsOpen(true)}
+                title={selectedItem ? selectedItem.name : placeholder}
                 style={{
                     padding: compact ? '6px 10px' : '10px 12px',
                     border: '1px solid #d1d5db',

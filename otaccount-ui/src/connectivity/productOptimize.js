@@ -13,10 +13,9 @@ import { slugId } from "./inventorySync.js";
 
 const asString = (value) => (typeof value === "string" ? value.trim() : "");
 
+// Product names are kept exactly as entered; only outer whitespace is trimmed.
 function cleanTitle(value) {
-  const text = asString(value).replace(/\s+/g, " ");
-  if (!text) return "";
-  return text[0].toUpperCase() + text.slice(1);
+  return asString(value);
 }
 
 function escapeHtml(value) {
@@ -39,7 +38,7 @@ function skuFromName(name) {
 
 /** Complete product record built without any network call. */
 export function localProductFields({ name = "", sku = "", barcode = "" } = {}) {
-  const title = cleanTitle(name) || asString(name) || "New Product";
+  const title = cleanTitle(name) || "New Product";
   const description = `${title} is available now at our store. A quality product chosen for everyday use.`;
   return {
     name: title,
@@ -60,7 +59,7 @@ export function localProductFields({ name = "", sku = "", barcode = "" } = {}) {
 function normaliseFields(raw, fallback) {
   const out = { ...fallback };
   if (!raw || typeof raw !== "object") return out;
-  for (const key of ["name", "description", "sku", "barcode", "productType", "vendor", "seoTitle", "seoDescription", "handle"]) {
+  for (const key of ["description", "sku", "barcode", "productType", "vendor", "seoTitle", "seoDescription", "handle"]) {
     const value = asString(raw[key]);
     if (value) out[key] = value;
   }
@@ -68,7 +67,7 @@ function normaliseFields(raw, fallback) {
     const tags = raw.tags.map((tag) => asString(tag).toLowerCase()).filter(Boolean);
     if (tags.length) out.tags = tags.slice(0, 10);
   }
-  out.name = cleanTitle(out.name) || fallback.name;
+  out.name = fallback.name;
   out.handle = slugId(out.handle || out.name, "product");
   out.description = asString(out.description) || fallback.description;
   out.descriptionHtml = `<p>${escapeHtml(out.description)}</p>`;

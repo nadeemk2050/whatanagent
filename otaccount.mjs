@@ -26,7 +26,6 @@ import { buildManifest, normaliseSite, pwaIconSvg, pwaProfile } from './pwaProfi
 import { namesFor } from './appNames.mjs';
 import { capabilityForWrite, requireCapability, rolePowersFor, sanitizeWrite } from './otaccountPermissions.mjs';
 import { MAX_INVOICE_IMAGES, resolveInvoiceImagePath, saveInvoiceImage } from './otaccountMedia.mjs';
-import { normaliseProductName } from './otaccount-ui/src/utils/productName.js';
 import { optimizeProductFields } from './otaccountProductOptimize.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -191,16 +190,9 @@ function docKey(pathName, id) {
   return pathName + '\u0000' + id;
 }
 
-// Every product name saved anywhere in the app passes through here. The UI does the
-// same before it shows the list, so the corrected spelling appears immediately and
-// the stored document can never disagree with it.
-const isProductDocPath = (pathName) => /\/products$/.test(String(pathName || ''));
-const cleanProductData = (pathName, data) => {
-  if (!isProductDocPath(pathName) || !data || typeof data !== 'object') return data;
-  if (typeof data.name !== 'string') return data;
-  const name = normaliseProductName(data.name);
-  return name === data.name ? data : { ...data, name };
-};
+// Product names are stored exactly as the operator entered them — never re-cased,
+// rewritten or shortened on the way into the document.
+const cleanProductData = (_pathName, data) => data;
 
 function listDocs(state, pathName) {
   const prefix = pathName + '\u0000';
@@ -251,7 +243,7 @@ function storeProductDoc(product, site, nowIso) {
   const price = Number(variant.price);
   const handle = String(product?.handle || '');
   return {
-    name: normaliseProductName(title || sku || ('web-' + String(product?.id || '')), product?.vendor),
+    name: title || sku || ('web-' + String(product?.id || '')),
     stock: 0,
     ...(sku ? { sku } : {}),
     ...(price > 0 ? { price } : {}),
@@ -278,7 +270,7 @@ function storeMergeProductDoc(data, product, site, nowIso) {
   const price = Number(variant.price);
   const handle = String(product?.handle || '');
   const patch = {};
-  if (title) patch.name = normaliseProductName(title, product?.vendor);
+  if (title) patch.name = title;
   if (sku) patch.sku = sku;
   if (barcode) patch.barcode = barcode;
   if (Number.isFinite(price)) patch.price = price;
@@ -729,7 +721,7 @@ export function registerOtAccountRoutes(app) {
     if (!requireCapability(state, ctx.sess.uid, 'products.create', res)) return;
     try {
       const body = await readJsonBody(req);
-      const name = normaliseProductName(String(body.name || '').trim());
+      const name = String(body.name || '').trim();
       if (!name) return res.status(400).json({ ok: false, error: 'A product name is required.' });
       const fields = await optimizeProductFields({
         name,
@@ -1464,7 +1456,7 @@ export function registerOtAccountRoutes(app) {
         if (!websiteId) continue;
         const variant = Array.isArray(product.variants) ? product.variants[0] || {} : {};
         const title = String(product.title || '').trim();
-        const cleanTitle = normaliseProductName(title, product.vendor);
+        const productTitle = title;
         const sku = String(variant.sku || '').trim();
         const barcode = String(variant.barcode || '').trim();
         const image = productImageUrl(product);
@@ -1502,7 +1494,7 @@ export function registerOtAccountRoutes(app) {
           state.docs[key] = {
             id: docId,
             data: {
-              name: cleanTitle || sku || docId,
+              name: productTitle || sku || docId,
               stock: 0,
               ...(sku ? { sku } : {}),
               ...(price > 0 ? { price } : {}),
@@ -1534,7 +1526,7 @@ export function registerOtAccountRoutes(app) {
           && Date.now() - localUpdated < 10 * 60 * 1000;
         const patch = {};
         if (!pendingLocal) {
-          if (cleanTitle && data.name !== cleanTitle) patch.name = cleanTitle;
+          if (productTitle && data.name !== productTitle) patch.name = productTitle;
           if (sku && data.sku !== sku) patch.sku = sku;
           if (barcode && data.barcode !== barcode) patch.barcode = barcode;
           const localPrice = Number(data.price);

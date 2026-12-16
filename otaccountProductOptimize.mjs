@@ -18,7 +18,6 @@
 // ============================================================================
 
 import { DASHSCOPE_COMPAT_BASE, QWEN_TEXT_MODEL } from './aiProviders.mjs';
-import { normaliseProductName } from './otaccount-ui/src/utils/productName.js';
 import {
   orderParts, cacheStats, cachedTokensFrom, stableFingerprint, logCacheShape,
 } from './promptCache.mjs';
@@ -31,7 +30,7 @@ const SYSTEM_PROMPT = [
   'You write product listings for a professional online store.',
   'Given a product name, return ONE JSON object and nothing else - no markdown, no code fences, no commentary.',
   'Keys and rules:',
-  '"name": a clean, shopper-friendly product title in Title Case (capitalise every word except and/of/for/with/the/in/on/to/a/an/at/by/from), max 70 characters. Keep brand names and model numbers exactly as written, fix spelling and spacing, and never invent a brand.',
+  '"name": the supplied product name copied EXACTLY character-for-character, including its original casing, punctuation, spacing and full length. Never shorten, truncate, reword, reorder or title-case it, and never remove any word.',
   '"description": 2 to 4 short factual sentences (40-90 words) saying what the product is and who it is for. No prices, no stock numbers, no invented certifications or warranties.',
   '"tags": an array of 5 to 10 short lowercase search tags.',
   '"sku": an uppercase alphanumeric SKU derived from the name (A-Z, 0-9 and dashes only, max 20 characters). If a supplied SKU is given, keep it unchanged.',
@@ -53,12 +52,9 @@ function logPromptShapeOnce() {
 const asString = (value) => (typeof value === 'string' ? value.trim() : '');
 const clamp = (value, max) => asString(value).slice(0, max);
 
-/** Collapse whitespace, capitalise an all-lowercase name, keeping brand casing. */
+/** Product names are kept exactly as entered; only outer whitespace is trimmed. */
 export function cleanTitle(value) {
-  const text = asString(value).replace(/\s+/g, ' ');
-  if (!text) return '';
-  const normalised = normaliseProductName(text);
-  return normalised === text ? text[0].toUpperCase() + text.slice(1) : normalised;
+  return asString(value);
 }
 
 export function slugifyProduct(value) {
@@ -95,7 +91,7 @@ function tagsFromName(name) {
  * and publish a product even when the AI call fails.
  */
 export function localProductFields({ name = '', sku = '', barcode = '' } = {}) {
-  const title = cleanTitle(name) || asString(name) || 'New Product';
+  const title = cleanTitle(name) || 'New Product';
   const description = `${title} is available now at our store. A quality product chosen for everyday use.`;
   return {
     name: title,
@@ -185,8 +181,8 @@ async function requestQwenJson(system, user) {
 function mergeModelFields(fallback, model) {
   if (!model) return fallback;
   const out = { ...fallback };
-  const title = clamp(model.name, 70);
-  if (title) out.name = title;
+  // The product name always stays exactly what the operator typed; the model is
+  // never allowed to rewrite, shorten or re-case it.
   const description = clamp(model.description, 600);
   if (description) out.description = description;
   const tags = Array.isArray(model.tags)
@@ -235,7 +231,7 @@ export async function optimizeProductFields({ name = '', sku = '', barcode = '' 
   delete merged._suppliedSku;
 
   // Derived fields are always computed here, so they stay consistent and safe.
-  merged.name = cleanTitle(merged.name) || givenName;
+  merged.name = givenName;
   merged.handle = slugifyProduct(merged.handle || merged.name);
   merged.description = asString(merged.description) || fallback.description;
   merged.descriptionHtml = `<p>${escapeHtml(merged.description)}</p>`;

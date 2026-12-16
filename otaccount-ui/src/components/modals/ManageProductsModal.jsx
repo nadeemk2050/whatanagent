@@ -10,7 +10,6 @@ import { optimizeProductFields } from "../../connectivity/productOptimize";
 import { MAX_PRODUCT_IMAGES, prepareProductImages, productImagesOf, preparedImagePayload } from "../../connectivity/productImages";
 import { findProductNameMatches } from "../../connectivity/productDuplicates";
 import { findDuplicatePairs } from "../../connectivity/inventorySync";
-import { normaliseProductName } from "../../utils/productName";
 import { matchesSearch } from "../../utils/searchMatch";
 import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt, FaImage, FaCopy, FaBan } from "react-icons/fa";
 
@@ -261,7 +260,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
         if (optimizing) return; // an add is already running
 
-        const name = normaliseProductName(newProductName.trim());
+        const name = newProductName.trim();
         if (!name) return showMessageBox("Input Error", "Product name cannot be empty.");
 
         const matches = findProductNameMatches(name, products);
@@ -292,7 +291,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
             // 2. Save the finished record in OTACCOUNT.
             setOptimizeStep("Saving the optimised product in OTACCOUNT…");
             const record = {
-                name: normaliseProductName(fields.name || name, fields.vendor || ""),
+                name,
                 stock: 0,
                 description: fields.description || "",
                 descriptionHtml: fields.descriptionHtml || "",
@@ -419,7 +418,7 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
 
     async function saveProductEdit() {
         if (!editingProduct) return;
-        const name = normaliseProductName(editName.trim(), editingProduct.vendor || "");
+        const name = editName.trim();
         if (!name) return showMessageBox("Input Error", "Product name cannot be empty.");
         const rawPrice = editPrice.trim();
         const price = rawPrice === "" ? undefined : Number(rawPrice);
