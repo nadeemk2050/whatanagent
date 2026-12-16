@@ -246,7 +246,7 @@ async function removeStrayEmail() {
   }).then(r => r.json());
 
   const STRAY_EMAIL = 'mllegeorgesand@gmail.com';
-  const OLD_PHONE = /\+971\s*50\s*450\s*4831/g;
+  const OLD_PHONE = /\+971[\s-]*50[\s-]*450[\s-]*4831|00971[\s-]*50[\s-]*450[\s-]*4831/g;
   const TEXT_EXT = /\.(liquid|json|css|js|html)$/i;
   const keys = (ASSETS.assets || []).map(a => a.key).filter(k => TEXT_EXT.test(k));
   let changed = 0;
@@ -258,7 +258,8 @@ async function removeStrayEmail() {
       }).then(r => r.json());
       const value = resp?.asset?.value;
       if (typeof value !== 'string') continue;
-      if (!value.includes(STRAY_EMAIL) && !OLD_PHONE.test(value)) continue;
+      if (!value.includes(STRAY_EMAIL) && !/\+971[\s-]*50[\s-]*450[\s-]*4831|00971[\s-]*50[\s-]*450[\s-]*4831/i.test(value)) continue;
+      console.log(`MATCH ${key}`);
       OLD_PHONE.lastIndex = 0;
       const updated = value
         .replace(new RegExp(STRAY_EMAIL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), 'info.brandloverspk@gmail.com')
