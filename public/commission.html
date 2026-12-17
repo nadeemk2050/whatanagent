@@ -12,6 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/commission.css">
+<script src="https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
   // The page can be opened from the VPS itself (relative API) or from a static copy
   // (Firebase Hosting). Only the static copy needs to be pointed at the API host.
@@ -191,6 +192,11 @@
         <button class="menu-item" data-new-voucher="purchase">Purchase</button>
         <button class="menu-item" data-new-voucher="sales">Sales</button>
       </div>
+      <button class="menu-item" data-view="import">
+        <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
+        Import the Data
+        <span class="soon" style="color:var(--brand);background:var(--brand-50);border-color:var(--brand-100)">NEW</span>
+      </button>
 
       <div class="drawer-label">Reports</div>
       <button class="menu-item" data-view="reports">

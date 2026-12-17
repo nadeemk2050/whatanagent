@@ -15,6 +15,7 @@ const APP_VERSION = '1.10.0';
 const COMPANY = 'Qaryan Brokerage';
 
 import { buildExcel, buildPdf, downloadFile } from './commission-export.js';
+import { renderImportView } from './commission-import.js';
 
 /* ---------------------------------------------------------------- utilities */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -3002,6 +3003,95 @@ function download(filename, text, mime) {
 }
 
 /* ---------------------------------------------------------------- views: dashboard & settings */
+function renderImportSection() {
+  renderImportView($('#main'), {
+    dealerNames,
+    toast,
+    refresh: () => renderImportSection(),
+    openDealerModal: () => masterModal('dealer'),
+    getValidationContext: () => ({
+      existingRecords: Array.from(state.records.values()),
+      parties: parties(),
+      items: items(),
+      dealers: dealers(),
+      banks: banks(),
+      expenseHeads: expenseHeads()
+    }),
+    saveMaster: async (type, data) => saveRecord('master', type, data),
+    saveVouchersBatch: async (list) => {
+      const now = Date.now();
+      const batch = list.map((v, i) => ({
+        id: uid('voucher'),
+        kind: 'voucher',
+        type: v.type,
+        data: v.data,
+        updatedAt: now + i,
+        deleted: false,
+        dirty: 1
+      }));
+      await putLocal(batch);
+      syncSoon();
+    },
+    openRowRepairModal: (row, onDone) => {
+      const isSales = row.vType === 'sales';
+      const modal = openModal(`
+        <div class="modal-head">
+          <div><h3>Repair Row #${row.excelRow} (${esc(row.vType.toUpperCase())})</h3><div class="sub">Fix missing or invalid fields so this row turns Green.</div></div>
+          <button class="icon-btn x" data-close>✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="grid-2">
+            <div class="field"><label for="irNo">Inv / Ref / Voucher No. <span class="req">*</span></label><input id="irNo" value="${esc(row.no || '')}"></div>
+            <div class="field"><label for="irDate">Date <span class="req">*</span></label><input id="irDate" type="date" value="${esc(row.date || '')}"></div>
+          </div>
+          ${isSales ? `
+            <div class="grid-2">
+              <div class="field"><label for="irSeller">Seller <span class="req">*</span></label><input id="irSeller" list="dlIrS" value="${esc(row.seller || '')}"><datalist id="dlIrS">${sellerNames().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+              <div class="field"><label for="irBuyer">Buyer <span class="req">*</span></label><input id="irBuyer" list="dlIrB" value="${esc(row.buyer || '')}"><datalist id="dlIrB">${buyerNames().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+            </div>
+            <div class="grid-3">
+              <div class="field"><label for="irItem">Item <span class="req">*</span></label><input id="irItem" list="dlIrI" value="${esc(row.item || '')}"><datalist id="dlIrI">${items().map(i => `<option value="${esc(i.data.name)}">`).join('')}</datalist></div>
+              <div class="field"><label for="irQty">Qty</label><input id="irQty" type="number" step="0.01" value="${num(row.qty)}"></div>
+              <div class="field"><label for="irRate">Rate</label><input id="irRate" type="number" step="0.01" value="${num(row.rate)}"></div>
+            </div>
+          ` : `
+            <div class="grid-2">
+              <div class="field"><label for="irParty">${row.vType === 'payment' ? 'Paid To' : 'Party'}</label><input id="irParty" value="${esc(row.party || row.dealer || '')}"></div>
+              <div class="field"><label for="irAmt">Amount <span class="req">*</span></label><input id="irAmt" type="number" step="0.01" value="${num(row.amount)}"></div>
+            </div>
+          `}
+        </div>
+        <div class="modal-foot">
+          <button class="btn" data-close>Cancel</button>
+          <button class="btn primary" id="irSave">Apply Fix</button>
+        </div>`);
+      $$('[data-close]', modal).forEach(b => b.addEventListener('click', closeModal));
+      $('#irSave', modal).addEventListener('click', () => {
+        row.no = $('#irNo', modal).value.trim();
+        row.date = $('#irDate', modal).value;
+        if (isSales) {
+          row.seller = $('#irSeller', modal).value.trim();
+          row.buyer = $('#irBuyer', modal).value.trim();
+          row.item = $('#irItem', modal).value.trim();
+          row.qty = num($('#irQty', modal).value);
+          row.rate = num($('#irRate', modal).value);
+          if (row.qty && row.rate) {
+            row.subTotal = r2(row.qty * row.rate);
+            row.taxTotal = r2(row.subTotal * num(row.taxPct) / 100);
+            row.grandTotal = r2(row.subTotal + row.taxTotal);
+            row.commValue = r2(row.taxTotal * num(row.commPct) / 100);
+          }
+        } else {
+          row.party = $('#irParty', modal).value.trim();
+          row.amount = num($('#irAmt', modal).value);
+        }
+        closeModal();
+        onDone();
+      });
+    }
+  });
+}
+
 function renderDashboard() {
   const t = registerTotals();
   $('#main').innerHTML = `
@@ -3225,6 +3315,7 @@ const VIEW_TITLES = {
   dealers: ['Dealers Register', 'Dealer-wise deals, commission and receipts'],
   expenses: ['Expenses Register', 'Every payment out, expense-wise'],
   reports: ['Reports Section', ''],
+  import: ['Import the Data', 'Bulk import sales, receipts & payment vouchers from Excel'],
   dashboard: ['Register Dashboard', 'Coming soon'],
   settings: ['Settings & Sync', 'Account, devices and backups']
 };
@@ -3275,6 +3366,7 @@ function render() {
   if (state.view === 'dealers') return renderDealers();
   if (state.view === 'expenses') return renderExpenses();
   if (state.view === 'reports') return renderReports();
+  if (state.view === 'import') return renderImportSection();
   if (state.view === 'dashboard') return renderDashboard();
   if (state.view === 'settings') return renderSettings();
   return renderRegister();
