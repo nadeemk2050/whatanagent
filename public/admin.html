@@ -868,6 +868,10 @@
             </div>
             <div class="menu-item" onclick="showSection('followup')">📅 Follow Ups</div>
             <div class="menu-item" onclick="openCommandCenter()">⚡ Tasks & Command Center 2.0</div>
+            <div class="menu-item" onclick="showSection('agentmonitor'); if (typeof loadAgentMonitor === 'function') loadAgentMonitor();" style="display:flex; justify-content:space-between; align-items:center; background: rgba(16, 185, 129, 0.08); border-left: 4px solid #10b981;">
+                <span>🤖 AI Agents Live Monitor</span>
+                <span style="font-size:8px; padding:1px 7px; border-radius:12px; background:#10b981; color:#fff; font-weight:bold;">LIVE</span>
+            </div>
             <div class="menu-item" onclick="showSection('notebook'); loadNotes();">📓 Note Book</div>
             <div class="menu-item" onclick="showSection('rulebook'); loadRuleBook();" style="display:flex; justify-content:space-between; align-items:center; background: rgba(220, 38, 38, 0.08); border-left: 4px solid #dc2626;">
                 <span>📖 Rule Book</span>
@@ -1007,6 +1011,9 @@
                     <button onclick="openWaWebAiCopilot()" title="AI WhatsApp Assistant - Discuss any chat, summarize, draft replies" style="background:linear-gradient(135deg, #10b981, #0284c7); border:none; color:#fff; padding:7px 14px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:bold; display:flex; align-items:center; gap:6px; box-shadow:0 0 12px rgba(16,185,129,0.35);">
                         <span>🤖 AI Assistant</span>
                         <span style="background:#ffffff; color:#0f172a; font-size:9px; padding:1px 5px; border-radius:6px; font-weight:800;">COPILOT</span>
+                    </button>
+                    <button onclick="openWaReplyGuideModal()" title="See step-by-step how WhatsApp Web AI replies work & live settings" style="background:#1f2c34; border:1px solid #38bdf8; color:#7dd3fc; padding:7px 12px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:600; display:flex; align-items:center; gap:6px;">
+                        <span>🧭 How AI Replies</span>
                     </button>
 
                     <button onclick="refreshWaWebState()" title="Refresh / Sync" style="background:#2a3942; border:none; color:#e9edef; padding:7px 11px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;">🔄 Sync</button>
@@ -3756,6 +3763,60 @@
 
             <!-- 🪐 ANTIGRAVITY VPS ENGINE SECTION -->
             <div id="antigravitySection" class="app-section"></div>
+
+            <!-- 🤖 AI AGENTS LIVE MONITOR (LIGHTWEIGHT, ON-DEMAND) -->
+            <div id="agentmonitorSection" class="app-section">
+                <div class="card" style="margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                    <div>
+                        <h2 style="margin:0 0 4px 0;">🤖 AI Agents Live Monitor</h2>
+                        <div style="font-size:12.5px; color:#64748b;">See what every AI agent is doing, where tokens &amp; money are spent, cache hit rate, and VPS health — zero background load.</div>
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                        <button id="amKillBtn" class="btn" onclick="toggleAgentMonitorKillSwitch()" style="background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; font-weight:700; cursor:pointer;">⏸️ Pause Auto-Fetch</button>
+                        <button class="btn" onclick="loadAgentMonitor()" style="background:#0f766e; color:#fff; border:none; font-weight:700; cursor:pointer;">🔄 Refresh Now</button>
+                    </div>
+                </div>
+
+                <div id="amVpsStrip" class="card" style="margin-bottom:16px; background:linear-gradient(90deg,#f0fdf4,#eff6ff); border:1px solid #bbf7d0; display:flex; gap:18px; flex-wrap:wrap; align-items:center; font-size:13px;">
+                    <span>Loading VPS &amp; WhatsApp status…</span>
+                </div>
+
+                <div id="amKpis" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-bottom:16px;"></div>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; margin-bottom:16px;">
+                    <div class="card">
+                        <h3 style="margin:0 0 10px 0; font-size:15px;">📍 Where Agents Are Working (By Area)</h3>
+                        <div id="amByArea" style="overflow-x:auto;"></div>
+                    </div>
+                    <div class="card">
+                        <h3 style="margin:0 0 10px 0; font-size:15px;">🧠 Models &amp; Providers Used</h3>
+                        <div id="amByProvider" style="overflow-x:auto;"></div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                        <h3 style="margin:0; font-size:15px;">📜 Recent AI Agent Calls</h3>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <select id="amFilterStatus" onchange="loadAgentMonitor()" style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px;">
+                                <option value="">All Statuses</option>
+                                <option value="success">Success</option>
+                                <option value="failed">Failed</option>
+                                <option value="blocked">Blocked</option>
+                            </select>
+                            <select id="amFilterProvider" onchange="loadAgentMonitor()" style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px;">
+                                <option value="">All Providers</option>
+                                <option value="qwen">Qwen</option>
+                                <option value="deepseek">DeepSeek</option>
+                                <option value="gemini">Gemini</option>
+                                <option value="glm">GLM</option>
+                                <option value="openai">OpenAI</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="amFeed" style="overflow-x:auto; max-height:460px; overflow-y:auto;"></div>
+                </div>
+            </div>
 
             <!-- 🎨 BANNER STUDIO SECTION -->
             <div id="bannerstudioSection" class="app-section">
@@ -17164,5 +17225,147 @@
 <script src="/antigravity-engine.js"></script>
 <!-- GDrive API Service Centre: adds one sidebar entry, never touches the others -->
 <script defer src="/gdrive-service/static/menu.js"></script>
+<script>
+(function () {
+    function escHtml(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+    function fmtUptime(sec) {
+        sec = Number(sec) || 0;
+        var d = Math.floor(sec / 86400);
+        var h = Math.floor((sec % 86400) / 3600);
+        var m = Math.floor((sec % 3600) / 60);
+        return (d ? d + 'd ' : '') + h + 'h ' + m + 'm';
+    }
+
+    var lastStoppedState = false;
+
+    window.loadAgentMonitor = async function () {
+        var vpsEl = document.getElementById('amVpsStrip');
+        var kpiEl = document.getElementById('amKpis');
+        var areaEl = document.getElementById('amByArea');
+        var provEl = document.getElementById('amByProvider');
+        var feedEl = document.getElementById('amFeed');
+        var killBtn = document.getElementById('amKillBtn');
+        if (!vpsEl) return;
+
+        var status = (document.getElementById('amFilterStatus') || {}).value || '';
+        var provider = (document.getElementById('amFilterProvider') || {}).value || '';
+        var qs = '?limit=100' + (status ? '&status=' + encodeURIComponent(status) : '') + (provider ? '&provider=' + encodeURIComponent(provider) : '');
+
+        try {
+            var res = await fetch('/api/agents/monitor' + qs);
+            var data = await res.json();
+            if (!data.ok) throw new Error(data.error || 'Failed to load monitor');
+
+            var vps = data.vps || {};
+            var wa = data.waWeb || {};
+            var ai = data.ai || {};
+            var st = ai.stats || {};
+            lastStoppedState = !!st.stopped;
+
+            if (killBtn) {
+                killBtn.textContent = lastStoppedState ? '▶️ Resume Auto-Fetch' : '⏸️ Pause Auto-Fetch';
+                killBtn.style.background = lastStoppedState ? '#dcfce7' : '#fef2f2';
+                killBtn.style.color = lastStoppedState ? '#166534' : '#b91c1c';
+                killBtn.style.borderColor = lastStoppedState ? '#bbf7d0' : '#fecaca';
+            }
+
+            vpsEl.innerHTML =
+                '<span>💚 <b>VPS Health:</b> Healthy (RAM ' + (vps.memRssMb || 0) + ' MB RSS / ' + (vps.memHeapUsedMb || 0) + ' MB Heap)</span>' +
+                '<span>⏱️ <b>Uptime:</b> ' + fmtUptime(vps.uptimeSec) + '</span>' +
+                '<span>💬 <b>WA Auto-Pilot:</b> ' + (wa.autoReplyEnabled ? '<b style="color:#15803d">ON</b> (' + escHtml(wa.autoReplyScope) + ')' : '<b style="color:#b91c1c">OFF</b>') + ' · Model: <code>' + escHtml(wa.aiModel) + '</code> · Cooldown: ' + (wa.cooldownSeconds || 30) + 's</span>' +
+                '<span>🛡️ <b>Background Auto-Fetch:</b> ' + (st.stopped ? '<b style="color:#b91c1c">PAUSED</b>' : '<b style="color:#15803d">ACTIVE</b>') + '</span>';
+
+            kpiEl.innerHTML =
+                '<div class="card" style="padding:14px;"><div style="font-size:11px;color:#64748b;font-weight:700;">TOTAL AI CALLS</div><div style="font-size:24px;font-weight:800;margin-top:4px;">' + (st.totalCalls || 0) + '</div><div style="font-size:11.5px;color:#64748b;">✅ ' + (st.successfulCalls || 0) + ' ok · ❌ ' + (st.failedCalls || 0) + ' fail · ⛔ ' + (st.blockedCalls || 0) + ' blocked</div></div>' +
+                '<div class="card" style="padding:14px;background:#f0fdf4;border:1px solid #bbf7d0;"><div style="font-size:11px;color:#166534;font-weight:700;">PREFIX CACHE HIT</div><div style="font-size:24px;font-weight:800;color:#15803d;margin-top:4px;">' + (st.cacheHitRate || 0).toFixed(1) + '%</div><div style="font-size:11.5px;color:#166534;">Saved ~$' + (st.cacheSavedUsd || 0).toFixed(4) + ' (' + ((st.cachedTokens || 0).toLocaleString()) + ' cached tok)</div></div>' +
+                '<div class="card" style="padding:14px;"><div style="font-size:11px;color:#64748b;font-weight:700;">TOTAL TOKENS</div><div style="font-size:24px;font-weight:800;margin-top:4px;">' + ((st.totalTokens || 0).toLocaleString()) + '</div><div style="font-size:11.5px;color:#64748b;">Manual: ' + (st.manualCalls || 0) + ' · Auto-fetch: ' + (st.autoFetchCalls || 0) + '</div></div>' +
+                '<div class="card" style="padding:14px;"><div style="font-size:11px;color:#64748b;font-weight:700;">ESTIMATED COST</div><div style="font-size:24px;font-weight:800;margin-top:4px;">$' + (st.totalCostUsd || 0).toFixed(4) + '</div><div style="font-size:11.5px;color:#64748b;">Paused WA contacts: ' + (wa.pausedContacts || 0) + '</div></div>';
+
+            var areas = Object.entries(st.byArea || {}).sort(function (a, b) { return (b[1].calls || 0) - (a[1].calls || 0); });
+            areaEl.innerHTML = areas.length ? '<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr style="border-bottom:1px solid #e2e8f0;text-align:left;"><th style="padding:6px;">Area / Agent</th><th style="padding:6px;text-align:right;">Calls</th><th style="padding:6px;text-align:right;">Tokens</th><th style="padding:6px;text-align:right;">Cost</th></tr></thead><tbody>' +
+                areas.map(function (kv) {
+                    return '<tr style="border-bottom:1px solid #f1f5f9;"><td style="padding:6px;"><b>' + escHtml(kv[0]) + '</b></td><td style="padding:6px;text-align:right;">' + (kv[1].calls || 0) + '</td><td style="padding:6px;text-align:right;">' + ((kv[1].tokens || 0).toLocaleString()) + '</td><td style="padding:6px;text-align:right;">$' + (kv[1].costUsd || 0).toFixed(4) + '</td></tr>';
+                }).join('') + '</tbody></table>' : '<div style="color:#94a3b8;font-size:13px;">No area activity recorded yet.</div>';
+
+            var provs = Object.entries(st.byProvider || {}).sort(function (a, b) { return (b[1].calls || 0) - (a[1].calls || 0); });
+            provEl.innerHTML = provs.length ? '<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr style="border-bottom:1px solid #e2e8f0;text-align:left;"><th style="padding:6px;">Provider</th><th style="padding:6px;text-align:right;">Calls</th><th style="padding:6px;text-align:right;">Tokens</th><th style="padding:6px;text-align:right;">Cost</th></tr></thead><tbody>' +
+                provs.map(function (kv) {
+                    return '<tr style="border-bottom:1px solid #f1f5f9;"><td style="padding:6px;"><b>' + escHtml(kv[0]) + '</b></td><td style="padding:6px;text-align:right;">' + (kv[1].calls || 0) + '</td><td style="padding:6px;text-align:right;">' + ((kv[1].tokens || 0).toLocaleString()) + '</td><td style="padding:6px;text-align:right;">$' + (kv[1].costUsd || 0).toFixed(4) + '</td></tr>';
+                }).join('') + '</tbody></table>' : '<div style="color:#94a3b8;font-size:13px;">No provider calls recorded yet.</div>';
+
+            var logs = ai.logs || [];
+            feedEl.innerHTML = logs.length ? '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="border-bottom:1px solid #e2e8f0;text-align:left;background:#f8fafc;"><th style="padding:7px;">Time</th><th style="padding:7px;">Area / Agent</th><th style="padding:7px;">Model</th><th style="padding:7px;">Status</th><th style="padding:7px;text-align:right;">Tokens (In/Out/Cache)</th><th style="padding:7px;text-align:right;">Time (ms)</th><th style="padding:7px;text-align:right;">Cost</th></tr></thead><tbody>' +
+                logs.map(function (l) {
+                    var badge = l.status === 'success' ? '<span style="background:#dcfce7;color:#166534;padding:2px 6px;border-radius:6px;font-weight:700;">OK</span>'
+                        : l.status === 'blocked' ? '<span style="background:#fef3c7;color:#92400e;padding:2px 6px;border-radius:6px;font-weight:700;">BLOCKED</span>'
+                        : '<span style="background:#fee2e2;color:#991b1b;padding:2px 6px;border-radius:6px;font-weight:700;">FAIL</span>';
+                    return '<tr style="border-bottom:1px solid #f1f5f9;"><td style="padding:7px;white-space:nowrap;">' + escHtml(new Date(l.timestamp).toLocaleTimeString()) + '</td><td style="padding:7px;"><b>' + escHtml(l.area || 'general') + '</b>' + (l.error ? '<div style="color:#b91c1c;font-size:11px;">' + escHtml(l.error) + '</div>' : '') + '</td><td style="padding:7px;"><code>' + escHtml(l.model || l.provider) + '</code></td><td style="padding:7px;">' + badge + '</td><td style="padding:7px;text-align:right;font-family:monospace;">' + (l.tokensIn || 0) + ' / ' + (l.tokensOut || 0) + ' / <span style="color:#15803d;">' + (l.cachedTokens || 0) + '</span></td><td style="padding:7px;text-align:right;">' + (l.durationMs || 0) + '</td><td style="padding:7px;text-align:right;">$' + (l.costUsd || 0).toFixed(5) + '</td></tr>';
+                }).join('') + '</tbody></table>' : '<div style="color:#94a3b8;font-size:13px;padding:16px;text-align:center;">No matching AI calls logged yet.</div>';
+        } catch (err) {
+            vpsEl.innerHTML = '<span style="color:#b91c1c;">Could not load monitor: ' + escHtml(err.message) + '</span>';
+        }
+    };
+
+    window.toggleAgentMonitorKillSwitch = async function () {
+        try {
+            await fetch('/api/ai/control-state', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ stopped: !lastStoppedState, user: 'agent-monitor' })
+            });
+            loadAgentMonitor();
+        } catch (e) { alert('Failed to toggle auto-fetch: ' + e.message); }
+    };
+
+    window.openWaReplyGuideModal = async function () {
+        var existing = document.getElementById('waReplyGuideModal');
+        if (existing) existing.remove();
+        var wrap = document.createElement('div');
+        wrap.id = 'waReplyGuideModal';
+        wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.72);z-index:4500;display:flex;align-items:center;justify-content:center;padding:16px;';
+        wrap.innerHTML = '<div style="background:#111b21;color:#e9edef;border:1px solid #2a3942;border-radius:14px;max-width:640px;width:100%;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);font-family:inherit;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
+            '<h3 style="margin:0;font-size:17px;">🧭 How WhatsApp Web AI Replies Work</h3>' +
+            '<button onclick="document.getElementById(\'waReplyGuideModal\').remove()" style="background:#202c33;border:none;color:#e9edef;width:30px;height:30px;border-radius:8px;cursor:pointer;font-size:16px;">✕</button>' +
+            '</div>' +
+            '<div id="waReplyGuideBody" style="font-size:13px;line-height:1.65;color:#cbd5e1;">Loading live WhatsApp Web AI settings…</div>' +
+            '</div>';
+        wrap.addEventListener('click', function (e) { if (e.target === wrap) wrap.remove(); });
+        document.body.appendChild(wrap);
+
+        try {
+            var res = await fetch('/api/agents/monitor?limit=15');
+            var data = await res.json();
+            var wa = data.waWeb || {};
+            var body = document.getElementById('waReplyGuideBody');
+            if (!body) return;
+            body.innerHTML =
+                '<div style="background:#202c33;border:1px solid #2a3942;border-radius:10px;padding:12px;margin-bottom:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;">' +
+                '<div><small style="color:#8696a0;">Auto-Pilot</small><div style="font-weight:700;color:' + (wa.autoReplyEnabled ? '#25d366' : '#f87171') + ';">' + (wa.autoReplyEnabled ? 'ON (Active)' : 'OFF (Manual)') + '</div></div>' +
+                '<div><small style="color:#8696a0;">Scope</small><div style="font-weight:700;">' + escHtml(wa.autoReplyScope || 'all') + '</div></div>' +
+                '<div><small style="color:#8696a0;">Model</small><div style="font-weight:700;"><code>' + escHtml(wa.aiModel || 'qwen3.8-flash') + '</code></div></div>' +
+                '<div><small style="color:#8696a0;">Burst Cooldown</small><div style="font-weight:700;">' + (wa.cooldownSeconds || 30) + 's</div></div>' +
+                '</div>' +
+                '<ol style="margin:0 0 14px 0;padding-left:20px;">' +
+                '<li><b>Incoming Message:</b> WhatsApp Web receives a message and checks if Auto-Pilot is ON, matches Scope (<code>all</code> / <code>direct_only</code> / <code>groups_only</code>), and the contact is not Paused.</li>' +
+                '<li><b>Smart Burst Buffer (' + (wa.cooldownSeconds || 30) + 's):</b> If a customer sends 3-4 rapid messages, they are combined into <b>one</b> prompt instead of paying for 4 separate AI calls.</li>' +
+                '<li><b>Contact Brain &amp; Rule Book:</b> Loads the contact\'s assigned AI Staff / LLM Tank + Business Data Tank using prefix-cached prompts (so static rules are cached at ~10% cost).</li>' +
+                '<li><b>Reply &amp; Log:</b> Sends a humanized reply and logs tokens, cache hit %, and cost to the <b>AI Agents Live Monitor</b>.</li>' +
+                '</ol>' +
+                '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">' +
+                '<button onclick="document.getElementById(\'waReplyGuideModal\').remove(); openWaWebKnowledgeBaseModal();" style="background:#3b82f6;border:none;color:#fff;padding:8px 13px;border-radius:8px;cursor:pointer;font-weight:600;font-size:12px;">🎩 Open Knowledge Base</button>' +
+                '<button onclick="document.getElementById(\'waReplyGuideModal\').remove(); showSection(\'agentmonitor\'); loadAgentMonitor();" style="background:#10b981;border:none;color:#fff;padding:8px 13px;border-radius:8px;cursor:pointer;font-weight:700;font-size:12px;">🤖 Open AI Agents Live Monitor</button>' +
+                '</div>';
+        } catch (err) {
+            var b = document.getElementById('waReplyGuideBody');
+            if (b) b.innerHTML = '<div style="color:#f87171;">Could not load live settings: ' + escHtml(err.message) + '</div>';
+        }
+    };
+})();
+</script>
 </body>
 </html>

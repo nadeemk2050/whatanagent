@@ -2548,6 +2548,39 @@ app.post('/api/ai/activity-log/clear', async (req, res) => {
   }
 });
 
+// Lightweight read-only monitor for the AI Agents Live Monitor dashboard (zero background load)
+app.get('/api/agents/monitor', (req, res) => {
+  try {
+    const mem = process.memoryUsage();
+    const kb = typeof getWaWebKnowledgeBase === 'function' ? (getWaWebKnowledgeBase() || {}) : {};
+    const ai = getAiActivityLog({
+      limit: Math.min(250, Math.max(10, Number(req.query.limit) || 120)),
+      provider: req.query.provider,
+      area: req.query.area,
+      status: req.query.status
+    });
+    res.json({
+      ok: true,
+      vps: {
+        uptimeSec: Math.floor(process.uptime()),
+        memRssMb: Math.round(mem.rss / 1048576),
+        memHeapUsedMb: Math.round(mem.heapUsed / 1048576),
+        nodeVersion: process.version
+      },
+      waWeb: {
+        autoReplyEnabled: kb.autoReplyEnabled === true,
+        autoReplyScope: kb.autoReplyScope || 'all',
+        aiModel: kb.aiModel || 'qwen3.8-flash',
+        cooldownSeconds: Number(kb.cooldownSeconds) || 30,
+        pausedContacts: Array.isArray(kb.pausedContacts) ? kb.pausedContacts.length : 0
+      },
+      ai
+    });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
 // --- API Endpoints ---
 app.get('/', (req, res) => {
   res.send('WhatsApp AI Agent Webhook is active! <br> <a href="/admin.html">Go to Admin Dashboard</a>');
