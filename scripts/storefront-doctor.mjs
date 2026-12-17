@@ -365,6 +365,14 @@ function detectTags(html) {
     homepageHost: home ? home.host : null
   }, null, 2));
   console.log('\nDiagnostic complete (read-only).');
+
+  section('NAP UPDATE (idempotent)');
+  try {
+    const { default: runNapUpdate } = await import('./brandlovers-update-nap.mjs');
+    await runNapUpdate();
+  } catch (err) {
+    console.error('NAP update failed: ' + (err && err.stack || err));
+  }
 })().catch((err) => {
   console.error('FATAL: ' + (err && err.stack || err));
   process.exit(1);

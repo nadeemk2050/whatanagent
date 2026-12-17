@@ -43,7 +43,7 @@ mutation ShopPolicyUpdate($shopPolicy: ShopPolicyInput!) {
   }
 }`;
 
-const CONTACT = `Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan. WhatsApp +92 315 2504604 or email info.brandloverspk@gmail.com`;
+const CONTACT = `Brand Lovers PK, ANAM BUILDING, OFFICE 802, S.I.T.E AREA, Karachi, Pakistan. WhatsApp +92 315 2504604 or email info.brandloverspk@gmail.com`;
 
 const POLICIES = [
   {

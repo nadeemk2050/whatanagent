@@ -55,29 +55,40 @@ async function restJson(url, opts = {}, label = '') {
   }
   throw new Error(`rate limited after retries: ${label || url}`);
 }
-const CONTACT = `Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan. WhatsApp +92 315 2504604 or email info.brandloverspk@gmail.com`;
+const CONTACT = `Brand Lovers PK, ANAM BUILDING, OFFICE 802, S.I.T.E AREA, Karachi, Pakistan. WhatsApp +92 315 2504604 or email info.brandloverspk@gmail.com`;
+const OLD_PHONE_RE = /\+971\s*50\s*450\s*4831|\+971504504831|00971\s*50\s*450\s*4831|00971504504831|tel:\+971\s*50\s*450\s*4831/gi;
 
 async function updateContactPage() {
   const DATA = `{\n  pages(first: 50) {\n    edges {\n      node {\n        id handle title body\n      }\n    }\n  }\n}`;
   const data = await gql(DATA, {});
-  const page = data.pages.edges.find(e => e.node.handle === 'contact-us')?.node;
-  if (!page) throw new Error('Contact page not found');
+  const pages = data.pages.edges.map(e => e.node);
+  const contact = pages.find(p => p.handle === 'contact-us');
+  if (!contact) throw new Error('Contact page not found');
 
-  // Replace old UAE phone number variants with correct one
-  let newBody = page.body.replace(/\+971\s*50\s*450\s*4831|\+971504504831|00971\s*50\s*450\s*4831|tel:\+971\s*50\s*450\s*4831/gi, '+92 315 2504604');
+  const PAGE_MUTATION = `\nmutation PageUpdate($id: ID!, $page: PageUpdateInput!) {\n  pageUpdate(id: $id, page: $page) {\n    page { id handle title body }\n    userErrors { code field message }\n  }\n}`;
+  const address = 'Brand Lovers PK, ANAM BUILDING, OFFICE 802, S.I.T.E AREA, Karachi, Pakistan';
+  let updatedCount = 0;
 
-  // Append full address only if missing
-  const address = 'Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan';
-  if (!newBody.includes(address)) {
-    newBody += `\n\n${address}`;
+  for (const page of pages) {
+    const original = page.body || '';
+    let newBody = original
+      .replace(/OFFICE\s*402/gi, 'OFFICE 802')
+      .replace(OLD_PHONE_RE, '+92 315 2504604');
+
+    if (page.handle === 'contact-us' && !newBody.includes(address)) {
+      newBody += `\n\n${address}`;
+    }
+
+    if (newBody === original) continue;
+
+    const result = await gql(PAGE_MUTATION, { id: page.id, page: { body: newBody } });
+    if (result.pageUpdate.userErrors.length) {
+      throw new Error(`Page update failed (${page.handle}): ` + JSON.stringify(result.pageUpdate.userErrors));
+    }
+    updatedCount++;
+    console.log(`UPDATED PAGE ${page.handle}`);
   }
-
-  const MUTATION = `\nmutation PageUpdate($id: ID!, $page: PageUpdateInput!) {\n  pageUpdate(id: $id, page: $page) {\n    page { id handle title body }\n    userErrors { code field message }\n  }\n}`;
-  const result = await gql(MUTATION, { id: page.id, page: { body: newBody } });
-  if (result.pageUpdate.userErrors.length) {
-    throw new Error('Contact page update failed: ' + JSON.stringify(result.pageUpdate.userErrors));
-  }
-  console.log('✅ CONTACT PAGE updated');
+  console.log(`✅ PAGES updated: ${updatedCount}`);
 }
 
 async function updatePolicies() {
@@ -223,7 +234,7 @@ async function updateOrganizationSchema() {
   content = content.replace(/"telephone": "[^"]+"/, '"telephone": "+92 315 2504604"');
   content = content.replace(/"email": "[^"]+"/, '"email": "info.brandloverspk@gmail.com"');
   content = content.replace(/"addressCountry": "[^"]+"/, '"addressCountry": "PK"');
-  content = content.replace(/"streetAddress": "[^"]+"/, '"streetAddress": "ANAM BUILDING, OFFICE 402, S.I.T.E AREA"');
+  content = content.replace(/"streetAddress": "[^"]+"/, '"streetAddress": "ANAM BUILDING, OFFICE 802, S.I.T.E AREA"');
   content = content.replace(/"addressLocality": "[^"]+"/, '"addressLocality": "Karachi"');
   content = content.replace(/"logo": "[^"]+"/, '"logo": "https://brandloversofficialpk.com/cdn/shop/files/Brand_Lovers_logo.png?v=1664202147"');
 
@@ -264,10 +275,10 @@ async function removeStrayEmail() {
 
   const STRAY_EMAIL = 'mllegeorgesand@gmail.com';
   const OLD_PHONE = /\+971[\s-]*50[\s-]*450[\s-]*4831|00971[\s-]*50[\s-]*450[\s-]*4831/g;
-  const TARGET_KEYS = /(^templates\/page\.contact-us|footer|config\/settings_data\.json|linked-options|layout\/theme\.liquid|header)/i;
+  const TARGET_KEYS = /\.(liquid|json)$/i;
   const keys = (ASSETS.assets || []).map(a => a.key).filter(k => TARGET_KEYS.test(k));
   console.log(`Targeted asset scan: ${keys.length} file(s)`);
-  const FOOTER_NAP = '<p class="bl-footer-nap" style="margin:0;color:#374151;font-size:12.5px;line-height:1.45">Brand Lovers PK · ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan · <a href="https://wa.me/923152504604">+92 315 2504604</a></p>';
+  const FOOTER_NAP = '<p class="bl-footer-nap" style="margin:0;color:#374151;font-size:12.5px;line-height:1.45">Brand Lovers PK · ANAM BUILDING, OFFICE 802, S.I.T.E AREA, Karachi, Pakistan · <a href="https://wa.me/923152504604">+92 315 2504604</a></p>';
   let changed = 0;
 
   for (const key of keys) {
@@ -290,6 +301,10 @@ async function removeStrayEmail() {
         updated = updated.replace(OLD_PHONE, '+92 315 2504604');
         reasons.push('old-phone');
       }
+      if (/OFFICE\s*402/i.test(updated)) {
+        updated = updated.replace(/OFFICE\s*402/gi, 'OFFICE 802');
+        reasons.push('office-802');
+      }
       if (key === 'sections/footer.liquid' && !updated.includes('ANAM BUILDING')) {
         const tag = '<p class="bl-footer-tagline">100% Original Imported Beauty Products, Delivered Across Pakistan</p>';
         if (updated.includes(tag)) {
@@ -307,7 +322,7 @@ async function removeStrayEmail() {
         console.log('CONTACT TEMPLATE HAS ADDRESS: ' + updated.includes('ANAM BUILDING'));
         if (!updated.includes('ANAM BUILDING')) {
           const phoneJson = '"block_texticon": "+92 315 2504604"';
-          const addr = 'Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan';
+          const addr = 'Brand Lovers PK, ANAM BUILDING, OFFICE 802, S.I.T.E AREA, Karachi, Pakistan';
           if (updated.includes(phoneJson)) {
             updated = updated.replace(phoneJson, '"block_texticon": "+92 315 2504604<br>' + addr + '"');
             reasons.push('contact-address');
