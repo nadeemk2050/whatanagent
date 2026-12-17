@@ -14,7 +14,7 @@ Repo root: `C:\app2026\WHATANAGENT` (branch `master`, latest NAP cleanup commit 
 | --- | --- |
 | Store / legal name | `Brand Lovers PK` (exact capitalization) |
 | Website | `https://brandloversofficialpk.com` |
-| Address | `Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan` |
+| Address | `Brand Lovers PK, ANAM BUILDING, OFFICE 802, S.I.T.E AREA, Karachi, Pakistan` |
 | Phone / WhatsApp | `+92 315 2504604` (wa.me link: `https://wa.me/923152504604`) |
 | Email | `info.brandloverspk@gmail.com` |
 | Logo URL | `https://brandloversofficialpk.com/cdn/shop/files/Brand_Lovers_logo.png?v=1664202147` |
@@ -76,7 +76,7 @@ Also verified:
   "logo": "https://brandloversofficialpk.com/cdn/shop/files/Brand_Lovers_logo.png?v=1664202147",
   "address": {
     "@type": "PostalAddress",
-    "streetAddress": "ANAM BUILDING, OFFICE 402, S.I.T.E AREA",
+    "streetAddress": "ANAM BUILDING, OFFICE 802, S.I.T.E AREA",
     "addressLocality": "Karachi",
     "addressCountry": "PK"
   }
@@ -92,12 +92,15 @@ These were written directly to the live Shopify theme via Admin REST API:
 
 | Shopify theme asset / object | Change made |
 | --- | --- |
-| `templates/page.contact-us-v2.json` | Phone block changed to `+92 315 2504604<br>Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan` (address now visible under phone) |
-| `sections/footer.liquid` | Added `<p class="bl-footer-nap">Brand Lovers PK · ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan · <a href="https://wa.me/923152504604">+92 315 2504604</a></p>` above the copyright line (global footer) |
+| `templates/page.contact-us-v2.json` | Phone block changed to `+92 315 2504604<br>Brand Lovers PK, ANAM BUILDING, OFFICE 802, S.I.T.E AREA, Karachi, Pakistan` (address now visible under phone) |
+| `sections/footer.liquid` | Added `<p class="bl-footer-nap">Brand Lovers PK · ANAM BUILDING, OFFICE 802, S.I.T.E AREA, Karachi, Pakistan · <a href="https://wa.me/923152504604">+92 315 2504604</a></p>` above the copyright line (global footer) |
 | `snippets/linked-options.liquid` | Stray `mllegeorgesand@gmail.com` replaced with `info.brandloverspk@gmail.com` |
 | `snippets/brandlovers-seo-schema.liquid` | Organization + WebSite JSON-LD updated to exact NAP; local source in `theme-kit/brandlovers-seo-schema.liquid` |
 | Shop policies (Online Store → Policies) | Privacy, Refund, Shipping, Terms rewritten with full NAP (source text also in `scripts/brandlovers-policies.mjs`) |
 | Online Store page `contact-us` body | Old phone replaced and full address appended via GraphQL `pageUpdate` (the JSON template above controls the visible contact layout) |
+| Online Store page `return-exchange-policy` | Old UAE number `00971504504831` replaced with `+92 315 2504604` (both occurrences); 24hrs return / video-proofing wording kept as-is |
+| Online Store page `terms-conditions` | Old UAE number `00971504504831` replaced with `+92 315 2504604` |
+| Address everywhere | `OFFICE 402` changed to `OFFICE 802` in theme assets, policies, pages and Organization JSON-LD |
 
 Product/Breadcrumb JSON-LD was left unchanged and is valid.
 

@@ -23,7 +23,7 @@ YOUR JOB:
 3. Google Merchant Center:
    - Business info must match exactly:
      Name: Brand Lovers PK
-     Address: Brand Lovers PK, ANAM BUILDING, OFFICE 402, S.I.T.E AREA, Karachi, Pakistan
+     Address: Brand Lovers PK, ANAM BUILDING, OFFICE 802, S.I.T.E AREA, Karachi, Pakistan
      Phone: +92 315 2504604
      Email: info.brandloverspk@gmail.com
      Website: https://brandloversofficialpk.com
