@@ -68,28 +68,36 @@ foreach ( $faqs as $faq ) {
 get_header();
 ?>
 
+<?php
+$render_slider = static function ( WP_Query $query ) {
+	?>
+	<div class="ad-slider" data-slider data-auto-scroll="slow">
+		<div class="ad-slider-track">
+			<?php
+			while ( $query->have_posts() ) :
+				$query->the_post();
+				?>
+				<div class="ad-slide">
+					<?php get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) ); ?>
+				</div>
+				<?php
+			endwhile;
+			wp_reset_postdata();
+			?>
+		</div>
+		<div class="ad-slider-controls">
+			<button type="button" class="ad-slider-btn" data-slide-prev aria-label="<?php esc_attr_e( 'Previous ads', 'ohhwowgo' ); ?>">←</button>
+			<button type="button" class="ad-slider-btn" data-slide-next aria-label="<?php esc_attr_e( 'Next ads', 'ohhwowgo' ); ?>">→</button>
+		</div>
+	</div>
+	<?php
+};
+?>
+
 <section class="section tight home-latest">
 	<div class="wrap">
 		<?php if ( $latest->have_posts() ) : ?>
-			<div class="ad-slider" data-slider>
-				<div class="ad-slider-track">
-					<?php
-					while ( $latest->have_posts() ) :
-						$latest->the_post();
-						?>
-						<div class="ad-slide">
-							<?php get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) ); ?>
-						</div>
-						<?php
-					endwhile;
-					wp_reset_postdata();
-					?>
-				</div>
-				<div class="ad-slider-controls">
-					<button type="button" class="ad-slider-btn" data-slide-prev aria-label="<?php esc_attr_e( 'Previous ads', 'ohhwowgo' ); ?>">←</button>
-					<button type="button" class="ad-slider-btn" data-slide-next aria-label="<?php esc_attr_e( 'Next ads', 'ohhwowgo' ); ?>">→</button>
-				</div>
-			</div>
+			<?php $render_slider( $latest ); ?>
 			<?php owg_json_ld( owg_ld_itemlist( $latest, __( 'Newest listings', 'ohhwowgo' ) ) ); ?>
 		<?php else : ?>
 			<div class="empty">
@@ -99,6 +107,34 @@ get_header();
 		<?php endif; ?>
 	</div>
 </section>
+
+<?php
+foreach ( $active_categories as $slug => $category ) :
+	$cat_query = owg_query_listings(
+		array(
+			'posts_per_page' => 10,
+			'category'       => $slug,
+		)
+	);
+	if ( ! $cat_query->have_posts() ) {
+		wp_reset_postdata();
+		continue;
+	}
+	?>
+	<section class="section tight home-cat-row">
+		<div class="wrap">
+			<div class="section-head home-cat-head">
+				<div class="home-cat-title">
+					<span class="home-cat-badge" style="--a:<?php echo esc_attr( $category['art'][0] ); ?>;--b:<?php echo esc_attr( $category['art'][1] ); ?>"><?php echo esc_html( $category['icon'] ); ?></span>
+					<h2><a href="<?php echo esc_url( owg_category_url( $slug ) ); ?>"><?php echo esc_html( $category['name'] ); ?></a></h2>
+					<span class="muted small"><?php echo esc_html( number_format_i18n( $category_counts[ $slug ] ) . ' ads' ); ?></span>
+				</div>
+				<a class="btn btn-ghost btn-sm" href="<?php echo esc_url( owg_category_url( $slug ) ); ?>"><?php esc_html_e( 'View all →', 'ohhwowgo' ); ?></a>
+			</div>
+			<?php $render_slider( $cat_query ); ?>
+		</div>
+	</section>
+<?php endforeach; ?>
 
 <?php if ( $active_categories ) : ?>
 	<section class="section">

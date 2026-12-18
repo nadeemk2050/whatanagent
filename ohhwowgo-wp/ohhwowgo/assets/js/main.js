@@ -69,10 +69,53 @@
 			return (cardWidth + gap) * visible;
 		}
 
+		var autoSlow = slider.getAttribute('data-auto-scroll') === 'slow' && !reduceMotion;
+		var pausedUntil = 0;
+		var hovering = false;
+		var touching = false;
+
+		if (autoSlow) {
+			track.style.scrollSnapType = 'none';
+			var maxInit = track.scrollWidth - track.clientWidth;
+			if (maxInit > 4) {
+				track.scrollLeft = maxInit;
+			}
+			var lastTs = 0;
+			var speedPxPerSec = 22; // very slow left-to-right glide
+
+			function tick(ts) {
+				if (lastTs && !hovering && !touching && ts > pausedUntil) {
+					var dt = Math.min(0.05, (ts - lastTs) / 1000);
+					var maxScroll = track.scrollWidth - track.clientWidth;
+					if (maxScroll > 4) {
+						track.scrollLeft -= speedPxPerSec * dt;
+						if (track.scrollLeft <= 1) {
+							track.scrollLeft = maxScroll;
+						}
+					}
+				}
+				lastTs = ts;
+				window.requestAnimationFrame(tick);
+			}
+			window.requestAnimationFrame(tick);
+
+			slider.addEventListener('mouseenter', function () { hovering = true; });
+			slider.addEventListener('mouseleave', function () { hovering = false; });
+			slider.addEventListener('focusin', function () { hovering = true; });
+			slider.addEventListener('focusout', function () { hovering = false; });
+			track.addEventListener('touchstart', function () { touching = true; }, { passive: true });
+			track.addEventListener('touchend', function () {
+				touching = false;
+				pausedUntil = performance.now() + 3000;
+			}, { passive: true });
+		}
+
 		prev.addEventListener('click', function () {
+			pausedUntil = performance.now() + 3500;
 			track.scrollBy({ left: -pageStep(), behavior: behavior });
 		});
 		next.addEventListener('click', function () {
+			pausedUntil = performance.now() + 3500;
 			track.scrollBy({ left: pageStep(), behavior: behavior });
 		});
 	});

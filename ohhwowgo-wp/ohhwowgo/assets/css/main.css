@@ -921,6 +921,19 @@ body.admin-bar .seller-card { top: 120px; }
 /* ---------------------------------------------------------------- home order */
 .home-latest { padding-top: 18px; }
 .home-latest-head { align-items: center; margin-bottom: 14px; }
+.home-cat-row { padding-block: 14px; }
+.home-cat-head { margin-bottom: 12px; align-items: center; }
+.home-cat-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.home-cat-badge {
+	width: 34px;
+	height: 34px;
+	border-radius: 10px;
+	display: grid;
+	place-items: center;
+	font-size: 1.05rem;
+	background: linear-gradient(135deg, var(--a, #ff8a00), var(--b, #d81b60));
+	box-shadow: 0 4px 10px rgba(27, 20, 36, 0.12);
+}
 .home-h1 {
 	font-size: clamp(1.75rem, 4vw, 2.85rem);
 	line-height: 1.05;
