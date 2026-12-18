@@ -41,6 +41,24 @@ $owg_body_extra = ( is_singular( 'listing' ) && owg_wa_link( get_queried_object_
 			<button class="btn btn-primary btn-search" type="submit"><?php esc_html_e( 'Search', 'ohhwowgo' ); ?></button>
 		</form>
 
+		<?php
+		$owg_header_counts = owg_all_category_counts();
+		$owg_queried_cat   = get_queried_object();
+		$owg_current_cat   = ( is_tax( 'listing_category' ) && $owg_queried_cat instanceof WP_Term ) ? $owg_queried_cat->slug : '';
+		?>
+		<div class="header-cat">
+			<label class="skip" for="owg-header-category"><?php esc_html_e( 'Select Categories', 'ohhwowgo' ); ?></label>
+			<select id="owg-header-category" class="header-cat-select" data-category-nav aria-label="<?php esc_attr_e( 'Select Categories', 'ohhwowgo' ); ?>">
+				<option value=""><?php esc_html_e( 'Select Categories', 'ohhwowgo' ); ?></option>
+				<?php foreach ( owg_categories() as $slug => $category ) : ?>
+					<?php if ( empty( $owg_header_counts[ $slug ] ) ) { continue; } ?>
+					<option value="<?php echo esc_url( owg_category_url( $slug ) ); ?>" <?php selected( $owg_current_cat, $slug ); ?>>
+						<?php echo esc_html( $category['name'] ); ?>
+					</option>
+				<?php endforeach; ?>
+			</select>
+		</div>
+
 		<nav class="header-markets" aria-label="<?php esc_attr_e( 'Markets', 'ohhwowgo' ); ?>">
 			<?php foreach ( owg_markets() as $slug => $market ) : ?>
 				<a href="<?php echo esc_url( owg_market_url( $slug ) ); ?>"><?php echo esc_html( $market['short'] ); ?></a>

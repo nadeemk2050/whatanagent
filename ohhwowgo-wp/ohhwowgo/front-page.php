@@ -70,14 +70,6 @@ get_header();
 
 <section class="section tight home-latest">
 	<div class="wrap">
-		<div class="section-head home-latest-head">
-			<div>
-				<p class="eyebrow"><?php esc_html_e( 'Just posted', 'ohhwowgo' ); ?></p>
-				<h1 class="home-h1"><?php esc_html_e( 'Fresh ads in Oman & the UAE', 'ohhwowgo' ); ?></h1>
-				<p><?php esc_html_e( 'The newest listings from both markets. Swipe to see more.', 'ohhwowgo' ); ?></p>
-			</div>
-		</div>
-
 		<?php if ( $latest->have_posts() ) : ?>
 			<div class="ad-slider" data-slider>
 				<div class="ad-slider-track">
@@ -176,7 +168,7 @@ get_header();
 <section class="hero home-intro">
 	<div class="wrap">
 		<p class="eyebrow"><?php esc_html_e( 'Oman · UAE · free to post', 'ohhwowgo' ); ?></p>
-		<h2 class="intro-title"><?php esc_html_e( 'Buy smart. Sell fast.', 'ohhwowgo' ); ?><br><span class="grad"><?php esc_html_e( 'Say ohh wow.', 'ohhwowgo' ); ?></span></h2>
+		<h1 class="intro-title"><?php esc_html_e( 'Buy smart. Sell fast.', 'ohhwowgo' ); ?><br><span class="grad"><?php esc_html_e( 'Say ohh wow.', 'ohhwowgo' ); ?></span></h1>
 		<p class="lead"><?php esc_html_e( 'The lighter, smarter classifieds for Oman and the UAE. Cars, property, phones, jobs and machinery — post in a minute and chat directly on WhatsApp.', 'ohhwowgo' ); ?></p>
 
 		<div class="hero-actions">

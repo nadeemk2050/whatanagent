@@ -505,6 +505,18 @@
         .ws-needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin-top: 12px; }
         .ws-need { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--ws-line); border-radius: 11px; padding: 11px 12px; background: #fff; }
         .ws-need.done { border-color: #a7f3d0; background: #f0fdf4; }
+        .ws-need-btn { width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit; transition: border-color .15s, box-shadow .15s, transform .1s; }
+        .ws-need-btn:hover { border-color: #0f766e; box-shadow: 0 3px 10px rgba(15, 118, 110, 0.1); transform: translateY(-1px); }
+        .ws-need-btn.active { border-color: #0f766e; box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.18); }
+        .ws-cred-box { margin-top: 16px; border: 1px solid #cbd5e1; border-radius: 14px; padding: 16px; background: #f8fafc; }
+        .ws-cred-sec { margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0; }
+        .ws-cred-sec:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+        .ws-cred-sec h4 { margin: 0 0 8px 0; font-size: 12.5px; font-weight: 800; color: #0f172a; text-transform: uppercase; letter-spacing: .04em; }
+        .ws-cred-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+        .ws-cred-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+        .ws-cred-field label { font-weight: 700; color: #334155; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .ws-cred-field input, .ws-cred-field select, .ws-cred-field textarea { border: 1px solid #cbd5e1; border-radius: 8px; padding: 7px 10px; font-size: 12.5px; background: #fff; color: #0f172a; font-family: inherit; }
+        .ws-cred-field textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; min-height: 82px; resize: vertical; }
         .ws-need input[type=checkbox] { margin-top: 2px; width: 16px; height: 16px; flex: none; cursor: pointer; }
 
                 /* ---- managerial add posts: photo uploader ---- */
@@ -15646,6 +15658,93 @@
         renderSitePage();
     }
 
+    var CRED_FOCUS_MAP = {
+        'cms.username': 'wsCredUsername',
+        'cms.appPassword': 'wsCredPassword',
+        'cms.adminUrl': 'wsCredAdminUrl',
+        'server.panel': 'wsCredPanelUrl',
+        'server.ftp': 'wsCredFtpHost',
+        'dns.registrar': 'wsCredRegName',
+        'cloud.cfToken': 'wsCredCfToken',
+        'growth.gsc': 'wsCredGscUrl',
+        'growth.analytics': 'wsCredGa4Id',
+        'growth.meta': 'wsCredFbId',
+        'approval.owner': 'wsCredApprovedBy'
+    };
+
+    function openCreds(focusId) {
+        WS.credOpen = true;
+        WS.credFocus = focusId || '';
+        WS.credMsg = '';
+        renderSitePage();
+        setTimeout(function () {
+            var targetId = CRED_FOCUS_MAP[focusId] || 'wsCredVault';
+            var el = $(targetId);
+            if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                if (typeof el.focus === 'function' && targetId !== 'wsCredVault') el.focus();
+            }
+        }, 40);
+    }
+
+    function closeCreds() {
+        WS.credOpen = false;
+        WS.credFocus = '';
+        WS.credMsg = '';
+        renderSitePage();
+    }
+
+    async function saveCreds(key) {
+        if (!key) return;
+        var btn = $('wsCredSaveBtn');
+        var msg = $('wsCredMsg');
+        if (btn) btn.disabled = true;
+        if (msg) msg.textContent = 'Saving...';
+        try {
+            var val = function (id) { var el = $(id); return el ? el.value : ''; };
+            var ownerEl = $('wsCredOwnerAuth');
+            await api('/site/credentials', {
+                method: 'POST',
+                body: {
+                    key: key,
+                    cmsPlatform: val('wsCredPlatform'),
+                    cmsAdminUrl: val('wsCredAdminUrl'),
+                    cmsUsername: val('wsCredUsername'),
+                    cmsPassword: val('wsCredPassword'),
+                    sitemapUrl: val('wsCredSitemap'),
+                    hostingPanelUrl: val('wsCredPanelUrl'),
+                    hostingPanelUser: val('wsCredPanelUser'),
+                    hostingPanelPass: val('wsCredPanelPass'),
+                    ftpHost: val('wsCredFtpHost'),
+                    ftpPort: val('wsCredFtpPort'),
+                    ftpUser: val('wsCredFtpUser'),
+                    ftpPassword: val('wsCredFtpPass'),
+                    registrarName: val('wsCredRegName'),
+                    registrarUrl: val('wsCredRegUrl'),
+                    registrarUser: val('wsCredRegUser'),
+                    registrarPass: val('wsCredRegPass'),
+                    cfApiToken: val('wsCredCfToken'),
+                    cfZoneId: val('wsCredCfZone'),
+                    gscPropertyUrl: val('wsCredGscUrl'),
+                    gscAccess: val('wsCredGscJson'),
+                    ga4MeasurementId: val('wsCredGa4Id'),
+                    ga4PropertyId: val('wsCredGa4Prop'),
+                    fbPageId: val('wsCredFbId'),
+                    fbPageToken: val('wsCredFbToken'),
+                    approvedBy: val('wsCredApprovedBy'),
+                    envVars: val('wsCredEnvVars'),
+                    approvals: { 'approval.owner': !!(ownerEl && ownerEl.checked) }
+                }
+            });
+            WS.credMsg = '\u2705 Saved! Credentials & .env updated for ' + key + '.';
+            await load(false);
+        } catch (e) {
+            if (msg) msg.textContent = '\u274c ' + e.message;
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
     function workspaceHtml(s) {
         var h = s.health;
         var hostBits = [s.host && s.host.provider, s.host && s.host.server, s.host && s.host.cdn].filter(Boolean).join(' \u00b7 ');
@@ -15667,10 +15766,73 @@
         var ap = s.approvals || {};
         var apRows = Object.keys(APPROVAL_LABELS).map(function (id) {
             var on = !!ap[id];
-            return '<div class="ws-need' + (on ? ' done' : '') + '">' +
+            var isAct = WS.credOpen && WS.credFocus === id;
+            return '<button type="button" class="ws-need ws-need-btn' + (on ? ' done' : '') + (isAct ? ' active' : '') + '" onclick="wshopOpenCreds(\'' + esc(id) + '\')">' +
                 '<span style="font-size:15px;">' + (on ? '\u2705' : '\u2b55') + '</span>' +
-                '<span><span class="t">' + esc(APPROVAL_LABELS[id]) + '</span></span></div>';
+                '<span><span class="t">' + esc(APPROVAL_LABELS[id]) + '</span>' +
+                '<span class="w" style="display:block;font-size:11px;color:#64748b;margin-top:2px;">' + (on ? 'Configured \u2014 click to edit' : 'Click to add & save') + '</span></span></button>';
         }).join('');
+
+        var envPlaceholder = (s.envKeys && s.envKeys.length)
+            ? ('Saved keys: ' + s.envKeys.join(', ') + '\nPaste full KEY=VALUE lines here to replace or add...')
+            : 'OWG_WP_USER=admin\nOWG_WP_PASSWORD=...\nCF_API_TOKEN=...';
+
+        var credFormHtml = WS.credOpen ? (
+            '<div class="ws-cred-box" id="wsCredVault">' +
+                '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">' +
+                    '<div><strong style="font-size:14px;">\ud83d\udd10 Credentials &amp; .env Vault \u2014 ' + esc(s.name || s.key) + '</strong>' +
+                    '<div class="ws-hint" style="margin-top:2px;">Saved per-site in Website Workshop. Secrets stay hidden after save; leave any password/token blank to keep the existing one.</div></div>' +
+                    '<button type="button" class="ws-btn" onclick="wshopCloseCreds()">Close</button>' +
+                '</div>' +
+                '<div class="ws-cred-sec"><h4>CMS / WordPress</h4><div class="ws-cred-grid">' +
+                    '<div class="ws-cred-field"><label for="wsCredPlatform">Platform</label><select id="wsCredPlatform">' +
+                        ['wordpress', 'shopify', 'custom'].map(function (p) { return '<option value="' + p + '"' + ((s.cmsPlatform || 'wordpress') === p ? ' selected' : '') + '>' + p + '</option>'; }).join('') +
+                    '</select></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredAdminUrl">Admin (wp-admin) URL</label><input id="wsCredAdminUrl" type="url" value="' + esc(s.cmsAdminUrl || '') + '" placeholder="https://example.com/wp-admin"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredUsername">Admin username</label><input id="wsCredUsername" type="text" value="' + esc(s.cmsUsername || '') + '" placeholder="admin or email"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredPassword">App password / API key ' + (s.hasPassword ? '<span class="ws-pill ok">saved</span>' : '') + '</label><input id="wsCredPassword" type="password" value="" placeholder="' + (s.hasPassword ? 'Saved \u2014 enter new to replace' : 'Enter password or app password') + '" autocomplete="new-password"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredSitemap">Sitemap URL</label><input id="wsCredSitemap" type="url" value="' + esc(s.sitemapUrl || '') + '" placeholder="https://example.com/sitemap.xml"></div>' +
+                '</div></div>' +
+                '<div class="ws-cred-sec"><h4>Hosting Panel &amp; FTP / SFTP</h4><div class="ws-cred-grid">' +
+                    '<div class="ws-cred-field"><label for="wsCredPanelUrl">Hosting panel URL</label><input id="wsCredPanelUrl" type="url" value="' + esc(s.hostingPanelUrl || '') + '" placeholder="https://hpanel.hostinger.com"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredPanelUser">Hosting panel user</label><input id="wsCredPanelUser" type="text" value="' + esc(s.hostingPanelUser || '') + '" placeholder="panel username or email"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredPanelPass">Hosting panel password ' + (s.hasHostingPass ? '<span class="ws-pill ok">saved</span>' : '') + '</label><input id="wsCredPanelPass" type="password" value="" placeholder="' + (s.hasHostingPass ? 'Saved \u2014 enter new to replace' : 'Optional') + '" autocomplete="new-password"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredFtpHost">FTP / SFTP host</label><input id="wsCredFtpHost" type="text" value="' + esc(s.ftpHost || '') + '" placeholder="ftp.example.com"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredFtpPort">FTP / SFTP port</label><input id="wsCredFtpPort" type="text" value="' + esc(s.ftpPort || '') + '" placeholder="21 or 22"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredFtpUser">FTP / SFTP username</label><input id="wsCredFtpUser" type="text" value="' + esc(s.ftpUser || '') + '" placeholder="ftp user"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredFtpPass">FTP / SFTP password ' + (s.hasFtpPassword ? '<span class="ws-pill ok">saved</span>' : '') + '</label><input id="wsCredFtpPass" type="password" value="" placeholder="' + (s.hasFtpPassword ? 'Saved \u2014 enter new to replace' : 'Enter FTP password') + '" autocomplete="new-password"></div>' +
+                '</div></div>' +
+                '<div class="ws-cred-sec"><h4>Domain Registrar &amp; Cloudflare</h4><div class="ws-cred-grid">' +
+                    '<div class="ws-cred-field"><label for="wsCredRegName">Registrar name</label><input id="wsCredRegName" type="text" value="' + esc(s.registrarName || '') + '" placeholder="Namecheap, GoDaddy, Hostinger..."></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredRegUrl">Registrar URL</label><input id="wsCredRegUrl" type="url" value="' + esc(s.registrarUrl || '') + '" placeholder="https://..."></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredRegUser">Registrar username</label><input id="wsCredRegUser" type="text" value="' + esc(s.registrarUser || '') + '" placeholder="account email or user"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredRegPass">Registrar password ' + (s.hasRegistrarPass ? '<span class="ws-pill ok">saved</span>' : '') + '</label><input id="wsCredRegPass" type="password" value="" placeholder="' + (s.hasRegistrarPass ? 'Saved \u2014 enter new to replace' : 'Optional') + '" autocomplete="new-password"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredCfToken">Cloudflare API token ' + (s.hasCfToken ? '<span class="ws-pill ok">saved</span>' : '') + '</label><input id="wsCredCfToken" type="password" value="" placeholder="' + (s.hasCfToken ? 'Saved \u2014 enter new to replace' : 'Cloudflare API token') + '" autocomplete="new-password"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredCfZone">Cloudflare Zone ID</label><input id="wsCredCfZone" type="text" value="' + esc(s.cfZoneId || '') + '" placeholder="Zone ID"></div>' +
+                '</div></div>' +
+                '<div class="ws-cred-sec"><h4>Google Search Console, GA4 &amp; Meta</h4><div class="ws-cred-grid">' +
+                    '<div class="ws-cred-field"><label for="wsCredGscUrl">GSC Property URL</label><input id="wsCredGscUrl" type="text" value="' + esc(s.gscPropertyUrl || '') + '" placeholder="https://example.com/ or sc-domain:example.com"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredGscJson">GSC Service Account JSON ' + (s.hasGscAccess ? '<span class="ws-pill ok">saved</span>' : '') + '</label><textarea id="wsCredGscJson" placeholder="' + (s.hasGscAccess ? 'Saved \u2014 paste new JSON to replace' : 'Paste service account JSON') + '"></textarea></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredGa4Id">GA4 Measurement ID</label><input id="wsCredGa4Id" type="text" value="' + esc(s.ga4MeasurementId || '') + '" placeholder="G-XXXXXXXXXX"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredGa4Prop">GA4 Property ID</label><input id="wsCredGa4Prop" type="text" value="' + esc(s.ga4PropertyId || '') + '" placeholder="123456789"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredFbId">Meta / Facebook Page ID</label><input id="wsCredFbId" type="text" value="' + esc(s.fbPageId || '') + '" placeholder="Page ID"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredFbToken">Meta / Facebook Page Token ' + (s.hasMetaToken ? '<span class="ws-pill ok">saved</span>' : '') + '</label><input id="wsCredFbToken" type="password" value="" placeholder="' + (s.hasMetaToken ? 'Saved \u2014 enter new to replace' : 'Page access token') + '" autocomplete="new-password"></div>' +
+                '</div></div>' +
+                '<div class="ws-cred-sec"><h4>Owner Authorisation &amp; .env Variables</h4>' +
+                    '<div class="ws-cred-grid">' +
+                        '<div class="ws-cred-field"><label for="wsCredApprovedBy">Approved by (Owner name / email)</label><input id="wsCredApprovedBy" type="text" value="' + esc(s.approvedBy || '') + '" placeholder="Owner name"></div>' +
+                        '<div class="ws-cred-field" style="justify-content:flex-end;"><label style="flex-direction:row;justify-content:flex-start;gap:8px;cursor:pointer;padding:8px 0;"><input id="wsCredOwnerAuth" type="checkbox"' + (ap['approval.owner'] ? ' checked' : '') + '> Owner authorised full management</label></div>' +
+                    '</div>' +
+                    '<div class="ws-cred-field" style="margin-top:8px;"><label for="wsCredEnvVars">.env variables (KEY=VALUE per line) ' + (s.hasEnvVars ? '<span class="ws-pill ok">' + (s.envKeys || []).length + ' keys saved</span>' : '') + '</label>' +
+                        '<textarea id="wsCredEnvVars" style="min-height:110px;" placeholder="' + esc(envPlaceholder) + '"></textarea>' +
+                    '</div>' +
+                '</div>' +
+                '<div style="display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">' +
+                    '<button type="button" class="ws-btn primary" id="wsCredSaveBtn" onclick="wshopSaveCreds(\'' + esc(s.key) + '\')">Save credentials &amp; .env</button>' +
+                    '<span id="wsCredMsg" class="ws-hint">' + esc(WS.credMsg || '') + '</span>' +
+                '</div>' +
+            '</div>'
+        ) : '';
 
         var engs = (s.engineers || []).length
             ? s.engineers.map(function (e) { return '<span class="ws-pill ok">' + esc(e.emoji || '\ud83d\udc77') + ' ' + esc(e.name) + '</span>'; }).join(' ')
@@ -15682,8 +15844,12 @@
                 '<div class="ws-facts2" style="margin-top:14px;">' + rows + '</div>' +
             '</div>' +
             '<div class="ws-card">' +
-                '<h3 class="ws-h3">\ud83d\udd11 Access supplied for this site</h3>' +
+                '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">' +
+                    '<h3 class="ws-h3">\ud83d\udd11 Access supplied for this site</h3>' +
+                    '<button type="button" class="ws-btn" onclick="wshopOpenCreds(\'\')">' + (WS.credOpen ? 'Editing below \u25be' : 'Edit credentials &amp; .env') + '</button>' +
+                '</div>' +
                 '<div class="ws-needs" style="margin-top:12px;">' + apRows + '</div>' +
+                credFormHtml +
             '</div>' +
             '<div class="ws-card">' +
                 '<h3 class="ws-h3">\ud83d\udc77 People on this website</h3>' +
@@ -16614,6 +16780,9 @@
     window.wshopSaveKeywords = saveKeywords;
     window.wshopToggleSection = toggleSection;
     window.wshopTogglePage = togglePage;
+    window.wshopOpenCreds = openCreds;
+    window.wshopCloseCreds = closeCreds;
+    window.wshopSaveCreds = saveCreds;
     window.wshopProcSet = procSet;
     window.wshopProcPromote = procPromote;
     window.wshopProcessRefresh = procRefresh;

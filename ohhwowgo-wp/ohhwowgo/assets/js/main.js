@@ -76,4 +76,14 @@
 			track.scrollBy({ left: pageStep(), behavior: behavior });
 		});
 	});
+
+	// Top-bar category dropdown navigation.
+	var catNav = document.querySelector('[data-category-nav]');
+	if (catNav) {
+		catNav.addEventListener('change', function () {
+			if (catNav.value) {
+				window.location.assign(catNav.value);
+			}
+		});
+	}
 })();

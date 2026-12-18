@@ -845,6 +845,9 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         const s = seoSites[key] || {};
         const m = sites[key] || {};
         const eng = (Array.isArray(m.engineers) ? m.engineers : []).map(id => byId.get(id)).filter(Boolean).map(staffCard);
+        const envKeys = String(s.envVars || '').split(/\r?\n/)
+          .map(l => l.trim()).filter(l => l && !l.startsWith('#') && l.includes('='))
+          .map(l => l.slice(0, l.indexOf('=')).trim()).filter(Boolean);
         return {
           key,
           url: sstr(s.url || ('https://' + key), 300),
@@ -854,6 +857,27 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
           cmsUsername: sstr(s.cmsUsername, 120),
           hasPassword: !!s.cmsPassword,
           hasFtp: !!s.ftpHost,
+          ftpHost: sstr(s.ftpHost, 200),
+          ftpPort: sstr(s.ftpPort, 16),
+          ftpUser: sstr(s.ftpUser, 120),
+          hasFtpPassword: !!s.ftpPassword,
+          hostingPanelUrl: sstr(s.hostingPanelUrl, 300),
+          hostingPanelUser: sstr(s.hostingPanelUser, 120),
+          hasHostingPass: !!s.hostingPanelPass,
+          registrarName: sstr(s.registrarName, 120),
+          registrarUrl: sstr(s.registrarUrl, 300),
+          registrarUser: sstr(s.registrarUser, 120),
+          hasRegistrarPass: !!s.registrarPass,
+          cfZoneId: sstr(s.cfZoneId, 120),
+          hasCfToken: !!s.cfApiToken,
+          gscPropertyUrl: sstr(s.gscPropertyUrl, 300),
+          hasGscAccess: !!s.gscAccess,
+          ga4MeasurementId: sstr(s.ga4MeasurementId, 60),
+          ga4PropertyId: sstr(s.ga4PropertyId, 60),
+          fbPageId: sstr(s.fbPageId, 120),
+          hasMetaToken: !!s.fbPageToken,
+          hasEnvVars: envKeys.length > 0,
+          envKeys,
           sitemapUrl: sstr(s.sitemapUrl, 300),
           notes: sstr(m.notes, 600),
           approvedBy: sstr(m.approvedBy, 120),
@@ -1753,6 +1777,88 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       res.json({ ok: true, key, site: sites[key] });
     } catch (e) {
       console.error('[WORKSHOP] save site failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  // Save per-site credentials, API tokens, and .env variables from the Workspace UI.
+  // Secrets are stored in appData/seoAgent.sites[key] and never echoed back in /state.
+  app.post(api + '/site/credentials', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).trim().toLowerCase();
+      if (!key) return bad(res, 'Website key is required');
+
+      const seoSites = await readSeoSites(db);
+      const prevSeo = seoSites[key] || {};
+      const patch = { updatedAt: Date.now() };
+      if (!prevSeo.url) patch.url = sstr(b.url || ('https://' + key), 300);
+
+      const plainFields = [
+        'cmsPlatform', 'cmsAdminUrl', 'cmsUsername', 'sitemapUrl',
+        'ftpHost', 'ftpPort', 'ftpUser',
+        'hostingPanelUrl', 'hostingPanelUser',
+        'registrarName', 'registrarUrl', 'registrarUser',
+        'cfZoneId', 'gscPropertyUrl', 'ga4MeasurementId', 'ga4PropertyId', 'fbPageId'
+      ];
+      for (const field of plainFields) {
+        if (b[field] !== undefined && b[field] !== null) {
+          patch[field] = sstr(b[field], 500).trim();
+        }
+      }
+
+      const secretFields = {
+        cmsPassword: 500,
+        ftpPassword: 500,
+        hostingPanelPass: 500,
+        registrarPass: 500,
+        cfApiToken: 500,
+        gscAccess: 8000,
+        fbPageToken: 500,
+        envVars: 12000
+      };
+      const clearSet = new Set(Array.isArray(b.clearSecrets) ? b.clearSecrets : []);
+      for (const [field, maxLen] of Object.entries(secretFields)) {
+        if (clearSet.has(field)) {
+          patch[field] = '';
+        } else if (typeof b[field] === 'string' && b[field].trim()) {
+          patch[field] = sstr(b[field], maxLen).trim();
+        }
+      }
+
+      await setDoc(doc(db, 'appData', SEO), { sites: { [key]: patch }, updatedAt: Date.now() }, { merge: true });
+      const merged = { ...prevSeo, ...patch };
+
+      const meta = await readMeta(db);
+      const sites = { ...(meta.sites || {}) };
+      const prevMeta = sites[key] || {};
+      const prevAp = prevMeta.approvals || {};
+      const nextAp = {
+        ...prevAp,
+        ...(b.approvals && typeof b.approvals === 'object' ? b.approvals : {}),
+        'cms.username': !!merged.cmsUsername,
+        'cms.appPassword': !!merged.cmsPassword,
+        'cms.adminUrl': !!merged.cmsAdminUrl,
+        'server.panel': !!(merged.hostingPanelUrl || merged.hostingPanelUser),
+        'server.ftp': !!(merged.ftpHost && merged.ftpUser),
+        'dns.registrar': !!(merged.registrarName || merged.registrarUrl),
+        'cloud.cfToken': !!merged.cfApiToken,
+        'growth.gsc': !!(merged.gscPropertyUrl || merged.gscAccess),
+        'growth.analytics': !!merged.ga4MeasurementId,
+        'growth.meta': !!(merged.fbPageId || merged.fbPageToken)
+      };
+
+      sites[key] = {
+        ...prevMeta,
+        approvedBy: b.approvedBy !== undefined ? sstr(b.approvedBy, 120).trim() : (prevMeta.approvedBy || ''),
+        approvals: nextAp,
+        updatedAt: Date.now()
+      };
+      await writeMeta(db, { sites });
+
+      res.json({ ok: true, key, approvals: nextAp });
+    } catch (e) {
+      console.error('[WORKSHOP] save credentials failed:', e.message);
       bad(res, e.message);
     }
   });
