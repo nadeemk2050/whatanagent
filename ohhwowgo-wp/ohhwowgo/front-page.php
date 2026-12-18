@@ -96,6 +96,18 @@ $render_slider = static function ( WP_Query $query ) {
 
 <section class="section tight home-latest">
 	<div class="wrap">
+		<?php if ( $active_categories ) : ?>
+			<nav class="cat-pills-bar" aria-label="<?php esc_attr_e( 'Quick categories', 'ohhwowgo' ); ?>">
+				<?php foreach ( $active_categories as $slug => $category ) : ?>
+					<a class="cat-pill" href="<?php echo esc_url( owg_category_url( $slug ) ); ?>">
+						<span aria-hidden="true"><?php echo esc_html( $category['icon'] ); ?></span>
+						<span><?php echo esc_html( $category['name'] ); ?></span>
+						<span class="cat-pill-count"><?php echo esc_html( number_format_i18n( $category_counts[ $slug ] ) ); ?></span>
+					</a>
+				<?php endforeach; ?>
+			</nav>
+		<?php endif; ?>
+
 		<?php if ( $latest->have_posts() ) : ?>
 			<?php $render_slider( $latest ); ?>
 			<?php owg_json_ld( owg_ld_itemlist( $latest, __( 'Newest listings', 'ohhwowgo' ) ) ); ?>
@@ -136,6 +148,32 @@ foreach ( $active_categories as $slug => $category ) :
 	</section>
 <?php endforeach; ?>
 
+<?php
+$recent_grid = owg_query_listings( array( 'posts_per_page' => 24 ) );
+if ( $recent_grid->have_posts() ) :
+	?>
+	<section class="section tight home-recent-grid">
+		<div class="wrap">
+			<div class="section-head">
+				<div>
+					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
+					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
+				</div>
+				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
+			</div>
+			<div class="grid-listings">
+				<?php
+				while ( $recent_grid->have_posts() ) :
+					$recent_grid->the_post();
+					get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) );
+				endwhile;
+				wp_reset_postdata();
+				?>
+			</div>
+		</div>
+	</section>
+<?php endif; ?>
+
 <?php if ( $active_categories ) : ?>
 	<section class="section">
 		<div class="wrap">
@@ -153,6 +191,32 @@ foreach ( $active_categories as $slug => $category ) :
 						<span class="muted small"><?php echo esc_html( number_format_i18n( $category_counts[ $slug ] ) . ' ads' ); ?></span>
 					</a>
 				<?php endforeach; ?>
+
+<?php
+$recent_grid = owg_query_listings( array( 'posts_per_page' => 24 ) );
+if ( $recent_grid->have_posts() ) :
+	?>
+	<section class="section tight home-recent-grid">
+		<div class="wrap">
+			<div class="section-head">
+				<div>
+					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
+					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
+				</div>
+				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
+			</div>
+			<div class="grid-listings">
+				<?php
+				while ( $recent_grid->have_posts() ) :
+					$recent_grid->the_post();
+					get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) );
+				endwhile;
+				wp_reset_postdata();
+				?>
+			</div>
+		</div>
+	</section>
+<?php endif; ?>
 			</div>
 		</div>
 	</section>
@@ -176,6 +240,32 @@ foreach ( $active_categories as $slug => $category ) :
 					<span class="go"><?php esc_html_e( 'Browse the market →', 'ohhwowgo' ); ?></span>
 				</a>
 			<?php endforeach; ?>
+
+<?php
+$recent_grid = owg_query_listings( array( 'posts_per_page' => 24 ) );
+if ( $recent_grid->have_posts() ) :
+	?>
+	<section class="section tight home-recent-grid">
+		<div class="wrap">
+			<div class="section-head">
+				<div>
+					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
+					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
+				</div>
+				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
+			</div>
+			<div class="grid-listings">
+				<?php
+				while ( $recent_grid->have_posts() ) :
+					$recent_grid->the_post();
+					get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) );
+				endwhile;
+				wp_reset_postdata();
+				?>
+			</div>
+		</div>
+	</section>
+<?php endif; ?>
 		</div>
 	</div>
 </section>
@@ -196,6 +286,32 @@ foreach ( $active_categories as $slug => $category ) :
 					<p><?php echo esc_html( $faq['a'] ); ?></p>
 				</details>
 			<?php endforeach; ?>
+
+<?php
+$recent_grid = owg_query_listings( array( 'posts_per_page' => 24 ) );
+if ( $recent_grid->have_posts() ) :
+	?>
+	<section class="section tight home-recent-grid">
+		<div class="wrap">
+			<div class="section-head">
+				<div>
+					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
+					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
+				</div>
+				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
+			</div>
+			<div class="grid-listings">
+				<?php
+				while ( $recent_grid->have_posts() ) :
+					$recent_grid->the_post();
+					get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) );
+				endwhile;
+				wp_reset_postdata();
+				?>
+			</div>
+		</div>
+	</section>
+<?php endif; ?>
 		</div>
 		<?php owg_json_ld( $faq_schema ); ?>
 	</div>
@@ -212,6 +328,32 @@ foreach ( $active_categories as $slug => $category ) :
 			<?php foreach ( owg_markets() as $slug => $market ) : ?>
 				<a class="btn btn-ghost" href="<?php echo esc_url( owg_market_url( $slug ) ); ?>"><?php echo esc_html( 'Browse ' . $market['name'] ); ?></a>
 			<?php endforeach; ?>
+
+<?php
+$recent_grid = owg_query_listings( array( 'posts_per_page' => 24 ) );
+if ( $recent_grid->have_posts() ) :
+	?>
+	<section class="section tight home-recent-grid">
+		<div class="wrap">
+			<div class="section-head">
+				<div>
+					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
+					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
+				</div>
+				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
+			</div>
+			<div class="grid-listings">
+				<?php
+				while ( $recent_grid->have_posts() ) :
+					$recent_grid->the_post();
+					get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) );
+				endwhile;
+				wp_reset_postdata();
+				?>
+			</div>
+		</div>
+	</section>
+<?php endif; ?>
 		</div>
 
 		<div class="stats">

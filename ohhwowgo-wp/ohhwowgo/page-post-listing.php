@@ -34,6 +34,7 @@ $unit     = $value( 'price_unit', 'total' );
 $area     = $value( 'area' );
 $cond     = $value( 'condition' );
 $name     = $value( 'name' );
+$store    = $value( 'store_name' );
 $wa       = $value( 'whatsapp' );
 $link     = $value( 'link' );
 $agree    = '1' === $value( 'agree' );
@@ -213,6 +214,17 @@ get_header();
 					<?php esc_html_e( 'WhatsApp number', 'ohhwowgo' ); ?>
 					<input type="tel" name="owg_whatsapp" value="<?php echo esc_attr( $wa ); ?>" required inputmode="tel" autocomplete="tel" placeholder="<?php esc_attr_e( '+971 50 123 4567', 'ohhwowgo' ); ?>">
 					<span class="hint"><?php esc_html_e( 'Include the country code. Buyers open a WhatsApp chat from your ad.', 'ohhwowgo' ); ?></span>
+				</label>
+
+				<label>
+					<?php esc_html_e( 'Business / Store name (optional)', 'ohhwowgo' ); ?>
+					<input type="text" name="owg_store" value="<?php echo esc_attr( $store ); ?>" maxlength="80" autocomplete="organization" placeholder="<?php esc_attr_e( 'e.g. BrandLovers UAE', 'ohhwowgo' ); ?>">
+				</label>
+
+				<label>
+					<?php esc_html_e( 'Product / Website URL (optional)', 'ohhwowgo' ); ?>
+					<input type="url" name="owg_link" value="<?php echo esc_attr( $link ); ?>" maxlength="300" inputmode="url" placeholder="<?php esc_attr_e( 'https://your-store.com/product', 'ohhwowgo' ); ?>">
+					<span class="hint"><?php esc_html_e( 'Shown as a “Visit product website” button on your ad.', 'ohhwowgo' ); ?></span>
 				</label>
 
 				<label class="check full">

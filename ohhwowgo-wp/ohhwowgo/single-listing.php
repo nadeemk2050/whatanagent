@@ -29,6 +29,7 @@ $art         = owg_category_art( $category );
 $wa_link     = owg_wa_link( $post_id );
 $website     = owg_listing_website( $post_id );
 $seller      = owg_seller_name( $post_id );
+$store_name  = (string) get_post_meta( $post_id, '_owg_store_name', true );
 $verified    = owg_is_verified( $post_id );
 $attrs       = owg_attributes( $post_id );
 $submitted   = isset( $_GET['owg_submitted'] ) && '1' === $_GET['owg_submitted'];
@@ -140,11 +141,14 @@ get_header();
 					<div class="seller-head">
 						<span class="avatar" aria-hidden="true"><?php echo esc_html( strtoupper( (string) $initial ) ); ?></span>
 						<div>
-							<strong><?php echo esc_html( $seller ); ?></strong><br>
+							<strong><?php echo esc_html( $store_name ?: $seller ); ?></strong><br>
+							<?php if ( $store_name && $seller && $store_name !== $seller ) : ?>
+								<span class="muted small"><?php echo esc_html( $seller ); ?> · </span>
+							<?php endif; ?>
 							<?php if ( $verified ) : ?>
 								<span class="verified">✓ <?php esc_html_e( 'Verified seller', 'ohhwowgo' ); ?></span>
 							<?php else : ?>
-								<span class="muted small"><?php esc_html_e( 'Posts on OhhWowGo', 'ohhwowgo' ); ?></span>
+								<span class="muted small"><?php esc_html_e( $store_name ? 'Business / Store on OhhWowGo' : 'Posts on OhhWowGo', 'ohhwowgo' ); ?></span>
 							<?php endif; ?>
 						</div>
 					</div>
@@ -163,7 +167,7 @@ get_header();
 					<?php endif; ?>
 
 					<?php if ( $website ) : ?>
-						<a class="btn btn-website" href="<?php echo esc_url( $website ); ?>" target="_blank" rel="noopener nofollow">🌐 <?php esc_html_e( 'Visit product website', 'ohhwowgo' ); ?></a>
+						<a class="btn btn-website" href="<?php echo esc_url( $website ); ?>" target="_blank" rel="ugc noopener">🌐 <?php esc_html_e( 'Visit product website', 'ohhwowgo' ); ?></a>
 					<?php endif; ?>
 
 					<ul class="trust-list">

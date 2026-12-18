@@ -355,6 +355,8 @@ function owg_ld_listing( int $post_id ): array {
 	}
 	$market_data = owg_get_market( $market );
 	$seller      = owg_seller_name( $post_id );
+	$store_name  = (string) get_post_meta( $post_id, '_owg_store_name', true );
+	$website     = owg_listing_website( $post_id );
 	$price_data  = owg_price_data( $post_id );
 
 	if ( 'job' === $type ) {
@@ -461,9 +463,12 @@ function owg_ld_listing( int $post_id ): array {
 				'price'         => $price_data['price'],
 				'priceCurrency' => $price_data['currency'],
 			),
-			'seller'          => array(
-				'@type' => 'Person',
-				'name'  => $seller,
+			'seller'          => array_filter(
+				array(
+					'@type' => $store_name ? 'Organization' : 'Person',
+					'name'  => $store_name ?: $seller,
+					'url'   => $website ?: null,
+				)
 			),
 		);
 		if ( $unit ) {

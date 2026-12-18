@@ -152,6 +152,7 @@ function owg_collect_form(): array {
 		'area'        => sanitize_text_field( owg_post_value( 'owg_area' ) ),
 		'condition'   => sanitize_key( owg_post_value( 'owg_condition' ) ),
 		'link'        => owg_normalise_link( owg_post_value( 'owg_link' ) ),
+		'store_name'  => sanitize_text_field( owg_post_value( 'owg_store' ) ),
 		'name'        => sanitize_text_field( owg_post_value( 'owg_name' ) ),
 		'whatsapp'    => sanitize_text_field( owg_post_value( 'owg_whatsapp' ) ),
 		'agree'       => owg_post_value( 'owg_agree' ) ? '1' : '',
@@ -340,6 +341,9 @@ function owg_create_listing( array $data ) {
 	update_post_meta( $post_id, '_owg_negotiable', '1' === $data['negotiable'] ? '1' : '' );
 	update_post_meta( $post_id, '_owg_condition', in_array( $data['condition'], array( 'new', 'used', 'refurbished' ), true ) ? $data['condition'] : '' );
 	update_post_meta( $post_id, '_owg_seller_name', $data['name'] );
+	if ( '' !== $data['store_name'] ) {
+		update_post_meta( $post_id, '_owg_store_name', $data['store_name'] );
+	}
 	update_post_meta( $post_id, '_owg_whatsapp', $data['whatsapp'] );
 	update_post_meta( $post_id, '_owg_area', $data['area'] );
 	if ( '' !== $data['link'] ) {

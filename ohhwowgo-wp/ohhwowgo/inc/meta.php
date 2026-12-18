@@ -39,6 +39,7 @@ function owg_meta_values( int $post_id ): array {
 		'negotiable' => (bool) get_post_meta( $post_id, '_owg_negotiable', true ),
 		'condition'  => (string) get_post_meta( $post_id, '_owg_condition', true ),
 		'seller'     => (string) get_post_meta( $post_id, '_owg_seller_name', true ),
+		'store_name' => (string) get_post_meta( $post_id, '_owg_store_name', true ),
 		'whatsapp'   => (string) get_post_meta( $post_id, '_owg_whatsapp', true ),
 		'area'       => (string) get_post_meta( $post_id, '_owg_area', true ),
 		'link'       => (string) get_post_meta( $post_id, '_owg_link', true ),
@@ -123,6 +124,12 @@ function owg_render_meta_box( WP_Post $post ): void {
 		<p>
 			<label><strong><?php esc_html_e( 'Area / neighbourhood', 'ohhwowgo' ); ?></strong><br>
 				<input type="text" name="owg_area" value="<?php echo esc_attr( $values['area'] ); ?>" style="width:100%">
+			</label>
+		</p>
+
+		<p>
+			<label><strong><?php esc_html_e( 'Business / Store name (optional)', 'ohhwowgo' ); ?></strong><br>
+				<input type="text" name="owg_store" value="<?php echo esc_attr( $values['store_name'] ); ?>" style="width:100%" placeholder="e.g. BrandLovers UAE">
 			</label>
 		</p>
 
@@ -225,6 +232,13 @@ function owg_save_meta( int $post_id, WP_Post $post ): void {
 
 	$seller = isset( $_POST['owg_seller'] ) ? sanitize_text_field( wp_unslash( $_POST['owg_seller'] ) ) : '';
 	update_post_meta( $post_id, '_owg_seller_name', $seller );
+
+	$store = isset( $_POST['owg_store'] ) ? sanitize_text_field( wp_unslash( $_POST['owg_store'] ) ) : '';
+	if ( '' === $store ) {
+		delete_post_meta( $post_id, '_owg_store_name' );
+	} else {
+		update_post_meta( $post_id, '_owg_store_name', $store );
+	}
 
 	$whatsapp = isset( $_POST['owg_whatsapp'] ) ? preg_replace( '/\D+/', '', wp_unslash( $_POST['owg_whatsapp'] ) ) : '';
 	update_post_meta( $post_id, '_owg_whatsapp', (string) $whatsapp );
