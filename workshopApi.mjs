@@ -876,6 +876,21 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
           ga4PropertyId: sstr(s.ga4PropertyId, 60),
           fbPageId: sstr(s.fbPageId, 120),
           hasMetaToken: !!s.fbPageToken,
+          gbp: {
+            mode: ['buffer', 'make', 'direct'].includes(s.gbpMode) ? s.gbpMode : 'buffer',
+            bufferChannelId: sstr(s.gbpBufferChannelId, 120),
+            hasBufferToken: !!(s.gbpBufferToken || process.env.BUFFER_API_KEY),
+            bufferTokenSource: s.gbpBufferToken ? 'site' : (process.env.BUFFER_API_KEY ? 'env' : ''),
+            hasMakeWebhook: !!(s.gbpMakeWebhookUrl || process.env.MAKE_GBP_WEBHOOK_URL),
+            makeWebhookSource: s.gbpMakeWebhookUrl ? 'site' : (process.env.MAKE_GBP_WEBHOOK_URL ? 'env' : ''),
+            makeLocationId: sstr(s.gbpMakeLocationId, 120),
+            directAccountId: sstr(s.gbpDirectAccountId, 120),
+            directLocationId: sstr(s.gbpDirectLocationId, 120),
+            directClientId: sstr(s.gbpDirectClientId, 200) || (process.env.GBP_CLIENT_ID ? '(server .env)' : ''),
+            hasDirectSecret: !!(s.gbpDirectClientSecret || process.env.GBP_CLIENT_SECRET),
+            hasDirectRefreshToken: !!(s.gbpDirectRefreshToken || process.env.GBP_REFRESH_TOKEN),
+            posts: Array.isArray(s.gbpPosts) ? s.gbpPosts.slice(0, 10) : []
+          },
           hasEnvVars: envKeys.length > 0,
           envKeys,
           sitemapUrl: sstr(s.sitemapUrl, 300),
@@ -2782,6 +2797,197 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       res.json({ ok: true, customer: cust, stats: customerStats(list) });
     } catch (e) {
       console.error('[WORKSHOP] customer interaction failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  // ---------------- Google Business Profile (per-site: Buffer / Make.com / Direct API) ----------------
+  app.post(api + '/gbp/config', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).trim().toLowerCase();
+      if (!key) return bad(res, 'Website key is required.');
+
+      const mode = ['buffer', 'make', 'direct'].includes(b.mode) ? b.mode : 'buffer';
+      const patch = { gbpMode: mode, updatedAt: Date.now() };
+
+      const plain = {
+        gbpBufferChannelId: 120,
+        gbpMakeLocationId: 120,
+        gbpDirectAccountId: 120,
+        gbpDirectLocationId: 120,
+        gbpDirectClientId: 200
+      };
+      for (const [field, maxLen] of Object.entries(plain)) {
+        if (b[field] !== undefined && b[field] !== null) {
+          patch[field] = sstr(b[field], maxLen).trim();
+        }
+      }
+
+      const secrets = {
+        gbpBufferToken: 500,
+        gbpMakeWebhookUrl: 500,
+        gbpDirectClientSecret: 500,
+        gbpDirectRefreshToken: 1000
+      };
+      const clearSet = new Set(Array.isArray(b.clearSecrets) ? b.clearSecrets : []);
+      for (const [field, maxLen] of Object.entries(secrets)) {
+        if (clearSet.has(field)) {
+          patch[field] = '';
+        } else if (typeof b[field] === 'string' && b[field].trim()) {
+          patch[field] = sstr(b[field], maxLen).trim();
+        }
+      }
+
+      await setDoc(doc(db, 'appData', SEO), { sites: { [key]: patch }, updatedAt: Date.now() }, { merge: true });
+      res.json({ ok: true, key, mode });
+    } catch (e) {
+      console.error('[WORKSHOP] gbp config failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  app.post(api + '/gbp/post', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).trim().toLowerCase();
+      if (!key) return bad(res, 'Website key is required.');
+
+      const summary = sstr(b.summary, 1500).trim();
+      if (!summary) return bad(res, 'Post text is required.');
+
+      const topicType = ['STANDARD', 'OFFER', 'EVENT'].includes(b.topicType) ? b.topicType : 'STANDARD';
+      const ctaType = ['LEARN_MORE', 'CALL', 'ORDER', 'BOOK', 'SIGN_UP', 'SHOP', ''].includes(b.ctaType) ? b.ctaType : '';
+      const ctaUrl = sstr(b.ctaUrl, 400).trim();
+      const imageUrl = sstr(b.imageUrl, 500).trim();
+
+      const seoSites = await readSeoSites(db);
+      const site = seoSites[key] || {};
+      const mode = ['buffer', 'make', 'direct'].includes(b.mode) ? b.mode : (['buffer', 'make', 'direct'].includes(site.gbpMode) ? site.gbpMode : 'buffer');
+      const siteUrl = sstr(site.url || ('https://' + key), 300);
+
+      let externalId = '';
+      let externalUrl = '';
+
+      if (mode === 'buffer') {
+        const token = sstr(site.gbpBufferToken, 500).trim() || String(process.env.BUFFER_API_KEY || '').trim();
+        const channelId = sstr(site.gbpBufferChannelId, 120).trim();
+        if (!token) return bad(res, 'Buffer API key is not configured. Add it in the Buffer tab or set BUFFER_API_KEY on the server.');
+        if (!channelId) return bad(res, 'Buffer Channel ID is required for this website.');
+
+        const input = {
+          channelId,
+          text: summary,
+          schedulingType: 'automatic',
+          mode: 'shareNow'
+        };
+        if (imageUrl) input.assets = { images: [{ url: imageUrl }] };
+        const googleMeta = { topicType: topicType.toLowerCase() === 'offer' ? 'offer' : (topicType.toLowerCase() === 'event' ? 'event' : 'whatsNew') };
+        if (ctaType) {
+          const ctaMap = { LEARN_MORE: 'learnMore', CALL: 'call', ORDER: 'orderOnline', BOOK: 'book', SIGN_UP: 'signUp', SHOP: 'buy' };
+          googleMeta.callToAction = { actionType: ctaMap[ctaType] || 'learnMore' };
+          if (ctaType !== 'CALL' && (ctaUrl || siteUrl)) googleMeta.callToAction.url = ctaUrl || siteUrl;
+        }
+        input.metadata = { google: googleMeta };
+
+        const gql = 'mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { id status } } ... on MutationError { message } } }';
+        const r = await axios.post('https://api.buffer.com', { query: gql, variables: { input } }, {
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          timeout: 20000,
+          validateStatus: () => true
+        });
+        if (r.status >= 400 || (r.data && r.data.errors && r.data.errors.length)) {
+          const errMsg = (r.data && r.data.errors && r.data.errors[0] && r.data.errors[0].message) || ('Buffer HTTP ' + r.status);
+          return bad(res, 'Buffer error: ' + errMsg);
+        }
+        const cp = r.data && r.data.data && r.data.data.createPost;
+        if (cp && cp.message) return bad(res, 'Buffer error: ' + cp.message);
+        externalId = (cp && cp.post && cp.post.id) ? String(cp.post.id) : '';
+      } else if (mode === 'make') {
+        const webhookUrl = sstr(site.gbpMakeWebhookUrl, 500).trim() || String(process.env.MAKE_GBP_WEBHOOK_URL || '').trim();
+        if (!webhookUrl) return bad(res, 'Make.com Webhook URL is not configured. Paste it in the Make.com tab or set MAKE_GBP_WEBHOOK_URL on the server.');
+        const payload = {
+          siteKey: key,
+          siteUrl,
+          locationId: sstr(site.gbpMakeLocationId, 120).trim(),
+          summary,
+          topicType,
+          ctaType,
+          ctaUrl: ctaType === 'CALL' ? '' : (ctaUrl || siteUrl),
+          imageUrl,
+          postedAt: new Date().toISOString()
+        };
+        const r = await axios.post(webhookUrl, payload, { timeout: 20000, validateStatus: () => true });
+        if (r.status >= 400) return bad(res, 'Make.com webhook returned HTTP ' + r.status);
+        externalId = (r.data && (r.data.id || r.data.postId)) ? String(r.data.id || r.data.postId) : 'webhook-accepted';
+      } else {
+        const clientId = sstr(site.gbpDirectClientId, 200).trim() || String(process.env.GBP_CLIENT_ID || '').trim();
+        const clientSecret = sstr(site.gbpDirectClientSecret, 500).trim() || String(process.env.GBP_CLIENT_SECRET || '').trim();
+        const refreshToken = sstr(site.gbpDirectRefreshToken, 1000).trim() || String(process.env.GBP_REFRESH_TOKEN || '').trim();
+        const rawAcct = sstr(site.gbpDirectAccountId, 120).trim();
+        const rawLoc = sstr(site.gbpDirectLocationId, 120).trim();
+        if (!clientId || !clientSecret || !refreshToken) {
+          return bad(res, 'Direct GBP API OAuth credentials (Client ID, Client Secret, Refresh Token) are missing.');
+        }
+        if (!rawAcct || !rawLoc) {
+          return bad(res, 'Direct GBP Account ID and Location ID are required.');
+        }
+        const tokRes = await axios.post('https://oauth2.googleapis.com/token', new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token'
+        }).toString(), {
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          timeout: 15000,
+          validateStatus: () => true
+        });
+        if (tokRes.status >= 400 || !tokRes.data || !tokRes.data.access_token) {
+          const e = (tokRes.data && (tokRes.data.error_description || tokRes.data.error)) || ('HTTP ' + tokRes.status);
+          return bad(res, 'Google OAuth refresh failed: ' + e);
+        }
+        const acct = rawAcct.startsWith('accounts/') ? rawAcct : ('accounts/' + rawAcct);
+        const loc = rawLoc.startsWith('locations/') ? rawLoc : ('locations/' + rawLoc);
+        const body = { languageCode: 'en', summary, topicType };
+        if (ctaType) {
+          body.callToAction = { actionType: ctaType };
+          if (ctaType !== 'CALL' && (ctaUrl || siteUrl)) body.callToAction.url = ctaUrl || siteUrl;
+        }
+        if (imageUrl) body.media = [{ mediaFormat: 'PHOTO', sourceUrl: imageUrl }];
+
+        const postRes = await axios.post(
+          `https://mybusiness.googleapis.com/v4/${acct}/${loc}/localPosts`,
+          body,
+          {
+            headers: { Authorization: 'Bearer ' + tokRes.data.access_token, 'Content-Type': 'application/json' },
+            timeout: 20000,
+            validateStatus: () => true
+          }
+        );
+        if (postRes.status >= 400) {
+          const errMsg = (postRes.data && postRes.data.error && postRes.data.error.message) || ('GBP API HTTP ' + postRes.status);
+          return bad(res, 'Google Business Profile API error: ' + errMsg);
+        }
+        externalId = (postRes.data && postRes.data.name) ? String(postRes.data.name) : '';
+        externalUrl = (postRes.data && postRes.data.searchUrl) ? String(postRes.data.searchUrl) : '';
+      }
+
+      const entry = {
+        id: 'gbp_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'),
+        at: Date.now(),
+        mode,
+        topicType,
+        summary: summary.slice(0, 220),
+        externalId,
+        externalUrl
+      };
+      const prevPosts = Array.isArray(site.gbpPosts) ? site.gbpPosts : [];
+      const nextPosts = [entry, ...prevPosts].slice(0, 10);
+      await setDoc(doc(db, 'appData', SEO), { sites: { [key]: { gbpPosts: nextPosts, gbpMode: mode, updatedAt: Date.now() } }, updatedAt: Date.now() }, { merge: true });
+
+      res.json({ ok: true, post: entry, posts: nextPosts, message: 'Published via ' + mode });
+    } catch (e) {
+      console.error('[WORKSHOP] gbp post failed:', e.message);
       bad(res, e.message);
     }
   });

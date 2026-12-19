@@ -15856,6 +15856,7 @@
                 '<div class="ws-row" style="margin-top:12px;">' + engs + '</div>' +
             '</div>' +
             customersSectionHtml(s) +
+            gbpSectionHtml(s) +
             rankPagesHtml(s.key) +
             (s.notes ? '<div class="ws-card"><h3 class="ws-h3">\ud83d\uddd2 Notes for the manager</h3><div class="ws-site-notes">' + esc(s.notes) + '</div></div>' : '');
     }
@@ -16065,6 +16066,188 @@
             (list.length > 500 ? '<div class="ws-hint" style="padding:8px;">Showing first 500 of ' + list.length + ' matching customers. Use search to narrow down.</div>' : '') +
         '</div>';
     }
+
+    /* ---------------- 📍 Google Business Profile (3-tab connector + direct poster) ---------------- */
+    function gbpTabState(key, fallbackMode) {
+        WS.gbp = WS.gbp || {};
+        if (!WS.gbp[key]) WS.gbp[key] = { tab: fallbackMode || 'buffer', msg: '', err: '', posting: false, saving: false };
+        return WS.gbp[key];
+    }
+
+    function gbpSectionHtml(s) {
+        var key = s.key;
+        var g = s.gbp || {};
+        var st = gbpTabState(key, g.mode || 'buffer');
+        var tab = st.tab || g.mode || 'buffer';
+        var bufOk = !!(g.hasBufferToken && g.bufferChannelId);
+        var makeOk = !!g.hasMakeWebhook;
+        var dirOk = !!(g.hasDirectRefreshToken && g.hasDirectSecret && g.directAccountId && g.directLocationId);
+        var anyOk = bufOk || makeOk || dirOk;
+
+        var tabBtn = function (id, label, ready) {
+            var active = tab === id;
+            return '<button type="button" class="ws-tab' + (active ? ' active' : '') + '" onclick="wshopGbpTab(\'' + esc(key) + '\',\'' + id + '\')">' +
+                esc(label) + (ready ? ' <span class="ws-pill ok" style="margin-left:4px;">ready</span>' : '') +
+            '</button>';
+        };
+
+        var tabBody = '';
+        if (tab === 'buffer') {
+            tabBody = '<div class="ws-cred-grid">' +
+                '<div class="ws-cred-field"><label for="wsGbpBufChan">Buffer Channel ID (for this site\'s GBP)</label>' +
+                    '<input id="wsGbpBufChan" type="text" value="' + esc(g.bufferChannelId || '') + '" placeholder="e.g. 67a1b2c3d4e5f6..."></div>' +
+                '<div class="ws-cred-field"><label for="wsGbpBufTok">Buffer API Key ' + (g.hasBufferToken ? '<span class="ws-pill ok">' + (g.bufferTokenSource === 'env' ? 'server .env' : 'saved') + '</span>' : '') + '</label>' +
+                    '<input id="wsGbpBufTok" type="password" value="" placeholder="' + (g.hasBufferToken ? 'Saved — enter new to override/replace' : 'Paste Buffer Bearer API key (or set BUFFER_API_KEY in .env)') + '" autocomplete="new-password"></div>' +
+            '</div>' +
+            '<p class="ws-hint" style="margin:8px 0 0 0;">Connect your GBP once in Buffer (free up to 3 channels), copy your API key &amp; Channel ID, and post directly from here.</p>';
+        } else if (tab === 'make') {
+            tabBody = '<div class="ws-cred-grid">' +
+                '<div class="ws-cred-field"><label for="wsGbpMakeUrl">Make.com Custom Webhook URL ' + (g.hasMakeWebhook ? '<span class="ws-pill ok">' + (g.makeWebhookSource === 'env' ? 'server .env' : 'saved') + '</span>' : '') + '</label>' +
+                    '<input id="wsGbpMakeUrl" type="password" value="" placeholder="' + (g.hasMakeWebhook ? 'Saved — enter new URL to override/replace' : 'https://hook.eu2.make.com/...') + '" autocomplete="new-password"></div>' +
+                '<div class="ws-cred-field"><label for="wsGbpMakeLoc">GBP Location ID / Route Key (optional)</label>' +
+                    '<input id="wsGbpMakeLoc" type="text" value="' + esc(g.makeLocationId || '') + '" placeholder="Sent in JSON payload so 1 Make scenario handles all sites"></div>' +
+            '</div>' +
+            '<p class="ws-hint" style="margin:8px 0 0 0;">Free tier on Make.com (1,000 ops/mo). One Webhook → Google Business Profile scenario can power all websites in the Workshop.</p>';
+        } else {
+            tabBody = '<div class="ws-cred-grid">' +
+                '<div class="ws-cred-field"><label for="wsGbpDirAcct">Google Account ID</label>' +
+                    '<input id="wsGbpDirAcct" type="text" value="' + esc(g.directAccountId || '') + '" placeholder="accounts/123456789"></div>' +
+                '<div class="ws-cred-field"><label for="wsGbpDirLoc">Google Location ID</label>' +
+                    '<input id="wsGbpDirLoc" type="text" value="' + esc(g.directLocationId || '') + '" placeholder="locations/987654321"></div>' +
+                '<div class="ws-cred-field"><label for="wsGbpDirCid">OAuth Client ID (or server GBP_CLIENT_ID)</label>' +
+                    '<input id="wsGbpDirCid" type="text" value="' + esc(g.directClientId === '(server .env)' ? '' : (g.directClientId || '')) + '" placeholder="' + (g.directClientId === '(server .env)' ? 'Using server .env GBP_CLIENT_ID' : '12345-abc.apps.googleusercontent.com') + '"></div>' +
+                '<div class="ws-cred-field"><label for="wsGbpDirSec">OAuth Client Secret ' + (g.hasDirectSecret ? '<span class="ws-pill ok">saved</span>' : '') + '</label>' +
+                    '<input id="wsGbpDirSec" type="password" value="" placeholder="' + (g.hasDirectSecret ? 'Saved — enter new to replace' : 'Paste Client Secret or set GBP_CLIENT_SECRET') + '" autocomplete="new-password"></div>' +
+                '<div class="ws-cred-field" style="grid-column:1 / -1;"><label for="wsGbpDirRef">OAuth Refresh Token ' + (g.hasDirectRefreshToken ? '<span class="ws-pill ok">saved</span>' : '') + '</label>' +
+                    '<input id="wsGbpDirRef" type="password" value="" placeholder="' + (g.hasDirectRefreshToken ? 'Saved — enter new to replace' : 'Paste Refresh Token (once approved, one Google Cloud project works for ALL websites)') + '" autocomplete="new-password"></div>' +
+            '</div>' +
+            '<p class="ws-hint" style="margin:8px 0 0 0;">Once your Google Cloud project receives GBP API approval, that single OAuth project works for all your websites &amp; locations.</p>';
+        }
+
+        var postsHtml = (g.posts && g.posts.length)
+            ? '<div style="margin-top:14px;"><strong style="font-size:12px;color:#475569;text-transform:uppercase;">Recent GBP Posts (' + g.posts.length + ')</strong>' +
+              '<div style="display:grid;gap:6px;margin-top:6px;">' +
+              g.posts.map(function (p) {
+                  return '<div class="ws-fact" style="justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+                      '<span><span class="ws-pill ok">' + esc(p.mode || 'gbp') + '</span> <b>' + esc(p.topicType || 'STANDARD') + '</b> — ' + esc(p.summary || '') + '</span>' +
+                      '<span class="ws-hint">' + (p.at ? esc(when(p.at)) : '') + (p.externalUrl ? ' · <a href="' + esc(p.externalUrl) + '" target="_blank" rel="noopener">View</a>' : '') + '</span>' +
+                  '</div>';
+              }).join('') + '</div></div>'
+            : '';
+
+        return '<div class="ws-card" style="margin-top:16px;">' +
+            '<div class="ws-row" style="justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">' +
+                '<div>' +
+                    '<h3 class="ws-h3">📍 Google Business Profile (GBP) — Direct Posting</h3>' +
+                    '<p class="ws-hint" style="margin:4px 0 0 0;">Choose how <b>' + esc(s.name || key) + '</b> connects to Google Business Profile and publish updates directly from this Workshop.</p>' +
+                '</div>' +
+                '<span class="ws-pill ' + (anyOk ? 'ok' : 'warn') + '">' + (anyOk ? 'Connected (' + esc(g.mode || tab) + ')' : 'Not connected yet') + '</span>' +
+            '</div>' +
+            '<div class="ws-tabs" style="margin:12px 0;">' +
+                tabBtn('buffer', '1. Connect through Buffer', bufOk) +
+                tabBtn('make', '2. Connect through Make.com', makeOk) +
+                tabBtn('direct', '3. Connect through GBP API directly', dirOk) +
+            '</div>' +
+            '<div class="ws-cred-box" style="margin-top:0;">' +
+                tabBody +
+                '<div style="display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap;">' +
+                    '<button type="button" class="ws-btn" ' + (st.saving ? 'disabled ' : '') + 'onclick="wshopSaveGbpConfig(\'' + esc(key) + '\',\'' + tab + '\')">' + (st.saving ? 'Saving…' : 'Save ' + tab + ' settings') + '</button>' +
+                    '<span class="ws-hint">' + esc(st.msg || '') + '</span>' +
+                '</div>' +
+            '</div>' +
+            '<div style="margin-top:14px;padding-top:14px;border-top:1px solid #e2e8f0;">' +
+                '<strong style="font-size:13px;">Publish a GBP Post Now (via ' + esc(tab) + ')</strong>' +
+                '<div class="ws-cred-grid" style="margin-top:8px;">' +
+                    '<div class="ws-cred-field"><label for="wsGbpTopic">Post Type</label><select id="wsGbpTopic"><option value="STANDARD">What\'s New (Update)</option><option value="OFFER">Offer</option><option value="EVENT">Event</option></select></div>' +
+                    '<div class="ws-cred-field"><label for="wsGbpCta">CTA Button</label><select id="wsGbpCta"><option value="LEARN_MORE">Learn more</option><option value="CALL">Call now</option><option value="ORDER">Order online</option><option value="SHOP">Buy</option><option value="BOOK">Book</option><option value="">No button</option></select></div>' +
+                    '<div class="ws-cred-field"><label for="wsGbpCtaUrl">Button Link URL (optional)</label><input id="wsGbpCtaUrl" type="url" value="' + esc(s.url || ('https://' + key)) + '" placeholder="https://' + esc(key) + '"></div>' +
+                    '<div class="ws-cred-field"><label for="wsGbpImgUrl">Image URL (JPG/PNG, optional)</label><input id="wsGbpImgUrl" type="url" value="" placeholder="https://' + esc(key) + '/assets/og-image.png"></div>' +
+                    '<div class="ws-cred-field" style="grid-column:1 / -1;"><label for="wsGbpSummary">Post Text (max 1,500 chars)</label><textarea id="wsGbpSummary" style="min-height:80px;" placeholder="Write your Google Business Profile update here..."></textarea></div>' +
+                '</div>' +
+                '<div style="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap;">' +
+                    '<button type="button" class="ws-btn primary" ' + (st.posting ? 'disabled ' : '') + 'onclick="wshopPublishGbpPost(\'' + esc(key) + '\',\'' + tab + '\')">' + (st.posting ? 'Posting to GBP…' : '🚀 Post to Google Business Profile') + '</button>' +
+                    (st.err ? '<span style="color:#b91c1c;font-size:12px;">❌ ' + esc(st.err) + '</span>' : '') +
+                '</div>' +
+            '</div>' +
+            postsHtml +
+        '</div>';
+    }
+
+    window.wshopGbpTab = function (key, tab) {
+        var st = gbpTabState(key, tab);
+        st.tab = tab;
+        st.err = '';
+        renderSitePage();
+    };
+
+    window.wshopSaveGbpConfig = async function (key, mode) {
+        var st = gbpTabState(key, mode);
+        var val = function (id) { var el = $(id); return el ? el.value : ''; };
+        st.saving = true;
+        st.msg = '';
+        st.err = '';
+        renderSitePage();
+        try {
+            var body = { key: key, mode: mode };
+            if (mode === 'buffer') {
+                body.gbpBufferChannelId = val('wsGbpBufChan');
+                body.gbpBufferToken = val('wsGbpBufTok');
+            } else if (mode === 'make') {
+                body.gbpMakeWebhookUrl = val('wsGbpMakeUrl');
+                body.gbpMakeLocationId = val('wsGbpMakeLoc');
+            } else {
+                body.gbpDirectAccountId = val('wsGbpDirAcct');
+                body.gbpDirectLocationId = val('wsGbpDirLoc');
+                body.gbpDirectClientId = val('wsGbpDirCid');
+                body.gbpDirectClientSecret = val('wsGbpDirSec');
+                body.gbpDirectRefreshToken = val('wsGbpDirRef');
+            }
+            await api('/gbp/config', { method: 'POST', body: body });
+            st.saving = false;
+            st.msg = 'Saved ' + mode + ' settings.';
+            await loadState();
+        } catch (e) {
+            st.saving = false;
+            st.err = e.message;
+            renderSitePage();
+        }
+    };
+
+    window.wshopPublishGbpPost = async function (key, mode) {
+        var st = gbpTabState(key, mode);
+        var val = function (id) { var el = $(id); return el ? el.value : ''; };
+        var summary = val('wsGbpSummary').trim();
+        if (!summary) {
+            st.err = 'Write post text before publishing.';
+            renderSitePage();
+            return;
+        }
+        st.posting = true;
+        st.err = '';
+        st.msg = '';
+        renderSitePage();
+        try {
+            var r = await api('/gbp/post', {
+                method: 'POST',
+                body: {
+                    key: key,
+                    mode: mode,
+                    summary: summary,
+                    topicType: val('wsGbpTopic'),
+                    ctaType: val('wsGbpCta'),
+                    ctaUrl: val('wsGbpCtaUrl'),
+                    imageUrl: val('wsGbpImgUrl')
+                }
+            });
+            st.posting = false;
+            st.msg = '✅ ' + (r.message || 'Posted to GBP');
+            await loadState();
+        } catch (e) {
+            st.posting = false;
+            st.err = e.message;
+            renderSitePage();
+        }
+    };
 
     function customersSectionHtml(s) {
         var key = s.key;

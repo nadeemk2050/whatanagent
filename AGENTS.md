@@ -17,7 +17,7 @@ In short, the non-negotiables:
 
 ## Command shorthand
 
-Owner shorthand **`rpbgfd`** means run the full release sequence in this order:
+Owner shorthand **`rbgf`** (Run Build Github Firebase) means run the full release sequence in this order:
 
 1. `npm run build` (root, then `otaccount-ui` so `public/otaccount` is regenerated).
 2. Commit the current work and push to `origin/master` (GitHub).
