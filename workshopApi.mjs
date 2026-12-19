@@ -2927,20 +2927,80 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         if (!token) return bad(res, 'Buffer API key is not configured. Add it in the Buffer tab or set BUFFER_API_KEY on the server.');
         if (!channelId) return bad(res, 'Buffer Channel ID is required for this website.');
 
+        const assets = [];
+        if (imageUrl) {
+          const orgRes = await axios.post('https://api.buffer.com', {
+            query: '{ account { organizations { id } } }'
+          }, {
+            headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+            timeout: 15000,
+            validateStatus: () => true
+          });
+          const orgId = orgRes.data && orgRes.data.data && orgRes.data.data.account && orgRes.data.data.account.organizations && orgRes.data.data.account.organizations[0] && orgRes.data.data.account.organizations[0].id;
+          if (!orgId) return bad(res, 'Could not resolve Buffer organization ID for image upload.');
+
+          const imgRes = await axios.get(imageUrl, { responseType: 'arraybuffer', timeout: 20000, validateStatus: () => true });
+          if (imgRes.status >= 400 || !imgRes.data) return bad(res, 'Could not fetch image URL for Buffer upload (HTTP ' + imgRes.status + ').');
+          const imgBuf = Buffer.from(imgRes.data);
+          const mime = String((imgRes.headers && imgRes.headers['content-type']) || 'image/jpeg').split(';')[0].trim() || 'image/jpeg';
+          const fname = imageUrl.toLowerCase().endsWith('.png') ? 'post.png' : 'post.jpg';
+          const b64 = (v) => Buffer.from(String(v)).toString('base64');
+          const uploadMeta = `filename ${b64(fname)},organizationId ${b64(orgId)},filetype ${b64(mime)}`;
+
+          const tusCreate = await axios.post('https://uploads.buffer.com/uploads', null, {
+            headers: {
+              Authorization: 'Bearer ' + token,
+              'Tus-Resumable': '1.0.0',
+              'Upload-Length': String(imgBuf.length),
+              'Upload-Metadata': uploadMeta
+            },
+            timeout: 20000,
+            validateStatus: () => true
+          });
+          const loc = tusCreate.headers && tusCreate.headers.location;
+          if (tusCreate.status >= 400 || !loc) {
+            return bad(res, 'Buffer media upload init failed (HTTP ' + tusCreate.status + ').');
+          }
+          const uploadUrl = loc.startsWith('http') ? loc : ('https://uploads.buffer.com' + loc);
+          const tusPatch = await axios.patch(uploadUrl, imgBuf, {
+            headers: {
+              Authorization: 'Bearer ' + token,
+              'Tus-Resumable': '1.0.0',
+              'Content-Type': 'application/offset+octet-stream',
+              'Upload-Offset': '0'
+            },
+            timeout: 30000,
+            validateStatus: () => true
+          });
+          const assetId = tusPatch.data && tusPatch.data.id;
+          if (tusPatch.status >= 400 || !assetId) {
+            return bad(res, 'Buffer media upload failed (HTTP ' + tusPatch.status + ').');
+          }
+          assets.push({ image: { id: assetId } });
+        }
+
+        const gType = topicType === 'OFFER' ? 'offer' : (topicType === 'EVENT' ? 'event' : 'whats_new');
+        const googleMeta = { type: gType };
+        if (gType === 'whats_new' && ctaType) {
+          const ctaMap = { LEARN_MORE: 'learn_more', CALL: 'call', ORDER: 'order', BOOK: 'book', SIGN_UP: 'signup', SHOP: 'shop' };
+          googleMeta.detailsWhatsNew = { button: ctaMap[ctaType] || 'learn_more' };
+          if (ctaType !== 'CALL' && (ctaUrl || siteUrl)) googleMeta.detailsWhatsNew.link = ctaUrl || siteUrl;
+        } else if (gType === 'offer') {
+          googleMeta.detailsOffer = { title: summary.slice(0, 58) };
+          if (ctaUrl || siteUrl) googleMeta.detailsOffer.link = ctaUrl || siteUrl;
+        } else if (gType === 'event') {
+          googleMeta.detailsEvent = { title: summary.slice(0, 58) };
+        }
+
         const input = {
           channelId,
           text: summary,
           schedulingType: 'automatic',
-          mode: 'shareNow'
+          mode: 'shareNow',
+          needsApproval: false,
+          assets,
+          metadata: { google: googleMeta }
         };
-        if (imageUrl) input.assets = { images: [{ url: imageUrl }] };
-        const googleMeta = { topicType: topicType.toLowerCase() === 'offer' ? 'offer' : (topicType.toLowerCase() === 'event' ? 'event' : 'whatsNew') };
-        if (ctaType) {
-          const ctaMap = { LEARN_MORE: 'learnMore', CALL: 'call', ORDER: 'orderOnline', BOOK: 'book', SIGN_UP: 'signUp', SHOP: 'buy' };
-          googleMeta.callToAction = { actionType: ctaMap[ctaType] || 'learnMore' };
-          if (ctaType !== 'CALL' && (ctaUrl || siteUrl)) googleMeta.callToAction.url = ctaUrl || siteUrl;
-        }
-        input.metadata = { google: googleMeta };
 
         const gql = 'mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { id status } } ... on MutationError { message } } }';
         const r = await axios.post('https://api.buffer.com', { query: gql, variables: { input } }, {
