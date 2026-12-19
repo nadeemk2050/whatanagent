@@ -14837,6 +14837,7 @@
         { id: 'doc', label: '\ud83d\udcda Website handbook' },
         { id: 'google', label: '\ud83d\udd0e Google Index' },
         { id: 'merchant', label: '\ud83d\uded2 Google Merchant' },
+        { id: 'ads', label: '\ud83d\udce2 Google Ads' },
         { id: 'workspace', label: '\ud83d\uddc2 Workspace' },
         { id: 'ecommerce', label: '\ud83d\uded2 E-commerce AI' },
         { id: 'otaccount', label: '\ud83d\udce6 OT Account' },
@@ -14899,7 +14900,7 @@
         try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { }
     }
 
-    function siteSwitch(view) { WS.siteView = view; renderSitePage(); if (view === 'google' || view === 'workspace') ensureGoogle(WS.siteKey); if (view === 'merchant') ensureMerchant(WS.siteKey); if (view === 'workspace') ensureCustomers(WS.siteKey); }
+    function siteSwitch(view) { WS.siteView = view; renderSitePage(); if (view === 'google' || view === 'workspace') ensureGoogle(WS.siteKey); if (view === 'merchant') ensureMerchant(WS.siteKey); if (view === 'ads') ensureAds(WS.siteKey); if (view === 'workspace') ensureCustomers(WS.siteKey); }
 
     function renderSitePage() {
         if (!WS.siteKey || !$('wsSiteBody')) return;
@@ -14931,6 +14932,7 @@
             : WS.siteView === 'doc' ? docHtml(s.key)
                 : WS.siteView === 'google' ? googleHtml(s.key)
                     : WS.siteView === 'merchant' ? merchantHtml(s)
+                    : WS.siteView === 'ads' ? adsHtml(s)
                     : WS.siteView === 'ecommerce' ? ecommerceHtml(s)
                     : WS.siteView === 'otaccount' ? otaccountHtml(s)
                     : WS.siteView === 'gbp' ? gbpSectionHtml(s)
@@ -14938,6 +14940,7 @@
                         : processHtml(s.key);
         if (WS.siteView === 'google' || WS.siteView === 'workspace') ensureGoogle(s.key);
         if (WS.siteView === 'merchant') ensureMerchant(s.key);
+        if (WS.siteView === 'ads') ensureAds(s.key);
         if (WS.siteView === 'workspace') ensureCustomers(s.key);
         if (WS.siteView === 'prices') ensurePricesData();
         if (WS.siteView === 'doc') ensureDoc(s.key);
@@ -15739,6 +15742,9 @@
                     ga4MeasurementId: val('wsCredGa4Id'),
                     ga4PropertyId: val('wsCredGa4Prop'),
                     merchantCenterId: val('wsCredMerchantId'),
+                    googleAdsCustomerId: val('wsCredAdsCustomerId'),
+                    googleAdsLoginCustomerId: val('wsCredAdsLoginId'),
+                    googleAdsDevToken: val('wsCredAdsDevToken'),
                     fbPageId: val('wsCredFbId'),
                     fbPageToken: val('wsCredFbToken'),
                     approvedBy: val('wsCredApprovedBy'),
@@ -15826,6 +15832,9 @@
                     '<div class="ws-cred-field"><label for="wsCredGa4Id">GA4 Measurement ID</label><input id="wsCredGa4Id" type="text" value="' + esc(s.ga4MeasurementId || '') + '" placeholder="G-XXXXXXXXXX"></div>' +
                     '<div class="ws-cred-field"><label for="wsCredGa4Prop">GA4 Property ID</label><input id="wsCredGa4Prop" type="text" value="' + esc(s.ga4PropertyId || '') + '" placeholder="123456789"></div>' +
                     '<div class="ws-cred-field"><label for="wsCredMerchantId">Google Merchant Center ID</label><input id="wsCredMerchantId" type="text" value="' + esc(s.merchantCenterId || '') + '" placeholder="e.g. 5432109876"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredAdsCustomerId">Google Ads Customer ID</label><input id="wsCredAdsCustomerId" type="text" value="' + esc(s.googleAdsCustomerId || '') + '" placeholder="10-digit ID e.g. 123-456-7890"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredAdsLoginId">Google Ads MCC ID (optional)</label><input id="wsCredAdsLoginId" type="text" value="' + esc(s.googleAdsLoginCustomerId || '') + '" placeholder="Manager Account ID"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredAdsDevToken">Google Ads Developer Token ' + (s.hasGoogleAdsDevToken ? '<span class="ws-pill ok">saved</span>' : '') + '</label><input id="wsCredAdsDevToken" type="password" value="" placeholder="' + (s.hasGoogleAdsDevToken ? 'Saved \u2014 enter new to replace' : 'Developer token') + '" autocomplete="new-password"></div>' +
                     '<div class="ws-cred-field"><label for="wsCredFbId">Meta / Facebook Page ID</label><input id="wsCredFbId" type="text" value="' + esc(s.fbPageId || '') + '" placeholder="Page ID"></div>' +
                     '<div class="ws-cred-field"><label for="wsCredFbToken">Meta / Facebook Page Token ' + (s.hasMetaToken ? '<span class="ws-pill ok">saved</span>' : '') + '</label><input id="wsCredFbToken" type="password" value="" placeholder="' + (s.hasMetaToken ? 'Saved \u2014 enter new to replace' : 'Page access token') + '" autocomplete="new-password"></div>' +
                 '</div></div>' +
@@ -16881,6 +16890,111 @@
         return head + kpiCard + destCard + acctIssuesCard + topIssuesCard + prodCard;
     }
 
+    /* ---------------- \ud83d\udce2 Google Ads ---------------- */
+    function ensureAds(key) {
+        if (!key) return;
+        WS.ads = WS.ads || {};
+        var st = WS.ads[key];
+        if (st && st.loading) return;
+        if (st && st.at && Date.now() - st.at < 300000) return;
+        runAds(key);
+    }
+
+    async function runAds(key) {
+        WS.ads = WS.ads || {};
+        WS.ads[key] = { loading: true, data: (WS.ads[key] || {}).data || null };
+        if (WS.siteView === 'ads') renderSitePage();
+        try {
+            var data = await api('/google/ads', { method: 'POST', body: { key: key } });
+            WS.ads[key] = { data: data, at: Date.now(), loading: false, error: '' };
+        } catch (e) {
+            WS.ads[key] = { loading: false, error: e.message, at: Date.now() };
+        }
+        if (WS.siteView === 'ads') renderSitePage();
+    }
+
+    async function saveAdsConfig(key) {
+        var cid = ($('wsAdsCustomerId') ? $('wsAdsCustomerId').value : '').replace(/\D/g, '');
+        var mid = ($('wsAdsLoginId') ? $('wsAdsLoginId').value : '').replace(/\D/g, '');
+        var tok = ($('wsAdsDevToken') ? $('wsAdsDevToken').value : '').trim();
+        if (!cid) { alert('Please enter your 10-digit Google Ads Customer ID.'); return; }
+        try {
+            await api('/google/ads/config', { method: 'POST', body: { key: key, googleAdsCustomerId: cid, googleAdsLoginCustomerId: mid, googleAdsDevToken: tok } });
+            var s = siteByKey(key);
+            if (s) {
+                s.googleAdsCustomerId = cid;
+                s.googleAdsLoginCustomerId = mid;
+                if (tok) s.hasGoogleAdsDevToken = true;
+            }
+            await runAds(key);
+        } catch (e) {
+            alert('Could not save Google Ads config: ' + e.message);
+        }
+    }
+
+    function adsHtml(s) {
+        var key = s.key;
+        var st = (WS.ads || {})[key] || {};
+        var d = st.data || {};
+        var cid = s.googleAdsCustomerId || d.customerId || '';
+        var mid = s.googleAdsLoginCustomerId || d.loginCustomerId || '';
+
+        var head = '<div class="ws-card">' +
+                '<div class="ws-row" style="justify-content:space-between;align-items:flex-start;gap:12px;">' +
+                    '<div style="flex:1;min-width:240px;">' +
+                        '<h3 class="ws-h3">\ud83d\udce2 Google Ads</h3>' +
+                        '<p class="ws-hint" style="margin:6px 0 0 0;">Live campaign spend, clicks, conversions, and status from Google Ads API v19.</p>' +
+                    '</div>' +
+                    '<button class="ws-btn dark" onclick="wshopAdsRun(\'' + esc(key) + '\')">' + (st.loading ? '\u23f3 Reading\u2026' : '\u21bb Refresh') + '</button>' +
+                '</div>' +
+                '<div class="ws-row" style="margin-top:12px;gap:8px;align-items:center;flex-wrap:wrap;">' +
+                    '<input id="wsAdsCustomerId" class="ws-input" style="max-width:190px;" type="text" value="' + esc(cid) + '" placeholder="Customer ID (10 digits)">' +
+                    '<input id="wsAdsLoginId" class="ws-input" style="max-width:180px;" type="text" value="' + esc(mid) + '" placeholder="MCC ID (optional)">' +
+                    '<input id="wsAdsDevToken" class="ws-input" style="max-width:220px;" type="password" value="" placeholder="' + (s.hasGoogleAdsDevToken ? 'Dev Token saved' : 'Developer Token') + '" autocomplete="new-password">' +
+                    '<button class="ws-btn" onclick="wshopAdsSave(\'' + esc(key) + '\')">\ud83d\udcbe Save &amp; Connect</button>' +
+                '</div>' +
+            '</div>';
+
+        if (st.loading) return head + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\udce2</div><b>Reading Google Ads\u2026</b></div></div>';
+        if (st.error) return head + '<div class="ws-card"><div class="ws-fact warn">\u26a0\ufe0f ' + esc(st.error) + '</div></div>';
+        if (!st.data) return head + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\udce2</div><b>Not loaded yet</b><div style="margin-top:6px;">Enter your Customer ID and Developer Token, then click Save &amp; Connect.</div></div></div>';
+
+        if (!d.connected) {
+            return head + '<div class="ws-card">' +
+                '<h3 class="ws-h3">Connection needed</h3>' +
+                '<div class="ws-fact warn" style="margin-top:10px;">\u26a0\ufe0f ' + esc(d.error || 'Not connected yet.') + '</div>' +
+                (d.serviceAccount ? '<p class="ws-hint" style="margin-top:10px;">Workshop service account: <b>' + esc(d.serviceAccount) + '</b><br>' +
+                    '1. GCP Console \u2192 Enable <b>Google Ads API</b>.<br>' +
+                    '2. Google Ads \u2192 Admin \u2192 Access and security \u2192 Add <b>' + esc(d.serviceAccount) + '</b>.<br>' +
+                    '3. Google Ads Manager (MCC) \u2192 Tools \u2192 API Center \u2192 copy <b>Developer Token</b>.</p>' : '') +
+            '</div>';
+        }
+
+        var acct = d.account || {};
+        var sum = d.summary || {};
+        var cur = acct.currency || 'PKR';
+        var kpis = '<div class="ws-card">' +
+                '<h3 class="ws-h3">' + esc(acct.name || s.name || key) + ' <span class="ws-sec-n">ID ' + esc(d.customerId) + ' \u00b7 ' + esc(cur) + '</span></h3>' +
+                '<div class="ws-kpis" style="margin-top:12px;">' +
+                    googleKpi('30d Spend', cur + ' ' + Number(sum.spend || 0).toFixed(0)) +
+                    googleKpi('Impressions', sum.impressions || 0) +
+                    googleKpi('Clicks', sum.clicks || 0) +
+                    googleKpi('CTR', Number(sum.ctr || 0).toFixed(2) + '%') +
+                    googleKpi('Conversions', Number(sum.conversions || 0).toFixed(1)) +
+                    googleKpi('Conv. Value', cur + ' ' + Number(sum.conversionsValue || 0).toFixed(0)) +
+                '</div>' +
+            '</div>';
+
+        var campCard = '<div class="ws-card"><h3 class="ws-h3">Campaigns (Last 30 days) <span class="ws-sec-n">' + (d.campaigns || []).length + '</span></h3>' +
+            ((d.campaigns || []).length ? '<div class="ws-list" style="margin-top:10px;">' + d.campaigns.map(function (c) {
+                return '<div class="ws-li"><span><b>' + esc(c.name) + '</b> \u00b7 ' + esc(c.channel) + ' (' + esc(c.status) + ')</span>' +
+                    '<span>' + esc(cur) + ' ' + Number(c.spend || 0).toFixed(0) + ' spend \u00b7 ' + c.clicks + ' clicks \u00b7 ' + Number(c.conversions || 0).toFixed(1) + ' conv</span></div>';
+            }).join('') + '</div>' : '<p class="ws-hint" style="margin-top:10px;">No campaigns with activity in the last 30 days.</p>') +
+            '</div>';
+
+        return head + kpis + campCard;
+    }
+
     function rankRow(name, right) {
         return '<div class="ws-li"><span>' + name + '</span><span>' + right + '</span></div>';
     }
@@ -17154,6 +17268,8 @@
     window.wshopGoogleRun = runGoogle;
     window.wshopMerchantRun = runMerchant;
     window.wshopMerchantSaveId = saveMerchantId;
+    window.wshopAdsRun = runAds;
+    window.wshopAdsSave = saveAdsConfig;
     window.wshopSaveKeywords = saveKeywords;
     window.wshopToggleSection = toggleSection;
     window.wshopTogglePage = togglePage;

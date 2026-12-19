@@ -881,6 +881,9 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
           ga4MeasurementId: sstr(s.ga4MeasurementId, 60),
           ga4PropertyId: sstr(s.ga4PropertyId, 60),
           merchantCenterId: sstr(s.merchantCenterId || siteEnv.GOOGLE_MERCHANT_ID || (key === 'brandloversofficialpk.com' ? (process.env.BRANDLOVERS_MERCHANT_ID || '5926099817') : ''), 60),
+          googleAdsCustomerId: sstr(s.googleAdsCustomerId || siteEnv.GOOGLE_ADS_CUSTOMER_ID || (key === 'brandloversofficialpk.com' ? (process.env.BRANDLOVERS_ADS_CUSTOMER_ID || '3055957776') : ''), 40),
+          googleAdsLoginCustomerId: sstr(s.googleAdsLoginCustomerId || siteEnv.GOOGLE_ADS_LOGIN_CUSTOMER_ID || '', 40),
+          hasGoogleAdsDevToken: !!(s.googleAdsDevToken || siteEnv.GOOGLE_ADS_DEV_TOKEN || process.env.GOOGLE_ADS_DEV_TOKEN),
           fbPageId: sstr(s.fbPageId, 120),
           hasMetaToken: !!s.fbPageToken,
           gbp: {
@@ -915,6 +918,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
             'growth.gsc': !!((s.gscPropertyUrl || s.gscAccess) || (m.approvals && m.approvals['growth.gsc'])),
             'growth.analytics': !!(s.ga4MeasurementId || (m.approvals && m.approvals['growth.analytics'])),
             'growth.merchant': !!(s.merchantCenterId || (m.approvals && m.approvals['growth.merchant'])),
+            'growth.ads': !!(s.googleAdsCustomerId || (m.approvals && m.approvals['growth.ads'])),
             'growth.meta': !!((s.fbPageId || s.fbPageToken) || (m.approvals && m.approvals['growth.meta']))
           },
           host: m.host || {},
@@ -1792,6 +1796,177 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     } catch (e) { bad(res, e.message); }
   });
 
+  /**
+   * Read Google Ads account & last-30-days campaign performance via Google Ads API v19.
+   */
+  async function googleAds(key, site, seoSites) {
+    const siteEnv = parseSiteEnvMap(site && site.envVars);
+    const customerId = sstr((site && site.googleAdsCustomerId) || siteEnv.GOOGLE_ADS_CUSTOMER_ID || (key === 'brandloversofficialpk.com' ? (process.env.BRANDLOVERS_ADS_CUSTOMER_ID || '3055957776') : '') || process.env.GOOGLE_ADS_CUSTOMER_ID || '', 40).replace(/\D/g, '');
+    const loginCustomerId = sstr((site && site.googleAdsLoginCustomerId) || siteEnv.GOOGLE_ADS_LOGIN_CUSTOMER_ID || process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID || '', 40).replace(/\D/g, '');
+    const devToken = sstr((site && site.googleAdsDevToken) || siteEnv.GOOGLE_ADS_DEV_TOKEN || process.env.GOOGLE_ADS_DEV_TOKEN || '', 200).trim();
+
+    const out = {
+      ok: true,
+      customerId,
+      loginCustomerId,
+      hasDevToken: !!devToken,
+      connected: false,
+      serviceAccount: '',
+      account: null,
+      summary: { spend: 0, impressions: 0, clicks: 0, ctr: 0, conversions: 0, conversionsValue: 0 },
+      campaigns: [],
+      error: ''
+    };
+
+    const sa = resolveGoogleSa(site, seoSites);
+    if (!sa || !sa.client_email) {
+      out.error = 'No Google service account is stored for this website yet.';
+      return out;
+    }
+    out.serviceAccount = sa.client_email;
+
+    if (!customerId) {
+      out.error = 'No Google Ads Customer ID saved yet. Enter your 10-digit Customer ID (e.g. 123-456-7890).';
+      return out;
+    }
+    if (!devToken) {
+      out.error = 'No Google Ads Developer Token saved yet. Paste your Google Ads API Developer Token (from MCC -> Tools -> API Center) or set GOOGLE_ADS_DEV_TOKEN in .env.';
+      return out;
+    }
+
+    let token;
+    try { token = await svcToken(sa, 'https://www.googleapis.com/auth/adwords'); }
+    catch (e) { out.error = 'Could not sign in to Google Ads API: ' + gscError(e); return out; }
+
+    const headers = {
+      Authorization: 'Bearer ' + token,
+      'developer-token': devToken,
+      'Content-Type': 'application/json'
+    };
+    if (loginCustomerId) headers['login-customer-id'] = loginCustomerId;
+
+    const url = `https://googleads.googleapis.com/v19/customers/${encodeURIComponent(customerId)}/googleAds:searchStream`;
+    const runGaql = async (query) => {
+      const r = await axios.post(url, { query }, { headers, timeout: 20000 });
+      const chunks = Array.isArray(r.data) ? r.data : [];
+      const rows = [];
+      for (const c of chunks) {
+        if (Array.isArray(c.results)) rows.push(...c.results);
+      }
+      return rows;
+    };
+
+    try {
+      const acctRows = await runGaql('SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer LIMIT 1');
+      out.connected = true;
+      const c = (acctRows[0] && acctRows[0].customer) || {};
+      out.account = {
+        id: sstr(c.id || customerId, 40),
+        name: sstr(c.descriptiveName || '', 160),
+        currency: sstr(c.currencyCode || 'PKR', 10),
+        timeZone: sstr(c.timeZone || '', 60)
+      };
+    } catch (e) {
+      const errData = e && e.response && e.response.data;
+      const msg = (Array.isArray(errData) && errData[0] && errData[0].error && errData[0].error.message) || gscError(e);
+      out.error = msg;
+      if (/permission|denied|unauthorized|not enabled|not been used/i.test(msg)) {
+        out.error += ` — Enable "Google Ads API" in GCP project dominonad (625553715649), and add ${sa.client_email} as Admin/Standard in Google Ads → Admin → Access and security.`;
+      }
+      return out;
+    }
+
+    try {
+      const campRows = await runGaql(
+        'SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, ' +
+        'campaign_budget.amount_micros, metrics.impressions, metrics.clicks, metrics.cost_micros, ' +
+        'metrics.conversions, metrics.conversions_value ' +
+        'FROM campaign WHERE segments.date DURING LAST_30_DAYS ORDER BY metrics.cost_micros DESC LIMIT 25'
+      );
+      let spend = 0, impressions = 0, clicks = 0, conversions = 0, conversionsValue = 0;
+      out.campaigns = campRows.map(r => {
+        const cmp = r.campaign || {};
+        const bdg = r.campaignBudget || {};
+        const m = r.metrics || {};
+        const cSpend = Number(m.costMicros || 0) / 1e6;
+        const cImp = Number(m.impressions || 0);
+        const cClk = Number(m.clicks || 0);
+        const cConv = Number(m.conversions || 0);
+        const cVal = Number(m.conversionsValue || 0);
+        spend += cSpend;
+        impressions += cImp;
+        clicks += cClk;
+        conversions += cConv;
+        conversionsValue += cVal;
+        return {
+          id: sstr(cmp.id, 40),
+          name: sstr(cmp.name, 160),
+          status: sstr(cmp.status, 30),
+          channel: sstr(cmp.advertisingChannelType, 40),
+          budget: Number(bdg.amountMicros || 0) / 1e6,
+          spend: cSpend,
+          impressions: cImp,
+          clicks: cClk,
+          conversions: cConv,
+          conversionsValue: cVal
+        };
+      });
+      out.summary = {
+        spend,
+        impressions,
+        clicks,
+        ctr: impressions > 0 ? (clicks / impressions) * 100 : 0,
+        conversions,
+        conversionsValue
+      };
+    } catch (e) {
+      out.notes = ['Campaigns: ' + gscError(e)];
+    }
+
+    return out;
+  }
+
+  app.post(api + '/google/ads', async (req, res) => {
+    try {
+      const key = sstr((req.body || {}).key, 200).toLowerCase();
+      const seoSites = await readSeoSites(db);
+      if (!seoSites[key]) return bad(res, 'That website is not in the register yet.');
+      const out = await googleAds(key, seoSites[key], seoSites);
+      res.json(out);
+    } catch (e) { bad(res, e.message); }
+  });
+
+  app.post(api + '/google/ads/config', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const googleAdsCustomerId = sstr(b.googleAdsCustomerId, 40).replace(/\D/g, '');
+      const googleAdsLoginCustomerId = sstr(b.googleAdsLoginCustomerId, 40).replace(/\D/g, '');
+      const googleAdsDevToken = sstr(b.googleAdsDevToken, 200).trim();
+      if (!key) return bad(res, 'Website key is required');
+      if (!googleAdsCustomerId) return bad(res, 'Enter a valid 10-digit Google Ads Customer ID');
+
+      const patch = { googleAdsCustomerId, googleAdsLoginCustomerId, updatedAt: Date.now() };
+      if (googleAdsDevToken) patch.googleAdsDevToken = googleAdsDevToken;
+
+      await setDoc(doc(db, 'appData', SEO), {
+        sites: { [key]: patch },
+        updatedAt: Date.now()
+      }, { merge: true });
+
+      const meta = await readMeta(db);
+      const sites = { ...(meta.sites || {}) };
+      const prevMeta = sites[key] || {};
+      sites[key] = {
+        ...prevMeta,
+        approvals: { ...(prevMeta.approvals || {}), 'growth.ads': true },
+        updatedAt: Date.now()
+      };
+      await writeMeta(db, { sites });
+      res.json({ ok: true, key, googleAdsCustomerId, googleAdsLoginCustomerId });
+    } catch (e) { bad(res, e.message); }
+  });
+
   app.post(api + '/google/index', async (req, res) => {
     try {
       const key = sstr((req.body || {}).key, 200).toLowerCase();
@@ -2104,7 +2279,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         'ftpHost', 'ftpPort', 'ftpUser',
         'hostingPanelUrl', 'hostingPanelUser',
         'registrarName', 'registrarUrl', 'registrarUser',
-        'cfZoneId', 'gscPropertyUrl', 'ga4MeasurementId', 'ga4PropertyId', 'merchantCenterId', 'fbPageId'
+        'cfZoneId', 'gscPropertyUrl', 'ga4MeasurementId', 'ga4PropertyId', 'merchantCenterId', 'googleAdsCustomerId', 'googleAdsLoginCustomerId', 'fbPageId'
       ];
       for (const field of plainFields) {
         if (b[field] !== undefined && b[field] !== null) {
@@ -2119,6 +2294,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         registrarPass: 500,
         cfApiToken: 500,
         gscAccess: 8000,
+        googleAdsDevToken: 200,
         fbPageToken: 500,
         envVars: 12000
       };
@@ -2151,6 +2327,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         'growth.gsc': !!(merged.gscPropertyUrl || merged.gscAccess),
         'growth.analytics': !!merged.ga4MeasurementId,
         'growth.merchant': !!merged.merchantCenterId,
+        'growth.ads': !!merged.googleAdsCustomerId,
         'growth.meta': !!(merged.fbPageId || merged.fbPageToken)
       };
 
