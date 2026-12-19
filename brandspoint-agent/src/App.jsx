@@ -3498,6 +3498,58 @@ Brands Point AE
   const fetchGoogleMerchantData = async () => {
     setLoadingGoogleMerchant(true);
     try {
+      const storeKey = String(activeStore || '').trim().toLowerCase() || 'brandloversofficialpk.com';
+      let token = '';
+      try { token = localStorage.getItem('wat_admin_token') || ''; } catch (e) {}
+
+      // Try real per-store Google Merchant Center Content API via Websites Workshop first
+      const wsRes = await fetch('/api/workshop/google/merchant', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'x-admin-token': token } : {})
+        },
+        body: JSON.stringify({ key: storeKey })
+      });
+
+      if (wsRes.ok) {
+        const wsData = await wsRes.json();
+        if (wsData && wsData.connected && wsData.summary) {
+          const breakdown = {};
+          (wsData.topIssues || []).forEach((iss) => {
+            breakdown[iss.description || iss.code] = iss.count;
+          });
+          setGoogleMerchantData({
+            source: 'google-merchant-content-api',
+            merchantId: wsData.merchantId,
+            accountName: wsData.account?.name || storeKey,
+            websiteClaimed: wsData.websiteClaimed,
+            destinations: wsData.destinations || [],
+            accountIssues: wsData.accountIssues || [],
+            topIssues: wsData.topIssues || [],
+            issueProducts: wsData.issueProducts || [],
+            fetchedAt: new Date().toISOString(),
+            diagnostics: {
+              active: wsData.summary.approved || 0,
+              disapproved: wsData.summary.disapproved || 0,
+              limited: wsData.summary.expiring || 0,
+              underReview: wsData.summary.pending || 0,
+              total: wsData.summary.total || 0,
+              breakdown
+            },
+            priceCompetitiveness: [],
+            performance: null,
+            optimizedTitles: [],
+            schemaAudit: []
+          });
+          return;
+        }
+        if (wsData && wsData.error) {
+          showToast(wsData.error, 'warning');
+        }
+      }
+
+      // Fallback to legacy Shopify-estimated endpoint if Workshop Merchant is not configured for this store
       const res = await fetch('/api/google/merchant');
       const data = await res.json();
       if (res.ok && !data.error) {
@@ -9399,9 +9451,13 @@ document.getElementById('wishlist-signup-form')?.addEventListener('submit', asyn
                     </div>
                   </div>
                   {/* Data source info + disapproved breakdown */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', color: 'var(--text-muted)', borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', color: 'var(--text-muted)', borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                     <span>
-                      📡 Data from <strong>Shopify API</strong> • {googleMerchantData.shopifyProductCount || googleMerchantData.diagnostics.total} products • {googleMerchantData.fetchedAt ? new Date(googleMerchantData.fetchedAt).toLocaleString() : 'live'}
+                      {googleMerchantData.source === 'google-merchant-content-api' ? (
+                        <>📡 Live from <strong>Google Merchant Center API</strong> • ID <strong>{googleMerchantData.merchantId}</strong> ({googleMerchantData.accountName}) • {googleMerchantData.websiteClaimed ? '✅ Website Claimed' : '⚠️ Not Claimed'}</>
+                      ) : (
+                        <>📡 Data from <strong>Shopify API</strong> • {googleMerchantData.shopifyProductCount || googleMerchantData.diagnostics.total} products</>
+                      )} • {googleMerchantData.fetchedAt ? new Date(googleMerchantData.fetchedAt).toLocaleString() : 'live'}
                     </span>
                     {googleMerchantData.diagnostics.breakdown && (
                       <span>
@@ -9409,6 +9465,21 @@ document.getElementById('wishlist-signup-form')?.addEventListener('submit', asyn
                       </span>
                     )}
                   </div>
+                  {googleMerchantData.issueProducts && googleMerchantData.issueProducts.length > 0 && (
+                    <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem' }}>
+                      <div style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.5rem' }}>⚠️ Products Needing Attention ({googleMerchantData.issueProducts.length})</div>
+                      <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.35rem', fontSize: '0.75rem' }}>
+                        {googleMerchantData.issueProducts.slice(0, 25).map((p, idx) => (
+                          <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', padding: '0.35rem 0.5rem', background: 'rgba(255,255,255,0.03)', borderRadius: '6px' }}>
+                            <span style={{ fontWeight: 500 }}>{p.title}</span>
+                            <span style={{ color: p.status === 'disapproved' ? 'var(--accent-error)' : 'var(--accent-warning)', textAlign: 'right' }}>
+                              {p.status} · {(p.issues || []).map(i => i.description || i.code).join('; ')}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '2rem' }}>

@@ -14836,6 +14836,7 @@
         { id: 'prices', label: '\ud83d\udcc8 Prices Data' },
         { id: 'doc', label: '\ud83d\udcda Website handbook' },
         { id: 'google', label: '\ud83d\udd0e Google Index' },
+        { id: 'merchant', label: '\ud83d\uded2 Google Merchant' },
         { id: 'workspace', label: '\ud83d\uddc2 Workspace' },
         { id: 'ecommerce', label: '\ud83d\uded2 E-commerce AI' },
         { id: 'otaccount', label: '\ud83d\udce6 OT Account' },
@@ -14898,7 +14899,7 @@
         try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { }
     }
 
-    function siteSwitch(view) { WS.siteView = view; renderSitePage(); if (view === 'google' || view === 'workspace') ensureGoogle(WS.siteKey); if (view === 'workspace') ensureCustomers(WS.siteKey); }
+    function siteSwitch(view) { WS.siteView = view; renderSitePage(); if (view === 'google' || view === 'workspace') ensureGoogle(WS.siteKey); if (view === 'merchant') ensureMerchant(WS.siteKey); if (view === 'workspace') ensureCustomers(WS.siteKey); }
 
     function renderSitePage() {
         if (!WS.siteKey || !$('wsSiteBody')) return;
@@ -14929,12 +14930,14 @@
             : WS.siteView === 'prices' ? pricesWorkshopHtml(s.key)
             : WS.siteView === 'doc' ? docHtml(s.key)
                 : WS.siteView === 'google' ? googleHtml(s.key)
+                    : WS.siteView === 'merchant' ? merchantHtml(s)
                     : WS.siteView === 'ecommerce' ? ecommerceHtml(s)
                     : WS.siteView === 'otaccount' ? otaccountHtml(s)
                     : WS.siteView === 'gbp' ? gbpSectionHtml(s)
                     : WS.siteView === 'soon' ? soonHtml(s)
                         : processHtml(s.key);
         if (WS.siteView === 'google' || WS.siteView === 'workspace') ensureGoogle(s.key);
+        if (WS.siteView === 'merchant') ensureMerchant(s.key);
         if (WS.siteView === 'workspace') ensureCustomers(s.key);
         if (WS.siteView === 'prices') ensurePricesData();
         if (WS.siteView === 'doc') ensureDoc(s.key);
@@ -15735,6 +15738,7 @@
                     gscAccess: val('wsCredGscJson'),
                     ga4MeasurementId: val('wsCredGa4Id'),
                     ga4PropertyId: val('wsCredGa4Prop'),
+                    merchantCenterId: val('wsCredMerchantId'),
                     fbPageId: val('wsCredFbId'),
                     fbPageToken: val('wsCredFbToken'),
                     approvedBy: val('wsCredApprovedBy'),
@@ -15821,6 +15825,7 @@
                     '<div class="ws-cred-field"><label for="wsCredGscJson">GSC Service Account JSON ' + (s.hasGscAccess ? '<span class="ws-pill ok">saved</span>' : '') + '</label><textarea id="wsCredGscJson" placeholder="' + (s.hasGscAccess ? 'Saved \u2014 paste new JSON to replace' : 'Paste service account JSON') + '"></textarea></div>' +
                     '<div class="ws-cred-field"><label for="wsCredGa4Id">GA4 Measurement ID</label><input id="wsCredGa4Id" type="text" value="' + esc(s.ga4MeasurementId || '') + '" placeholder="G-XXXXXXXXXX"></div>' +
                     '<div class="ws-cred-field"><label for="wsCredGa4Prop">GA4 Property ID</label><input id="wsCredGa4Prop" type="text" value="' + esc(s.ga4PropertyId || '') + '" placeholder="123456789"></div>' +
+                    '<div class="ws-cred-field"><label for="wsCredMerchantId">Google Merchant Center ID</label><input id="wsCredMerchantId" type="text" value="' + esc(s.merchantCenterId || '') + '" placeholder="e.g. 5432109876"></div>' +
                     '<div class="ws-cred-field"><label for="wsCredFbId">Meta / Facebook Page ID</label><input id="wsCredFbId" type="text" value="' + esc(s.fbPageId || '') + '" placeholder="Page ID"></div>' +
                     '<div class="ws-cred-field"><label for="wsCredFbToken">Meta / Facebook Page Token ' + (s.hasMetaToken ? '<span class="ws-pill ok">saved</span>' : '') + '</label><input id="wsCredFbToken" type="password" value="" placeholder="' + (s.hasMetaToken ? 'Saved \u2014 enter new to replace' : 'Page access token') + '" autocomplete="new-password"></div>' +
                 '</div></div>' +
@@ -16757,6 +16762,125 @@
         return head + gCard + (g.connected ? rankMathHtml(g, key) : '') + cCard;
     }
 
+    /* ---------------- \ud83d\uded2 Google Merchant Center ---------------- */
+    function ensureMerchant(key) {
+        if (!key) return;
+        WS.merchant = WS.merchant || {};
+        var st = WS.merchant[key];
+        if (st && st.loading) return;
+        if (st && st.at && Date.now() - st.at < 300000) return;
+        runMerchant(key);
+    }
+
+    async function runMerchant(key) {
+        WS.merchant = WS.merchant || {};
+        WS.merchant[key] = { loading: true, data: (WS.merchant[key] || {}).data || null };
+        if (WS.siteView === 'merchant') renderSitePage();
+        try {
+            var data = await api('/google/merchant', { method: 'POST', body: { key: key } });
+            WS.merchant[key] = { data: data, at: Date.now(), loading: false, error: '' };
+        } catch (e) {
+            WS.merchant[key] = { loading: false, error: e.message, at: Date.now() };
+        }
+        if (WS.siteView === 'merchant') renderSitePage();
+    }
+
+    async function saveMerchantId(key) {
+        var inp = $('wsMerchantIdInput');
+        var val = inp ? String(inp.value || '').replace(/\D/g, '') : '';
+        if (!val) { alert('Please enter your numeric Google Merchant Center ID.'); return; }
+        try {
+            await api('/google/merchant/id', { method: 'POST', body: { key: key, merchantCenterId: val } });
+            var s = siteByKey(key);
+            if (s) s.merchantCenterId = val;
+            await runMerchant(key);
+        } catch (e) {
+            alert('Could not save Merchant Center ID: ' + e.message);
+        }
+    }
+
+    function merchantHtml(s) {
+        var key = s.key;
+        var st = (WS.merchant || {})[key] || {};
+        var d = st.data || {};
+        var savedId = s.merchantCenterId || d.merchantId || '';
+
+        var head = '<div class="ws-card">' +
+                '<div class="ws-row" style="justify-content:space-between;align-items:flex-start;gap:12px;">' +
+                    '<div style="flex:1;min-width:240px;">' +
+                        '<h3 class="ws-h3">\ud83d\uded2 Google Merchant Center</h3>' +
+                        '<p class="ws-hint" style="margin:6px 0 0 0;">Live product approvals, free listings status, and disapproval diagnostics from Google Content API for Shopping.</p>' +
+                    '</div>' +
+                    '<button class="ws-btn dark" onclick="wshopMerchantRun(\'' + esc(key) + '\')">' + (st.loading ? '\u23f3 Reading\u2026' : '\u21bb Refresh') + '</button>' +
+                '</div>' +
+                '<div class="ws-row" style="margin-top:12px;gap:8px;align-items:center;flex-wrap:wrap;">' +
+                    '<label for="wsMerchantIdInput" style="font-size:12.5px;font-weight:600;">Merchant Center ID:</label>' +
+                    '<input id="wsMerchantIdInput" class="ws-input" style="max-width:220px;" type="text" value="' + esc(savedId) + '" placeholder="e.g. 5432109876">' +
+                    '<button class="ws-btn" onclick="wshopMerchantSaveId(\'' + esc(key) + '\')">\ud83d\udcbe Save &amp; Connect</button>' +
+                '</div>' +
+            '</div>';
+
+        if (st.loading) {
+            return head + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\uded2</div><b>Reading Google Merchant Center\u2026</b></div></div>';
+        }
+        if (st.error) return head + '<div class="ws-card"><div class="ws-fact warn">\u26a0\ufe0f ' + esc(st.error) + '</div></div>';
+        if (!st.data) {
+            return head + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\uded2</div><b>Not loaded yet</b><div style="margin-top:6px;">Press Refresh to inspect Merchant Center.</div></div></div>';
+        }
+
+        if (!d.connected) {
+            return head + '<div class="ws-card">' +
+                '<h3 class="ws-h3">Connection needed</h3>' +
+                '<div class="ws-fact warn" style="margin-top:10px;">\u26a0\ufe0f ' + esc(d.error || 'Not connected yet.') + '</div>' +
+                (d.serviceAccount ? '<p class="ws-hint" style="margin-top:10px;">Workshop service account: <b>' + esc(d.serviceAccount) + '</b><br>' +
+                    '1. Google Cloud Console \u2192 Enable <b>Content API for Shopping</b>.<br>' +
+                    '2. Merchant Center \u2192 Settings \u2192 People and access \u2192 Add user \u2192 <b>' + esc(d.serviceAccount) + '</b> (Admin).</p>' : '') +
+            '</div>';
+        }
+
+        var sum = d.summary || {};
+        var acct = d.account || {};
+        var kpiCard = '<div class="ws-card">' +
+                '<div class="ws-row" style="justify-content:space-between;align-items:center;">' +
+                    '<h3 class="ws-h3">' + esc(acct.name || s.name || key) + ' <span class="ws-sec-n">ID ' + esc(d.merchantId) + '</span></h3>' +
+                    '<span class="ws-pill ' + (d.websiteClaimed ? 'ok' : 'warn') + '">' + (d.websiteClaimed ? '\u2705 Website claimed' : '\u26a0\ufe0f Website not claimed') + '</span>' +
+                '</div>' +
+                '<div class="ws-kpis" style="margin-top:12px;">' +
+                    googleKpi('Products checked', sum.total || 0) +
+                    googleKpi('Approved', sum.approved || 0) +
+                    googleKpi('Disapproved', sum.disapproved || 0) +
+                    googleKpi('Pending', sum.pending || 0) +
+                    googleKpi('Expiring', sum.expiring || 0) +
+                '</div>' +
+            '</div>';
+
+        var destCard = (d.destinations || []).length ? '<div class="ws-card"><h3 class="ws-h3">Destinations (Free Listings &amp; Shopping Ads)</h3><div class="ws-list" style="margin-top:10px;">' +
+            d.destinations.map(function (x) {
+                var stt = x.statistics || {};
+                return '<div class="ws-li"><span>' + esc(x.destination) + (x.country ? ' (' + esc(x.country) + ')' : '') + '</span>' +
+                    '<span>' + stt.active + ' active \u00b7 ' + stt.pending + ' pending \u00b7 <b style="color:' + (stt.disapproved ? '#dc2626' : '#16a34a') + ';">' + stt.disapproved + ' disapproved</b></span></div>';
+            }).join('') + '</div></div>' : '';
+
+        var acctIssuesCard = (d.accountIssues || []).length ? '<div class="ws-card"><h3 class="ws-h3">Account-level issues <span class="ws-sec-n">' + d.accountIssues.length + '</span></h3><div class="ws-list" style="margin-top:10px;">' +
+            d.accountIssues.map(function (i) {
+                return '<div class="ws-li ws-lv-' + (i.severity === 'critical' || i.severity === 'error' ? 'high' : 'medium') + '"><span>' + esc(i.title || i.id) + '</span><span>' + esc(i.severity) + (i.country ? ' \u00b7 ' + esc(i.country) : '') + '</span></div>';
+            }).join('') + '</div></div>' : '';
+
+        var topIssuesCard = (d.topIssues || []).length ? '<div class="ws-card"><h3 class="ws-h3">Top product issues</h3><div class="ws-list" style="margin-top:10px;">' +
+            d.topIssues.map(function (i) {
+                return '<div class="ws-li"><span>' + esc(i.description || i.code) + '</span><span><b>' + i.count + '</b> products \u00b7 ' + esc(i.servability) + '</span></div>';
+            }).join('') + '</div></div>' : '';
+
+        var prodCard = '<div class="ws-card"><h3 class="ws-h3">Products needing attention <span class="ws-sec-n">' + (d.issueProducts || []).length + '</span></h3>' +
+            ((d.issueProducts || []).length ? '<div class="ws-list" style="margin-top:10px;">' + d.issueProducts.map(function (p) {
+                var why = (p.issues || []).map(function (i) { return (i.attribute ? '[' + i.attribute + '] ' : '') + (i.description || i.code); }).join(' ; ');
+                return '<div class="ws-li"><span>' + esc(p.title) + '</span><span style="max-width:55%;text-align:right;"><b style="color:' + (p.status === 'disapproved' ? '#dc2626' : '#b45309') + ';">' + esc(p.status) + '</b>' + (why ? ' \u00b7 ' + esc(why) : '') + '</span></div>';
+            }).join('') + '</div>' : '<p class="ws-hint" style="margin-top:10px;">\u2705 No product disapprovals or item-level issues found.</p>') +
+            '</div>';
+
+        return head + kpiCard + destCard + acctIssuesCard + topIssuesCard + prodCard;
+    }
+
     function rankRow(name, right) {
         return '<div class="ws-li"><span>' + name + '</span><span>' + right + '</span></div>';
     }
@@ -17028,6 +17152,8 @@
     window.wshopTodoStatus = todoStatus;
     window.wshopTodoRemove = todoRemove;
     window.wshopGoogleRun = runGoogle;
+    window.wshopMerchantRun = runMerchant;
+    window.wshopMerchantSaveId = saveMerchantId;
     window.wshopSaveKeywords = saveKeywords;
     window.wshopToggleSection = toggleSection;
     window.wshopTogglePage = togglePage;

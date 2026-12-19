@@ -880,6 +880,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
           hasGscAccess: !!s.gscAccess,
           ga4MeasurementId: sstr(s.ga4MeasurementId, 60),
           ga4PropertyId: sstr(s.ga4PropertyId, 60),
+          merchantCenterId: sstr(s.merchantCenterId, 60),
           fbPageId: sstr(s.fbPageId, 120),
           hasMetaToken: !!s.fbPageToken,
           gbp: {
@@ -913,6 +914,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
             'cloud.cfToken': !!(s.cfApiToken || (m.approvals && m.approvals['cloud.cfToken'])),
             'growth.gsc': !!((s.gscPropertyUrl || s.gscAccess) || (m.approvals && m.approvals['growth.gsc'])),
             'growth.analytics': !!(s.ga4MeasurementId || (m.approvals && m.approvals['growth.analytics'])),
+            'growth.merchant': !!(s.merchantCenterId || (m.approvals && m.approvals['growth.merchant'])),
             'growth.meta': !!((s.fbPageId || s.fbPageToken) || (m.approvals && m.approvals['growth.meta']))
           },
           host: m.host || {},
@@ -1520,6 +1522,214 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     }).filter(Boolean);
   }
 
+  /**
+   * Read Google Merchant Center status, product approvals, and diagnostics
+   * for a Workshop website via Content API for Shopping v2.1.
+   */
+  async function googleMerchant(key, site) {
+    const merchantId = sstr(site.merchantCenterId, 60).replace(/\D/g, '');
+    const out = {
+      ok: true,
+      merchantId,
+      connected: false,
+      needsMerchantId: !merchantId,
+      serviceAccount: '',
+      account: null,
+      websiteClaimed: null,
+      accountIssues: [],
+      summary: { total: 0, approved: 0, disapproved: 0, pending: 0, expiring: 0 },
+      destinations: [],
+      topIssues: [],
+      issueProducts: [],
+      error: ''
+    };
+
+    let sa = null;
+    try { sa = JSON.parse(site.gscAccess || '{}'); } catch (e) { sa = null; }
+    if (!sa || !sa.client_email) {
+      out.error = 'No Google service account is stored for this website yet. Save the service account JSON in Credentials first.';
+      return out;
+    }
+    out.serviceAccount = sa.client_email;
+
+    if (!merchantId) {
+      out.error = 'No Merchant Center ID saved for this website yet. Enter your numeric Merchant Center ID (e.g. 5432109876) and save.';
+      return out;
+    }
+
+    let token;
+    try { token = await svcToken(sa, 'https://www.googleapis.com/auth/content'); }
+    catch (e) { out.error = 'Could not sign in to Google Merchant API: ' + gscError(e); return out; }
+
+    const H = { Authorization: 'Bearer ' + token };
+    const idEnc = encodeURIComponent(merchantId);
+    const acctBase = `https://merchantapi.googleapis.com/accounts/v1/accounts/${idEnc}`;
+    const prodBase = `https://merchantapi.googleapis.com/products/v1/accounts/${idEnc}`;
+
+    try {
+      const [acctRes, homeRes, issuesRes] = await Promise.allSettled([
+        axios.get(acctBase, { headers: H, timeout: 15000 }),
+        axios.get(`${acctBase}/homepage`, { headers: H, timeout: 15000 }),
+        axios.get(`${acctBase}/issues`, { headers: H, timeout: 15000 })
+      ]);
+
+      if (acctRes.status === 'rejected') {
+        const msg = gscError(acctRes.reason);
+        out.error = msg;
+        if (/permission|access|unauthorized|forbidden|not been used|disabled/i.test(msg)) {
+          out.error += ` — In Google Cloud Console enable "Merchant API" (merchantapi.googleapis.com), and in Merchant Center (Settings → People and access) add ${sa.client_email} as Admin.`;
+        }
+        return out;
+      }
+
+      out.connected = true;
+      const a = acctRes.value.data || {};
+      out.account = {
+        id: merchantId,
+        name: sstr(a.accountName || a.name, 160),
+        websiteUrl: homeRes.status === 'fulfilled' ? sstr((homeRes.value.data || {}).uri, 300) : ''
+      };
+      if (homeRes.status === 'fulfilled' && homeRes.value.data) {
+        out.websiteClaimed = !!homeRes.value.data.claimed;
+      }
+      if (issuesRes.status === 'fulfilled' && issuesRes.value.data) {
+        const iss = issuesRes.value.data.accountIssues || [];
+        out.accountIssues = iss.slice(0, 20).map(i => ({
+          id: sstr(i.name, 80),
+          title: sstr(i.title, 200),
+          severity: sstr(i.severity, 30).toLowerCase(),
+          country: '',
+          detail: sstr(i.detail, 300),
+          documentation: sstr(i.documentationUri, 300)
+        }));
+      }
+    } catch (e) {
+      out.error = gscError(e);
+      return out;
+    }
+
+    // Fetch processed products + productStatus via Merchant API products/v1 (up to 750 items).
+    try {
+      let rows = [];
+      let pageToken = '';
+      for (let page = 0; page < 3; page++) {
+        const url = `${prodBase}/products?pageSize=250` + (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+        const pRes = await axios.get(url, { headers: H, timeout: 25000 });
+        const batch = (pRes.data && pRes.data.products) || [];
+        rows = rows.concat(batch);
+        pageToken = (pRes.data && pRes.data.nextPageToken) || '';
+        if (!pageToken || !batch.length) break;
+      }
+
+      const issueCounts = new Map();
+      const destStats = new Map();
+      const issueProducts = [];
+      let approved = 0, disapproved = 0, pending = 0;
+
+      for (const r of rows) {
+        const ps = r.productStatus || {};
+        const attrs = r.attributes || {};
+        const dests = Array.isArray(ps.destinationStatuses) ? ps.destinationStatuses : [];
+        const issues = Array.isArray(ps.itemLevelIssues) ? ps.itemLevelIssues : [];
+
+        const hasDis = dests.some(d => (d.disapprovedCountries || []).length > 0) ||
+          issues.some(i => String(i.severity || '').toUpperCase() === 'DISAPPROVED' || String(i.resolution || '').toUpperCase().includes('MERCHANT'));
+        const hasApp = dests.some(d => (d.approvedCountries || []).length > 0);
+        const hasPen = dests.some(d => (d.pendingCountries || []).length > 0);
+
+        if (hasDis && !hasApp) disapproved++;
+        else if (!hasApp && hasPen) pending++;
+        else if (hasApp) approved++;
+        else if (hasDis) disapproved++;
+        else pending++;
+
+        for (const d of dests) {
+          const ctx = sstr(d.reportingContext || 'SHOPPING', 60);
+          const cur = destStats.get(ctx) || { destination: ctx, country: '', statistics: { active: 0, pending: 0, disapproved: 0, expiring: 0 } };
+          if ((d.approvedCountries || []).length) cur.statistics.active++;
+          if ((d.pendingCountries || []).length) cur.statistics.pending++;
+          if ((d.disapprovedCountries || []).length) cur.statistics.disapproved++;
+          destStats.set(ctx, cur);
+        }
+
+        for (const iss of issues) {
+          const code = sstr(iss.code || iss.description, 100);
+          const desc = sstr(iss.description || iss.detail || code, 220);
+          const serv = sstr(iss.severity || 'info', 30).toLowerCase();
+          const prev = issueCounts.get(code) || { code, description: desc, servability: serv, count: 0 };
+          prev.count++;
+          issueCounts.set(code, prev);
+        }
+
+        if ((hasDis || issues.length) && issueProducts.length < 40) {
+          issueProducts.push({
+            id: sstr(r.offerId || r.name, 120),
+            title: sstr(attrs.title || r.offerId || r.name, 160),
+            link: sstr(attrs.link, 300),
+            status: hasDis ? 'disapproved' : (hasPen && !hasApp ? 'pending' : 'warning'),
+            issues: issues.slice(0, 5).map(i => ({
+              code: sstr(i.code, 80),
+              description: sstr(i.description || i.detail || i.code, 220),
+              servability: sstr(i.severity, 30).toLowerCase(),
+              attribute: sstr(i.attribute, 60)
+            }))
+          });
+        }
+      }
+
+      out.destinations = Array.from(destStats.values());
+      out.summary = {
+        total: rows.length,
+        approved,
+        disapproved,
+        pending,
+        expiring: 0
+      };
+      out.topIssues = Array.from(issueCounts.values()).sort((a, b) => b.count - a.count).slice(0, 15);
+      out.issueProducts = issueProducts;
+    } catch (e) {
+      out.notes = ['Product statuses: ' + gscError(e)];
+    }
+
+    return out;
+  }
+
+  app.post(api + '/google/merchant', async (req, res) => {
+    try {
+      const key = sstr((req.body || {}).key, 200).toLowerCase();
+      const seoSites = await readSeoSites(db);
+      if (!seoSites[key]) return bad(res, 'That website is not in the register yet.');
+      const out = await googleMerchant(key, seoSites[key]);
+      res.json(out);
+    } catch (e) { bad(res, e.message); }
+  });
+
+  app.post(api + '/google/merchant/id', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const merchantCenterId = sstr(b.merchantCenterId, 60).replace(/\D/g, '');
+      if (!key) return bad(res, 'Website key is required');
+      if (!merchantCenterId) return bad(res, 'Enter a valid numeric Merchant Center ID');
+
+      await setDoc(doc(db, 'appData', SEO), {
+        sites: { [key]: { merchantCenterId, updatedAt: Date.now() } },
+        updatedAt: Date.now()
+      }, { merge: true });
+
+      const meta = await readMeta(db);
+      const sites = { ...(meta.sites || {}) };
+      const prevMeta = sites[key] || {};
+      sites[key] = {
+        ...prevMeta,
+        approvals: { ...(prevMeta.approvals || {}), 'growth.merchant': true },
+        updatedAt: Date.now()
+      };
+      await writeMeta(db, { sites });
+      res.json({ ok: true, key, merchantCenterId });
+    } catch (e) { bad(res, e.message); }
+  });
+
   app.post(api + '/google/index', async (req, res) => {
     try {
       const key = sstr((req.body || {}).key, 200).toLowerCase();
@@ -1832,7 +2042,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         'ftpHost', 'ftpPort', 'ftpUser',
         'hostingPanelUrl', 'hostingPanelUser',
         'registrarName', 'registrarUrl', 'registrarUser',
-        'cfZoneId', 'gscPropertyUrl', 'ga4MeasurementId', 'ga4PropertyId', 'fbPageId'
+        'cfZoneId', 'gscPropertyUrl', 'ga4MeasurementId', 'ga4PropertyId', 'merchantCenterId', 'fbPageId'
       ];
       for (const field of plainFields) {
         if (b[field] !== undefined && b[field] !== null) {
@@ -1878,6 +2088,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         'cloud.cfToken': !!merged.cfApiToken,
         'growth.gsc': !!(merged.gscPropertyUrl || merged.gscAccess),
         'growth.analytics': !!merged.ga4MeasurementId,
+        'growth.merchant': !!merged.merchantCenterId,
         'growth.meta': !!(merged.fbPageId || merged.fbPageToken)
       };
 
