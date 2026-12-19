@@ -16161,7 +16161,17 @@
                     '<div class="ws-cred-field"><label for="wsGbpTopic">Post Type</label><select id="wsGbpTopic"><option value="STANDARD">What\'s New (Update)</option><option value="OFFER">Offer</option><option value="EVENT">Event</option></select></div>' +
                     '<div class="ws-cred-field"><label for="wsGbpCta">CTA Button</label><select id="wsGbpCta"><option value="LEARN_MORE">Learn more</option><option value="CALL">Call now</option><option value="ORDER">Order online</option><option value="SHOP">Buy</option><option value="BOOK">Book</option><option value="">No button</option></select></div>' +
                     '<div class="ws-cred-field"><label for="wsGbpCtaUrl">Button Link URL (optional)</label><input id="wsGbpCtaUrl" type="url" value="' + esc(s.url || ('https://' + key)) + '" placeholder="https://' + esc(key) + '"></div>' +
-                    '<div class="ws-cred-field"><label for="wsGbpImgUrl">Image URL (JPG/PNG, optional)</label><input id="wsGbpImgUrl" type="url" value="" placeholder="https://' + esc(key) + '/assets/og-image.png"></div>' +
+                    '<div class="ws-cred-field"><label for="wsGbpImgUrl">Image (URL, Device Upload, or Camera)</label>' +
+                        '<input id="wsGbpImgUrl" type="url" value="' + esc(st.imgUrl || '') + '" placeholder="https://' + esc(key) + '/assets/og-image.png or upload below" oninput="wshopGbpImgInput(\'' + esc(key) + '\',this.value)">' +
+                        '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">' +
+                            '<button type="button" class="ws-btn" style="padding:5px 10px;font-size:12px;" ' + (st.uploading ? 'disabled ' : '') + 'onclick="$(\'wsGbpFileInput\').click()">' + (st.uploading ? '⏳ Uploading…' : '📁 Upload from device') + '</button>' +
+                            '<button type="button" class="ws-btn" style="padding:5px 10px;font-size:12px;" ' + (st.uploading ? 'disabled ' : '') + 'onclick="$(\'wsGbpCamInput\').click()">📷 Take photo</button>' +
+                            (st.imgUrl ? '<button type="button" class="ws-btn" style="padding:5px 10px;font-size:12px;" onclick="wshopGbpClearImg(\'' + esc(key) + '\')">✖ Clear</button>' : '') +
+                        '</div>' +
+                        '<input id="wsGbpFileInput" type="file" accept="image/*" style="display:none;" onchange="wshopHandleGbpImage(this,\'' + esc(key) + '\')">' +
+                        '<input id="wsGbpCamInput" type="file" accept="image/*" capture="environment" style="display:none;" onchange="wshopHandleGbpImage(this,\'' + esc(key) + '\')">' +
+                        (st.imgUrl ? '<div style="margin-top:8px;"><img src="' + esc(st.imgUrl) + '" alt="GBP preview" style="max-height:90px;border-radius:8px;border:1px solid #cbd5e1;"></div>' : '') +
+                    '</div>' +
                     '<div class="ws-cred-field" style="grid-column:1 / -1;"><label for="wsGbpSummary">Post Text (max 1,500 chars)</label><textarea id="wsGbpSummary" style="min-height:80px;" placeholder="Write your Google Business Profile update here..."></textarea></div>' +
                 '</div>' +
                 '<div style="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap;">' +
@@ -16210,6 +16220,59 @@
             st.saving = false;
             st.err = e.message;
             renderSitePage();
+        }
+    };
+
+    window.wshopGbpImgInput = function (key, val) {
+        var st = gbpTabState(key);
+        st.imgUrl = val || '';
+    };
+
+    window.wshopGbpClearImg = function (key) {
+        var st = gbpTabState(key);
+        st.imgUrl = '';
+        renderSitePage();
+    };
+
+    window.wshopHandleGbpImage = async function (input, key) {
+        var file = input && input.files && input.files[0];
+        if (!file) return;
+        var st = gbpTabState(key);
+        st.uploading = true;
+        st.err = '';
+        st.msg = '';
+        renderSitePage();
+        try {
+            var dataUrl = await new Promise(function (resolve, reject) {
+                var reader = new FileReader();
+                reader.onerror = function () { reject(new Error('Could not read selected image.')); };
+                reader.onload = function () {
+                    var img = new Image();
+                    img.onerror = function () { reject(new Error('Unsupported image format. Please use JPG or PNG.')); };
+                    img.onload = function () {
+                        var maxW = 1600;
+                        var w = img.width, h = img.height;
+                        if (w > maxW) { h = Math.round(h * (maxW / w)); w = maxW; }
+                        var c = document.createElement('canvas');
+                        c.width = w; c.height = h;
+                        c.getContext('2d').drawImage(img, 0, 0, w, h);
+                        resolve(c.toDataURL('image/jpeg', 0.88));
+                    };
+                    img.src = reader.result;
+                };
+                reader.readAsDataURL(file);
+            });
+            var r = await api('/gbp/upload', { method: 'POST', body: { key: key, dataUrl: dataUrl } });
+            st.uploading = false;
+            st.imgUrl = r.url || '';
+            st.msg = 'Image uploaded and ready.';
+            renderSitePage();
+        } catch (e) {
+            st.uploading = false;
+            st.err = e.message;
+            renderSitePage();
+        } finally {
+            if (input) input.value = '';
         }
     };
 

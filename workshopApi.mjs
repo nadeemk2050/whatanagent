@@ -2859,6 +2859,32 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     }
   });
 
+  app.post(api + '/gbp/upload', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key || 'site', 80).toLowerCase().replace(/[^a-z0-9.-]/g, '_') || 'site';
+      const dataUrl = String(b.dataUrl || '');
+      const m = dataUrl.match(/^data:image\/(jpeg|jpg|png);base64,([A-Za-z0-9+/=]+)$/i);
+      if (!m) return bad(res, 'Only JPG or PNG images are supported.');
+      const ext = m[1].toLowerCase() === 'png' ? 'png' : 'jpg';
+      const buf = Buffer.from(m[2], 'base64');
+      if (!buf.length || buf.length > 8 * 1024 * 1024) return bad(res, 'Image must be between 1 byte and 8 MB.');
+
+      const dir = path.join(process.cwd(), 'public', 'gbp-uploads');
+      fs.mkdirSync(dir, { recursive: true });
+      const fname = `${key}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}.${ext}`;
+      fs.writeFileSync(path.join(dir, fname), buf);
+
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+      const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+      const url = host ? `${proto}://${host}/gbp-uploads/${fname}` : `/gbp-uploads/${fname}`;
+      res.json({ ok: true, url, bytes: buf.length });
+    } catch (e) {
+      console.error('[WORKSHOP] gbp upload failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
   app.post(api + '/gbp/post', async (req, res) => {
     try {
       const b = req.body || {};
