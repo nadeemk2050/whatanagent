@@ -880,7 +880,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
           hasGscAccess: !!s.gscAccess,
           ga4MeasurementId: sstr(s.ga4MeasurementId, 60),
           ga4PropertyId: sstr(s.ga4PropertyId, 60),
-          merchantCenterId: sstr(s.merchantCenterId, 60),
+          merchantCenterId: sstr(s.merchantCenterId || siteEnv.GOOGLE_MERCHANT_ID || (key === 'brandloversofficialpk.com' ? (process.env.BRANDLOVERS_MERCHANT_ID || '5926099817') : ''), 60),
           fbPageId: sstr(s.fbPageId, 120),
           hasMetaToken: !!s.fbPageToken,
           gbp: {
@@ -1087,14 +1087,62 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
 
   const gscError = (e) => String((e && e.response && e.response.data && e.response.data.error && e.response.data.error.message) || (e && e.message) || 'unknown error').slice(0, 300);
 
-  async function googleIndex(key, site) {
+  function parseSiteEnvMap(raw) {
+    const out = {};
+    for (const l of String(raw || '').split(/\r?\n/)) {
+      const t = l.trim();
+      if (!t || t.startsWith('#') || !t.includes('=')) continue;
+      const idx = t.indexOf('=');
+      const k = t.slice(0, idx).trim();
+      if (k) out[k] = t.slice(idx + 1).trim();
+    }
+    return out;
+  }
+
+  function resolveGoogleSa(site, seoSites) {
+    const tryParse = (raw) => {
+      if (!raw) return null;
+      try {
+        const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (obj && obj.client_email && obj.private_key) return obj;
+      } catch (e) {}
+      return null;
+    };
+    const direct = tryParse(site && site.gscAccess);
+    if (direct) return direct;
+    const siteEnv = parseSiteEnvMap(site && site.envVars);
+    const fromEnv = tryParse(siteEnv.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_INDEXING_SA_JSON);
+    if (fromEnv) return fromEnv;
+    if (seoSites && typeof seoSites === 'object') {
+      let fallback = null;
+      for (const other of Object.values(seoSites)) {
+        const parsed = tryParse(other && other.gscAccess);
+        if (!parsed) continue;
+        if (/whatanagent-indexing/i.test(parsed.client_email)) return parsed;
+        if (!fallback) fallback = parsed;
+      }
+      if (fallback) return fallback;
+    }
+    return null;
+  }
+
+  function resolveMerchantId(key, site) {
+    const siteEnv = parseSiteEnvMap(site && site.envVars);
+    const raw = (site && site.merchantCenterId)
+      || siteEnv.GOOGLE_MERCHANT_ID
+      || (key === 'brandloversofficialpk.com' ? (process.env.BRANDLOVERS_MERCHANT_ID || '5926099817') : '')
+      || process.env.GOOGLE_MERCHANT_ID
+      || '';
+    return sstr(raw, 60).replace(/\D/g, '');
+  }
+
+  async function googleIndex(key, site, seoSites) {
     const out = {
       ok: true, property: site.gscPropertyUrl || ('sc-domain:' + key), connected: false,
       sitemaps: [], totals: null, queries: [], pages: [], inspected: [], notes: [], range: null,
       error: '', serviceAccount: ''
     };
-    let sa = null;
-    try { sa = JSON.parse(site.gscAccess || '{}'); } catch (e) { sa = null; }
+    const sa = resolveGoogleSa(site, seoSites);
     if (!sa || !sa.client_email) {
       out.error = 'No Google service account is stored for this website, so Google data cannot be read yet.';
       return out;
@@ -1526,8 +1574,8 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
    * Read Google Merchant Center status, product approvals, and diagnostics
    * for a Workshop website via Content API for Shopping v2.1.
    */
-  async function googleMerchant(key, site) {
-    const merchantId = sstr(site.merchantCenterId, 60).replace(/\D/g, '');
+  async function googleMerchant(key, site, seoSites) {
+    const merchantId = resolveMerchantId(key, site);
     const out = {
       ok: true,
       merchantId,
@@ -1544,8 +1592,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       error: ''
     };
 
-    let sa = null;
-    try { sa = JSON.parse(site.gscAccess || '{}'); } catch (e) { sa = null; }
+    const sa = resolveGoogleSa(site, seoSites);
     if (!sa || !sa.client_email) {
       out.error = 'No Google service account is stored for this website yet. Save the service account JSON in Credentials first.';
       return out;
@@ -1699,7 +1746,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       const key = sstr((req.body || {}).key, 200).toLowerCase();
       const seoSites = await readSeoSites(db);
       if (!seoSites[key]) return bad(res, 'That website is not in the register yet.');
-      const out = await googleMerchant(key, seoSites[key]);
+      const out = await googleMerchant(key, seoSites[key], seoSites);
       res.json(out);
     } catch (e) { bad(res, e.message); }
   });
@@ -1735,7 +1782,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       const key = sstr((req.body || {}).key, 200).toLowerCase();
       const seoSites = await readSeoSites(db);
       if (!seoSites[key]) return bad(res, 'That website is not in the register yet.');
-      const out = await googleIndex(key, seoSites[key]);
+      const out = await googleIndex(key, seoSites[key], seoSites);
       const meta = await readMeta(db);
       const saved = (meta.keywords || {})[key] || [];
       out.keywordsSaved = saved;
