@@ -16220,7 +16220,7 @@
             await api('/gbp/config', { method: 'POST', body: body });
             st.saving = false;
             st.msg = 'Saved ' + mode + ' settings.';
-            await loadState();
+            await load(true);
         } catch (e) {
             st.saving = false;
             st.err = e.message;
@@ -16309,7 +16309,7 @@
             });
             st.posting = false;
             st.msg = '✅ ' + (r.message || 'Posted to GBP');
-            await loadState();
+            await load(true);
         } catch (e) {
             st.posting = false;
             st.err = e.message;
