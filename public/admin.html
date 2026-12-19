@@ -3564,6 +3564,10 @@
                                 <span class="ic">🗂</span>
                                 <span><b>Workspace of this site only</b><span>Access supplied, platform, people assigned and the notes for this website alone.</span></span>
                             </button>
+                            <button class="ws-menu-opt" onclick="wshopSiteOpen('gbp')">
+                                <span class="ic">📍</span>
+                                <span><b>GBP — Google Business Profile</b><span>Connect via Buffer, Make.com, or GBP API and publish posts directly.</span></span>
+                            </button>
                             <button class="ws-menu-opt" onclick="wshopSiteOpen('soon')">
                                 <span class="ic">⏳</span>
                                 <span><b>Coming soon</b><span>Reserved for the next module. Nothing is built here yet.</span></span>
@@ -14835,6 +14839,7 @@
         { id: 'workspace', label: '\ud83d\uddc2 Workspace' },
         { id: 'ecommerce', label: '\ud83d\uded2 E-commerce AI' },
         { id: 'otaccount', label: '\ud83d\udce6 OT Account' },
+        { id: 'gbp', label: '\ud83d\udccd GBP' },
         { id: 'soon', label: '\u23f3 Coming soon' }
     ];
 
@@ -14926,6 +14931,7 @@
                 : WS.siteView === 'google' ? googleHtml(s.key)
                     : WS.siteView === 'ecommerce' ? ecommerceHtml(s)
                     : WS.siteView === 'otaccount' ? otaccountHtml(s)
+                    : WS.siteView === 'gbp' ? gbpSectionHtml(s)
                     : WS.siteView === 'soon' ? soonHtml(s)
                         : processHtml(s.key);
         if (WS.siteView === 'google' || WS.siteView === 'workspace') ensureGoogle(s.key);
@@ -15856,7 +15862,6 @@
                 '<div class="ws-row" style="margin-top:12px;">' + engs + '</div>' +
             '</div>' +
             customersSectionHtml(s) +
-            gbpSectionHtml(s) +
             rankPagesHtml(s.key) +
             (s.notes ? '<div class="ws-card"><h3 class="ws-h3">\ud83d\uddd2 Notes for the manager</h3><div class="ws-site-notes">' + esc(s.notes) + '</div></div>' : '');
     }
