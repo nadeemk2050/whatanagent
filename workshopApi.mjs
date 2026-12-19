@@ -1614,11 +1614,26 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     const prodBase = `https://merchantapi.googleapis.com/products/v1/accounts/${idEnc}`;
 
     try {
-      const [acctRes, homeRes, issuesRes] = await Promise.allSettled([
+      let [acctRes, homeRes, issuesRes] = await Promise.allSettled([
         axios.get(acctBase, { headers: H, timeout: 15000 }),
         axios.get(`${acctBase}/homepage`, { headers: H, timeout: 15000 }),
         axios.get(`${acctBase}/issues`, { headers: H, timeout: 15000 })
       ]);
+
+      // New Merchant API requires one-time GCP project registration per Merchant Center account.
+      if (acctRes.status === 'rejected' && /not registered with the merchant account/i.test(gscError(acctRes.reason))) {
+        try {
+          await axios.post(`${acctBase}/developerRegistration:registerGcp`, { developerEmail: sa.client_email }, { headers: { ...H, 'Content-Type': 'application/json' }, timeout: 15000 });
+          [acctRes, homeRes, issuesRes] = await Promise.allSettled([
+            axios.get(acctBase, { headers: H, timeout: 15000 }),
+            axios.get(`${acctBase}/homepage`, { headers: H, timeout: 15000 }),
+            axios.get(`${acctBase}/issues`, { headers: H, timeout: 15000 })
+          ]);
+        } catch (regErr) {
+          out.error = 'Could not register GCP project with Merchant Center: ' + gscError(regErr);
+          return out;
+        }
+      }
 
       if (acctRes.status === 'rejected') {
         const msg = gscError(acctRes.reason);
