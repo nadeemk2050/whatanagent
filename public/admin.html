@@ -16169,8 +16169,8 @@
                     '<div class="ws-cred-field"><label for="wsGbpImgUrl">Image (URL, Device Upload, or Camera)</label>' +
                         '<input id="wsGbpImgUrl" type="url" value="' + esc(st.imgUrl || '') + '" placeholder="https://' + esc(key) + '/assets/og-image.png or upload below" oninput="wshopGbpImgInput(\'' + esc(key) + '\',this.value)">' +
                         '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">' +
-                            '<button type="button" class="ws-btn" style="padding:5px 10px;font-size:12px;" ' + (st.uploading ? 'disabled ' : '') + 'onclick="$(\'wsGbpFileInput\').click()">' + (st.uploading ? '⏳ Uploading…' : '📁 Upload from device') + '</button>' +
-                            '<button type="button" class="ws-btn" style="padding:5px 10px;font-size:12px;" ' + (st.uploading ? 'disabled ' : '') + 'onclick="$(\'wsGbpCamInput\').click()">📷 Take photo</button>' +
+                            '<button type="button" class="ws-btn" style="padding:5px 10px;font-size:12px;" ' + (st.uploading ? 'disabled ' : '') + 'onclick="document.getElementById(\'wsGbpFileInput\').click()">' + (st.uploading ? '⏳ Uploading…' : '📁 Upload from device') + '</button>' +
+                            '<button type="button" class="ws-btn" style="padding:5px 10px;font-size:12px;" ' + (st.uploading ? 'disabled ' : '') + 'onclick="document.getElementById(\'wsGbpCamInput\').click()">📷 Take photo</button>' +
                             (st.imgUrl ? '<button type="button" class="ws-btn" style="padding:5px 10px;font-size:12px;" onclick="wshopGbpClearImg(\'' + esc(key) + '\')">✖ Clear</button>' : '') +
                         '</div>' +
                         '<input id="wsGbpFileInput" type="file" accept="image/*" style="display:none;" onchange="wshopHandleGbpImage(this,\'' + esc(key) + '\')">' +
