@@ -845,9 +845,15 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         const s = seoSites[key] || {};
         const m = sites[key] || {};
         const eng = (Array.isArray(m.engineers) ? m.engineers : []).map(id => byId.get(id)).filter(Boolean).map(staffCard);
-        const envKeys = String(s.envVars || '').split(/\r?\n/)
-          .map(l => l.trim()).filter(l => l && !l.startsWith('#') && l.includes('='))
-          .map(l => l.slice(0, l.indexOf('=')).trim()).filter(Boolean);
+        const siteEnv = {};
+        for (const l of String(s.envVars || '').split(/\r?\n/)) {
+          const t = l.trim();
+          if (!t || t.startsWith('#') || !t.includes('=')) continue;
+          const idx = t.indexOf('=');
+          const ek = t.slice(0, idx).trim();
+          if (ek) siteEnv[ek] = t.slice(idx + 1).trim();
+        }
+        const envKeys = Object.keys(siteEnv);
         return {
           key,
           url: sstr(s.url || ('https://' + key), 300),
@@ -878,17 +884,17 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
           hasMetaToken: !!s.fbPageToken,
           gbp: {
             mode: ['buffer', 'make', 'direct'].includes(s.gbpMode) ? s.gbpMode : 'buffer',
-            bufferChannelId: sstr(s.gbpBufferChannelId, 120),
-            hasBufferToken: !!(s.gbpBufferToken || process.env.BUFFER_API_KEY),
-            bufferTokenSource: s.gbpBufferToken ? 'site' : (process.env.BUFFER_API_KEY ? 'env' : ''),
-            hasMakeWebhook: !!(s.gbpMakeWebhookUrl || process.env.MAKE_GBP_WEBHOOK_URL),
-            makeWebhookSource: s.gbpMakeWebhookUrl ? 'site' : (process.env.MAKE_GBP_WEBHOOK_URL ? 'env' : ''),
+            bufferChannelId: sstr(s.gbpBufferChannelId || siteEnv.BUFFER_CHANNEL_ID, 120),
+            hasBufferToken: !!(s.gbpBufferToken || siteEnv.BUFFER_API_KEY || process.env.BUFFER_API_KEY),
+            bufferTokenSource: (s.gbpBufferToken || siteEnv.BUFFER_API_KEY) ? 'site' : (process.env.BUFFER_API_KEY ? 'env' : ''),
+            hasMakeWebhook: !!(s.gbpMakeWebhookUrl || siteEnv.MAKE_GBP_WEBHOOK_URL || process.env.MAKE_GBP_WEBHOOK_URL),
+            makeWebhookSource: (s.gbpMakeWebhookUrl || siteEnv.MAKE_GBP_WEBHOOK_URL) ? 'site' : (process.env.MAKE_GBP_WEBHOOK_URL ? 'env' : ''),
             makeLocationId: sstr(s.gbpMakeLocationId, 120),
-            directAccountId: sstr(s.gbpDirectAccountId, 120),
-            directLocationId: sstr(s.gbpDirectLocationId, 120),
-            directClientId: sstr(s.gbpDirectClientId, 200) || (process.env.GBP_CLIENT_ID ? '(server .env)' : ''),
-            hasDirectSecret: !!(s.gbpDirectClientSecret || process.env.GBP_CLIENT_SECRET),
-            hasDirectRefreshToken: !!(s.gbpDirectRefreshToken || process.env.GBP_REFRESH_TOKEN),
+            directAccountId: sstr(s.gbpDirectAccountId || siteEnv.GBP_ACCOUNT_ID, 120),
+            directLocationId: sstr(s.gbpDirectLocationId || siteEnv.GBP_LOCATION_ID, 120),
+            directClientId: sstr(s.gbpDirectClientId || siteEnv.GBP_CLIENT_ID, 200) || (process.env.GBP_CLIENT_ID ? '(server .env)' : ''),
+            hasDirectSecret: !!(s.gbpDirectClientSecret || siteEnv.GBP_CLIENT_SECRET || process.env.GBP_CLIENT_SECRET),
+            hasDirectRefreshToken: !!(s.gbpDirectRefreshToken || siteEnv.GBP_REFRESH_TOKEN || process.env.GBP_REFRESH_TOKEN),
             posts: Array.isArray(s.gbpPosts) ? s.gbpPosts.slice(0, 10) : []
           },
           hasEnvVars: envKeys.length > 0,
@@ -2901,6 +2907,14 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
 
       const seoSites = await readSeoSites(db);
       const site = seoSites[key] || {};
+      const siteEnv = {};
+      for (const l of String(site.envVars || '').split(/\r?\n/)) {
+        const t = l.trim();
+        if (!t || t.startsWith('#') || !t.includes('=')) continue;
+        const idx = t.indexOf('=');
+        const ek = t.slice(0, idx).trim();
+        if (ek) siteEnv[ek] = t.slice(idx + 1).trim();
+      }
       const mode = ['buffer', 'make', 'direct'].includes(b.mode) ? b.mode : (['buffer', 'make', 'direct'].includes(site.gbpMode) ? site.gbpMode : 'buffer');
       const siteUrl = sstr(site.url || ('https://' + key), 300);
 
@@ -2908,8 +2922,8 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       let externalUrl = '';
 
       if (mode === 'buffer') {
-        const token = sstr(site.gbpBufferToken, 500).trim() || String(process.env.BUFFER_API_KEY || '').trim();
-        const channelId = sstr(site.gbpBufferChannelId, 120).trim();
+        const token = sstr(site.gbpBufferToken || siteEnv.BUFFER_API_KEY, 500).trim() || String(process.env.BUFFER_API_KEY || '').trim();
+        const channelId = sstr(site.gbpBufferChannelId || siteEnv.BUFFER_CHANNEL_ID, 120).trim();
         if (!token) return bad(res, 'Buffer API key is not configured. Add it in the Buffer tab or set BUFFER_API_KEY on the server.');
         if (!channelId) return bad(res, 'Buffer Channel ID is required for this website.');
 
