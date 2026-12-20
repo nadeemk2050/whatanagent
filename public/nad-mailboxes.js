@@ -81,6 +81,9 @@
       .nm-row.selected { border-left: 4px solid #0284c7; background: #e0f2fe; }
       .nm-view { padding: 20px; overflow-y: auto; max-height: 620px; }
       .nm-input { width: 100%; padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13.5px; box-sizing: border-box; font-family: inherit; }
+      .nm-pass-wrap { position: relative; display: flex; align-items: center; }
+      .nm-pass-wrap .nm-input { padding-right: 38px; }
+      .nm-eye { position: absolute; right: 8px; background: none; border: 0; cursor: pointer; font-size: 16px; color: #64748b; padding: 4px; line-height: 1; }
       .nm-badge { background: #0284c7; color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 800; }
       .nm-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
       .nm-table th, .nm-table td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e2e8f0; }
@@ -106,7 +109,10 @@
             <label style="font-size:12.5px;font-weight:700;color:#475569;">Email Address</label>
             <input id="nmLoginEmail" class="nm-input" type="email" value="info@alshaabalwaseem.com" required style="margin:4px 0 12px 0;">
             <label style="font-size:12.5px;font-weight:700;color:#475569;">Password</label>
-            <input id="nmLoginPass" class="nm-input" type="password" required style="margin:4px 0 16px 0;">
+            <div class="nm-pass-wrap" style="margin:4px 0 16px 0;">
+              <input id="nmLoginPass" class="nm-input" type="password" required>
+              <button type="button" class="nm-eye" onclick="nadMailTogglePass('nmLoginPass', this)" title="Show/Hide Password">👁️</button>
+            </div>
             <button class="nm-btn" type="submit" style="width:100%;padding:11px;">Sign In to NAD Mail Boxes</button>
             <div id="nmLoginErr" style="color:#dc2626;font-size:13px;margin-top:10px;">${esc(errMsg || '')}</div>
           </form>
@@ -174,7 +180,10 @@
           <form onsubmit="nadMailSaveMailbox(event)">
             <input id="nmNewEmail" class="nm-input" placeholder="name@alshaabalwaseem.com" required style="margin-bottom:8px;">
             <input id="nmNewName" class="nm-input" placeholder="Display Name (e.g. Sales)" required style="margin-bottom:8px;">
-            <input id="nmNewPass" class="nm-input" type="password" placeholder="Password (min 6 chars)" minlength="6" required style="margin-bottom:10px;">
+            <div class="nm-pass-wrap" style="margin-bottom:10px;">
+              <input id="nmNewPass" class="nm-input" type="password" placeholder="Password (min 6 chars)" minlength="6" required>
+              <button type="button" class="nm-eye" onclick="nadMailTogglePass('nmNewPass', this)" title="Show/Hide Password">👁️</button>
+            </div>
             <button class="nm-btn" type="submit">Save Mailbox to D1 Database</button>
             <span id="nmDbMsg" style="margin-left:10px;font-size:13px;"></span>
           </form>
@@ -239,8 +248,14 @@
         <div class="nm-card" style="width:100%;max-width:400px;">
           <h3 style="margin:0 0 12px 0;">🔑 Change Password</h3>
           <form onsubmit="nadMailChangePass(event)">
-            <input id="nmOldP" class="nm-input" type="password" placeholder="Current password" required style="margin-bottom:8px;">
-            <input id="nmNewP" class="nm-input" type="password" placeholder="New password (min 6 chars)" minlength="6" required style="margin-bottom:12px;">
+            <div class="nm-pass-wrap" style="margin-bottom:8px;">
+              <input id="nmOldP" class="nm-input" type="password" placeholder="Current password" required>
+              <button type="button" class="nm-eye" onclick="nadMailTogglePass('nmOldP', this)" title="Show/Hide Password">👁️</button>
+            </div>
+            <div class="nm-pass-wrap" style="margin-bottom:12px;">
+              <input id="nmNewP" class="nm-input" type="password" placeholder="New password (min 6 chars)" minlength="6" required>
+              <button type="button" class="nm-eye" onclick="nadMailTogglePass('nmNewP', this)" title="Show/Hide Password">👁️</button>
+            </div>
             <div style="display:flex;justify-content:flex-end;gap:8px;">
               <button type="button" class="nm-btn nm-btn-sec" onclick="document.getElementById('nmPassBg').style.display='none'">Cancel</button>
               <button class="nm-btn" type="submit">Update Password</button>
@@ -278,6 +293,14 @@
   }
 
   window.loadNadMailBoxes = function () { refreshData(''); };
+
+  window.nadMailTogglePass = function (inputId, btn) {
+    const inp = document.getElementById(inputId);
+    if (!inp) return;
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    if (btn) btn.textContent = show ? '🙈' : '👁️';
+  };
 
   window.nadMailLogin = async function (e) {
     e.preventDefault();
