@@ -829,9 +829,75 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     }
   }
 
+  const BACKLINK_TODOS_V1 = [
+    {
+      id: 'td-bl-reviews-sites',
+      text: 'Make review of our website in reviews.com type websites to get the backlink of our name in searches',
+      suggestion: 'Claim and complete official business profiles on trusted review platforms (Trustpilot, Sitejabber, Reviews.io, Google Business Profile, Clutch/G2 for B2B, ProvenExpert) with exact brand name, full NAP, and canonical website URL so brand-name searches show rich reviews and clean brand backlinks.'
+    },
+    {
+      id: 'td-bl-directories',
+      text: 'List business with exact NAP & website link on high-authority directories (Bing Places, Apple Business Connect, Yellow Pages, Crunchbase, Foursquare, local trade portals)',
+      suggestion: 'Consistent Name, Address, Phone, and domain across top directories strengthens Google trust, local map rankings, and branded search results.'
+    },
+    {
+      id: 'td-bl-social-profiles',
+      text: 'Optimize all official social & video profiles (LinkedIn, YouTube, Facebook, Instagram, Pinterest) with exact brand name & website link',
+      suggestion: 'Official social profiles frequently rank on page 1 for brand-name searches and pass strong entity & brand-authority signals to Google.'
+    },
+    {
+      id: 'td-bl-editorial-pr',
+      text: 'Publish press releases, founder interviews, and guest/partner articles linking to our brand name & key pages',
+      suggestion: 'Pitch local business/trade/beauty publications, supplier blogs, and chamber of commerce newsletters for authentic editorial mentions with branded anchor text.'
+    },
+    {
+      id: 'td-bl-partner-links',
+      text: 'Request official brand-link listings on supplier, manufacturer, and partner websites',
+      suggestion: 'Ask partner, manufacturer, or distributor websites to list your business under Authorized Retailers or Partners with a direct link to your domain.'
+    },
+    {
+      id: 'td-bl-qa-communities',
+      text: 'Answer real buyer questions on Quora, Reddit, and industry forums with helpful advice and natural brand/site citations',
+      suggestion: 'Google surfaces Reddit and Quora threads heavily in search results. Share genuinely useful answers (never spam) so your brand name appears in high-intent searches.'
+    },
+    {
+      id: 'td-bl-resource-guides',
+      text: 'Create 1-2 link-worthy resource guides (buying guide, authenticity checklist, or spec calculator) to earn natural backlinks',
+      suggestion: 'Helpful, original resources attract organic backlinks from bloggers, customers, and trade sites without risking penalties from low-quality link farms.'
+    }
+  ];
+
+  async function ensureBacklinkTodosSeeded(db, meta, keys) {
+    if (meta.backlinkTodosSeededV1) return meta;
+    const todos = { ...(meta.todos || {}) };
+    const now = Date.now();
+    for (const k of keys) {
+      const list = Array.isArray(todos[k]) ? todos[k].slice() : [];
+      const existingIds = new Set(list.map(t => t && t.id));
+      const existingTexts = new Set(list.map(t => String((t && t.text) || '').trim().toLowerCase()));
+      for (let i = BACKLINK_TODOS_V1.length - 1; i >= 0; i--) {
+        const tpl = BACKLINK_TODOS_V1[i];
+        if (existingIds.has(tpl.id) || existingTexts.has(tpl.text.toLowerCase())) continue;
+        list.unshift({
+          id: tpl.id,
+          text: tpl.text,
+          suggestion: tpl.suggestion,
+          by: 'workshop-cli',
+          byName: 'Workshop Engineer',
+          status: 'todo',
+          createdAt: now,
+          updatedAt: now
+        });
+      }
+      todos[k] = list.slice(0, 200);
+    }
+    await writeMeta(db, { todos, backlinkTodosSeededV1: now });
+    return { ...meta, todos, backlinkTodosSeededV1: now };
+  }
+
   // ---------------------------------------------------------------- state
   app.get(api + '/state', async (req, res) => {    try {
-      const meta = await readMeta(db);
+      let meta = await readMeta(db);
       const seoSites = await readSeoSites(db);
       const agents = await listAgents({ fresh: false });
       const byId = new Map(agents.map(a => [a.id, a]));
@@ -839,6 +905,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       const engineerIds = Array.isArray(meta.engineerIds) ? meta.engineerIds : [];
       const sites = { ...(meta.sites || {}) };
       const keys = Object.keys(seoSites);
+      meta = await ensureBacklinkTodosSeeded(db, meta, keys);
       for (const k of Object.keys(sites)) if (!seoSites[k]) delete sites[k]; // site removed in the SEO tab
 
       const list = keys.sort().map((key) => {
