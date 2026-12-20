@@ -3,7 +3,9 @@
    Connects directly to Cloudflare Worker + D1 (https://mail.alshaabalwaseem.com)
    ============================================================================ */
 (function () {
-  const MAIL_API = 'https://mail.alshaabalwaseem.com';
+  const MAIL_API_PRIMARY = 'https://mail.alshaabalwaseem.com';
+  const MAIL_API_FALLBACK = 'https://alshaab-mail.nadeemalsaham.workers.dev';
+  let MAIL_API = MAIL_API_PRIMARY;
   const TOKEN_KEY = 'nad_mail_bearer_token';
 
   let me = null;
@@ -35,7 +37,18 @@
     const headers = Object.assign({}, opts.headers || {});
     const tok = getToken();
     if (tok) headers['Authorization'] = 'Bearer ' + tok;
-    const res = await fetch(MAIL_API + path, Object.assign({}, opts, { headers }));
+    const reqOpts = Object.assign({}, opts, { headers });
+    let res;
+    try {
+      res = await fetch(MAIL_API + path, reqOpts);
+    } catch (netErr) {
+      if (MAIL_API !== MAIL_API_FALLBACK) {
+        MAIL_API = MAIL_API_FALLBACK;
+        res = await fetch(MAIL_API + path, reqOpts);
+      } else {
+        throw netErr;
+      }
+    }
     const data = await res.json().catch(function () { return {}; });
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     return data;
