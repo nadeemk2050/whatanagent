@@ -1,6 +1,6 @@
 // NAD Mail — offline-capable app shell cache.
 // Scoped to /mail (and /nad-mail) only, matching the commission-sw.js pattern.
-const CACHE = 'nad-mail-shell-v2';
+const CACHE = 'nad-mail-shell-v3';
 const SHELL = [
   '/mail',
   '/nad-mail.html',

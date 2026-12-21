@@ -925,6 +925,8 @@
   function renderList() {
     const c = document.getElementById('nmContent');
     if (!c) return;
+    const app = document.getElementById('nmApp');
+    if (app) app.classList.remove('in-reader');
     if (!emails.length) {
       const msg = searchQuery
         ? `No messages matching "${searchQuery}"`
@@ -996,14 +998,113 @@
     }
   }
 
+  function cleanEmailHtml(raw) {
+    let html = String(raw || '');
+    // Fix common UTF-8 NBSP (0xC2 0xA0) mis-decoded as Latin-1 ("Â ")
+    html = html.replace(/Â\u00a0/g, ' ').replace(/Â /g, ' ').replace(/\u00c2(?=\s|<|$)/g, '');
+    if (!/<meta[^>]+charset/i.test(html)) {
+      html = '<meta charset="utf-8">' + html;
+    }
+    return html;
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function renderAttachmentsHtml(m) {
+    const list = Array.isArray(m.attachments) ? m.attachments : [];
+    const hasCid = /src\s*=\s*["']?cid:/i.test(m.body_html || '');
+    if (!list.length && !hasCid) return '';
+    if (!list.length && hasCid) {
+      return `
+        <div class="nm-attach-notice">
+          📎 This email contains inline image(s) / attachment(s) referenced inside the message, but the <b>alshaab-mail</b> Worker does not currently store or return attachment files yet.
+        </div>
+      `;
+    }
+    const items = list.map((att, idx) => {
+      const name = att.filename || att.name || ('Attachment ' + (idx + 1));
+      const size = att.size ? formatBytes(att.size) : '';
+      const url = att.url || (att.download_url || '');
+      const hasContent = !!(att.content_base64 || att.data || att.content);
+      return `
+        <div class="nm-attach-chip">
+          <span class="nm-attach-icon">📎</span>
+          <span class="nm-attach-meta">
+            <span class="nm-attach-name">${esc(name)}</span>
+            ${size ? `<span class="nm-attach-size">${esc(size)}</span>` : ''}
+          </span>
+          ${(url || hasContent) ? `<button type="button" class="nm-btn-secondary nm-attach-btn" data-dl-att="${idx}">Open</button>` : ''}
+        </div>
+      `;
+    }).join('');
+    return `<div class="nm-attach-bar"><div class="nm-attach-title">Attachments (${list.length})</div><div class="nm-attach-list">${items}</div></div>`;
+  }
+
+  function downloadAttachment(att) {
+    if (!att) return;
+    const name = att.filename || att.name || 'attachment';
+    const mime = att.content_type || att.mime_type || att.type || 'application/octet-stream';
+    if (att.url || att.download_url) {
+      const u = att.url || att.download_url;
+      window.open(u.startsWith('http') ? u : (MAIL_API + u), '_blank', 'noopener');
+      return;
+    }
+    const b64 = att.content_base64 || att.data || att.content || '';
+    if (!b64) {
+      showToast('Attachment file is not available from server');
+      return;
+    }
+    try {
+      const bin = atob(String(b64).replace(/^data:[^;]+;base64,/, ''));
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      const blob = new Blob([arr], { type: mime });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    } catch (err) {
+      showToast('Could not open attachment: ' + err.message);
+    }
+  }
+
   function renderReader(m) {
     const c = document.getElementById('nmContent');
     if (!c) return;
+    const app = document.getElementById('nmApp');
+    if (app) app.classList.add('in-reader');
+
     const fromLabel = senderShort(m.from_addr);
     const fullDate = m.received_at ? new Date(m.received_at).toLocaleString() : '';
-    const bodyHtml = m.body_html
-      ? `<iframe id="nmMailFrame" sandbox="allow-same-origin" class="nm-reader-iframe" srcdoc="${esc(m.body_html)}"></iframe>`
-      : `<pre class="nm-reader-pre">${esc(m.body_text || '')}</pre>`;
+
+    let rawHtml = m.body_html || '';
+    // Resolve cid: inline images if server provides matching attachments with content_id + base64/url
+    if (rawHtml && Array.isArray(m.attachments)) {
+      m.attachments.forEach((att) => {
+        const cid = (att.content_id || att.cid || '').replace(/[<>]/g, '');
+        if (!cid) return;
+        const mime = att.content_type || att.mime_type || 'image/png';
+        const src = att.url
+          ? (att.url.startsWith('http') ? att.url : MAIL_API + att.url)
+          : (att.content_base64 ? `data:${mime};base64,${String(att.content_base64).replace(/^data:[^;]+;base64,/, '')}` : '');
+        if (src) {
+          rawHtml = rawHtml.split('cid:' + cid).join(src);
+        }
+      });
+    }
+
+    const bodyHtml = rawHtml
+      ? `<iframe id="nmMailFrame" sandbox="allow-same-origin" class="nm-reader-iframe" srcdoc="${esc(cleanEmailHtml(rawHtml))}"></iframe>`
+      : `<pre class="nm-reader-pre">${esc(String(m.body_text || '').replace(/Â\u00a0/g, ' ').replace(/Â /g, ' '))}</pre>`;
 
     c.innerHTML = `
       <div class="nm-reader">
@@ -1018,6 +1119,7 @@
             <div class="nm-reader-to">to ${esc(m.to_addr)}</div>
           </div>
         </div>
+        ${renderAttachmentsHtml(m)}
         <div class="nm-reader-body">${bodyHtml}</div>
         <div class="nm-reader-actions">
           <button type="button" id="nmReplyBtn" class="nm-btn-secondary">${ICONS.reply} Reply</button>
@@ -1027,12 +1129,25 @@
       </div>
     `;
 
+    c.querySelectorAll('[data-dl-att]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-dl-att'));
+        downloadAttachment((m.attachments || [])[idx]);
+      });
+    });
+
     // Auto-height sandboxed iframe nicely
     const frame = document.getElementById('nmMailFrame');
     if (frame) {
       frame.addEventListener('load', () => {
         try {
-          const h = frame.contentWindow.document.documentElement.scrollHeight;
+          const doc = frame.contentWindow.document;
+          // Hide ugly broken-image icon for unresolved cid: images inside the body
+          doc.querySelectorAll('img[src^="cid:"]').forEach((img) => {
+            img.alt = img.alt || '[inline image unavailable]';
+            img.style.display = 'none';
+          });
+          const h = doc.documentElement.scrollHeight;
           if (h > 200) frame.style.height = Math.min(h + 24, 1400) + 'px';
         } catch (_) {}
       });
