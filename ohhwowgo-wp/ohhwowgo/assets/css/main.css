@@ -1045,4 +1045,48 @@ body.admin-bar .seller-card { top: 112px; }
 	.ad-slider-controls { justify-content: center; }
 	.ad-slide .card-art { aspect-ratio: 4 / 3; }
 	.home-latest-head > .btn { display: none; }
+
+	/* Compact single-line horizontal scrolling for bottom intro section on mobile */
+	.home-intro { padding: 18px 0 16px; }
+	.home-intro-grid { gap: 12px; }
+	.home-intro .eyebrow { margin-bottom: 4px; font-size: 0.68rem; }
+	.home-intro .intro-title { font-size: 1.18rem; line-height: 1.25; margin: 0 0 6px; }
+	.home-intro .lead { font-size: 0.86rem; line-height: 1.45; margin: 0 0 12px; }
+	.home-intro .hero-actions {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		scrollbar-width: none;
+		gap: 8px;
+		margin-top: 10px;
+		padding-bottom: 2px;
+		-webkit-overflow-scrolling: touch;
+	}
+	.home-intro .hero-actions::-webkit-scrollbar { display: none; }
+	.home-intro .hero-actions .btn { width: auto; flex: 0 0 auto; white-space: nowrap; min-height: 38px; padding: 8px 14px; font-size: 0.82rem; }
+	.home-intro .trust-strip {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		scrollbar-width: none;
+		justify-content: flex-start;
+		gap: 6px;
+		margin-top: 10px;
+		padding-bottom: 2px;
+		-webkit-overflow-scrolling: touch;
+	}
+	.home-intro .trust-strip::-webkit-scrollbar { display: none; }
+	.home-intro .trust-strip span { flex: 0 0 auto; white-space: nowrap; font-size: 0.74rem; padding: 5px 10px; }
+	.home-intro .stats {
+		display: flex;
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		scrollbar-width: none;
+		gap: 8px;
+		margin-top: 0;
+		padding-bottom: 2px;
+		-webkit-overflow-scrolling: touch;
+	}
+	.home-intro .stats::-webkit-scrollbar { display: none; }
+	.home-intro .stat { flex: 0 0 auto; min-width: 112px; padding: 10px 12px; }
+	.home-intro .stat strong { font-size: 1.1rem; }
+	.home-intro .stat span { font-size: 0.72rem; white-space: nowrap; }
 }
