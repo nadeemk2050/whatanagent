@@ -3572,6 +3572,10 @@
                                 <span class="ic">📍</span>
                                 <span><b>GBP — Google Business Profile</b><span>Connect via Buffer, Make.com, or GBP API and publish posts directly.</span></span>
                             </button>
+                            <button class="ws-menu-opt" onclick="wshopSiteOpen('ads')">
+                                <span class="ic">📢</span>
+                                <span><b>Google Ads Studio</b><span>Live API v19 stats, AI campaign builder, RSA preview, CSV export &amp; PAUSED push.</span></span>
+                            </button>
                             <button class="ws-menu-opt" onclick="wshopSiteOpen('soon')">
                                 <span class="ic">⏳</span>
                                 <span><b>Coming soon</b><span>Reserved for the next module. Nothing is built here yet.</span></span>
@@ -16899,25 +16903,83 @@
         return head + kpiCard + destCard + acctIssuesCard + topIssuesCard + prodCard;
     }
 
-    /* ---------------- \ud83d\udce2 Google Ads ---------------- */
+    /* ---------------- \ud83d\udce2 Google Ads Studio ---------------- */
+    function adsState(key) {
+        WS.ads = WS.ads || {};
+        if (!WS.ads[key]) {
+            WS.ads[key] = { tab: 'overview', loading: false, data: null, error: '', at: 0, projects: [], projLoaded: false, draft: null, generating: false, saving: false, pushing: false, msg: '', msgKind: '' };
+        }
+        return WS.ads[key];
+    }
+
+    function adsDefaultDraft(s) {
+        var key = s ? s.key : '';
+        var name = (s && s.name) || key || 'Store';
+        var url = (s && s.url) || (key ? ('https://' + key) : '');
+        var isBL = key === 'brandloversofficialpk.com';
+        return {
+            id: '',
+            key: key,
+            name: isBL ? 'Brand Lovers — High-Intent Search PK' : (name + ' — Search Campaign'),
+            type: 'SEARCH',
+            objective: 'SALES',
+            dailyBudget: isBL ? 3000 : 2000,
+            currency: 'PKR',
+            bidStrategy: 'MAXIMIZE_CONVERSIONS',
+            locations: ['Pakistan'],
+            languages: ['English'],
+            landingUrl: url,
+            brief: isBL
+                ? 'Promote authentic branded fragrances, skincare, and beauty products across Pakistan with fast nationwide delivery and cash on delivery.'
+                : 'Promote top-selling products with clear pricing, trust signals, and fast delivery.',
+            adGroups: [],
+            negativeKeywords: [],
+            sitelinks: [],
+            callouts: [],
+            checklist: [],
+            status: 'draft'
+        };
+    }
+
     function ensureAds(key) {
         if (!key) return;
-        WS.ads = WS.ads || {};
-        var st = WS.ads[key];
-        if (st && st.loading) return;
-        if (st && st.at && Date.now() - st.at < 300000) return;
+        var st = adsState(key);
+        if (!st.projLoaded && !st.projLoading) loadAdsProjects(key);
+        if (st.loading) return;
+        if (st.at && Date.now() - st.at < 300000) return;
         runAds(key);
     }
 
+    async function loadAdsProjects(key) {
+        var st = adsState(key);
+        st.projLoading = true;
+        try {
+            var r = await api('/google/ads/projects?key=' + encodeURIComponent(key));
+            st.projects = Array.isArray(r.projects) ? r.projects : [];
+            st.projLoaded = true;
+        } catch (e) {
+            st.projects = st.projects || [];
+        } finally {
+            st.projLoading = false;
+        }
+        if (WS.siteView === 'ads' && WS.siteKey === key) renderSitePage();
+    }
+
     async function runAds(key) {
-        WS.ads = WS.ads || {};
-        WS.ads[key] = { loading: true, data: (WS.ads[key] || {}).data || null };
+        var st = adsState(key);
+        st.loading = true;
+        st.error = '';
         if (WS.siteView === 'ads') renderSitePage();
         try {
             var data = await api('/google/ads', { method: 'POST', body: { key: key } });
-            WS.ads[key] = { data: data, at: Date.now(), loading: false, error: '' };
+            st.data = data;
+            st.at = Date.now();
+            st.loading = false;
+            st.error = '';
         } catch (e) {
-            WS.ads[key] = { loading: false, error: e.message, at: Date.now() };
+            st.loading = false;
+            st.error = e.message;
+            st.at = Date.now();
         }
         if (WS.siteView === 'ads') renderSitePage();
     }
@@ -16941,67 +17003,440 @@
         }
     }
 
+    function adsSwitchTab(key, tab) {
+        var st = adsState(key);
+        st.tab = tab;
+        if (tab === 'projects' && !st.projLoaded) loadAdsProjects(key);
+        if (tab === 'builder' && !st.draft) st.draft = adsDefaultDraft(siteByKey(key));
+        if (WS.siteView === 'ads' && WS.siteKey === key) renderSitePage();
+    }
+
+    function adsReadDraftFromForm(key) {
+        var st = adsState(key);
+        var d = st.draft || adsDefaultDraft(siteByKey(key));
+        var g = function (id) { var el = $(id); return el ? el.value : null; };
+        var v;
+        if ((v = g('wsAdsDraftName')) !== null) d.name = v.trim();
+        if ((v = g('wsAdsDraftType')) !== null) d.type = v;
+        if ((v = g('wsAdsDraftObj')) !== null) d.objective = v;
+        if ((v = g('wsAdsDraftBudget')) !== null) d.dailyBudget = Math.max(0, Number(v) || 0);
+        if ((v = g('wsAdsDraftCurrency')) !== null) d.currency = v.trim().toUpperCase() || 'PKR';
+        if ((v = g('wsAdsDraftBid')) !== null) d.bidStrategy = v;
+        if ((v = g('wsAdsDraftUrl')) !== null) d.landingUrl = v.trim();
+        if ((v = g('wsAdsDraftLocs')) !== null) d.locations = v.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+        if ((v = g('wsAdsDraftBrief')) !== null) d.brief = v.trim();
+        if ((v = g('wsAdsDraftNeg')) !== null) d.negativeKeywords = v.split(/[\n,]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+        if ((v = g('wsAdsDraftCallouts')) !== null) d.callouts = v.split(/[\n,]+/).map(function (x) { return x.trim().slice(0, 25); }).filter(Boolean);
+
+        // Read editable ad groups if rendered
+        if (Array.isArray(d.adGroups) && d.adGroups.length) {
+            d.adGroups = d.adGroups.map(function (ag, idx) {
+                var nameEl = $('wsAdsAgName_' + idx);
+                var kwEl = $('wsAdsAgKw_' + idx);
+                var hlEl = $('wsAdsAgHl_' + idx);
+                var descEl = $('wsAdsAgDesc_' + idx);
+                if (nameEl) ag.name = nameEl.value.trim() || ('Ad Group ' + (idx + 1));
+                if (kwEl) {
+                    ag.keywords = kwEl.value.split('\n').map(function (line) {
+                        var t = line.trim();
+                        if (!t) return null;
+                        if (t.charAt(0) === '[' && t.charAt(t.length - 1) === ']') return { text: t.slice(1, -1).trim(), matchType: 'EXACT' };
+                        if (t.charAt(0) === '"' && t.charAt(t.length - 1) === '"') return { text: t.slice(1, -1).trim(), matchType: 'PHRASE' };
+                        return { text: t, matchType: 'BROAD' };
+                    }).filter(Boolean);
+                }
+                if (hlEl) ag.headlines = hlEl.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 15);
+                if (descEl) ag.descriptions = descEl.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 4);
+                return ag;
+            });
+        }
+        st.draft = d;
+        return d;
+    }
+
+    function adsAddLocChip(key, loc) {
+        var el = $('wsAdsDraftLocs');
+        if (!el) return;
+        var list = el.value.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+        if (list.indexOf(loc) === -1) list.push(loc);
+        el.value = list.join(', ');
+    }
+
+    function adsAddAdGroup(key) {
+        var d = adsReadDraftFromForm(key);
+        d.adGroups = d.adGroups || [];
+        d.adGroups.push({ name: 'Ad Group ' + (d.adGroups.length + 1), theme: '', keywords: [], headlines: [], descriptions: [] });
+        renderSitePage();
+    }
+
+    function adsRemoveAdGroup(key, idx) {
+        var d = adsReadDraftFromForm(key);
+        d.adGroups.splice(idx, 1);
+        renderSitePage();
+    }
+
+    function adsNewDraft(key) {
+        var st = adsState(key);
+        st.draft = adsDefaultDraft(siteByKey(key));
+        st.tab = 'builder';
+        st.msg = '';
+        renderSitePage();
+    }
+
+    function adsLoadProject(key, id) {
+        var st = adsState(key);
+        var found = (st.projects || []).filter(function (p) { return p && p.id === id; })[0];
+        if (!found) return;
+        st.draft = JSON.parse(JSON.stringify(found));
+        st.tab = 'builder';
+        st.msg = 'Loaded "' + (found.name || 'campaign') + '" into editor.';
+        st.msgKind = 'ok';
+        renderSitePage();
+    }
+
+    async function adsGenerate(key) {
+        var st = adsState(key);
+        var d = adsReadDraftFromForm(key);
+        st.generating = true;
+        st.msg = 'Generating Google Ads blueprint with AI…';
+        st.msgKind = '';
+        renderSitePage();
+        try {
+            var r = await api('/google/ads/generate', { method: 'POST', body: Object.assign({ key: key }, d) });
+            st.draft = r.project;
+            st.msg = '✅ Blueprint generated using ' + (r.model || 'AI') + '. Review, edit, and save or export below.';
+            st.msgKind = 'ok';
+        } catch (e) {
+            st.msg = '⚠️ ' + e.message;
+            st.msgKind = 'warn';
+        } finally {
+            st.generating = false;
+            renderSitePage();
+        }
+    }
+
+    async function adsSaveProject(key) {
+        var st = adsState(key);
+        var d = adsReadDraftFromForm(key);
+        if (!d.name) { st.msg = '⚠️ Enter a campaign name first.'; st.msgKind = 'warn'; renderSitePage(); return; }
+        st.saving = true;
+        st.msg = 'Saving campaign project…';
+        st.msgKind = '';
+        renderSitePage();
+        try {
+            var r = await api('/google/ads/projects', { method: 'POST', body: { key: key, project: d } });
+            st.draft = r.project;
+            st.projects = r.projects || [];
+            st.projLoaded = true;
+            st.msg = '✅ Saved project "' + r.project.name + '".';
+            st.msgKind = 'ok';
+        } catch (e) {
+            st.msg = '⚠️ Could not save: ' + e.message;
+            st.msgKind = 'warn';
+        } finally {
+            st.saving = false;
+            renderSitePage();
+        }
+    }
+
+    async function adsDeleteProject(key, id) {
+        if (!confirm('Delete this saved Google Ads project?')) return;
+        var st = adsState(key);
+        try {
+            var r = await api('/google/ads/projects/delete', { method: 'POST', body: { key: key, id: id } });
+            st.projects = r.projects || [];
+            if (st.draft && st.draft.id === id) st.draft = adsDefaultDraft(siteByKey(key));
+            st.msg = 'Project deleted.';
+            st.msgKind = 'ok';
+        } catch (e) {
+            st.msg = '⚠️ ' + e.message;
+            st.msgKind = 'warn';
+        }
+        renderSitePage();
+    }
+
+    async function adsExportCsv(key, id) {
+        var st = adsState(key);
+        var proj = id ? (st.projects || []).filter(function (p) { return p && p.id === id; })[0] : adsReadDraftFromForm(key);
+        if (!proj) return;
+        try {
+            var r = await api('/google/ads/export-csv', { method: 'POST', body: { project: proj } });
+            var blob = new Blob([r.csv || ''], { type: 'text/csv;charset=utf-8;' });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = r.filename || 'google-ads-campaign.csv';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            st.msg = '📥 Exported ' + (r.filename || 'CSV') + ' — ready for Google Ads Editor import.';
+            st.msgKind = 'ok';
+        } catch (e) {
+            st.msg = '⚠️ CSV export failed: ' + e.message;
+            st.msgKind = 'warn';
+        }
+        renderSitePage();
+    }
+
+    async function adsPushCampaign(key) {
+        var st = adsState(key);
+        var d = adsReadDraftFromForm(key);
+        if (!confirm('Create "' + d.name + '" in Google Ads?\n\nIt will be created in PAUSED status so zero money is spent until you review and enable it.')) return;
+        st.pushing = true;
+        st.msg = 'Pushing PAUSED campaign to Google Ads API v19…';
+        st.msgKind = '';
+        renderSitePage();
+        try {
+            var r = await api('/google/ads/push', { method: 'POST', body: { key: key, project: d } });
+            st.draft = r.project;
+            st.projects = r.projects || st.projects;
+            st.msg = '🚀 Created PAUSED campaign in Google Ads (ID ' + (r.campaignId || '—') + '). Review it in Google Ads before enabling.';
+            st.msgKind = 'ok';
+            st.at = 0; // force refresh on overview
+        } catch (e) {
+            st.msg = '⚠️ Push failed: ' + e.message;
+            st.msgKind = 'warn';
+        } finally {
+            st.pushing = false;
+            renderSitePage();
+        }
+    }
+
+    function adsFormatKwLines(keywords) {
+        return (keywords || []).map(function (k) {
+            if (!k || !k.text) return '';
+            var mt = String(k.matchType || 'PHRASE').toUpperCase();
+            if (mt === 'EXACT') return '[' + k.text + ']';
+            if (mt === 'PHRASE') return '"' + k.text + '"';
+            return k.text;
+        }).filter(Boolean).join('\n');
+    }
+
     function adsHtml(s) {
         var key = s.key;
-        var st = (WS.ads || {})[key] || {};
+        var st = adsState(key);
         var d = st.data || {};
+        var tab = st.tab || 'overview';
         var cid = s.googleAdsCustomerId || d.customerId || '';
         var mid = s.googleAdsLoginCustomerId || d.loginCustomerId || '';
+        var srcs = d.credentialSources || {};
+
+        var subTabBtn = function (id, label, badge) {
+            return '<button type="button" class="ws-tab' + (tab === id ? ' active' : '') + '" onclick="wshopAdsTab(\'' + esc(key) + '\',\'' + id + '\')">' +
+                esc(label) + (badge ? ' <span class="ws-sec-n">' + esc(badge) + '</span>' : '') +
+            '</button>';
+        };
 
         var head = '<div class="ws-card">' +
-                '<div class="ws-row" style="justify-content:space-between;align-items:flex-start;gap:12px;">' +
+                '<div class="ws-row" style="justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">' +
                     '<div style="flex:1;min-width:240px;">' +
-                        '<h3 class="ws-h3">\ud83d\udce2 Google Ads</h3>' +
-                        '<p class="ws-hint" style="margin:6px 0 0 0;">Live campaign spend, clicks, conversions, and status from Google Ads API v19.</p>' +
+                        '<h3 class="ws-h3">\ud83d\udce2 Google Ads Studio</h3>' +
+                        '<p class="ws-hint" style="margin:6px 0 0 0;">Live Google Ads API v19 stats, AI campaign architect, RSA preview, Google Ads Editor CSV export, and safe PAUSED campaign push for <b>' + esc(s.name || key) + '</b>.</p>' +
                     '</div>' +
-                    '<button class="ws-btn dark" onclick="wshopAdsRun(\'' + esc(key) + '\')">' + (st.loading ? '\u23f3 Reading\u2026' : '\u21bb Refresh') + '</button>' +
+                    '<div class="ws-row" style="gap:8px;flex-wrap:wrap;">' +
+                        '<span class="ws-pill ' + (d.connected ? 'ok' : 'warn') + '">' + (d.connected ? 'API Connected' : (d.hasDevToken ? 'Pending Access' : 'Setup Needed')) + '</span>' +
+                        '<button class="ws-btn dark" onclick="wshopAdsRun(\'' + esc(key) + '\')">' + (st.loading ? '\u23f3 Reading\u2026' : '\u21bb Refresh') + '</button>' +
+                    '</div>' +
                 '</div>' +
-                '<div class="ws-row" style="margin-top:12px;gap:8px;align-items:center;flex-wrap:wrap;">' +
-                    '<input id="wsAdsCustomerId" class="ws-input" style="max-width:190px;" type="text" value="' + esc(cid) + '" placeholder="Customer ID (10 digits)">' +
-                    '<input id="wsAdsLoginId" class="ws-input" style="max-width:180px;" type="text" value="' + esc(mid) + '" placeholder="MCC ID (optional)">' +
-                    '<input id="wsAdsDevToken" class="ws-input" style="max-width:220px;" type="password" value="" placeholder="' + (s.hasGoogleAdsDevToken ? 'Dev Token saved' : 'Developer Token') + '" autocomplete="new-password">' +
-                    '<button class="ws-btn" onclick="wshopAdsSave(\'' + esc(key) + '\')">\ud83d\udcbe Save &amp; Connect</button>' +
+                '<div class="ws-tabs" style="margin:14px 0 0 0;">' +
+                    subTabBtn('overview', '\ud83d\udcca Overview & Connect', d.campaigns && d.campaigns.length ? String(d.campaigns.length) : '') +
+                    subTabBtn('builder', '\u2728 Campaign Builder', '') +
+                    subTabBtn('projects', '\ud83d\udcc1 Saved Projects', (st.projects || []).length ? String(st.projects.length) : '') +
                 '</div>' +
+                (st.msg ? '<div class="ws-fact ' + (st.msgKind === 'warn' ? 'warn' : '') + '" style="margin-top:12px;">' + esc(st.msg) + '</div>' : '') +
             '</div>';
 
-        if (st.loading) return head + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\udce2</div><b>Reading Google Ads\u2026</b></div></div>';
-        if (st.error) return head + '<div class="ws-card"><div class="ws-fact warn">\u26a0\ufe0f ' + esc(st.error) + '</div></div>';
-        if (!st.data) return head + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\udce2</div><b>Not loaded yet</b><div style="margin-top:6px;">Enter your Customer ID and Developer Token, then click Save &amp; Connect.</div></div></div>';
+        /* -------- SUB-TAB 1: OVERVIEW & CONNECT -------- */
+        if (tab === 'overview') {
+            var credBadges = [
+                cid ? '<span class="ws-pill ok">Customer ID: ' + esc(cid) + (srcs.customerId ? ' (' + esc(srcs.customerId) + ')' : '') + '</span>' : '<span class="ws-pill warn">Customer ID missing</span>',
+                mid ? '<span class="ws-pill ok">MCC: ' + esc(mid) + (srcs.loginCustomerId ? ' (' + esc(srcs.loginCustomerId) + ')' : '') + '</span>' : '',
+                (d.hasDevToken || s.hasGoogleAdsDevToken) ? '<span class="ws-pill ok">Dev Token: saved' + (srcs.devToken ? ' (' + esc(srcs.devToken) + ')' : '') + '</span>' : '<span class="ws-pill warn">Dev Token missing</span>',
+                d.serviceAccount ? '<span class="ws-pill ok">SA: ' + esc(d.serviceAccount) + '</span>' : ''
+            ].filter(Boolean).join(' ');
 
-        if (!d.connected) {
-            return head + '<div class="ws-card">' +
-                '<h3 class="ws-h3">Connection needed</h3>' +
-                '<div class="ws-fact warn" style="margin-top:10px;">\u26a0\ufe0f ' + esc(d.error || 'Not connected yet.') + '</div>' +
-                (d.serviceAccount ? '<p class="ws-hint" style="margin-top:10px;">Workshop service account: <b>' + esc(d.serviceAccount) + '</b><br>' +
-                    '1. GCP Console \u2192 Enable <b>Google Ads API</b>.<br>' +
-                    '2. Google Ads \u2192 Admin \u2192 Access and security \u2192 Add <b>' + esc(d.serviceAccount) + '</b>.<br>' +
-                    '3. Google Ads Manager (MCC) \u2192 Tools \u2192 API Center \u2192 copy <b>Developer Token</b>.</p>' : '') +
-            '</div>';
+            var credCard = '<div class="ws-card">' +
+                    '<h3 class="ws-h3">Credentials &amp; Env Detection</h3>' +
+                    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">' + credBadges + '</div>' +
+                    '<div class="ws-row" style="margin-top:12px;gap:8px;align-items:center;flex-wrap:wrap;">' +
+                        '<input id="wsAdsCustomerId" class="ws-input" style="max-width:190px;" type="text" value="' + esc(cid) + '" placeholder="Customer ID (10 digits)">' +
+                        '<input id="wsAdsLoginId" class="ws-input" style="max-width:180px;" type="text" value="' + esc(mid) + '" placeholder="MCC ID (optional)">' +
+                        '<input id="wsAdsDevToken" class="ws-input" style="max-width:220px;" type="password" value="" placeholder="' + ((d.hasDevToken || s.hasGoogleAdsDevToken) ? 'Dev Token saved' : 'Developer Token') + '" autocomplete="new-password">' +
+                        '<button class="ws-btn" onclick="wshopAdsSave(\'' + esc(key) + '\')">\ud83d\udcbe Save &amp; Connect</button>' +
+                        '<button class="ws-btn dark" onclick="wshopAdsTab(\'' + esc(key) + '\',\'builder\')">\u2728 Build New Campaign</button>' +
+                    '</div>' +
+                '</div>';
+
+            if (st.loading) return head + credCard + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\udce2</div><b>Reading Google Ads\u2026</b></div></div>';
+            if (st.error) return head + credCard + '<div class="ws-card"><div class="ws-fact warn">\u26a0\ufe0f ' + esc(st.error) + '</div></div>';
+            if (!st.data) return head + credCard + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\udce2</div><b>Not loaded yet</b><div style="margin-top:6px;">Enter your Customer ID and Developer Token, then click Save &amp; Connect — or open Campaign Builder to plan a campaign right away.</div></div></div>';
+
+            if (!d.connected) {
+                return head + credCard + '<div class="ws-card">' +
+                    '<h3 class="ws-h3">Connection needed for live API stats</h3>' +
+                    '<div class="ws-fact warn" style="margin-top:10px;">\u26a0\ufe0f ' + esc(d.error || 'Not connected yet.') + '</div>' +
+                    '<p class="ws-hint" style="margin-top:10px;">You can still use <b>\u2728 Campaign Builder</b> and <b>Export Google Ads Editor CSV</b> right now even before API access is enabled.</p>' +
+                    (d.serviceAccount ? '<p class="ws-hint" style="margin-top:8px;">Workshop service account: <b>' + esc(d.serviceAccount) + '</b><br>' +
+                        '1. GCP Console \u2192 Enable <b>Google Ads API</b>.<br>' +
+                        '2. Google Ads \u2192 Admin \u2192 Access and security \u2192 Add <b>' + esc(d.serviceAccount) + '</b>.<br>' +
+                        '3. Google Ads Manager (MCC) \u2192 Tools \u2192 API Center \u2192 copy <b>Developer Token</b>.</p>' : '') +
+                '</div>';
+            }
+
+            var acct = d.account || {};
+            var sum = d.summary || {};
+            var cur = acct.currency || 'PKR';
+            var kpis = '<div class="ws-card">' +
+                    '<h3 class="ws-h3">' + esc(acct.name || s.name || key) + ' <span class="ws-sec-n">ID ' + esc(d.customerId) + ' \u00b7 ' + esc(cur) + '</span></h3>' +
+                    '<div class="ws-kpis" style="margin-top:12px;">' +
+                        googleKpi('30d Spend', cur + ' ' + Number(sum.spend || 0).toFixed(0)) +
+                        googleKpi('Impressions', sum.impressions || 0) +
+                        googleKpi('Clicks', sum.clicks || 0) +
+                        googleKpi('CTR', Number(sum.ctr || 0).toFixed(2) + '%') +
+                        googleKpi('Conversions', Number(sum.conversions || 0).toFixed(1)) +
+                        googleKpi('Conv. Value', cur + ' ' + Number(sum.conversionsValue || 0).toFixed(0)) +
+                    '</div>' +
+                '</div>';
+
+            var campCard = '<div class="ws-card"><h3 class="ws-h3">Live Campaigns (Last 30 days) <span class="ws-sec-n">' + (d.campaigns || []).length + '</span></h3>' +
+                ((d.campaigns || []).length ? '<div class="ws-list" style="margin-top:10px;">' + d.campaigns.map(function (c) {
+                    return '<div class="ws-li"><span><b>' + esc(c.name) + '</b> \u00b7 ' + esc(c.channel) + ' (' + esc(c.status) + ')</span>' +
+                        '<span>' + esc(cur) + ' ' + Number(c.spend || 0).toFixed(0) + ' spend \u00b7 ' + c.clicks + ' clicks \u00b7 ' + Number(c.conversions || 0).toFixed(1) + ' conv</span></div>';
+                }).join('') + '</div>' : '<p class="ws-hint" style="margin-top:10px;">No campaigns with activity in the last 30 days.</p>') +
+                '</div>';
+
+            return head + credCard + kpis + campCard;
         }
 
-        var acct = d.account || {};
-        var sum = d.summary || {};
-        var cur = acct.currency || 'PKR';
-        var kpis = '<div class="ws-card">' +
-                '<h3 class="ws-h3">' + esc(acct.name || s.name || key) + ' <span class="ws-sec-n">ID ' + esc(d.customerId) + ' \u00b7 ' + esc(cur) + '</span></h3>' +
-                '<div class="ws-kpis" style="margin-top:12px;">' +
-                    googleKpi('30d Spend', cur + ' ' + Number(sum.spend || 0).toFixed(0)) +
-                    googleKpi('Impressions', sum.impressions || 0) +
-                    googleKpi('Clicks', sum.clicks || 0) +
-                    googleKpi('CTR', Number(sum.ctr || 0).toFixed(2) + '%') +
-                    googleKpi('Conversions', Number(sum.conversions || 0).toFixed(1)) +
-                    googleKpi('Conv. Value', cur + ' ' + Number(sum.conversionsValue || 0).toFixed(0)) +
+        /* -------- SUB-TAB 2: CAMPAIGN BUILDER -------- */
+        if (tab === 'builder') {
+            var dr = st.draft || adsDefaultDraft(s);
+            st.draft = dr;
+            var agHtml = (dr.adGroups || []).map(function (ag, idx) {
+                var hlCount = (ag.headlines || []).length;
+                var descCount = (ag.descriptions || []).length;
+                var previewUrl = dr.landingUrl || s.url || ('https://' + key);
+                var pH = (ag.headlines || []).slice(0, 3).join(' | ') || 'Your Headline Here';
+                var pD = (ag.descriptions || []).slice(0, 2).join(' ') || 'Your responsive search ad description preview will appear here.';
+                return '<div class="ws-cred-box" style="margin-top:12px;">' +
+                    '<div class="ws-row" style="justify-content:space-between;align-items:center;gap:8px;">' +
+                        '<div style="flex:1;min-width:200px;"><label style="font-size:12px;font-weight:700;color:#475569;">Ad Group #' + (idx + 1) + ' Name</label><input id="wsAdsAgName_' + idx + '" class="ws-input" value="' + esc(ag.name || '') + '"></div>' +
+                        '<button type="button" class="ws-btn sm" onclick="wshopAdsRemoveAg(\'' + esc(key) + '\',' + idx + ')">Remove</button>' +
+                    '</div>' +
+                    (ag.theme ? '<div class="ws-hint" style="margin-top:4px;">Theme: ' + esc(ag.theme) + '</div>' : '') +
+                    '<div style="margin-top:10px;padding:12px;border-radius:10px;background:#fff;border:1px solid #e2e8f0;">' +
+                        '<div style="font-size:11px;color:#64748b;font-weight:700;">LIVE GOOGLE SEARCH AD PREVIEW</div>' +
+                        '<div style="font-size:12px;color:#0f172a;margin-top:4px;"><span style="font-weight:800;margin-right:6px;">Sponsored</span>' + esc(previewUrl) + '</div>' +
+                        '<div style="font-size:17px;color:#1a0dab;font-weight:600;margin-top:2px;">' + esc(pH) + '</div>' +
+                        '<div style="font-size:13px;color:#4d5156;margin-top:2px;">' + esc(pD) + '</div>' +
+                    '</div>' +
+                    '<div class="ws-cred-grid" style="margin-top:10px;">' +
+                        '<div class="ws-cred-field"><label>Keywords (one per line: [exact], "phrase", broad)</label><textarea id="wsAdsAgKw_' + idx + '" class="ws-input" rows="5">' + esc(adsFormatKwLines(ag.keywords)) + '</textarea></div>' +
+                        '<div class="ws-cred-field"><label>Headlines (' + hlCount + '/15, max 30 chars each)</label><textarea id="wsAdsAgHl_' + idx + '" class="ws-input" rows="5">' + esc((ag.headlines || []).join('\n')) + '</textarea></div>' +
+                    '</div>' +
+                    '<div class="ws-cred-field" style="margin-top:8px;"><label>Descriptions (' + descCount + '/4, max 90 chars each)</label><textarea id="wsAdsAgDesc_' + idx + '" class="ws-input" rows="3">' + esc((ag.descriptions || []).join('\n')) + '</textarea></div>' +
+                '</div>';
+            }).join('');
+
+            var assetsHtml = ((dr.sitelinks && dr.sitelinks.length) || (dr.checklist && dr.checklist.length)) ? (
+                '<div class="ws-card">' +
+                    '<h3 class="ws-h3">Sitelinks &amp; Launch Checklist</h3>' +
+                    ((dr.sitelinks && dr.sitelinks.length) ? '<div class="ws-list" style="margin-top:10px;">' + dr.sitelinks.map(function (sl) {
+                        return '<div class="ws-li"><span><b>' + esc(sl.text) + '</b> \u00b7 ' + esc(sl.desc1 || '') + ' ' + esc(sl.desc2 || '') + '</span><span class="ws-hint">' + esc(sl.url || '') + '</span></div>';
+                    }).join('') + '</div>' : '') +
+                    ((dr.checklist && dr.checklist.length) ? '<div style="margin-top:12px;"><strong style="font-size:12px;color:#475569;text-transform:uppercase;">Launch Checklist</strong><ul style="margin:6px 0 0 18px;font-size:13px;color:#334155;">' + dr.checklist.map(function (c) { return '<li style="margin-bottom:4px;">' + esc(c) + '</li>'; }).join('') + '</ul></div>' : '') +
+                '</div>'
+            ) : '';
+
+            return head +
+                '<div class="ws-card">' +
+                    '<div class="ws-row" style="justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">' +
+                        '<h3 class="ws-h3">Campaign Brief &amp; Setup</h3>' +
+                        '<div class="ws-row" style="gap:6px;flex-wrap:wrap;">' +
+                            '<button type="button" class="ws-btn sm" onclick="wshopAdsNewDraft(\'' + esc(key) + '\')">+ New Draft</button>' +
+                            '<button type="button" class="ws-btn dark" ' + (st.generating ? 'disabled ' : '') + 'onclick="wshopAdsGen(\'' + esc(key) + '\')">' + (st.generating ? '\u23f3 Generating\u2026' : '\u2728 Generate Blueprint with AI') + '</button>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="ws-cred-grid" style="margin-top:12px;">' +
+                        '<div class="ws-cred-field"><label>Campaign Name</label><input id="wsAdsDraftName" class="ws-input" value="' + esc(dr.name || '') + '"></div>' +
+                        '<div class="ws-cred-field"><label>Landing Page URL</label><input id="wsAdsDraftUrl" class="ws-input" type="url" value="' + esc(dr.landingUrl || s.url || '') + '"></div>' +
+                        '<div class="ws-cred-field"><label>Campaign Type</label><select id="wsAdsDraftType" class="ws-select">' +
+                            '<option value="SEARCH"' + (dr.type === 'SEARCH' ? ' selected' : '') + '>Search</option>' +
+                            '<option value="SHOPPING"' + (dr.type === 'SHOPPING' ? ' selected' : '') + '>Shopping</option>' +
+                            '<option value="PERFORMANCE_MAX"' + (dr.type === 'PERFORMANCE_MAX' ? ' selected' : '') + '>Performance Max</option>' +
+                            '<option value="DEMAND_GEN"' + (dr.type === 'DEMAND_GEN' ? ' selected' : '') + '>Demand Gen</option>' +
+                        '</select></div>' +
+                        '<div class="ws-cred-field"><label>Objective</label><select id="wsAdsDraftObj" class="ws-select">' +
+                            '<option value="SALES"' + (dr.objective === 'SALES' ? ' selected' : '') + '>Sales / Conversions</option>' +
+                            '<option value="LEADS"' + (dr.objective === 'LEADS' ? ' selected' : '') + '>Leads / WhatsApp</option>' +
+                            '<option value="TRAFFIC"' + (dr.objective === 'TRAFFIC' ? ' selected' : '') + '>Website Traffic</option>' +
+                        '</select></div>' +
+                        '<div class="ws-cred-field"><label>Daily Budget</label><div style="display:flex;gap:6px;"><select id="wsAdsDraftCurrency" class="ws-select" style="max-width:90px;"><option value="PKR"' + (dr.currency === 'PKR' ? ' selected' : '') + '>PKR</option><option value="USD"' + (dr.currency === 'USD' ? ' selected' : '') + '>USD</option><option value="AED"' + (dr.currency === 'AED' ? ' selected' : '') + '>AED</option><option value="OMR"' + (dr.currency === 'OMR' ? ' selected' : '') + '>OMR</option></select><input id="wsAdsDraftBudget" class="ws-input" type="number" min="0" value="' + esc(dr.dailyBudget || 3000) + '"></div></div>' +
+                        '<div class="ws-cred-field"><label>Bid Strategy</label><select id="wsAdsDraftBid" class="ws-select">' +
+                            '<option value="MAXIMIZE_CONVERSIONS"' + (dr.bidStrategy === 'MAXIMIZE_CONVERSIONS' ? ' selected' : '') + '>Maximize Conversions</option>' +
+                            '<option value="TARGET_ROAS"' + (dr.bidStrategy === 'TARGET_ROAS' ? ' selected' : '') + '>Target ROAS</option>' +
+                            '<option value="TARGET_CPA"' + (dr.bidStrategy === 'TARGET_CPA' ? ' selected' : '') + '>Target CPA</option>' +
+                            '<option value="MAXIMIZE_CLICKS"' + (dr.bidStrategy === 'MAXIMIZE_CLICKS' ? ' selected' : '') + '>Maximize Clicks</option>' +
+                            '<option value="MANUAL_CPC"' + (dr.bidStrategy === 'MANUAL_CPC' ? ' selected' : '') + '>Manual CPC</option>' +
+                        '</select></div>' +
+                        '<div class="ws-cred-field" style="grid-column:1 / -1;"><label>Target Locations (comma-separated)</label>' +
+                            '<input id="wsAdsDraftLocs" class="ws-input" value="' + esc((dr.locations || ['Pakistan']).join(', ')) + '">' +
+                            '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">' +
+                                ['Pakistan', 'Karachi', 'Lahore', 'Islamabad', 'Rawalpindi', 'Faisalabad'].map(function (c) {
+                                    return '<button type="button" class="ws-btn sm" onclick="wshopAdsAddLoc(\'' + esc(key) + '\',\'' + c + '\')">+ ' + c + '</button>';
+                                }).join('') +
+                            '</div>' +
+                        '</div>' +
+                        '<div class="ws-cred-field" style="grid-column:1 / -1;"><label>Products / Offer / Campaign Brief</label><textarea id="wsAdsDraftBrief" class="ws-input" rows="3" placeholder="Describe what you want to promote, USPs, pricing, delivery, or target audience...">' + esc(dr.brief || '') + '</textarea></div>' +
+                    '</div>' +
+                    '<div class="ws-row" style="margin-top:14px;gap:8px;flex-wrap:wrap;">' +
+                        '<button type="button" class="ws-btn" ' + (st.saving ? 'disabled ' : '') + 'onclick="wshopAdsSaveProj(\'' + esc(key) + '\')">' + (st.saving ? 'Saving\u2026' : '\ud83d\udcbe Save Project') + '</button>' +
+                        '<button type="button" class="ws-btn dark" onclick="wshopAdsExportCsv(\'' + esc(key) + '\',\'\')">\ud83d\udce5 Export Google Ads Editor CSV</button>' +
+                        '<button type="button" class="ws-btn" style="background:#0f766e;color:#fff;border-color:#0f766e;" ' + (st.pushing ? 'disabled ' : '') + 'onclick="wshopAdsPush(\'' + esc(key) + '\')">' + (st.pushing ? 'Pushing\u2026' : '\ud83d\ude80 Push to Google Ads (PAUSED)') + '</button>' +
+                    '</div>' +
                 '</div>' +
-            '</div>';
+                '<div class="ws-card">' +
+                    '<div class="ws-row" style="justify-content:space-between;align-items:center;gap:8px;">' +
+                        '<h3 class="ws-h3">Ad Groups, Keywords &amp; Responsive Search Ads <span class="ws-sec-n">' + (dr.adGroups || []).length + '</span></h3>' +
+                        '<button type="button" class="ws-btn sm" onclick="wshopAdsAddAg(\'' + esc(key) + '\')">+ Add Ad Group</button>' +
+                    '</div>' +
+                    (agHtml || '<p class="ws-hint" style="margin-top:10px;">Click <b>\u2728 Generate Blueprint with AI</b> above to auto-build ad groups, high-intent keywords, and policy-safe RSA copy, or click <b>+ Add Ad Group</b> to build manually.</p>') +
+                    '<div class="ws-cred-grid" style="margin-top:14px;">' +
+                        '<div class="ws-cred-field"><label>Negative Keywords (one per line or comma-separated)</label><textarea id="wsAdsDraftNeg" class="ws-input" rows="3" placeholder="free, cheap, job, wholesale, pdf">' + esc((dr.negativeKeywords || []).join('\n')) + '</textarea></div>' +
+                        '<div class="ws-cred-field"><label>Callout Extensions (max 25 chars each)</label><textarea id="wsAdsDraftCallouts" class="ws-input" rows="3" placeholder="Cash On Delivery, Fast Shipping PK">' + esc((dr.callouts || []).join('\n')) + '</textarea></div>' +
+                    '</div>' +
+                '</div>' +
+                assetsHtml;
+        }
 
-        var campCard = '<div class="ws-card"><h3 class="ws-h3">Campaigns (Last 30 days) <span class="ws-sec-n">' + (d.campaigns || []).length + '</span></h3>' +
-            ((d.campaigns || []).length ? '<div class="ws-list" style="margin-top:10px;">' + d.campaigns.map(function (c) {
-                return '<div class="ws-li"><span><b>' + esc(c.name) + '</b> \u00b7 ' + esc(c.channel) + ' (' + esc(c.status) + ')</span>' +
-                    '<span>' + esc(cur) + ' ' + Number(c.spend || 0).toFixed(0) + ' spend \u00b7 ' + c.clicks + ' clicks \u00b7 ' + Number(c.conversions || 0).toFixed(1) + ' conv</span></div>';
-            }).join('') + '</div>' : '<p class="ws-hint" style="margin-top:10px;">No campaigns with activity in the last 30 days.</p>') +
-            '</div>';
+        /* -------- SUB-TAB 3: SAVED PROJECTS -------- */
+        var list = st.projects || [];
+        var projCard = '<div class="ws-card">' +
+            '<div class="ws-row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<h3 class="ws-h3">Saved Campaign Projects <span class="ws-sec-n">' + list.length + '</span></h3>' +
+                '<button type="button" class="ws-btn dark" onclick="wshopAdsNewDraft(\'' + esc(key) + '\')">+ New Campaign Project</button>' +
+            '</div>' +
+            (list.length ? '<div style="display:grid;gap:10px;margin-top:12px;">' + list.map(function (p) {
+                return '<div class="ws-cred-box" style="margin-top:0;">' +
+                    '<div class="ws-row" style="justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">' +
+                        '<div>' +
+                            '<b>' + esc(p.name) + '</b> ' +
+                            '<span class="ws-pill ' + (p.status === 'pushed' ? 'ok' : '') + '">' + esc(p.status || 'draft') + '</span>' +
+                            (p.googleCampaignId ? ' <span class="ws-pill ok">Ads ID ' + esc(p.googleCampaignId) + '</span>' : '') +
+                            '<div class="ws-hint" style="margin-top:4px;">' + esc(p.type) + ' \u00b7 ' + esc(p.currency || 'PKR') + ' ' + Number(p.dailyBudget || 0) + '/day \u00b7 ' + (p.adGroups || []).length + ' ad groups \u00b7 ' + (p.negativeKeywords || []).length + ' negatives</div>' +
+                        '</div>' +
+                        '<div class="ws-row" style="gap:6px;flex-wrap:wrap;">' +
+                            '<button type="button" class="ws-btn sm" onclick="wshopAdsLoadProj(\'' + esc(key) + '\',\'' + esc(p.id) + '\')">Edit</button>' +
+                            '<button type="button" class="ws-btn sm dark" onclick="wshopAdsExportCsv(\'' + esc(key) + '\',\'' + esc(p.id) + '\')">CSV</button>' +
+                            '<button type="button" class="ws-btn sm" onclick="wshopAdsDelProj(\'' + esc(key) + '\',\'' + esc(p.id) + '\')">Delete</button>' +
+                        '</div>' +
+                    '</div>' +
+                '</div>';
+            }).join('') + '</div>' : '<p class="ws-hint" style="margin-top:10px;">No saved campaign projects yet. Open <b>\u2728 Campaign Builder</b> to create your first campaign.</p>') +
+        '</div>';
 
-        return head + kpis + campCard;
+        return head + projCard;
     }
 
     function rankRow(name, right) {
@@ -17279,6 +17714,17 @@
     window.wshopMerchantSaveId = saveMerchantId;
     window.wshopAdsRun = runAds;
     window.wshopAdsSave = saveAdsConfig;
+    window.wshopAdsTab = adsSwitchTab;
+    window.wshopAdsAddLoc = adsAddLocChip;
+    window.wshopAdsAddAg = adsAddAdGroup;
+    window.wshopAdsRemoveAg = adsRemoveAdGroup;
+    window.wshopAdsNewDraft = adsNewDraft;
+    window.wshopAdsLoadProj = adsLoadProject;
+    window.wshopAdsGen = adsGenerate;
+    window.wshopAdsSaveProj = adsSaveProject;
+    window.wshopAdsDelProj = adsDeleteProject;
+    window.wshopAdsExportCsv = adsExportCsv;
+    window.wshopAdsPush = adsPushCampaign;
     window.wshopSaveKeywords = saveKeywords;
     window.wshopToggleSection = toggleSection;
     window.wshopTogglePage = togglePage;

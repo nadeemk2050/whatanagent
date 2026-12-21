@@ -36,6 +36,9 @@ import crypto from 'node:crypto';
 import { attachAgentsDb, listAgents, getAgent, createAgent } from './agentsStore.mjs';
 import { runSerpAudit } from './serpAudit.mjs';
 import { saveNames as saveAppNames, saveMany as saveManyAppNames } from './appNames.mjs';
+import { orderParts, cacheStats, cachedTokensFrom, logCacheShape, stableFingerprint } from './promptCache.mjs';
+import { QWEN_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, resolveDeepSeek, deepseekFetchExtras } from './aiProviders.mjs';
+import { recordAiCall } from './aiTracker.mjs';
 
 const WORKSHOP = 'websitesWorkshop';
 const SEO = 'seoAgent';
@@ -1863,20 +1866,56 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     } catch (e) { bad(res, e.message); }
   });
 
+  function resolveAdsCreds(key, site) {
+    const siteEnv = parseSiteEnvMap(site && site.envVars);
+    const pick = (siteVal, envVal, procVal, fallbackVal = '') => {
+      if (siteVal) return { val: siteVal, source: 'workshop' };
+      if (envVal) return { val: envVal, source: 'site .env' };
+      if (procVal) return { val: procVal, source: 'server .env' };
+      if (fallbackVal) return { val: fallbackVal, source: 'default' };
+      return { val: '', source: '' };
+    };
+    const cidPick = pick(
+      sstr(site && site.googleAdsCustomerId, 40).replace(/\D/g, ''),
+      sstr(siteEnv.GOOGLE_ADS_CUSTOMER_ID, 40).replace(/\D/g, ''),
+      sstr(process.env.GOOGLE_ADS_CUSTOMER_ID || (key === 'brandloversofficialpk.com' ? process.env.BRANDLOVERS_ADS_CUSTOMER_ID : ''), 40).replace(/\D/g, ''),
+      key === 'brandloversofficialpk.com' ? '3055957776' : ''
+    );
+    const midPick = pick(
+      sstr(site && site.googleAdsLoginCustomerId, 40).replace(/\D/g, ''),
+      sstr(siteEnv.GOOGLE_ADS_LOGIN_CUSTOMER_ID, 40).replace(/\D/g, ''),
+      sstr(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID, 40).replace(/\D/g, '')
+    );
+    const tokPick = pick(
+      sstr(site && site.googleAdsDevToken, 200).trim(),
+      sstr(siteEnv.GOOGLE_ADS_DEV_TOKEN, 200).trim(),
+      sstr(process.env.GOOGLE_ADS_DEV_TOKEN, 200).trim()
+    );
+    return {
+      customerId: cidPick.val,
+      loginCustomerId: midPick.val,
+      devToken: tokPick.val,
+      sources: {
+        customerId: cidPick.source,
+        loginCustomerId: midPick.source,
+        devToken: tokPick.source
+      }
+    };
+  }
+
   /**
    * Read Google Ads account & last-30-days campaign performance via Google Ads API v19.
    */
   async function googleAds(key, site, seoSites) {
-    const siteEnv = parseSiteEnvMap(site && site.envVars);
-    const customerId = sstr((site && site.googleAdsCustomerId) || siteEnv.GOOGLE_ADS_CUSTOMER_ID || (key === 'brandloversofficialpk.com' ? (process.env.BRANDLOVERS_ADS_CUSTOMER_ID || '3055957776') : '') || process.env.GOOGLE_ADS_CUSTOMER_ID || '', 40).replace(/\D/g, '');
-    const loginCustomerId = sstr((site && site.googleAdsLoginCustomerId) || siteEnv.GOOGLE_ADS_LOGIN_CUSTOMER_ID || process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID || '', 40).replace(/\D/g, '');
-    const devToken = sstr((site && site.googleAdsDevToken) || siteEnv.GOOGLE_ADS_DEV_TOKEN || process.env.GOOGLE_ADS_DEV_TOKEN || '', 200).trim();
+    const creds = resolveAdsCreds(key, site);
+    const { customerId, loginCustomerId, devToken } = creds;
 
     const out = {
       ok: true,
       customerId,
       loginCustomerId,
       hasDevToken: !!devToken,
+      credentialSources: creds.sources,
       connected: false,
       serviceAccount: '',
       account: null,
@@ -2032,6 +2071,406 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       await writeMeta(db, { sites });
       res.json({ ok: true, key, googleAdsCustomerId, googleAdsLoginCustomerId });
     } catch (e) { bad(res, e.message); }
+  });
+
+  // ---- Google Ads Campaign Projects / Builder ----
+  const GADS_SYSTEM_RULES = [
+    'You are a senior Google Ads performance marketer and campaign architect.',
+    'Always return ONLY valid JSON matching the exact schema requested, with no markdown fences and no extra prose.',
+    'Google Ads strict character limits: every headline MUST be <= 30 characters; every description MUST be <= 90 characters; every callout <= 25 characters; every sitelink text <= 25 characters; every sitelink desc1/desc2 <= 35 characters.',
+    'Avoid exclamation marks in headlines, avoid ALL CAPS shouting, avoid unverifiable claims like #1 or guaranteed.',
+    'Include high-intent commercial keywords separated into logical ad groups with match types (EXACT, PHRASE, or BROAD).',
+    'Include strong negative keywords to prevent wasted spend on irrelevant searches (e.g. free, cheap, job, wholesale, pdf, diy, fake, replica when inappropriate).'
+  ].join('\n');
+
+  let gadsShapeLogged = false;
+
+  const clampStr = (v, max) => sstr(String(v == null ? '' : v).replace(/\s+/g, ' ').trim(), max);
+  const sanitizeAdsList = (arr, maxItems, maxLen) => (Array.isArray(arr) ? arr : [])
+    .map(x => clampStr(x, maxLen))
+    .filter(Boolean)
+    .slice(0, maxItems);
+
+  const normalizeAdsProject = (raw, fallbackKey = '') => {
+    const p = raw && typeof raw === 'object' ? raw : {};
+    const id = clampStr(p.id || ('gads_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex')), 80);
+    const adGroups = (Array.isArray(p.adGroups) ? p.adGroups : []).slice(0, 10).map(g => ({
+      name: clampStr(g && g.name, 80) || 'Main Ad Group',
+      theme: clampStr(g && g.theme, 120),
+      keywords: (Array.isArray(g && g.keywords) ? g.keywords : []).slice(0, 40).map(k => {
+        if (typeof k === 'string') return { text: clampStr(k, 80), matchType: 'PHRASE' };
+        const mt = String((k && k.matchType) || 'PHRASE').toUpperCase();
+        return {
+          text: clampStr(k && k.text, 80),
+          matchType: ['EXACT', 'PHRASE', 'BROAD'].includes(mt) ? mt : 'PHRASE'
+        };
+      }).filter(k => k.text),
+      headlines: sanitizeAdsList(g && g.headlines, 15, 30),
+      descriptions: sanitizeAdsList(g && g.descriptions, 4, 90)
+    }));
+    const sitelinks = (Array.isArray(p.sitelinks) ? p.sitelinks : []).slice(0, 8).map(sl => ({
+      text: clampStr(sl && sl.text, 25),
+      desc1: clampStr(sl && sl.desc1, 35),
+      desc2: clampStr(sl && sl.desc2, 35),
+      url: clampStr(sl && sl.url, 300)
+    })).filter(sl => sl.text);
+    return {
+      id,
+      key: clampStr(p.key || fallbackKey, 200).toLowerCase(),
+      name: clampStr(p.name || 'New Google Ads Campaign', 120),
+      type: ['SEARCH', 'SHOPPING', 'PERFORMANCE_MAX', 'DEMAND_GEN'].includes(String(p.type || '').toUpperCase())
+        ? String(p.type).toUpperCase()
+        : 'SEARCH',
+      objective: clampStr(p.objective || 'SALES', 40).toUpperCase(),
+      dailyBudget: Math.max(0, Number(p.dailyBudget) || 0),
+      currency: clampStr(p.currency || 'PKR', 10).toUpperCase(),
+      bidStrategy: clampStr(p.bidStrategy || 'MAXIMIZE_CONVERSIONS', 60).toUpperCase(),
+      locations: sanitizeAdsList(p.locations, 15, 60),
+      languages: sanitizeAdsList(p.languages, 6, 30),
+      landingUrl: clampStr(p.landingUrl, 300),
+      brief: clampStr(p.brief, 1200),
+      adGroups,
+      negativeKeywords: sanitizeAdsList(p.negativeKeywords, 60, 80),
+      sitelinks,
+      callouts: sanitizeAdsList(p.callouts, 12, 25),
+      checklist: sanitizeAdsList(p.checklist, 15, 200),
+      status: ['draft', 'ready', 'pushed', 'live'].includes(String(p.status || '').toLowerCase())
+        ? String(p.status).toLowerCase()
+        : 'draft',
+      googleCampaignId: clampStr(p.googleCampaignId, 60),
+      googleCampaignResource: clampStr(p.googleCampaignResource, 200),
+      updatedAt: Date.now(),
+      createdAt: Number(p.createdAt) || Date.now()
+    };
+  };
+
+  app.get(api + '/google/ads/projects', async (req, res) => {
+    try {
+      const key = sstr((req.query || {}).key, 200).toLowerCase();
+      if (!key) return bad(res, 'Website key is required');
+      const meta = await readMeta(db);
+      const list = ((meta.adsProjects || {})[key] || []).slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      res.json({ ok: true, key, projects: list });
+    } catch (e) { bad(res, e.message); }
+  });
+
+  app.post(api + '/google/ads/projects', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key || (b.project && b.project.key), 200).toLowerCase();
+      if (!key) return bad(res, 'Website key is required');
+      const proj = normalizeAdsProject(b.project || b, key);
+      const meta = await readMeta(db);
+      const adsProjects = { ...(meta.adsProjects || {}) };
+      const existing = Array.isArray(adsProjects[key]) ? adsProjects[key].slice() : [];
+      const idx = existing.findIndex(x => x && x.id === proj.id);
+      if (idx >= 0) {
+        proj.createdAt = existing[idx].createdAt || proj.createdAt;
+        existing[idx] = proj;
+      } else {
+        existing.unshift(proj);
+      }
+      adsProjects[key] = existing.slice(0, 40);
+      await writeMeta(db, { adsProjects });
+      res.json({ ok: true, key, project: proj, projects: adsProjects[key] });
+    } catch (e) { bad(res, e.message); }
+  });
+
+  app.post(api + '/google/ads/projects/delete', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const id = sstr(b.id, 80);
+      if (!key || !id) return bad(res, 'key and id are required');
+      const meta = await readMeta(db);
+      const adsProjects = { ...(meta.adsProjects || {}) };
+      const existing = Array.isArray(adsProjects[key]) ? adsProjects[key] : [];
+      adsProjects[key] = existing.filter(x => x && x.id !== id);
+      await writeMeta(db, { adsProjects });
+      res.json({ ok: true, key, projects: adsProjects[key] });
+    } catch (e) { bad(res, e.message); }
+  });
+
+  app.post(api + '/google/ads/generate', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      if (!key) return bad(res, 'Website key is required');
+      const seoSites = await readSeoSites(db);
+      const site = seoSites[key] || { key, name: key, url: 'https://' + key };
+
+      const qwenKey = String(process.env.QWEN_API_KEY || process.env.DASHSCOPE_API_KEY || '').trim();
+      const qwenBase = String(process.env.QWEN_BASE_URL || DASHSCOPE_COMPAT_BASE).replace(/\/+$/, '');
+      let provider = 'qwen';
+      let model = QWEN_TEXT_MODEL;
+      let baseUrl = qwenBase;
+      let apiKey = qwenKey;
+      if (!apiKey) {
+        const ds = resolveDeepSeek({});
+        if (ds && ds.key) {
+          provider = ds.provider || 'deepseek';
+          model = ds.model;
+          baseUrl = ds.base;
+          apiKey = ds.key;
+        }
+      }
+      if (!apiKey) {
+        return res.status(503).json({ ok: false, error: 'No AI text key configured on the server (set QWEN_API_KEY or DEEPSEEK_API_KEY).' });
+      }
+
+      const siteContext = [
+        `Website: ${site.name || key} (${site.url || 'https://' + key})`,
+        `Domain key: ${key}`,
+        `Platform: ${site.platform || 'e-commerce storefront'}`
+      ].join('\n');
+
+      const campaignRequest = [
+        `Campaign Name: ${clampStr(b.name || (site.name || key) + ' Campaign', 120)}`,
+        `Campaign Type: ${clampStr(b.type || 'SEARCH', 40)}`,
+        `Objective: ${clampStr(b.objective || 'SALES', 40)}`,
+        `Daily Budget: ${clampStr(b.currency || 'PKR', 10)} ${Number(b.dailyBudget) || 3000}`,
+        `Bid Strategy: ${clampStr(b.bidStrategy || 'MAXIMIZE_CONVERSIONS', 60)}`,
+        `Target Locations: ${(Array.isArray(b.locations) && b.locations.length ? b.locations.join(', ') : 'Pakistan')}`,
+        `Languages: ${(Array.isArray(b.languages) && b.languages.length ? b.languages.join(', ') : 'English')}`,
+        `Landing URL: ${clampStr(b.landingUrl || site.url || ('https://' + key), 300)}`,
+        `Products / Offer / Brief: ${clampStr(b.brief || 'Promote best-selling authentic products with nationwide delivery and cash on delivery where applicable.', 1000)}`,
+        '',
+        'Return JSON with this exact shape:',
+        '{',
+        '  "name": "string",',
+        '  "adGroups": [{ "name": "string", "theme": "string", "keywords": [{ "text": "string", "matchType": "EXACT|PHRASE|BROAD" }], "headlines": ["<=30 chars"], "descriptions": ["<=90 chars"] }],',
+        '  "negativeKeywords": ["string"],',
+        '  "sitelinks": [{ "text": "<=25 chars", "desc1": "<=35 chars", "desc2": "<=35 chars", "url": "https://..." }],',
+        '  "callouts": ["<=25 chars"],',
+        '  "checklist": ["concise launch step"]',
+        '}',
+        'Generate 2 to 3 focused ad groups, 8 to 12 keywords per ad group, 8 to 10 headlines per ad group, 3 to 4 descriptions per ad group, 15 negative keywords, 4 sitelinks, 6 callouts, and 5 launch checklist steps.'
+      ].join('\n');
+
+      const stable = [GADS_SYSTEM_RULES];
+      const semi = [siteContext];
+      const volatile = [campaignRequest];
+      const systemPrompt = orderParts({ stable, semi: [], volatile: [] });
+      const userPrompt = orderParts({ stable: [], semi, volatile });
+
+      if (!gadsShapeLogged) {
+        logCacheShape('workshop-google-ads', cacheStats({ stable, semi, volatile }), stableFingerprint(stable));
+        gadsShapeLogged = true;
+      }
+
+      const body = {
+        model,
+        max_tokens: 1800,
+        temperature: 0.4,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt }
+        ],
+        ...(provider !== 'qwen' ? deepseekFetchExtras(baseUrl) : {})
+      };
+
+      const aiRes = await axios.post(`${baseUrl}/chat/completions`, body, {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        timeout: 45000
+      });
+
+      const data = aiRes.data || {};
+      const usage = data.usage || {};
+      const rawText = String((((data.choices || [])[0] || {}).message || {}).content || '').trim();
+      const cached = cachedTokensFrom(data);
+
+      recordAiCall({
+        provider,
+        model,
+        area: 'Workshop Google Ads Builder',
+        tokensIn: Number(usage.prompt_tokens) || 0,
+        tokensOut: Number(usage.completion_tokens) || 0,
+        cachedTokens: cached,
+        prompt: userPrompt,
+        response: rawText,
+        status: 'success'
+      });
+
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) return bad(res, 'AI returned an unexpected format. Please try generating again.');
+      let parsed;
+      try { parsed = JSON.parse(jsonMatch[0]); } catch (e) { return bad(res, 'Could not parse AI blueprint JSON. Please retry.'); }
+
+      const project = normalizeAdsProject({
+        id: b.id,
+        key,
+        name: parsed.name || b.name,
+        type: b.type || 'SEARCH',
+        objective: b.objective || 'SALES',
+        dailyBudget: Number(b.dailyBudget) || 3000,
+        currency: b.currency || 'PKR',
+        bidStrategy: b.bidStrategy || 'MAXIMIZE_CONVERSIONS',
+        locations: Array.isArray(b.locations) && b.locations.length ? b.locations : ['Pakistan'],
+        languages: Array.isArray(b.languages) && b.languages.length ? b.languages : ['English'],
+        landingUrl: b.landingUrl || site.url || ('https://' + key),
+        brief: b.brief || '',
+        adGroups: parsed.adGroups,
+        negativeKeywords: parsed.negativeKeywords,
+        sitelinks: parsed.sitelinks,
+        callouts: parsed.callouts,
+        checklist: parsed.checklist,
+        status: 'ready'
+      }, key);
+
+      res.json({ ok: true, key, model, project });
+    } catch (e) {
+      bad(res, gscError(e));
+    }
+  });
+
+  app.post(api + '/google/ads/export-csv', async (req, res) => {
+    try {
+      const p = normalizeAdsProject((req.body || {}).project || req.body || {});
+      const csvEsc = (v) => {
+        const s = String(v == null ? '' : v);
+        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const cols = [
+        'Campaign', 'Campaign Daily Budget', 'Campaign Type', 'Bid Strategy Type',
+        'Campaign Status', 'Ad Group', 'Ad Group Status', 'Keyword', 'Criterion Type',
+        'Final URL',
+        'Headline 1', 'Headline 2', 'Headline 3', 'Headline 4', 'Headline 5',
+        'Headline 6', 'Headline 7', 'Headline 8', 'Headline 9', 'Headline 10',
+        'Description 1', 'Description 2', 'Description 3', 'Description 4'
+      ];
+      const lines = [cols.map(csvEsc).join(',')];
+      const typeLabel = p.type === 'PERFORMANCE_MAX' ? 'Performance Max'
+        : p.type === 'SHOPPING' ? 'Shopping'
+        : p.type === 'DEMAND_GEN' ? 'Demand Gen' : 'Search';
+      const bidLabel = p.bidStrategy === 'TARGET_ROAS' ? 'Target ROAS'
+        : p.bidStrategy === 'TARGET_CPA' ? 'Target CPA'
+        : p.bidStrategy === 'MAXIMIZE_CLICKS' ? 'Maximize clicks'
+        : p.bidStrategy === 'MANUAL_CPC' ? 'Manual CPC' : 'Maximize conversions';
+
+      lines.push([
+        p.name, p.dailyBudget || '', typeLabel, bidLabel, 'Paused',
+        '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''
+      ].map(csvEsc).join(','));
+
+      for (const g of p.adGroups) {
+        const h = (i) => g.headlines[i] || '';
+        const d = (i) => g.descriptions[i] || '';
+        lines.push([
+          p.name, '', '', '', '', g.name, 'Enabled', '', '', p.landingUrl,
+          h(0), h(1), h(2), h(3), h(4), h(5), h(6), h(7), h(8), h(9),
+          d(0), d(1), d(2), d(3)
+        ].map(csvEsc).join(','));
+        for (const kw of g.keywords) {
+          const mt = kw.matchType === 'EXACT' ? 'Exact' : kw.matchType === 'BROAD' ? 'Broad' : 'Phrase';
+          lines.push([
+            p.name, '', '', '', '', g.name, '', kw.text, mt, '',
+            '', '', '', '', '', '', '', '', '', '', '', '', '', ''
+          ].map(csvEsc).join(','));
+        }
+      }
+      for (const neg of p.negativeKeywords) {
+        lines.push([
+          p.name, '', '', '', '', '', '', neg, 'Campaign negative phrase', '',
+          '', '', '', '', '', '', '', '', '', '', '', '', '', ''
+        ].map(csvEsc).join(','));
+      }
+
+      res.json({
+        ok: true,
+        filename: `${p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'google-ads-campaign'}.csv`,
+        csv: lines.join('\r\n')
+      });
+    } catch (e) { bad(res, e.message); }
+  });
+
+  app.post(api + '/google/ads/push', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      if (!key) return bad(res, 'Website key is required');
+      const seoSites = await readSeoSites(db);
+      const site = seoSites[key];
+      if (!site) return bad(res, 'That website is not in the register yet.');
+
+      const creds = resolveAdsCreds(key, site);
+      if (!creds.customerId) return bad(res, 'No Google Ads Customer ID saved yet.');
+      if (!creds.devToken) return bad(res, 'No Google Ads Developer Token saved yet.');
+      const sa = resolveGoogleSa(site, seoSites);
+      if (!sa || !sa.client_email) return bad(res, 'No Google service account is stored for this website yet.');
+
+      const proj = normalizeAdsProject(b.project || b, key);
+      if (!proj.name) return bad(res, 'Campaign name is required.');
+      if (!proj.dailyBudget || proj.dailyBudget <= 0) return bad(res, 'Enter a positive daily budget before pushing.');
+
+      const token = await svcToken(sa, 'https://www.googleapis.com/auth/adwords');
+      const headers = {
+        Authorization: 'Bearer ' + token,
+        'developer-token': creds.devToken,
+        'Content-Type': 'application/json'
+      };
+      if (creds.loginCustomerId) headers['login-customer-id'] = creds.loginCustomerId;
+      const base = `https://googleads.googleapis.com/v19/customers/${encodeURIComponent(creds.customerId)}`;
+
+      // 1. Create CampaignBudget
+      const budgetMicros = Math.round(proj.dailyBudget * 1e6);
+      const budRes = await axios.post(`${base}/campaignBudgets:mutate`, {
+        operations: [{
+          create: {
+            name: `${proj.name} Budget ${Date.now()}`,
+            amountMicros: String(budgetMicros),
+            deliveryMethod: 'STANDARD'
+          }
+        }]
+      }, { headers, timeout: 20000 });
+      const budgetResource = budRes.data && budRes.data.results && budRes.data.results[0] && budRes.data.results[0].resourceName;
+      if (!budgetResource) return bad(res, 'Google Ads did not return a budget resource.');
+
+      // 2. Create Campaign ALWAYS in PAUSED status so no money is spent before owner review
+      const campRes = await axios.post(`${base}/campaigns:mutate`, {
+        operations: [{
+          create: {
+            name: proj.name,
+            advertisingChannelType: proj.type === 'SHOPPING' ? 'SHOPPING' : 'SEARCH',
+            status: 'PAUSED',
+            campaignBudget: budgetResource,
+            manualCpc: { enhancedCpcEnabled: true },
+            networkSettings: {
+              targetGoogleSearch: true,
+              targetSearchNetwork: true,
+              targetContentNetwork: false,
+              targetPartnerSearchNetwork: false
+            }
+          }
+        }]
+      }, { headers, timeout: 20000 });
+      const campResource = campRes.data && campRes.data.results && campRes.data.results[0] && campRes.data.results[0].resourceName;
+      const campId = String(campResource || '').split('/').pop() || '';
+
+      proj.status = 'pushed';
+      proj.googleCampaignId = campId;
+      proj.googleCampaignResource = campResource || '';
+      proj.updatedAt = Date.now();
+
+      const meta = await readMeta(db);
+      const adsProjects = { ...(meta.adsProjects || {}) };
+      const existing = Array.isArray(adsProjects[key]) ? adsProjects[key].slice() : [];
+      const idx = existing.findIndex(x => x && x.id === proj.id);
+      if (idx >= 0) existing[idx] = proj;
+      else existing.unshift(proj);
+      adsProjects[key] = existing.slice(0, 40);
+      await writeMeta(db, { adsProjects });
+
+      res.json({ ok: true, key, campaignId: campId, resourceName: campResource, project: proj, projects: adsProjects[key] });
+    } catch (e) {
+      const errData = e && e.response && e.response.data;
+      const msg = (errData && errData.error && errData.error.message)
+        || (Array.isArray(errData) && errData[0] && errData[0].error && errData[0].error.message)
+        || gscError(e);
+      bad(res, msg);
+    }
   });
 
   app.post(api + '/google/index', async (req, res) => {
