@@ -18,7 +18,11 @@ import { CAPABILITIES, resolveRolePowers, roleIdFromName } from './otaccount-ui/
 const POWERS_PATH = 'settings';
 const POWERS_ID = 'rolePowers';
 
-const SHARED_POWERS = { 'inventory.view': true };
+const SHARED_POWERS = {
+  'inventory.view': true,
+  'products.create': true,
+  'products.edit': true,
+};
 
 // A voucher (purchase/sale) moves stock by patching the product document. Those
 // writes carry only these fields, so they can be allowed without granting the

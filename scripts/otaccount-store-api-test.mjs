@@ -191,9 +191,12 @@ check('the shop key is forwarded so the right store is read',
 r = await request('GET', '/connectivity/store/products?site=' + SITE, undefined, shared);
 check('GET products is proxied for any session', r.status === 200 && r.body.products[0].id === '501', r.body);
 
-const before = calls.length;
 r = await request('POST', '/connectivity/store/inventory/set?site=' + SITE, { variantId: '9001', available: 12 }, shared);
-check('writes are refused for a shared session', r.status === 403 && calls.length === before, r.body);
+check('shared session can write product/stock updates', r.status === 200 && r.body.level.available === 12, r.body);
+
+const beforeDel = calls.length;
+r = await request('DELETE', '/connectivity/store/products/501?site=' + SITE, undefined, shared);
+check('product deletes remain refused for a shared session', r.status === 403 && calls.length === beforeDel, r.body);
 
 r = await request('POST', '/connectivity/store/inventory/set?site=' + SITE, { variantId: '9001', available: 12 }, owner);
 const setCall = calls[calls.length - 1];

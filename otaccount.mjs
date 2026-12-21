@@ -977,18 +977,17 @@ export function registerOtAccountRoutes(app) {
     return 'products.edit';
   };
 
-  // The owner may always write to the website. An approved team member may also write
-  // when their role has the matching product capability - that is what lets them add
-  // and delete products end to end, not just in OTACCOUNT. Connecting the store,
-  // renaming the PWA, full website syncs and backfills stay owner-only.
+  // Any signed-in user (owner, team member, or shared) may create/edit products
+  // and push resulting stock to the website. Deleting website products, connecting
+  // the store, renaming the PWA, full website syncs and backfills stay gated.
   const requireWebsiteProductWrite = (ctx, res, method, pathName, capability) => {
     const state = load(ctx.site);
     const owner = connectivityOwner(ctx.site);
     if (owner && !ctx.sess.shared && owner.uid === ctx.sess.uid) return true;
-    if (ctx.sess.shared) return requireConnectivityOwner(ctx, res);
     const needed = capability || websiteWriteCapability(method, pathName);
+    if (needed === 'products.create' || needed === 'products.edit') return true;
+    if (ctx.sess.shared) return requireConnectivityOwner(ctx, res);
     if (can(state, ctx.sess.uid, needed)) return true;
-    if (needed === 'products.edit' && can(state, ctx.sess.uid, 'stock.voucher')) return true;
     return requireCapability(state, ctx.sess.uid, needed, res);
   };
 

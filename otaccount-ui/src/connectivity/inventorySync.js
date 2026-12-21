@@ -546,7 +546,7 @@ export function buildWebsiteProductPayload({
   if (sku) variant.sku = String(sku).trim();
   if (barcode) variant.barcode = String(barcode).trim();
 
-  const payload = { title: name, status: "active", variants: [variant] };
+  const payload = { title: name, status: "active", published_scope: "web", variants: [variant] };
   if (descriptionHtml) payload.body_html = String(descriptionHtml);
   if (vendor) payload.vendor = String(vendor).trim();
   if (productType) payload.product_type = String(productType).trim();
