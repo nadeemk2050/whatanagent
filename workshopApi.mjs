@@ -4060,5 +4060,100 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     }
   });
 
+    // --------------------------------------------------- Cloudflare Account & .env
+  const CF_ENV_PATH = path.resolve('.env');
+  const CF_ENV_KEYS = [
+    'CLOUDFLARE_ACCOUNT_EMAIL',
+    'CLOUDFLARE_ACCOUNT_ID',
+    'CLOUDFLARE_D1_ALSHAAB_MAIL_ID',
+    'CLOUDFLARE_MAIL_WORKER_URL',
+    'CLOUDFLARE_API_TOKEN',
+    'RESEND_API_KEY'
+  ];
+
+  function readServerEnvMap() {
+    const out = {};
+    try {
+      if (fs.existsSync(CF_ENV_PATH)) {
+        for (const line of fs.readFileSync(CF_ENV_PATH, 'utf8').split(/\r?\n/)) {
+          const t = line.trim();
+          if (!t || t.startsWith('#') || !t.includes('=')) continue;
+          const i = t.indexOf('=');
+          const k = t.slice(0, i).trim();
+          if (k) out[k] = t.slice(i + 1).trim();
+        }
+      }
+    } catch (e) {}
+    return out;
+  }
+
+  function upsertServerEnv(updates) {
+    let lines = [];
+    try {
+      if (fs.existsSync(CF_ENV_PATH)) lines = fs.readFileSync(CF_ENV_PATH, 'utf8').split(/\r?\n/);
+    } catch (e) { lines = []; }
+    const seen = new Set();
+    const next = lines.map(line => {
+      const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=/);
+      if (m && Object.prototype.hasOwnProperty.call(updates, m[1])) {
+        seen.add(m[1]);
+        return m[1] + '=' + updates[m[1]];
+      }
+      return line;
+    });
+    for (const [k, v] of Object.entries(updates)) {
+      if (!seen.has(k)) next.push(k + '=' + v);
+    }
+    fs.writeFileSync(CF_ENV_PATH, next.join('\n').replace(/\n+$/, '\n'), 'utf8');
+  }
+
+  app.get(api + '/cloudflare/env', async (req, res) => {
+    try {
+      const fileEnv = readServerEnvMap();
+      const val = (k, defVal) => sstr(process.env[k] || fileEnv[k] || defVal || '', 300);
+      res.json({
+        ok: true,
+        accountEmail: val('CLOUDFLARE_ACCOUNT_EMAIL', 'nadeemalsaham@gmail.com'),
+        accountId: val('CLOUDFLARE_ACCOUNT_ID', '144268d1b30451db0b96535fa260c646'),
+        d1MailId: val('CLOUDFLARE_D1_ALSHAAB_MAIL_ID', '5eb68c60-73ec-4d9c-a0fd-9e6ec5103ee0'),
+        mailWorkerUrl: val('CLOUDFLARE_MAIL_WORKER_URL', 'https://alshaab-mail.nadeemalsaham.workers.dev'),
+        hasCfApiToken: !!(process.env.CLOUDFLARE_API_TOKEN || fileEnv.CLOUDFLARE_API_TOKEN),
+        hasResendApiKey: !!(process.env.RESEND_API_KEY || fileEnv.RESEND_API_KEY),
+        envKeys: CF_ENV_KEYS
+      });
+    } catch (e) { bad(res, e.message); }
+  });
+
+  app.post(api + '/cloudflare/env', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const updates = {};
+      const plain = {
+        CLOUDFLARE_ACCOUNT_EMAIL: sstr(b.accountEmail || 'nadeemalsaham@gmail.com', 160).trim(),
+        CLOUDFLARE_ACCOUNT_ID: sstr(b.accountId || '144268d1b30451db0b96535fa260c646', 120).trim(),
+        CLOUDFLARE_D1_ALSHAAB_MAIL_ID: sstr(b.d1MailId || '5eb68c60-73ec-4d9c-a0fd-9e6ec5103ee0', 120).trim(),
+        CLOUDFLARE_MAIL_WORKER_URL: sstr(b.mailWorkerUrl || 'https://alshaab-mail.nadeemalsaham.workers.dev', 240).trim()
+      };
+      for (const [k, v] of Object.entries(plain)) {
+        if (v) { updates[k] = v.replace(/[\r\n]/g, ''); process.env[k] = updates[k]; }
+      }
+      if (typeof b.cfApiToken === 'string' && b.cfApiToken.trim()) {
+        updates.CLOUDFLARE_API_TOKEN = b.cfApiToken.trim().replace(/[\r\n]/g, '');
+        process.env.CLOUDFLARE_API_TOKEN = updates.CLOUDFLARE_API_TOKEN;
+      }
+      if (typeof b.resendApiKey === 'string' && b.resendApiKey.trim()) {
+        updates.RESEND_API_KEY = b.resendApiKey.trim().replace(/[\r\n]/g, '');
+        process.env.RESEND_API_KEY = updates.RESEND_API_KEY;
+      }
+      upsertServerEnv(updates);
+      res.json({
+        ok: true,
+        savedKeys: Object.keys(updates),
+        hasCfApiToken: !!process.env.CLOUDFLARE_API_TOKEN,
+        hasResendApiKey: !!process.env.RESEND_API_KEY
+      });
+    } catch (e) { bad(res, e.message); }
+  });
+
   console.log('[WORKSHOP] 🏗️ Websites Workshop API registered (fail-closed admin guard)');
 }

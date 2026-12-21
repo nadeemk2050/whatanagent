@@ -562,13 +562,95 @@
     const tabsHtml =
       `<button class="cf-tab ${activeTab === 'all' ? 'active' : ''}" onclick="cfSelectTab('all')">📦 All 8 Services (Boxes)</button>` +
       `<button class="cf-tab todo-tab ${activeTab === 'todo' ? 'active' : ''}" onclick="cfSelectTab('todo')">📋 Master Benefits & To-Do List (${completedTodos}/${totalTodos})</button>` +
+      `<button class="cf-tab ${activeTab === 'nadeem_env' ? 'active' : ''}" style="${activeTab === 'nadeem_env' ? 'background:#0f172a;border-color:#0f172a;color:#fff;' : 'border-color:#f97316;color:#c2410c;'}" onclick="cfSelectTab('nadeem_env')">🔑 nadeemalsaham@gmail.com (.env)</button>` +
       SERVICES.map(s =>
         `<button class="cf-tab ${activeTab === s.id ? 'active' : ''}" onclick="cfSelectTab('${s.id}')">${s.icon} ${esc(s.shortTitle)}</button>`
       ).join('');
 
     let bodyHtml = '';
 
-    if (activeTab === 'todo') {
+    if (activeTab === 'nadeem_env') {
+      const st = window._cfNadeemEnv || {};
+      const acctEmail = st.accountEmail || 'nadeemalsaham@gmail.com';
+      const acctId = st.accountId || '144268d1b30451db0b96535fa260c646';
+      const d1Id = st.d1MailId || '5eb68c60-73ec-4d9c-a0fd-9e6ec5103ee0';
+      const workerUrl = st.mailWorkerUrl || 'https://alshaab-mail.nadeemalsaham.workers.dev';
+      bodyHtml = `
+        <div class="cf-detail-card">
+          <div class="cf-detail-head">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+                <span style="background:#fff7ed;color:#c2410c;font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;border:1px solid #fed7aa;">CLOUDFLARE ACCOUNT &amp; .ENV VAULT</span>
+                <span style="font-size:12px;font-family:monospace;background:#f1f5f9;color:#334155;padding:3px 9px;border-radius:6px;font-weight:700;">👤 ${esc(acctEmail)}</span>
+              </div>
+              <h3 style="margin:0;font-size:20px;font-weight:800;color:#0f172a;">🔑 nadeemalsaham@gmail.com — Cloudflare IDs &amp; Server .env</h3>
+              <p style="margin:4px 0 0 0;font-size:13px;color:#64748b;">
+                Dedicated Cloudflare account reference &amp; server <code>.env</code> vault for <b>nadeemalsaham@gmail.com</b>. Non-secret IDs are listed below; secret tokens are written directly to the server <code>.env</code> file (never stored in git or Firestore).
+              </p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="cf-tab" type="button" onclick="cfLoadNadeemEnv(true)">🔄 Refresh Status</button>
+              <button class="cf-tab" type="button" onclick="cfCopyEnvTemplate()" style="background:#0284c7;color:#fff;border-color:#0284c7;">📋 Copy .env Template</button>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:18px;">
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+              <div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;">Cloudflare Account ID</div>
+              <div style="font-family:monospace;font-size:13px;font-weight:700;color:#0f172a;margin-top:4px;word-break:break-all;">${esc(acctId)}</div>
+              <div style="font-size:11.5px;color:#64748b;margin-top:3px;">User ID: user:fa70f653692d9448d9bc9da480937720</div>
+            </div>
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+              <div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;">D1 Database (alshaab-mail-db)</div>
+              <div style="font-family:monospace;font-size:13px;font-weight:700;color:#0f172a;margin-top:4px;word-break:break-all;">${esc(d1Id)}</div>
+              <div style="font-size:11.5px;color:#64748b;margin-top:3px;">Tables: mailboxes, emails, attachments, sessions</div>
+            </div>
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+              <div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;">Workers on Account</div>
+              <div style="font-family:monospace;font-size:12.5px;font-weight:700;color:#0f172a;margin-top:4px;">alshaab-mail · brandlovers-deleted-products · oman-scrap-market · whatanagent</div>
+            </div>
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+              <div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;">Mail Worker Endpoints</div>
+              <div style="font-family:monospace;font-size:12px;color:#0284c7;margin-top:4px;word-break:break-all;">https://mail.alshaabalwaseem.com<br>${esc(workerUrl)}</div>
+            </div>
+          </div>
+
+          <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:16px;">
+            <h4 style="margin:0 0 10px 0;font-size:15px;font-weight:800;color:#0f172a;">💾 Save / Update Server <code>.env</code> Credentials</h4>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+              <div>
+                <label style="font-size:12px;font-weight:700;color:#475569;display:block;margin-bottom:4px;">CLOUDFLARE_ACCOUNT_EMAIL</label>
+                <input id="cfEnvEmail" type="text" value="${esc(acctEmail)}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:monospace;font-size:12.5px;">
+              </div>
+              <div>
+                <label style="font-size:12px;font-weight:700;color:#475569;display:block;margin-bottom:4px;">CLOUDFLARE_ACCOUNT_ID</label>
+                <input id="cfEnvAcctId" type="text" value="${esc(acctId)}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:monospace;font-size:12.5px;">
+              </div>
+              <div>
+                <label style="font-size:12px;font-weight:700;color:#475569;display:block;margin-bottom:4px;">CLOUDFLARE_D1_ALSHAAB_MAIL_ID</label>
+                <input id="cfEnvD1Id" type="text" value="${esc(d1Id)}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:monospace;font-size:12.5px;">
+              </div>
+              <div>
+                <label style="font-size:12px;font-weight:700;color:#475569;display:block;margin-bottom:4px;">CLOUDFLARE_MAIL_WORKER_URL</label>
+                <input id="cfEnvWorkerUrl" type="text" value="${esc(workerUrl)}" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:monospace;font-size:12.5px;">
+              </div>
+              <div>
+                <label style="font-size:12px;font-weight:700;color:#475569;display:block;margin-bottom:4px;">CLOUDFLARE_API_TOKEN ${st.hasCfApiToken ? '<span style="color:#16a34a;">(saved in .env)</span>' : '<span style="color:#d97706;">(not set)</span>'}</label>
+                <input id="cfEnvToken" type="password" placeholder="${st.hasCfApiToken ? 'Saved — paste new token to replace' : 'Paste Cloudflare API Token'}" autocomplete="new-password" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:monospace;font-size:12.5px;">
+              </div>
+              <div>
+                <label style="font-size:12px;font-weight:700;color:#475569;display:block;margin-bottom:4px;">RESEND_API_KEY ${st.hasResendApiKey ? '<span style="color:#16a34a;">(saved in .env)</span>' : '<span style="color:#64748b;">(set on Worker secret)</span>'}</label>
+                <input id="cfEnvResend" type="password" placeholder="${st.hasResendApiKey ? 'Saved — paste new key to replace' : 'Optional: paste Resend API key for .env'}" autocomplete="new-password" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:monospace;font-size:12.5px;">
+              </div>
+            </div>
+            <div style="margin-top:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+              <button class="cf-tab" type="button" onclick="cfSaveNadeemEnv()" style="background:#059669;color:#fff;border-color:#047857;">💾 Save to Server .env</button>
+              <span id="cfEnvMsg" style="font-size:12.5px;color:#475569;">${esc(st.msg || '')}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    } else if (activeTab === 'todo') {
       // MASTER BENEFITS & TO-DO CHECKLIST VIEW
       bodyHtml = `
         <div class="cf-detail-card" style="margin-bottom:20px;">
@@ -836,7 +918,70 @@
 
   window.cfSelectTab = function (tabId) {
     activeTab = tabId || 'all';
+    if (activeTab === 'nadeem_env') window.cfLoadNadeemEnv(false);
     render();
+  };
+
+  window.cfLoadNadeemEnv = async function (force) {
+    if (window._cfNadeemEnv && window._cfNadeemEnv.loaded && !force) return;
+    let tok = '';
+    try { tok = localStorage.getItem('wat_admin_token') || ''; } catch (_) {}
+    try {
+      const r = await fetch('/api/workshop/cloudflare/env', {
+        headers: tok ? { 'x-admin-token': tok } : {}
+      });
+      const d = await r.json();
+      if (r.ok && d.ok) {
+        window._cfNadeemEnv = Object.assign({}, d, { loaded: true, msg: '' });
+        if (activeTab === 'nadeem_env') render();
+      }
+    } catch (_) {}
+  };
+
+  window.cfSaveNadeemEnv = async function () {
+    const msgEl = document.getElementById('cfEnvMsg');
+    if (msgEl) msgEl.textContent = 'Saving to server .env...';
+    let tok = '';
+    try { tok = localStorage.getItem('wat_admin_token') || ''; } catch (_) {}
+    try {
+      const r = await fetch('/api/workshop/cloudflare/env', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, tok ? { 'x-admin-token': tok } : {}),
+        body: JSON.stringify({
+          accountEmail: (document.getElementById('cfEnvEmail') || {}).value || '',
+          accountId: (document.getElementById('cfEnvAcctId') || {}).value || '',
+          d1MailId: (document.getElementById('cfEnvD1Id') || {}).value || '',
+          mailWorkerUrl: (document.getElementById('cfEnvWorkerUrl') || {}).value || '',
+          cfApiToken: (document.getElementById('cfEnvToken') || {}).value || '',
+          resendApiKey: (document.getElementById('cfEnvResend') || {}).value || ''
+        })
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+      window._cfNadeemEnv = Object.assign({}, window._cfNadeemEnv || {}, {
+        loaded: true,
+        hasCfApiToken: d.hasCfApiToken,
+        hasResendApiKey: d.hasResendApiKey,
+        msg: '✅ Saved to server .env (' + (d.savedKeys || []).join(', ') + ')'
+      });
+      render();
+    } catch (e) {
+      if (msgEl) msgEl.textContent = '❌ ' + e.message;
+    }
+  };
+
+  window.cfCopyEnvTemplate = function () {
+    const st = window._cfNadeemEnv || {};
+    const txt = [
+      'CLOUDFLARE_ACCOUNT_EMAIL=' + (st.accountEmail || 'nadeemalsaham@gmail.com'),
+      'CLOUDFLARE_ACCOUNT_ID=' + (st.accountId || '144268d1b30451db0b96535fa260c646'),
+      'CLOUDFLARE_D1_ALSHAAB_MAIL_ID=' + (st.d1MailId || '5eb68c60-73ec-4d9c-a0fd-9e6ec5103ee0'),
+      'CLOUDFLARE_MAIL_WORKER_URL=' + (st.mailWorkerUrl || 'https://alshaab-mail.nadeemalsaham.workers.dev'),
+      'CLOUDFLARE_API_TOKEN=<paste-your-cloudflare-api-token>',
+      'RESEND_API_KEY=<paste-your-resend-api-key>'
+    ].join('\n');
+    try { navigator.clipboard.writeText(txt); } catch (_) {}
+    if (typeof showNotification === 'function') showNotification('📋 Copied .env template!');
   };
 
   window.cfSetTodoFilter = function (filter) {
