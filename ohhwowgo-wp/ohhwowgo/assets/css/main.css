@@ -21,9 +21,10 @@
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; overflow-x: clip; }
 body {
 	margin: 0;
+	overflow-x: clip;
 	background: var(--bg);
 	color: var(--ink);
 	font-family: var(--font);
@@ -687,19 +688,20 @@ body.admin-bar .seller-card { top: 112px; }
 
 /* ---------------------------------------------------------------- footer */
 .site-footer { margin-top: 50px; border-top: 1px solid var(--line); background: #fff; }
-.footer-grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 24px; padding: 36px 0 24px; }
-.footer-grid strong { display: block; margin-bottom: 10px; font-size: 0.9rem; }
-.footer-grid a { display: block; color: var(--muted); font-size: 0.86rem; padding: 3px 0; }
+.footer-grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 24px; padding: 32px 0 22px; }
+.footer-grid > div { min-width: 0; }
+.footer-grid strong { display: block; margin-bottom: 8px; font-size: 0.88rem; }
+.footer-grid a { display: block; color: var(--muted); font-size: 0.84rem; padding: 3px 0; overflow-wrap: anywhere; }
 .footer-grid a:hover { color: var(--ink); }
 .footer-bottom {
 	border-top: 1px solid var(--line);
-	padding: 16px 0 26px;
+	padding: 14px 0 22px;
 	display: flex;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	flex-wrap: wrap;
 	color: var(--muted);
-	font-size: 0.8rem;
+	font-size: 0.78rem;
 }
 
 /* ---------------------------------------------------------------- responsive */
@@ -707,7 +709,7 @@ body.admin-bar .seller-card { top: 112px; }
 	.filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 	.listing-page { grid-template-columns: 1fr; }
 	.seller-card { position: static; }
-	.footer-grid { grid-template-columns: 1fr 1fr; }
+	.footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 16px; }
 	.steps { grid-template-columns: 1fr; }
 }
 
@@ -729,7 +731,10 @@ body.admin-bar .seller-card { top: 112px; }
 	.hero { padding-top: 42px; }
 	.searchbar { flex-direction: column; border-radius: 20px; }
 	.searchbar .btn { width: 100%; border-radius: 14px; }
-	.footer-grid { grid-template-columns: 1fr; }
+	.footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; padding: 22px 0 16px; }
+	.footer-grid strong { margin-bottom: 6px; font-size: 0.84rem; }
+	.footer-grid a { font-size: 0.8rem; padding: 2.5px 0; }
+	.footer-bottom { flex-direction: column; gap: 4px; padding: 12px 0 18px; }
 	.post-form { padding: 18px; }
 }
 
