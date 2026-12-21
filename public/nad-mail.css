@@ -63,6 +63,10 @@ button {
   cursor: pointer;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 /* Boot screen */
 .nm-boot {
   position: fixed;

@@ -197,8 +197,14 @@
   function hideBoot() {
     const boot = document.getElementById('nmBoot');
     const app = document.getElementById('nmApp');
-    if (boot) boot.hidden = true;
-    if (app) app.hidden = false;
+    if (boot) {
+      boot.hidden = true;
+      boot.style.display = 'none';
+    }
+    if (app) {
+      app.hidden = false;
+      app.style.display = '';
+    }
   }
 
   function registerSW() {
