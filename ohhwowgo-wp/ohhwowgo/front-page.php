@@ -109,6 +109,13 @@ $render_slider = static function ( WP_Query $query ) {
 		<?php endif; ?>
 
 		<?php if ( $latest->have_posts() ) : ?>
+			<div class="section-head home-latest-head">
+				<div>
+					<h1 class="home-h1"><?php esc_html_e( 'Latest listings in Oman & the UAE', 'ohhwowgo' ); ?></h1>
+					<p><?php echo esc_html( sprintf( _n( '%s live ad — free direct WhatsApp contact.', '%s live ads — free direct WhatsApp contact.', $live_count, 'ohhwowgo' ), number_format_i18n( $live_count ) ) ); ?></p>
+				</div>
+				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
+			</div>
 			<?php $render_slider( $latest ); ?>
 			<?php owg_json_ld( owg_ld_itemlist( $latest, __( 'Newest listings', 'ohhwowgo' ) ) ); ?>
 		<?php else : ?>
@@ -132,14 +139,15 @@ foreach ( $active_categories as $slug => $category ) :
 		wp_reset_postdata();
 		continue;
 	}
+	$cat_count = (int) $category_counts[ $slug ];
 	?>
 	<section class="section tight home-cat-row">
 		<div class="wrap">
 			<div class="section-head home-cat-head">
 				<div class="home-cat-title">
-					<span class="home-cat-badge" style="--a:<?php echo esc_attr( $category['art'][0] ); ?>;--b:<?php echo esc_attr( $category['art'][1] ); ?>"><?php echo esc_html( $category['icon'] ); ?></span>
+					<span class="home-cat-badge" aria-hidden="true"><?php echo esc_html( $category['icon'] ); ?></span>
 					<h2><a href="<?php echo esc_url( owg_category_url( $slug ) ); ?>"><?php echo esc_html( $category['name'] ); ?></a></h2>
-					<span class="muted small"><?php echo esc_html( number_format_i18n( $category_counts[ $slug ] ) . ' ads' ); ?></span>
+					<span class="cat-count-chip"><?php echo esc_html( sprintf( _n( '%s ad', '%s ads', $cat_count, 'ohhwowgo' ), number_format_i18n( $cat_count ) ) ); ?></span>
 				</div>
 				<a class="btn btn-ghost btn-sm" href="<?php echo esc_url( owg_category_url( $slug ) ); ?>"><?php esc_html_e( 'View all →', 'ohhwowgo' ); ?></a>
 			</div>
@@ -159,7 +167,7 @@ if ( $recent_grid->have_posts() ) :
 					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
 					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
 				</div>
-				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
+				<a class="btn btn-ghost btn-sm" href="<?php echo esc_url( home_url( '/?s=' ) ); ?>"><?php esc_html_e( 'Browse all →', 'ohhwowgo' ); ?></a>
 			</div>
 			<div class="grid-listings">
 				<?php
@@ -175,48 +183,25 @@ if ( $recent_grid->have_posts() ) :
 <?php endif; ?>
 
 <?php if ( $active_categories ) : ?>
-	<section class="section">
+	<section class="section tight">
 		<div class="wrap">
 			<div class="section-head">
 				<div>
-					<h2><?php esc_html_e( 'What are you after?', 'ohhwowgo' ); ?></h2>
-					<p><?php esc_html_e( 'Only categories with live ads are shown — no empty shelves.', 'ohhwowgo' ); ?></p>
+					<h2><?php esc_html_e( 'Browse by category', 'ohhwowgo' ); ?></h2>
+					<p><?php esc_html_e( 'Active categories with live listings.', 'ohhwowgo' ); ?></p>
 				</div>
 			</div>
 			<div class="cat-grid">
 				<?php foreach ( $active_categories as $slug => $category ) : ?>
-					<a class="cat-tile" href="<?php echo esc_url( owg_category_url( $slug ) ); ?>" style="--a:<?php echo esc_attr( $category['art'][0] ); ?>;--b:<?php echo esc_attr( $category['art'][1] ); ?>">
-						<span class="cat-icon"><?php echo esc_html( $category['icon'] ); ?></span>
-						<strong><?php echo esc_html( $category['name'] ); ?></strong>
-						<span class="muted small"><?php echo esc_html( number_format_i18n( $category_counts[ $slug ] ) . ' ads' ); ?></span>
+					<?php $cat_count = (int) $category_counts[ $slug ]; ?>
+					<a class="cat-tile" href="<?php echo esc_url( owg_category_url( $slug ) ); ?>">
+						<span class="cat-icon" aria-hidden="true"><?php echo esc_html( $category['icon'] ); ?></span>
+						<span class="cat-tile-text">
+							<strong><?php echo esc_html( $category['name'] ); ?></strong>
+							<span class="muted small"><?php echo esc_html( sprintf( _n( '%s ad', '%s ads', $cat_count, 'ohhwowgo' ), number_format_i18n( $cat_count ) ) ); ?></span>
+						</span>
 					</a>
 				<?php endforeach; ?>
-
-<?php
-$recent_grid = owg_query_listings( array( 'posts_per_page' => 24 ) );
-if ( $recent_grid->have_posts() ) :
-	?>
-	<section class="section tight home-recent-grid">
-		<div class="wrap">
-			<div class="section-head">
-				<div>
-					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
-					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
-				</div>
-				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
-			</div>
-			<div class="grid-listings">
-				<?php
-				while ( $recent_grid->have_posts() ) :
-					$recent_grid->the_post();
-					get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) );
-				endwhile;
-				wp_reset_postdata();
-				?>
-			</div>
-		</div>
-	</section>
-<?php endif; ?>
 			</div>
 		</div>
 	</section>
@@ -240,32 +225,6 @@ if ( $recent_grid->have_posts() ) :
 					<span class="go"><?php esc_html_e( 'Browse the market →', 'ohhwowgo' ); ?></span>
 				</a>
 			<?php endforeach; ?>
-
-<?php
-$recent_grid = owg_query_listings( array( 'posts_per_page' => 24 ) );
-if ( $recent_grid->have_posts() ) :
-	?>
-	<section class="section tight home-recent-grid">
-		<div class="wrap">
-			<div class="section-head">
-				<div>
-					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
-					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
-				</div>
-				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
-			</div>
-			<div class="grid-listings">
-				<?php
-				while ( $recent_grid->have_posts() ) :
-					$recent_grid->the_post();
-					get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) );
-				endwhile;
-				wp_reset_postdata();
-				?>
-			</div>
-		</div>
-	</section>
-<?php endif; ?>
 		</div>
 	</div>
 </section>
@@ -286,32 +245,6 @@ if ( $recent_grid->have_posts() ) :
 					<p><?php echo esc_html( $faq['a'] ); ?></p>
 				</details>
 			<?php endforeach; ?>
-
-<?php
-$recent_grid = owg_query_listings( array( 'posts_per_page' => 24 ) );
-if ( $recent_grid->have_posts() ) :
-	?>
-	<section class="section tight home-recent-grid">
-		<div class="wrap">
-			<div class="section-head">
-				<div>
-					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
-					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
-				</div>
-				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
-			</div>
-			<div class="grid-listings">
-				<?php
-				while ( $recent_grid->have_posts() ) :
-					$recent_grid->the_post();
-					get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) );
-				endwhile;
-				wp_reset_postdata();
-				?>
-			</div>
-		</div>
-	</section>
-<?php endif; ?>
 		</div>
 		<?php owg_json_ld( $faq_schema ); ?>
 	</div>
@@ -319,55 +252,33 @@ if ( $recent_grid->have_posts() ) :
 
 <section class="hero home-intro">
 	<div class="wrap">
-		<p class="eyebrow"><?php esc_html_e( 'Oman · UAE · free to post', 'ohhwowgo' ); ?></p>
-		<h1 class="intro-title"><?php esc_html_e( 'Buy smart. Sell fast.', 'ohhwowgo' ); ?><br><span class="grad"><?php esc_html_e( 'Say ohh wow.', 'ohhwowgo' ); ?></span></h1>
-		<p class="lead"><?php esc_html_e( 'The lighter, smarter classifieds for Oman and the UAE. Cars, property, phones, jobs and machinery — post in a minute and chat directly on WhatsApp.', 'ohhwowgo' ); ?></p>
+		<div class="home-intro-grid">
+			<div class="home-intro-copy">
+				<p class="eyebrow"><?php esc_html_e( 'Oman · UAE · free to post', 'ohhwowgo' ); ?></p>
+				<h2 class="intro-title"><?php esc_html_e( 'Buy smart. Sell fast across Oman & the UAE.', 'ohhwowgo' ); ?></h2>
+				<p class="lead"><?php esc_html_e( 'Simple, direct classifieds for cars, property, phones, jobs, cosmetics and machinery. Post in a minute and chat directly on WhatsApp.', 'ohhwowgo' ); ?></p>
 
-		<div class="hero-actions">
-			<a class="btn btn-primary" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
-			<?php foreach ( owg_markets() as $slug => $market ) : ?>
-				<a class="btn btn-ghost" href="<?php echo esc_url( owg_market_url( $slug ) ); ?>"><?php echo esc_html( 'Browse ' . $market['name'] ); ?></a>
-			<?php endforeach; ?>
-
-<?php
-$recent_grid = owg_query_listings( array( 'posts_per_page' => 24 ) );
-if ( $recent_grid->have_posts() ) :
-	?>
-	<section class="section tight home-recent-grid">
-		<div class="wrap">
-			<div class="section-head">
-				<div>
-					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
-					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
+				<div class="hero-actions">
+					<a class="btn btn-primary" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
+					<?php foreach ( owg_markets() as $slug => $market ) : ?>
+						<a class="btn btn-ghost" href="<?php echo esc_url( owg_market_url( $slug ) ); ?>"><?php echo esc_html( 'Browse ' . $market['name'] ); ?></a>
+					<?php endforeach; ?>
 				</div>
-				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
-			</div>
-			<div class="grid-listings">
-				<?php
-				while ( $recent_grid->have_posts() ) :
-					$recent_grid->the_post();
-					get_template_part( 'parts/listing-card', null, array( 'post_id' => get_the_ID() ) );
-				endwhile;
-				wp_reset_postdata();
-				?>
-			</div>
-		</div>
-	</section>
-<?php endif; ?>
-		</div>
 
-		<div class="stats">
-			<div class="stat"><strong><?php echo esc_html( number_format_i18n( $live_count ) ); ?></strong><span><?php esc_html_e( 'live ads', 'ohhwowgo' ); ?></span></div>
-			<div class="stat"><strong><?php echo esc_html( number_format_i18n( count( $active_categories ) ) ); ?></strong><span><?php esc_html_e( 'categories with stock', 'ohhwowgo' ); ?></span></div>
-			<div class="stat"><strong><?php echo esc_html( number_format_i18n( $city_count ) ); ?></strong><span><?php esc_html_e( 'cities', 'ohhwowgo' ); ?></span></div>
-			<div class="stat"><strong>0%</strong><span><?php esc_html_e( 'commission on sales', 'ohhwowgo' ); ?></span></div>
-		</div>
+				<div class="trust-strip">
+					<span><?php esc_html_e( 'No listing fees', 'ohhwowgo' ); ?></span>
+					<span><?php esc_html_e( 'No checkout or escrow', 'ohhwowgo' ); ?></span>
+					<span><?php esc_html_e( 'Direct WhatsApp contact', 'ohhwowgo' ); ?></span>
+					<span><?php esc_html_e( 'Prices in AED and OMR', 'ohhwowgo' ); ?></span>
+				</div>
+			</div>
 
-		<div class="trust-strip">
-			<span><?php esc_html_e( 'No listing fees', 'ohhwowgo' ); ?></span>
-			<span><?php esc_html_e( 'No checkout or escrow', 'ohhwowgo' ); ?></span>
-			<span><?php esc_html_e( 'Direct WhatsApp contact', 'ohhwowgo' ); ?></span>
-			<span><?php esc_html_e( 'Prices in AED and OMR', 'ohhwowgo' ); ?></span>
+			<div class="stats">
+				<div class="stat"><strong><?php echo esc_html( number_format_i18n( $live_count ) ); ?></strong><span><?php esc_html_e( 'live ads', 'ohhwowgo' ); ?></span></div>
+				<div class="stat"><strong><?php echo esc_html( number_format_i18n( count( $active_categories ) ) ); ?></strong><span><?php esc_html_e( 'active categories', 'ohhwowgo' ); ?></span></div>
+				<div class="stat"><strong><?php echo esc_html( number_format_i18n( $city_count ) ); ?></strong><span><?php esc_html_e( 'cities covered', 'ohhwowgo' ); ?></span></div>
+				<div class="stat"><strong>0%</strong><span><?php esc_html_e( 'commission on sales', 'ohhwowgo' ); ?></span></div>
+			</div>
 		</div>
 	</div>
 </section>

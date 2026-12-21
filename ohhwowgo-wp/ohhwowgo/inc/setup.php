@@ -49,9 +49,16 @@ add_action( 'wp_enqueue_scripts', 'owg_enqueue_assets' );
  */
 function owg_enqueue_assets(): void {
 	wp_enqueue_style(
+		'owg-fonts',
+		'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap',
+		array(),
+		null
+	);
+
+	wp_enqueue_style(
 		'owg-main',
 		get_template_directory_uri() . '/assets/css/main.css',
-		array(),
+		array( 'owg-fonts' ),
 		OWG_VERSION
 	);
 

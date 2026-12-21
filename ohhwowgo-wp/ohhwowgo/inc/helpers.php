@@ -879,7 +879,7 @@ function owg_excerpt( string $text, int $chars = 155 ): string {
  * Inline brand mark used by the header.
  */
 function owg_logo_svg(): string {
-	return '<svg class="brand-mark" viewBox="0 0 64 64" width="38" height="38" aria-hidden="true"><defs><linearGradient id="owg-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a00"/><stop offset="1" stop-color="#e01b6a"/></linearGradient></defs><rect width="64" height="64" rx="18" fill="url(#owg-mark)"/><circle cx="30" cy="33" r="14" fill="none" stroke="#fff" stroke-width="6"/><path d="M51 9l2.2 5.3L59 17l-5.8 2.2L51 25l-2.2-5.8L43 17l5.8-2.7z" fill="#fff" opacity=".92"/></svg>';
+	return '<svg class="brand-mark" viewBox="0 0 40 40" width="32" height="32" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#c82333"/><circle cx="20" cy="20" r="9.5" fill="none" stroke="#fff" stroke-width="3.6"/><circle cx="20" cy="20" r="2.2" fill="#fff"/></svg>';
 }
 
 /**
