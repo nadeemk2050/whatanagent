@@ -11,7 +11,7 @@ import { brainPromptSectionForJid, getBrainForReply, getBrain, saveBrainDraft, e
 import { goldBossAction, goldSnapshot, goldEventsSnapshot } from './goldAgent.mjs';
 import { recordAiCall } from './aiTracker.mjs';
 import { resolveDeepSeek, deepseekOpenAIOptions, GEMINI_TEXT_CHAIN, DEFAULT_TEXT_MODEL, CHEAP_TEXT_ORDER, normaliseModelId, LUNA_TEXT_MODEL } from './aiProviders.mjs';
-import { faqPromptBlock } from './faqRetrieval.mjs';
+import { faqPromptBlock, retrieveFaqs, tokenize } from './faqRetrieval.mjs';
 import { detectLanguage, languageDirective, detectConversationLanguage } from './languageDetect.mjs';
 import { getAgent, logFallback } from './agentsStore.mjs';
 import { buildAgentSystemPrompt, getCompiledBlocks, UNIVERSAL_SAFETY } from './agentRunner.mjs';
@@ -5843,6 +5843,38 @@ function emitWaMessage(msg, meta) {
   }
 }
 
+// 🧠 Live Brain & Cache telemetry (in-memory only, zero Firestore cost)
+const waBrainTelemetry = {
+  totalReplies: 0,
+  llmCalls: 0,
+  fastFaqHits: 0,
+  tankInjected: 0,
+  tankSmartRetrieved: 0,
+  estimatedTokensSaved: 0,
+  lastCacheablePct: 0,
+  lastStableChars: 0,
+  lastSemiChars: 0,
+  lastVolatileChars: 0,
+  lastStableFp: '',
+  lastTankMode: 'empty',
+  lastLatencyMs: 0,
+  totalLatencyMs: 0,
+  updatedAt: 0
+};
+
+export function getWaBrainTelemetry() {
+  const faqCount = Array.isArray(waWebKnowledgeBase.faqs) ? waWebKnowledgeBase.faqs.length : 0;
+  return {
+    ...waBrainTelemetry,
+    avgLatencyMs: waBrainTelemetry.llmCalls ? Math.round(waBrainTelemetry.totalLatencyMs / waBrainTelemetry.llmCalls) : 0,
+    replyMaxTokens: waReplyMaxTokens(),
+    faqCount,
+    faqMode: faqCount > FAQ_INLINE_LIMIT ? 'retrieve' : 'inline',
+    fastFaqEnabled: String(process.env.WA_FAST_FAQ_ENABLED || 'true').toLowerCase() !== 'false',
+    architecture: 'hybrid-prefix-cached'
+  };
+}
+
 // Helper: Get status & user details
 export function getWaWebStatus() {
   const userPhone = waWebState.user?.id ? waWebState.user.id.split(':')[0].split('@')[0] : null;
@@ -5854,7 +5886,8 @@ export function getWaWebStatus() {
     } : null,
     qr: waWebState.qrCodeDataUrl,
     error: waWebState.error,
-    chatCount: waWebState.chats.size
+    chatCount: waWebState.chats.size,
+    brainTelemetry: getWaBrainTelemetry()
   };
 }
 
@@ -6193,7 +6226,61 @@ export async function sendHumanizedReply(to, text, opts = {}) {
   return last;
 }
 
-// Customer auto-reply path (brain mode -> office policy -> generate -> guard -> send).
+// ⚡ Zero-token FAQ fast lane: answers exact/high-confidence FAQ matches locally in <5ms with
+// zero AI credit cost. Strict guards ensure it never hijacks group chats, custom staff agents,
+// media messages, or price-restricted contacts. Disable with WA_FAST_FAQ_ENABLED=false.
+const FAST_FAQ_PRICE_RE = /(price|rate|cost|usd|aed|pkr|sar|rs\.?|discount|quote|invoice|payment|credit|\$|€|£)/i;
+
+function normFaqText(s) {
+  return String(s == null ? '' : s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function tryFastFaqReply(incomingText, { jid = '', brain = null, faqs = null } = {}) {
+  if (String(process.env.WA_FAST_FAQ_ENABLED || 'true').toLowerCase() === 'false') return null;
+  if (!jid || String(jid).endsWith('@g.us')) return null;
+  if (brain && brain.handledBy && brain.handledBy !== DEFAULT_AGENT_ID) return null;
+  const text = String(incomingText || '').trim();
+  if (text.length < 4 || text.length > 220) return null;
+
+  const list = Array.isArray(faqs) ? faqs : (Array.isArray(waWebKnowledgeBase.faqs) ? waWebKnowledgeBase.faqs : []);
+  if (!list.length) return null;
+
+  const nQuery = normFaqText(text);
+  // 1. Exact normalized question match
+  let picked = list.find(f => f && f.question && f.answer && normFaqText(f.question) === nQuery) || null;
+  let matchKind = picked ? 'exact' : '';
+
+  // 2. High-confidence token overlap match (only if >= 2 meaningful tokens and clear lead over #2)
+  if (!picked) {
+    const qTokens = tokenize(text);
+    if (qTokens.length >= 2) {
+      const hits = retrieveFaqs(text, list, { topK: 2, minScore: 3.0 });
+      if (hits.length) {
+        const best = hits[0];
+        const second = hits[1];
+        const fqSet = new Set(tokenize(best.faq.question));
+        const matchedCount = qTokens.filter(t => fqSet.has(t)).length;
+        const overlap = matchedCount / qTokens.length;
+        const clearLead = !second || best.score >= second.score * 1.35;
+        if (overlap >= 0.78 && clearLead) {
+          picked = best.faq;
+          matchKind = 'high-confidence';
+        }
+      }
+    }
+  }
+  if (!picked || !picked.answer) return null;
+
+  // Respect per-contact price permission guardrail
+  const canTalkPrice = !(brain && brain.permissions && brain.permissions.canTalkPrice === false);
+  if (!canTalkPrice && (FAST_FAQ_PRICE_RE.test(picked.question) || FAST_FAQ_PRICE_RE.test(picked.answer))) {
+    return null;
+  }
+
+  return { answer: String(picked.answer).trim(), question: String(picked.question).trim(), matchKind };
+}
+
+// Customer auto-reply path (brain mode -> office policy -> fast FAQ lane -> generate -> guard -> send).
 // Shared by the normal inbound path and by the cooldown burst coalescer so a burst of
 // rapid follow-up messages is answered once with all of them combined.
 async function runCustomerAutoReply(remoteJid, incomingText, opts = {}) {
@@ -6252,7 +6339,26 @@ async function runCustomerAutoReply(remoteJid, incomingText, opts = {}) {
     const forceDraftReason = officeDecision && officeDecision.action === 'draft' ? officeDecision.reason : '';
     const forceDefault = !!(officeDecision && officeDecision.action === 'fallback');
 
-    const replyText = await generateWaWebAutoBotReply(remoteJid, incoming, null, opts.mediaData || null, null, { forceDefault, senderName: opts.senderName || '' });
+    // ⚡ Zero-token fast lane for exact/high-confidence FAQ hits (text-only, non-group)
+    let replyText = null;
+    const replyStartedAt = Date.now();
+    if (!opts.mediaData && !forceDefault) {
+      const fastHit = tryFastFaqReply(incoming, { jid: remoteJid, brain });
+      if (fastHit && fastHit.answer) {
+        replyText = fastHit.answer;
+        waBrainTelemetry.totalReplies++;
+        waBrainTelemetry.fastFaqHits++;
+        waBrainTelemetry.estimatedTokensSaved += 1800; // typical saved prompt+output budget
+        waBrainTelemetry.updatedAt = Date.now();
+        console.log('[WA-WEB FAST] ⚡ 0-token FAQ hit (' + fastHit.matchKind + ') for ' + remoteJid + ' -> "' + fastHit.question.slice(0, 60) + '"');
+      }
+    }
+    if (!replyText) {
+      replyText = await generateWaWebAutoBotReply(remoteJid, incoming, null, opts.mediaData || null, null, { forceDefault, senderName: opts.senderName || '' });
+      const elapsed = Date.now() - replyStartedAt;
+      waBrainTelemetry.lastLatencyMs = elapsed;
+      waBrainTelemetry.totalLatencyMs += elapsed;
+    }
     if (!replyText || !replyText.trim()) {
       console.warn('[WA-WEB AUTO-REPLY] No reply text generated by AI model.');
       return;
@@ -6869,34 +6975,16 @@ export function buildWaWebKnowledgeSystemPrompt(chatContext = null, agent = null
   // from the very first reply — English -> English, Arabic -> Arabic, Urdu script -> Urdu script,
   // Roman Urdu -> Roman Urdu. The reply path also appends a per-message directive (languageDetect.mjs)
   // which is authoritative and overrides LLM-card/persona style notes.
-  const turns = Number(opts && opts.customerTurns);
-  let languageBlock;
-  if (Number.isFinite(turns) && turns > 0 && turns <= 1) {
-    languageBlock =
-      '--- 🌍 LANGUAGE PROTOCOL (FIRST MESSAGE — MIRROR IMMEDIATELY) ---\n' +
-      '1. READ THE CUSTOMER\'S LANGUAGE AND REPLY IN IT — from this very first reply: English -> English; Roman Urdu -> Roman Urdu; Urdu script -> Urdu script; Arabic -> Arabic; any other language -> that language.\n' +
-      '2. IF THE SIGNAL IS UNCLEAR (numbers, emojis, a single word): reply in clear English.\n' +
-      '3. MATCH TONE AND THEME: same register as the customer, answer the actual need (price, order, complaint, information).\n' +
-      '4. KEEP FACTS EXACT: prices, invoice numbers, product names, quantities and dates unchanged.\n' +
-      '5. 🚫 STRICT NO-HINDI RULE: NEVER write Hindi (Devanagari script or Hindi-style wording). Allowed: English, Roman Urdu, Urdu (Arabic script), Arabic and other languages. If the contact uses Hindi, reply in clean Roman Urdu.\n\n';
-  } else if (Number.isFinite(turns) && turns > 1) {
-    languageBlock =
-      '--- 🌍 LANGUAGE PROTOCOL (CONVERSATION IN PROGRESS) ---\n' +
-      '1. ANALYSE FIRST: read the whole transcript and judge the contact\'s language, script, dialect, tone, register, mood and the THEME/NEED of the conversation (rate enquiry, order status, complaint, paperwork, small talk...).\n' +
-      '2. THEN MIRROR: reply in the SAME language and style they are using — English -> natural English; Roman Urdu -> fluent Roman Urdu; Urdu script -> Urdu script; Arabic -> natural business Arabic; any other language -> that language.\n' +
-      '3. IF THE SIGNAL IS UNCLEAR OR MIXED (only emojis, numbers, one word, or a language switch mid-chat), reply in clear English.\n' +
-      '4. ANSWER THE ACTUAL NEED in their own register: formal for a formal buyer, casual for a casual one; no tangents, no scripted sales lines.\n' +
-      '5. KEEP FACTS EXACT: prices, invoice numbers, product names, quantities and dates crystal clear in every language.\n' +
-      '6. 🚫 STRICT NO-HINDI RULE: NEVER write Hindi (Devanagari script or Hindi-style wording) — not even when the contact writes in Hindi. Allowed: English, Roman Urdu, Urdu (Arabic script), Arabic and other languages. If the contact uses Hindi, reply in clean Roman Urdu or English.\n\n';
-  } else {
-    languageBlock =
-      '--- 🌍 UNIVERSAL MULTILINGUAL PROTOCOL (ALL LANGUAGES SUPPORTED) ---\n' +
-      '1. AUTO-DETECT SENDER LANGUAGE: Detect the language, script, or dialect of the customer (Arabic, English, Roman Urdu, Urdu script, Hindi, Roman Hindi, Tagalog, Russian, French, Spanish, Chinese, Malayalam, Bengali, Pashto, Persian/Farsi, etc.).\n' +
-      '2. NATIVE MIRRORING: reply in the SAME language, dialect and script used by the customer. If they message in Arabic -> natural business Arabic. Roman Urdu (e.g. "bhai price kya hai?") -> fluent Roman Urdu. English -> English. EXCEPTION: Hindi is NEVER mirrored - see Rule 5.\n' +
-      '3. MULTIMODAL AUDIO/VOICE NOTES: understand voice notes in any language and respond in the same native language (except Hindi - Rule 5).\n' +
-      '4. PRESERVE ACCURACY: keep prices, invoice numbers, product names and dates crystal clear across all languages.\n' +
-      '5. 🚫 STRICT NO-HINDI RULE: NEVER write or send text in Hindi (Devanagari script or Hindi-style wording) - not even when the customer writes in Hindi. Allowed: English, Roman Urdu, Urdu (Arabic script), Arabic and any other language. If the customer uses Hindi, ALWAYS reply in clean Roman Urdu (Urdu in English letters) or English.\n\n';
-  }
+  // 🌍 LANGUAGE PROTOCOL (BYTE-STABLE). Kept identical on Turn 1 and Turn 2+ so every WhatsApp
+  // chat shares the exact same prefix-cache entry from token 0. The per-message directive from
+  // languageDetect.mjs is still appended in the volatile tail and overrides style drift.
+  const languageBlock =
+    '--- 🌍 LANGUAGE PROTOCOL (MIRROR IMMEDIATELY — BYTE-STABLE) ---\n' +
+    '1. ANALYSE FIRST: read the latest message (and conversation history when present) to judge the contact\'s language, script, dialect, tone, register and actual need (rate enquiry, order status, complaint, paperwork, small talk).\n' +
+    '2. MIRROR NATURALLY: reply in the SAME language and script they use — English -> natural English; Roman Urdu -> fluent Roman Urdu; Urdu script -> Urdu script; Arabic -> natural business Arabic; any other language -> that language.\n' +
+    '3. UNCLEAR / MIXED SIGNAL (numbers, emojis, one word, or sudden switch): continue the conversation\'s active language; if still unclear, reply in clear English.\n' +
+    '4. MATCH TONE & KEEP FACTS EXACT: same register as the contact; never alter prices, invoice numbers, product names, quantities or dates.\n' +
+    '5. 🚫 STRICT NO-HINDI RULE: NEVER write Hindi (Devanagari script or Hindi-style wording) — not even if the contact writes in Hindi. Allowed: English, Roman Urdu, Urdu (Arabic script), Arabic and other languages. If the contact uses Hindi, reply in clean Roman Urdu or English.\n\n';
   let prompt = identity + (kb.systemPromptInstructions || 'You are the WhatsApp AI Business Assistant.') + '\n\n' + languageBlock;
 
   if (Array.isArray(kb.rules) && kb.rules.length > 0) {
@@ -6980,7 +7068,7 @@ export function getLastWaWebReplyAgent() { return lastWaWebReplyAgent; }
 export function waReplyMaxTokens() {
   const n = Number(process.env.WA_REPLY_MAX_TOKENS);
   if (Number.isFinite(n) && n >= 120) return Math.min(4000, Math.round(n));
-  return 900;
+  return 700;
 }
 
 // Text-call timeout: shorter than the old 18s so a stuck provider fails over faster.
@@ -7196,32 +7284,23 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
     // ======================================================================
     // 🧩 PROMPT ASSEMBLY — ordered for the provider's prefix cache.
     // ======================================================================
-    // The cache is matched on an EXACT PREFIX, so anything that changes per message must
-    // come LAST. The transcript used to sit near the front, which meant the rules, the
-    // playbook, the Business Data Tank and the Contact Brain (thousands of tokens) were
-    // re-billed at full price on every single message. Now:
+    // The cache is matched on an EXACT PREFIX, so anything that changes per contact or per
+    // message must come AFTER the global stable block:
     //
-    //   stable   : global rules, section instructions, tank, brain, playbook  (cacheable)
-    //   semi     : this contact's header                                      (per person)
-    //   volatile : transcript + the incoming message                          (every message)
+    //   stable   : global KB/rules, rule book, global persona, two-way rules  (shared by ALL chats)
+    //   semi     : Business Data Tank, FAQ hits, contact duty, brain card     (per contact / topic)
+    //   volatile : transcript + incoming message + language directive         (every message)
     const stableParts = [];
     const semiParts = [];
     const volatileParts = [];
+    let replyTankMode = 'none';
 
     if (overridePrompt) {
       systemPrompt = overridePrompt;
     } else {
       stableParts.push(knowledgePrompt);
 
-      // Retrieved FAQ entries are per-message, so they belong in the semi block: the stable prefix
-      // above still caches exactly as before, and an unrelated message simply adds nothing.
-      if (faqBlock) {
-        semiParts.push('--- 📚 RELEVANT FAQ FOR THIS MESSAGE (from the company library) ---\n' + faqBlock + '\n--- END RELEVANT FAQ ---');
-      }
-
-      // 📖 APP RULE BOOK — fetched here rather than appended at the end, because
-      // withRuleBook() appends and the appended text would land AFTER the transcript and
-      // lose its cache. Same content, correct position: stable block, before the context.
+      // 📖 APP RULE BOOK + global persona (shared across ALL chats) and contact duty (per contact)
       const [rb, globalPersona, duty] = await Promise.all([
         ruleBookText('wa').catch(() => ''),
         getGlobalPersonaText(),
@@ -7229,61 +7308,10 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
       ]);
       if (rb) stableParts.push(rb);
 
-      // 😊 Shared human-warm sales voice. Static text, so it belongs in the stable prefix;
-      // placed before the contact Brain on purpose, so the Brain can still fine-tune the
-      // tone for this person while the manners (warmth, no promises, no blunt refusal) stay.
+      // 😊 Shared human-warm sales voice — identical across all chats, placed before the contact Brain.
       stableParts.push(globalPersona);
 
-      // Contact Book duty: ask Mr. Zaheer's missing data naturally (max one item per reply)
-      // — never for family (the duty prompt itself also checks, this is the second belt).
-      // It is per-contact rather than per-message, so it stays in the stable block: the same
-      // text is produced on every reply for the same contact, which is what makes it cacheable.
-      if (duty) stableParts.push(duty);
-
-      // 🏭 BUSINESS ENQUIRY → the Business Data Tank answers, and the contact becomes a customer.
-      // Only on the customer side of the book: family never gets the tank dumped into his reply.
-      //
-      // The tank goes into the SEMI block, not the stable one, on purpose. It is only present
-      // on messages that look like a business enquiry, so putting it in the stable block would
-      // shift every byte after it and invalidate the cached prefix on the next ordinary chat.
-      // In the semi block a tank toggle only breaks the cache from that point onwards.
-      if (!brainIsFamily) {
-        try {
-          const ci = await import('./contactIntel.mjs');
-          const askedBusiness = ci.looksLikeBusinessEnquiry(customerMessage);
-          const businessPerson = !!(brainProfile && isBusinessRelationship(brainProfile.relationship));
-          if (askedBusiness || businessPerson) {
-            const tb = await import('./businessTank.mjs');
-            const tank = tb.tankPromptText();
-            if (tank && askedBusiness) {
-              semiParts.push('--- 🏭 BUSINESS DATA TANK (the ONLY source of truth for company, products, rates, capacity, certifications, contacts) ---\n' +
-                tank +
-                '\n--- END BUSINESS DATA TANK ---\n' +
-                'RULES FOR BUSINESS ANSWERS: answer the business question from the tank above, in the contact\'s reply language. ' +
-                'If a figure (price, stock, lead time) is NOT in the tank, say plainly that you will confirm and send it — never invent a rate, a quantity or a delivery date. ' +
-                'Prices are quoted per the tank only; do not add discounts that are not written there.');
-              console.log('[WA-WEB TANK] 🏭 Business enquiry detected for ' + jid + ' — Business Data Tank injected');
-            }
-            if (askedBusiness && !String(jid).endsWith('@g.us')) {
-              // Asking about material/rates/orders makes him a customer; an order-sized ask makes him VIP.
-              const vip = /(order|quantity|qty|ton|tons|moq|container|shipment|invoice|regular|monthly)/i.test(customerMessage);
-              ci.markBusinessContact(cleanPhone, { vip }).catch(() => {});
-            }
-          }
-        } catch (e) { console.warn('[WA-WEB TANK] business intent step skipped:', (e.message || '').slice(0, 120)); }
-      }
-
-      // 🧠 CONTACT BRAIN: per-contact personality, relationship rules, learned style + persona blend
-      // (never applied to internal override prompts, e.g. the Boss command brain)
-      try {
-        const brainSection = brainProfile ? buildBrainPromptSection(brainProfile) : await brainPromptSectionForJid(jid);
-        if (brainSection) {
-          stableParts.push(brainSection);
-          console.log('[WA-WEB BRAIN] 🧠 Brain rules applied for ' + jid);
-        }
-      } catch (e) { console.warn('[WA-WEB BRAIN] prompt injection failed:', e.message); }
-
-      // Instructions for reading the two-way transcript: fixed text, so it belongs before it.
+      // Instructions for reading the two-way transcript: fixed text, identical across ALL chats.
       stableParts.push('🧠 INSTRUCTIONS FOR TWO-WAY UNDERSTANDING:\n' +
         '1. You have the recent history of BOTH what the Contact asked/said and what the Owner/Boss (You) replied/promised in voice & text.\n' +
         '2. Carefully analyze agreements, quotes, commitments, and status updates already delivered by the Owner/Boss.\n' +
@@ -7292,6 +7320,60 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
         '5. The conversation transcript comes AFTER these rules, at the end of this message — read it there.\n' +
         '6. The transcript may omit very old messages; when a needed detail is absent, ask or say you will confirm instead of inventing it.\n' +
         '7. If the contact sent several messages in a row, address every question in one concise reply — never ignore a question.');
+
+      // ---- SEMI BLOCK (per contact / per enquiry topic — keeps stable prefix 100% shared!) ----
+
+      // Retrieved FAQ entries (per message, zero-cost local TF-IDF retrieval).
+      if (faqBlock) {
+        semiParts.push('--- 📚 RELEVANT FAQ FOR THIS MESSAGE (from the company library) ---\n' + faqBlock + '\n--- END RELEVANT FAQ ---');
+      }
+
+      // 🏭 BUSINESS ENQUIRY OR KNOWN BUSINESS CONTACT → smart Business Data Tank answers.
+      // Previously gated on `askedBusiness` even for known customers, causing follow-ups like
+      // "and delivery?" or "for 20 tons?" to lose the tank. Now always available for business
+      // relationships and uses section/row-level retrieval when the tank grows large.
+      if (!brainIsFamily) {
+        try {
+          const ci = await import('./contactIntel.mjs');
+          const askedBusiness = ci.looksLikeBusinessEnquiry(customerMessage);
+          const businessPerson = !!(brainProfile && isBusinessRelationship(brainProfile.relationship));
+          if (askedBusiness || businessPerson) {
+            const tb = await import('./businessTank.mjs');
+            const tankQuery = customerMessage + '\n' + String((chatContext && chatContext.transcript) || '').slice(-800);
+            const tankRes = typeof tb.tankPromptBlock === 'function'
+              ? tb.tankPromptBlock(tankQuery, { maxChars: 6500 })
+              : { text: tb.tankPromptText(), mode: 'full' };
+            if (tankRes && tankRes.text) {
+              replyTankMode = tankRes.mode || 'full';
+              waBrainTelemetry.tankInjected++;
+              if (replyTankMode === 'smart') waBrainTelemetry.tankSmartRetrieved++;
+              semiParts.push('--- 🏭 BUSINESS DATA TANK (the ONLY source of truth for company, products, rates, capacity, certifications, contacts) ---\n' +
+                tankRes.text +
+                '\n--- END BUSINESS DATA TANK ---\n' +
+                'RULES FOR BUSINESS ANSWERS: answer the business question from the tank above, in the contact\'s reply language. ' +
+                'If a figure (price, stock, lead time) is NOT in the tank, say plainly that you will confirm and send it — never invent a rate, a quantity or a delivery date. ' +
+                'Prices are quoted per the tank only; do not add discounts that are not written there.');
+              console.log('[WA-WEB TANK] 🏭 Tank injected (' + replyTankMode + ') for ' + jid + (askedBusiness ? ' [enquiry]' : ' [known business]'));
+            }
+            if (askedBusiness && !String(jid).endsWith('@g.us')) {
+              const vip = /(order|quantity|qty|ton|tons|moq|container|shipment|invoice|regular|monthly)/i.test(customerMessage);
+              ci.markBusinessContact(cleanPhone, { vip }).catch(() => {});
+            }
+          }
+        } catch (e) { console.warn('[WA-WEB TANK] business intent step skipped:', (e.message || '').slice(0, 120)); }
+      }
+
+      // Contact Book duty (per contact — belongs in semiParts so the global stable prefix stays intact).
+      if (duty) semiParts.push(duty);
+
+      // 🧠 CONTACT BRAIN (per contact — personality, relationship rules, permissions, learned style).
+      try {
+        const brainSection = brainProfile ? buildBrainPromptSection(brainProfile) : await brainPromptSectionForJid(jid);
+        if (brainSection) {
+          semiParts.push(brainSection);
+          console.log('[WA-WEB BRAIN] 🧠 Brain rules applied for ' + jid);
+        }
+      } catch (e) { console.warn('[WA-WEB BRAIN] prompt injection failed:', e.message); }
 
       semiParts.push('--- 🔄 RECENT TWO-WAY CONVERSATION CONTEXT ---\n' +
         'Customer / Contact: ' + (chatContext?.name || 'Customer') + ' (' + jid + ')' + specialGuidance);
@@ -7316,10 +7398,19 @@ async function generateWaWebAutoBotReplyInner(jid, customerMessage, overrideProm
           ' conv=' + (convLang ? convLang.code : '-') + ' -> reply language directive applied');
       } catch (e) { /* detection is best effort; the prompt rules still apply */ }
 
-      // Report the cacheable share once per new contact / new shape, not on every message.
+      // Report the cacheable share once per new contact / new shape, and update live telemetry.
       try {
         const stats = cacheStats({ stable: stableParts, semi: semiParts, volatile: volatileParts });
         const fp = stableFingerprint(stableParts.join('\n'));
+        waBrainTelemetry.totalReplies++;
+        waBrainTelemetry.llmCalls++;
+        waBrainTelemetry.lastCacheablePct = stats.cacheablePct;
+        waBrainTelemetry.lastStableChars = stats.stableChars;
+        waBrainTelemetry.lastSemiChars = stats.semiChars;
+        waBrainTelemetry.lastVolatileChars = stats.volatileChars;
+        waBrainTelemetry.lastStableFp = fp;
+        waBrainTelemetry.lastTankMode = replyTankMode;
+        waBrainTelemetry.updatedAt = Date.now();
         if (waCacheShapeLog.get(jid) !== fp) {
           waCacheShapeLog.set(jid, fp);
           if (waCacheShapeLog.size > 500) waCacheShapeLog.clear();

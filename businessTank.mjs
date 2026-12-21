@@ -16,6 +16,7 @@
 import { doc, getDoc, getDocs, setDoc, deleteDoc, collection } from 'firebase/firestore';
 import zlib from 'zlib';
 import { DEFAULT_TEXT_MODEL, GEMINI_TEXT_MODEL } from './aiProviders.mjs';
+import { tokenize } from './faqRetrieval.mjs';
 
 const COL = 'businessTank';
 const FILES = 'businessTankFiles';
@@ -333,6 +334,109 @@ export function compileText(st, budget = Number(process.env.TANK_PROMPT_BUDGET) 
   add('Uploaded documents (summaries)', fileLines.join('\n'));
   if (!out.trim()) return '';
   return 'These are verified facts about OUR business. Answer from them. If something is not listed here, say you will check with the owner — never invent prices, stock, terms or certificates.\n' + out;
+}
+
+// Always-included sections when smart retrieval is active (small, high-value core rules).
+const CORE_SECTION_IDS = new Set(['company', 'activities', 'commercial', 'policies', 'playbook', 'extra']);
+
+function scoreTankRow(qSet, sec, row) {
+  if (!qSet.size) return 0;
+  const text = isTable(sec)
+    ? sec.cols.map(c => row && row[c.k] ? String(row[c.k]) : '').join(' ')
+    : String(row || '');
+  const rTokens = new Set(tokenize(text));
+  if (!rTokens.size) return 0;
+  let score = 0;
+  for (const t of qSet) {
+    if (rTokens.has(t)) score += /^\d+$/.test(t) ? 2.5 : 1.5;
+  }
+  return score;
+}
+
+function formatTableRow(sec, row) {
+  if (sec.id === 'faq') return 'Q: ' + (row.q || '') + '\nA: ' + (row.a || '');
+  return '- ' + sec.cols.map(c => row[c.k]).filter(Boolean).join(' | ');
+}
+
+/**
+ * Smart Business Data Tank prompt block for WhatsApp Web replies.
+ * - When the tank is small (<= fullInlineChars), returns the full compiled text (byte-stable cache hit).
+ * - When the tank grows large, keeps core sections intact and retrieves only relevant rows from
+ *   table sections (products, rawmaterials, suppliers, faq, competitors), avoiding token bloat.
+ * - Internal contacts are excluded by default so private phone numbers never leak to customers.
+ */
+export function tankPromptBlock(query = '', opts = {}) {
+  if (!state || (Date.now() - state.at) > TTL_MS) load(true).catch(() => {});
+  if (!state) return { text: '', mode: 'empty', chars: 0 };
+
+  const fullThreshold = Number(opts.fullInlineChars || process.env.TANK_FULL_INLINE_CHARS) || 5500;
+  const maxChars = Number(opts.maxChars || process.env.TANK_SMART_BUDGET) || 6500;
+  const topRows = Math.max(1, Math.min(20, Number(opts.topRowsPerSection) || 8));
+  const includeInternal = opts.includeInternalContacts === true;
+
+  // Small tank: keep full text (byte-identical across enquiries = best prefix-cache hit).
+  if (promptCache && promptCache.length <= fullThreshold && !opts.forceSmart) {
+    if (includeInternal) return { text: promptCache, mode: 'full', chars: promptCache.length };
+    // Even in full mode, strip Internal contacts block so staff numbers never leak to customers.
+    const safe = promptCache.replace(/\n\[Internal contacts\][\s\S]*?(?=\n\[[^\]]+\]\n|$)/, '').trim();
+    return { text: safe, mode: 'full', chars: safe.length };
+  }
+
+  const qSet = new Set(tokenize(query));
+  let out = '';
+  const add = (title, body) => {
+    if (!body) return;
+    const chunk = '\n[' + title + ']\n' + body + '\n';
+    const room = maxChars - out.length;
+    if (room < 180) return;
+    out += chunk.length <= room ? chunk : chunk.slice(0, room - 24) + '\n…(more in Data Tank)\n';
+  };
+
+  add('Summary', digestText(state.digest));
+  for (const sec of SECTIONS) {
+    if (sec.id === 'contacts' && !includeInternal) continue;
+    const raw = state.data[sec.id];
+    if (!raw) continue;
+    if (!isTable(sec)) {
+      if (CORE_SECTION_IDS.has(sec.id)) add(sec.title, sectionText(sec, raw));
+      continue;
+    }
+    const rows = Array.isArray(raw) ? raw : [];
+    if (!rows.length) continue;
+    let picked;
+    if (qSet.size) {
+      const scored = rows.map(r => ({ r, s: scoreTankRow(qSet, sec, r) })).filter(x => x.s > 0);
+      scored.sort((a, b) => b.s - a.s);
+      picked = scored.slice(0, topRows).map(x => x.r);
+    } else {
+      picked = rows.slice(0, Math.min(3, topRows));
+    }
+    if (picked.length) add(sec.title + (qSet.size ? ' (matched)' : ''), picked.map(r => formatTableRow(sec, r)).join('\n'));
+  }
+  const fileLines = (state.files || []).filter(f => f.summary).map(f => '- ' + f.name + ': ' + f.summary);
+  add('Uploaded documents (summaries)', fileLines.join('\n'));
+  if (!out.trim()) return { text: '', mode: 'empty', chars: 0 };
+
+  const text = 'These are verified facts about OUR business. Answer from them. If something is not listed here, say you will check with the owner — never invent prices, stock, terms or certificates.\n' + out;
+  return { text, mode: 'smart', chars: text.length };
+}
+
+/** Lightweight stats for the WhatsApp Web Brain & Cache status UI. */
+export function getTankStats() {
+  if (!state) return { ready: false, overallPct: 0, fullChars: 0, mode: 'empty', sectionsFilled: 0, totalSections: SECTIONS.length };
+  const comp = completeness(state);
+  const fullThreshold = Number(process.env.TANK_FULL_INLINE_CHARS) || 5500;
+  const fullChars = promptCache ? promptCache.length : 0;
+  const sectionsFilled = SECTIONS.filter(s => (comp.per[s.id] || 0) > 0).length;
+  return {
+    ready: true,
+    overallPct: comp.overall,
+    fullChars,
+    mode: fullChars === 0 ? 'empty' : (fullChars <= fullThreshold ? 'full' : 'smart'),
+    sectionsFilled,
+    totalSections: SECTIONS.length,
+    updatedAt: state.updatedAt || 0
+  };
 }
 
 // --------------------------------------------------------------------------- Office files → text

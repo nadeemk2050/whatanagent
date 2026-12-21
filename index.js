@@ -92,7 +92,8 @@ import {
   resolveRealPhoneNumber,
   addWaMessageListener,
   bossAlignTaskAdd,
-  logBossOrder
+  logBossOrder,
+  getWaBrainTelemetry
 } from './waWebClient.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -536,6 +537,20 @@ app.use('/api/boss-chat', waAdminGuard);
 
 app.get('/api/wa-web/status', (req, res) => {
   res.json(getWaWebStatus());
+});
+
+app.get('/api/wa-web/brain-stats', async (req, res) => {
+  try {
+    const telemetry = getWaBrainTelemetry();
+    let tank = { ready: false, overallPct: 0, fullChars: 0, mode: 'empty', sectionsFilled: 0, totalSections: 14 };
+    try {
+      const tb = await import('./businessTank.mjs');
+      if (typeof tb.getTankStats === 'function') tank = tb.getTankStats();
+    } catch (e) { /* tank optional */ }
+    res.json({ ok: true, telemetry, tank });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: (e && e.message) || 'brain stats unavailable' });
+  }
 });
 
 // --- 📡 WhatsApp Web live stream (SSE) ---

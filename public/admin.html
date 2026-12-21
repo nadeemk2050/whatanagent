@@ -1031,6 +1031,10 @@
                     <button onclick="openWaReplyGuideModal()" title="See step-by-step how WhatsApp Web AI replies work & live settings" style="background:#1f2c34; border:1px solid #38bdf8; color:#7dd3fc; padding:7px 12px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:600; display:flex; align-items:center; gap:6px;">
                         <span>🧭 How AI Replies</span>
                     </button>
+                    <button id="waWebBrainOptBtn" onclick="openWaBrainOptimizerModal()" title="Hybrid Brain, Prefix Cache, Smart Business Tank & 0-Token Fast Lane telemetry" style="background:linear-gradient(135deg, #0f172a, #1e293b); border:1px solid #22c55e; color:#86efac; padding:7px 12px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:700; display:flex; align-items:center; gap:6px; box-shadow:0 0 12px rgba(34,197,94,0.22); transition:all 0.2s;">
+                        <span>🧠 Brain &amp; Cache</span>
+                        <span id="waWebBrainCacheBadge" style="background:#22c55e; color:#052e16; font-size:9px; padding:1px 6px; border-radius:6px; font-weight:800;">HYBRID</span>
+                    </button>
 
                     <button onclick="refreshWaWebState()" title="Refresh / Sync" style="background:#2a3942; border:none; color:#e9edef; padding:7px 11px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;">🔄 Sync</button>
                     <button id="waWebLogoutBtn" onclick="disconnectWaWeb()" title="Logout & Unlink" style="display:none; background:#d32f2f; border:none; color:#fff; padding:7px 11px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;">🚪 Disconnect</button>
@@ -18481,6 +18485,105 @@
         } catch (err) {
             var b = document.getElementById('waReplyGuideBody');
             if (b) b.innerHTML = '<div style="color:#f87171;">Could not load live settings: ' + escHtml(err.message) + '</div>';
+        }
+    };
+
+    window.openWaBrainOptimizerModal = async function () {
+        var existing = document.getElementById('waBrainOptimizerModal');
+        if (existing) existing.remove();
+        var m = document.createElement('div');
+        m.id = 'waBrainOptimizerModal';
+        m.style.cssText = 'position:fixed;inset:0;background:rgba(5,10,16,.78);backdrop-filter:blur(4px);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px;';
+        m.innerHTML =
+            '<div style="background:#0b141a;color:#e9edef;border:1px solid #23333d;border-radius:16px;max-width:760px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 24px 64px rgba(0,0,0,.6);">' +
+            '  <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;background:linear-gradient(135deg,#0f172a,#111827);border-bottom:1px solid #23333d;">' +
+            '    <div>' +
+            '      <div style="display:flex;align-items:center;gap:8px;">' +
+            '        <span style="font-size:18px;font-weight:800;color:#e9edef;">🧠 WhatsApp Web Brain &amp; Credit Optimizer</span>' +
+            '        <span style="background:rgba(34,197,94,.16);border:1px solid #22c55e;color:#86efac;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;">HYBRID ARCHITECTURE</span>' +
+            '      </div>' +
+            '      <div style="font-size:12px;color:#8696a0;margin-top:3px;">Shared global cached prefix + lightweight per-contact overlay + smart Business Tank + 0-token FAQ fast lane</div>' +
+            '    </div>' +
+            '    <button onclick="document.getElementById(\'waBrainOptimizerModal\').remove()" style="background:#1f2c34;border:1px solid #2a3942;color:#e9edef;border-radius:8px;padding:6px 11px;cursor:pointer;font-size:13px;">✕</button>' +
+            '  </div>' +
+            '  <div id="waBrainOptimizerBody" style="padding:18px 20px;font-size:13px;line-height:1.55;">Loading live brain &amp; cache telemetry...</div>' +
+            '</div>';
+        m.addEventListener('click', function (ev) { if (ev.target === m) m.remove(); });
+        document.body.appendChild(m);
+
+        var body = document.getElementById('waBrainOptimizerBody');
+        try {
+            var res = await fetch('/api/wa-web/brain-stats');
+            var data = await res.json();
+            var t = (data && data.telemetry) || {};
+            var tank = (data && data.tank) || {};
+            var totalChars = (t.lastStableChars || 0) + (t.lastSemiChars || 0) + (t.lastVolatileChars || 0);
+            var sPct = totalChars ? Math.round(((t.lastStableChars || 0) / totalChars) * 100) : 55;
+            var mPct = totalChars ? Math.round(((t.lastSemiChars || 0) / totalChars) * 100) : 25;
+            var vPct = Math.max(0, 100 - sPct - mPct);
+            var badge = document.getElementById('waWebBrainCacheBadge');
+            if (badge && t.lastCacheablePct > 0) badge.textContent = t.lastCacheablePct + '% CACHE';
+
+            var card = function (label, value, sub, color) {
+                return '<div style="background:#111b21;border:1px solid #23333d;border-radius:12px;padding:12px 14px;">' +
+                    '<div style="font-size:11px;color:#8696a0;text-transform:uppercase;letter-spacing:.04em;">' + label + '</div>' +
+                    '<div style="font-size:21px;font-weight:800;color:' + color + ';margin-top:4px;">' + value + '</div>' +
+                    '<div style="font-size:11px;color:#8696a0;margin-top:2px;">' + sub + '</div>' +
+                    '</div>';
+            };
+
+            var check = function (ok, title, detail) {
+                return '<div style="display:flex;align-items:flex-start;gap:10px;padding:8px 10px;background:#111b21;border:1px solid #1f2c34;border-radius:9px;">' +
+                    '<span style="font-size:14px;line-height:1.2;">' + (ok ? '✅' : '⚪') + '</span>' +
+                    '<div><div style="font-weight:700;color:#e9edef;font-size:12px;">' + title + '</div>' +
+                    '<div style="font-size:11px;color:#8696a0;">' + detail + '</div></div>' +
+                    '</div>';
+            };
+
+            body.innerHTML =
+                '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:16px;">' +
+                card('Cacheable Prefix', (t.lastCacheablePct ? t.lastCacheablePct + '%' : 'Ready'), (t.lastStableFp ? 'Stable# ' + escHtml(t.lastStableFp) : 'Updates after first reply'), '#22c55e') +
+                card('0-Token FAQ Hits', String(t.fastFaqHits || 0), (t.fastFaqEnabled ? 'Fast lane ACTIVE (' + (t.faqCount || 0) + ' FAQs)' : 'Disabled'), '#38bdf8') +
+                card('Est. Tokens Saved', (t.estimatedTokensSaved || 0).toLocaleString(), 'Fast FAQ + tight cap', '#a78bfa') +
+                card('Reply Token Cap', String(t.replyMaxTokens || 700), 'Output costs 3–5× input', '#fbbf24') +
+                card('Business Tank', (tank.overallPct || 0) + '% full', 'Mode: ' + escHtml(tank.mode || 'empty') + ' (' + (tank.sectionsFilled || 0) + '/' + (tank.totalSections || 14) + ' sections)', '#2dd4bf') +
+                card('Avg AI Latency', (t.avgLatencyMs ? (t.avgLatencyMs / 1000).toFixed(1) + 's' : '—'), (t.llmCalls || 0) + ' LLM / ' + (t.totalReplies || 0) + ' total', '#f472b6') +
+                '</div>' +
+
+                '<div style="background:#111b21;border:1px solid #23333d;border-radius:12px;padding:14px;margin-bottom:16px;">' +
+                '  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
+                '    <span style="font-weight:700;font-size:12px;color:#e9edef;">3-Tier Prompt Prefix Cache Layout</span>' +
+                '    <span style="font-size:11px;color:#8696a0;">' + (totalChars ? totalChars.toLocaleString() + ' chars (last reply)' : 'Typical split preview') + '</span>' +
+                '  </div>' +
+                '  <div style="display:flex;height:14px;border-radius:999px;overflow:hidden;background:#0b141a;border:1px solid #23333d;">' +
+                '    <div style="width:' + sPct + '%;background:linear-gradient(90deg,#16a34a,#22c55e);" title="Stable global prefix"></div>' +
+                '    <div style="width:' + mPct + '%;background:linear-gradient(90deg,#0284c7,#38bdf8);" title="Semi (Tank, FAQ, Contact Brain)"></div>' +
+                '    <div style="width:' + vPct + '%;background:linear-gradient(90deg,#d97706,#f59e0b);" title="Volatile transcript &amp; language"></div>' +
+                '  </div>' +
+                '  <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:#94a3b8;">' +
+                '    <span><b style="color:#4ade80;">● STABLE (' + sPct + '%):</b> Shared across ALL chats (~90% cache discount)</span>' +
+                '    <span><b style="color:#38bdf8;">● SEMI (' + mPct + '%):</b> Business Tank, FAQ hits &amp; Contact Brain</span>' +
+                '    <span><b style="color:#fbbf24;">● VOLATILE (' + vPct + '%):</b> Transcript + incoming message (always last)</span>' +
+                '  </div>' +
+                '</div>' +
+
+                '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-bottom:16px;">' +
+                check(true, 'Byte-Stable Global Language Protocol', 'Turn 1 and Turn 2+ share one identical prefix from token 0.') +
+                check(true, 'Per-Contact Brain & Duty Isolated', 'Moved to SEMI slot so one person\'s card never breaks global cache.') +
+                check(true, 'Smart Business Tank Retrieval', 'Full inline when compact; row-level matching when large (staff phones hidden).') +
+                check(true, 'Follow-up Business Context Fix', 'Known customers/suppliers keep Tank facts even on short follow-ups.') +
+                check(t.fastFaqEnabled !== false, 'Zero-Token FAQ Fast Lane', 'Exact &amp; high-confidence FAQs reply locally in &lt;5ms (respects price limits).') +
+                check(true, 'Output Token Cap (' + (t.replyMaxTokens || 700) + ')', 'Prevents runaway generation on the most expensive tokens.') +
+                '</div>' +
+
+                '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">' +
+                '  <button onclick="openWaBrainOptimizerModal()" style="background:#1f2c34;border:1px solid #2a3942;color:#e9edef;padding:8px 13px;border-radius:8px;cursor:pointer;font-weight:600;font-size:12px;">🔄 Refresh</button>' +
+                '  <button onclick="document.getElementById(\'waBrainOptimizerModal\').remove(); openWaWebKnowledgeBaseModal();" style="background:#3b82f6;border:none;color:#fff;padding:8px 13px;border-radius:8px;cursor:pointer;font-weight:600;font-size:12px;">🎩 Open Knowledge Base</button>' +
+                '  <button onclick="window.location.href=\'/academy.html#business\'" style="background:#0d9488;border:none;color:#fff;padding:8px 13px;border-radius:8px;cursor:pointer;font-weight:600;font-size:12px;">🏭 Business Data Tank</button>' +
+                '  <button onclick="document.getElementById(\'waBrainOptimizerModal\').remove(); showSection(\'brains\'); if (typeof loadBrains === \'function\') loadBrains();" style="background:#7c3aed;border:none;color:#fff;padding:8px 13px;border-radius:8px;cursor:pointer;font-weight:700;font-size:12px;">🧠 LLM Tanks</button>' +
+                '</div>';
+        } catch (err) {
+            if (body) body.innerHTML = '<div style="color:#f87171;">Could not load brain telemetry: ' + escHtml(err.message) + '</div>';
         }
     };
 })();
