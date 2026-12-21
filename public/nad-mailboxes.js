@@ -100,7 +100,10 @@
             <h2>📬 NAD Mail Boxes <span style="font-size:11px;background:#f97316;padding:3px 10px;border-radius:999px;">CLOUDFLARE D1</span></h2>
             <p>Manage, receive, and send @alshaabalwaseem.com emails directly inside WhatAnAgent.</p>
           </div>
-          <a href="${MAIL_API}" target="_blank" rel="noopener" class="nm-btn" style="text-decoration:none;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);">🌐 Open Webmail Portal ↗</a>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="/mail" target="_blank" rel="noopener" class="nm-btn" style="text-decoration:none;background:#ffffff;color:#0b57d0;">📲 Open Full Mail App ↗</a>
+            <a href="${MAIL_API}" target="_blank" rel="noopener" class="nm-btn" style="text-decoration:none;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);">🌐 Webmail Portal ↗</a>
+          </div>
         </div>
         <div class="nm-card" style="max-width:440px;margin:24px auto;">
           <h3 style="margin:0 0 6px 0;">🔐 Sign In to Mailbox</h3>
@@ -222,7 +225,10 @@
             <h2>📬 NAD Mail Boxes <span style="font-size:11px;background:#f97316;padding:3px 10px;border-radius:999px;">LIVE D1 DATABASE</span></h2>
             <p>Receive, read, reply, and manage @alshaabalwaseem.com mailboxes powered by Cloudflare Workers + D1.</p>
           </div>
-          <a href="${MAIL_API}" target="_blank" rel="noopener" class="nm-btn" style="text-decoration:none;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);">🌐 Standalone Webmail ↗</a>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="/mail" target="_blank" rel="noopener" class="nm-btn" style="text-decoration:none;background:#ffffff;color:#0b57d0;">📲 Open Full Mail App ↗</a>
+            <a href="${MAIL_API}" target="_blank" rel="noopener" class="nm-btn" style="text-decoration:none;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);">🌐 Standalone Webmail ↗</a>
+          </div>
         </div>
         ${tabsHtml}
         ${bodyHtml}

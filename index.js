@@ -448,6 +448,13 @@ app.get(['/databases', '/databases/'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.sendFile(databasesPage);
 });
+
+// 📬 NAD Mail — standalone Gmail-style PWA for @alshaabalwaseem.com mailboxes.
+const nadMailPage = path.join(__dirname, 'public', 'nad-mail.html');
+app.get(['/mail', '/mail/', '/nad-mail', '/nad-mail/'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.sendFile(nadMailPage);
+});
 // Health probe (Railway / uptime monitors) - also reports node role + scheduler isolation state
 app.get('/healthz', (req, res) => {
   res.json({ ok: true, service: 'whatanagent', role: NODE_ROLE, staging: STAGING_MODE, dryRun: DRY_RUN, schedulers: schedulerState, uptimeSec: Math.round(process.uptime()) });

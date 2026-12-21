@@ -19,7 +19,11 @@
       { "source": "/databases", "destination": "/databases.html" },
       { "source": "/databases/", "destination": "/databases.html" },
       { "source": "/storefront-search", "destination": "/storefront-search.html" },
-      { "source": "/storefront-search/", "destination": "/storefront-search.html" }
+      { "source": "/storefront-search/", "destination": "/storefront-search.html" },
+      { "source": "/mail", "destination": "/nad-mail.html" },
+      { "source": "/mail/", "destination": "/nad-mail.html" },
+      { "source": "/nad-mail", "destination": "/nad-mail.html" },
+      { "source": "/nad-mail/", "destination": "/nad-mail.html" }
     ],
     "redirects": [
       {
@@ -100,6 +104,34 @@
       },
       {
         "source": "/commission.webmanifest",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/mail",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/nad-mail",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/nad-mail.html",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/nad-mail.css",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/nad-mail.js",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/nad-mail-sw.js",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/nad-mail.webmanifest",
         "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
       }
     ]

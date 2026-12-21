@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>NAD Mail — @alshaabalwaseem.com</title>
+  <meta name="description" content="Standalone Gmail-style webmail app for @alshaabalwaseem.com mailboxes powered by Cloudflare Workers &amp; D1.">
+  <meta name="theme-color" content="#f6f8fc">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="NAD Mail">
+  <link rel="manifest" href="/nad-mail.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/nad-mail-icon.svg">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/nad-mail.css">
+</head>
+<body>
+  <div id="nmBoot" class="nm-boot">
+    <img src="/nad-mail-icon.svg" alt="NAD Mail" width="52" height="52">
+    <div class="nm-boot-title">NAD Mail</div>
+    <div class="nm-spinner"></div>
+  </div>
+  <div id="nmApp" class="nm-app" hidden></div>
+  <div id="nmToast" class="nm-toast" role="status" aria-live="polite"></div>
+  <script src="/nad-mail.js" defer></script>
+</body>
+</html>
