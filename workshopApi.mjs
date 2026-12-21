@@ -778,6 +778,203 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
   const api = '/api/workshop';
   app.use(api, guard);
 
+  // ---- Google Ads Script Bridge (zero-API-approval live sync & remote control) ----
+  const bridgeApi = '/api/google-ads-bridge';
+  const safeEq = (a, b) => {
+    const ba = Buffer.from(String(a || ''));
+    const bb = Buffer.from(String(b || ''));
+    return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+  };
+  const ensureBridgeToken = async (key) => {
+    const meta = await readMeta(db);
+    const adsBridge = { ...(meta.adsBridge || {}) };
+    if (!adsBridge[key] || !adsBridge[key].token) {
+      adsBridge[key] = {
+        ...(adsBridge[key] || {}),
+        token: crypto.randomBytes(24).toString('base64url'),
+        createdAt: Date.now()
+      };
+      await writeMeta(db, { adsBridge });
+    }
+    return { token: adsBridge[key].token, state: adsBridge[key] };
+  };
+  const buildAdsBridgeScript = (origin, key, token) => [
+    '// WHATANAGENT Workshop — Google Ads Script Bridge',
+    '// Paste this into Google Ads -> Tools -> Bulk actions -> Scripts -> + New script',
+    '// Run once to test (Authorize -> Preview/Run), then set Frequency: Hourly.',
+    'var WORKSHOP_URL = ' + JSON.stringify(origin) + ';',
+    'var SITE_KEY = ' + JSON.stringify(key) + ';',
+    'var BRIDGE_TOKEN = ' + JSON.stringify(token) + ';',
+    '',
+    'function main() {',
+    '  var acct = AdsApp.currentAccount();',
+    '  var campaigns = [];',
+    '  var spend = 0, impressions = 0, clicks = 0, conversions = 0, conversionsValue = 0;',
+    '  var it = AdsApp.campaigns()',
+    '    .withCondition("campaign.status != REMOVED")',
+    '    .forDateRange("LAST_30_DAYS")',
+    '    .get();',
+    '  while (it.hasNext()) {',
+    '    var c = it.next();',
+    '    var st = c.getStatsFor("LAST_30_DAYS");',
+    '    var cSpend = st.getCost() || 0;',
+    '    var cImp = st.getImpressions() || 0;',
+    '    var cClk = st.getClicks() || 0;',
+    '    var cConv = st.getConversions() || 0;',
+    '    var cVal = st.getConversionValue ? (st.getConversionValue() || 0) : 0;',
+    '    spend += cSpend; impressions += cImp; clicks += cClk; conversions += cConv; conversionsValue += cVal;',
+    '    var budgetAmt = 0;',
+    '    try { budgetAmt = c.getBudget().getAmount() || 0; } catch (e) {}',
+    '    campaigns.push({',
+    '      id: String(c.getId()),',
+    '      name: c.getName(),',
+    '      status: c.isEnabled() ? "ENABLED" : (c.isPaused() ? "PAUSED" : "REMOVED"),',
+    '      channel: c.getAdvertisingChannelType ? String(c.getAdvertisingChannelType()) : "SEARCH",',
+    '      budgetResource: "script:" + String(c.getId()),',
+    '      budget: budgetAmt,',
+    '      spend: cSpend,',
+    '      impressions: cImp,',
+    '      clicks: cClk,',
+    '      conversions: cConv,',
+    '      conversionsValue: cVal',
+    '    });',
+    '  }',
+    '  var payload = {',
+    '    key: SITE_KEY,',
+    '    token: BRIDGE_TOKEN,',
+    '    syncedAt: Date.now(),',
+    '    account: {',
+    '      id: String(acct.getCustomerId()).replace(/\D/g, ""),',
+    '      name: acct.getName() || SITE_KEY,',
+    '      currency: acct.getCurrencyCode() || "PKR",',
+    '      timeZone: acct.getTimeZone() || ""',
+    '    },',
+    '    summary: {',
+    '      spend: spend,',
+    '      impressions: impressions,',
+    '      clicks: clicks,',
+    '      ctr: impressions > 0 ? (clicks / impressions) * 100 : 0,',
+    '      conversions: conversions,',
+    '      conversionsValue: conversionsValue',
+    '    },',
+    '    campaigns: campaigns',
+    '  };',
+    '  var res = UrlFetchApp.fetch(WORKSHOP_URL + "/api/google-ads-bridge/sync", {',
+    '    method: "post",',
+    '    contentType: "application/json",',
+    '    payload: JSON.stringify(payload),',
+    '    muteHttpExceptions: true',
+    '  });',
+    '  var data = {};',
+    '  try { data = JSON.parse(res.getContentText() || "{}"); } catch (e) {}',
+    '  Logger.log("Sync status " + res.getResponseCode() + ": " + campaigns.length + " campaigns synced.");',
+    '  var cmds = data.commands || [];',
+    '  if (!cmds.length) return;',
+    '  var results = [];',
+    '  for (var i = 0; i < cmds.length; i++) {',
+    '    var cmd = cmds[i];',
+    '    try {',
+    '      var cid = Number(String(cmd.campaignId || "").replace(/\D/g, ""));',
+    '      var cit = AdsApp.campaigns().withIds([cid]).get();',
+    '      if (!cit.hasNext()) throw new Error("Campaign " + cid + " not found");',
+    '      var camp = cit.next();',
+    '      if (cmd.action === "SET_STATUS") {',
+    '        if (cmd.status === "ENABLED") camp.enable();',
+    '        else if (cmd.status === "PAUSED") camp.pause();',
+    '        else if (cmd.status === "REMOVED") camp.remove();',
+    '        else throw new Error("Unsupported status: " + cmd.status);',
+    '        results.push({ id: cmd.id, ok: true, message: "Status set to " + cmd.status });',
+    '      } else if (cmd.action === "SET_BUDGET") {',
+    '        camp.getBudget().setAmount(Number(cmd.dailyBudget));',
+    '        results.push({ id: cmd.id, ok: true, message: "Budget set to " + cmd.dailyBudget });',
+    '      } else {',
+    '        results.push({ id: cmd.id, ok: false, message: "Unknown action: " + cmd.action });',
+    '      }',
+    '    } catch (err) {',
+    '      results.push({ id: cmd.id, ok: false, message: String(err && err.message || err) });',
+    '    }',
+    '  }',
+    '  UrlFetchApp.fetch(WORKSHOP_URL + "/api/google-ads-bridge/ack", {',
+    '    method: "post",',
+    '    contentType: "application/json",',
+    '    payload: JSON.stringify({ key: SITE_KEY, token: BRIDGE_TOKEN, results: results }),',
+    '    muteHttpExceptions: true',
+    '  });',
+    '  Logger.log("Executed " + results.length + " queued command(s).");',
+    '}'
+  ].join('\n');
+
+  app.post(bridgeApi + '/sync', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const token = sstr(b.token, 200).trim();
+      if (!key || !token) return res.status(401).json({ ok: false, error: 'Missing key or token' });
+      const meta = await readMeta(db);
+      const adsBridge = { ...(meta.adsBridge || {}) };
+      const rec = adsBridge[key];
+      if (!rec || !safeEq(rec.token, token)) return res.status(403).json({ ok: false, error: 'Invalid bridge token' });
+      const campaigns = (Array.isArray(b.campaigns) ? b.campaigns : []).slice(0, 100).map(c => ({
+        id: sstr(c && c.id, 40),
+        name: sstr(c && c.name, 160),
+        status: sstr(c && c.status, 30),
+        channel: sstr(c && c.channel, 40),
+        budgetResource: sstr(c && c.budgetResource || ('script:' + sstr(c && c.id, 40)), 200),
+        budget: Number(c && c.budget) || 0,
+        spend: Number(c && c.spend) || 0,
+        impressions: Number(c && c.impressions) || 0,
+        clicks: Number(c && c.clicks) || 0,
+        conversions: Number(c && c.conversions) || 0,
+        conversionsValue: Number(c && c.conversionsValue) || 0
+      }));
+      const queue = Array.isArray(rec.queue) ? rec.queue : [];
+      const pending = queue.filter(q => q && q.state === 'pending').slice(0, 20);
+      adsBridge[key] = {
+        ...rec,
+        lastSyncAt: Date.now(),
+        account: b.account && typeof b.account === 'object' ? {
+          id: sstr(b.account.id, 40),
+          name: sstr(b.account.name, 160),
+          currency: sstr(b.account.currency || 'PKR', 10),
+          timeZone: sstr(b.account.timeZone, 60)
+        } : rec.account || null,
+        summary: b.summary && typeof b.summary === 'object' ? {
+          spend: Number(b.summary.spend) || 0,
+          impressions: Number(b.summary.impressions) || 0,
+          clicks: Number(b.summary.clicks) || 0,
+          ctr: Number(b.summary.ctr) || 0,
+          conversions: Number(b.summary.conversions) || 0,
+          conversionsValue: Number(b.summary.conversionsValue) || 0
+        } : rec.summary || null,
+        campaigns
+      };
+      await writeMeta(db, { adsBridge });
+      res.json({ ok: true, received: campaigns.length, commands: pending });
+    } catch (e) { bad(res, e.message); }
+  });
+
+  app.post(bridgeApi + '/ack', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const token = sstr(b.token, 200).trim();
+      if (!key || !token) return res.status(401).json({ ok: false, error: 'Missing key or token' });
+      const meta = await readMeta(db);
+      const adsBridge = { ...(meta.adsBridge || {}) };
+      const rec = adsBridge[key];
+      if (!rec || !safeEq(rec.token, token)) return res.status(403).json({ ok: false, error: 'Invalid bridge token' });
+      const map = new Map((Array.isArray(b.results) ? b.results : []).map(r => [String(r.id), r]));
+      const queue = (Array.isArray(rec.queue) ? rec.queue : []).map(q => {
+        const hit = map.get(String(q.id));
+        if (!hit) return q;
+        return { ...q, state: hit.ok ? 'done' : 'error', result: sstr(hit.message, 200), completedAt: Date.now() };
+      }).slice(-30);
+      adsBridge[key] = { ...rec, queue, lastAckAt: Date.now() };
+      await writeMeta(db, { adsBridge });
+      res.json({ ok: true, updated: map.size });
+    } catch (e) { bad(res, e.message); }
+  });
+
   // simple per-IP throttle so a scan loop cannot hammer a target
   const hits = new Map();
   const throttled = (ip) => {
@@ -1866,6 +2063,8 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     } catch (e) { bad(res, e.message); }
   });
 
+  const googleAdsApiVersion = () => sstr(process.env.GOOGLE_ADS_API_VERSION || 'v26', 16).replace(/[^a-zA-Z0-9._-]/g, '') || 'v26';
+
   function resolveAdsCreds(key, site) {
     const siteEnv = parseSiteEnvMap(site && site.envVars);
     const pick = (siteVal, envVal, procVal, fallbackVal = '') => {
@@ -1891,30 +2090,95 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       sstr(siteEnv.GOOGLE_ADS_DEV_TOKEN, 200).trim(),
       sstr(process.env.GOOGLE_ADS_DEV_TOKEN, 200).trim()
     );
+    const oauthClientId = sstr(siteEnv.GOOGLE_ADS_CLIENT_ID || process.env.GOOGLE_ADS_CLIENT_ID, 300).trim();
+    const oauthClientSecret = sstr(siteEnv.GOOGLE_ADS_CLIENT_SECRET || process.env.GOOGLE_ADS_CLIENT_SECRET, 300).trim();
+    const oauthRefreshToken = sstr(siteEnv.GOOGLE_ADS_REFRESH_TOKEN || process.env.GOOGLE_ADS_REFRESH_TOKEN, 600).trim();
+    const hasOAuth = !!(oauthClientId && oauthClientSecret && oauthRefreshToken);
     return {
       customerId: cidPick.val,
       loginCustomerId: midPick.val,
       devToken: tokPick.val,
+      oauth: hasOAuth ? { clientId: oauthClientId, clientSecret: oauthClientSecret, refreshToken: oauthRefreshToken } : null,
       sources: {
         customerId: cidPick.source,
         loginCustomerId: midPick.source,
-        devToken: tokPick.source
+        devToken: tokPick.source,
+        auth: hasOAuth ? 'oauth2' : ''
       }
     };
   }
 
+  async function adsAccessToken(creds, sa) {
+    if (creds.oauth) {
+      const r = await axios.post('https://oauth2.googleapis.com/token',
+        new URLSearchParams({
+          client_id: creds.oauth.clientId,
+          client_secret: creds.oauth.clientSecret,
+          refresh_token: creds.oauth.refreshToken,
+          grant_type: 'refresh_token'
+        }).toString(),
+        { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 20000 }
+      );
+      return { token: r.data.access_token, authMode: 'oauth2' };
+    }
+    const token = await svcToken(sa, 'https://www.googleapis.com/auth/adwords');
+    return { token, authMode: 'service_account' };
+  }
+
+  async function buildAdsClient(key, site, seoSites) {
+    const creds = resolveAdsCreds(key, site);
+    const apiVersion = googleAdsApiVersion();
+    const sa = resolveGoogleSa(site, seoSites);
+    if (!creds.oauth && (!sa || !sa.client_email)) {
+      throw new Error('No Google service account or OAuth2 refresh token is configured for this website yet.');
+    }
+    if (!creds.customerId) throw new Error('No Google Ads Customer ID saved yet.');
+    const { token, authMode } = await adsAccessToken(creds, sa);
+    const headers = {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json'
+    };
+    // Google retired mandatory developer tokens on 2026-09-09; send only if provided for legacy compatibility.
+    if (creds.devToken) headers['developer-token'] = creds.devToken;
+    if (creds.loginCustomerId) headers['login-customer-id'] = creds.loginCustomerId;
+    const base = `https://googleads.googleapis.com/${apiVersion}/customers/${encodeURIComponent(creds.customerId)}`;
+    const runGaql = async (query) => {
+      const r = await axios.post(`${base}/googleAds:searchStream`, { query }, { headers, timeout: 20000 });
+      const chunks = Array.isArray(r.data) ? r.data : [];
+      const rows = [];
+      for (const c of chunks) {
+        if (Array.isArray(c.results)) rows.push(...c.results);
+      }
+      return rows;
+    };
+    return { creds, sa, authMode, apiVersion, headers, base, runGaql };
+  }
+
+  const adsApiErrMsg = (e) => {
+    const errData = e && e.response && e.response.data;
+    const direct = errData && errData.error && errData.error.message;
+    const fromArr = Array.isArray(errData) && errData[0] && errData[0].error && errData[0].error.message;
+    const details = errData && errData.error && Array.isArray(errData.error.details)
+      ? errData.error.details.flatMap(d => Array.isArray(d.errors) ? d.errors.map(x => x.message).filter(Boolean) : []).join(' | ')
+      : '';
+    return String(details || direct || fromArr || gscError(e)).slice(0, 400);
+  };
+
   /**
-   * Read Google Ads account & last-30-days campaign performance via Google Ads API v19.
+   * Read Google Ads account & campaign performance via Google Ads API.
    */
   async function googleAds(key, site, seoSites) {
     const creds = resolveAdsCreds(key, site);
     const { customerId, loginCustomerId, devToken } = creds;
+    const apiVersion = googleAdsApiVersion();
 
     const out = {
       ok: true,
+      apiVersion,
       customerId,
       loginCustomerId,
       hasDevToken: !!devToken,
+      authMode: creds.oauth ? 'oauth2' : '',
       credentialSources: creds.sources,
       connected: false,
       serviceAccount: '',
@@ -1925,45 +2189,42 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     };
 
     const sa = resolveGoogleSa(site, seoSites);
-    if (!sa || !sa.client_email) {
-      out.error = 'No Google service account is stored for this website yet.';
+    if (sa && sa.client_email) out.serviceAccount = sa.client_email;
+    if (!creds.oauth && !out.serviceAccount) {
+      out.error = 'No Google service account or OAuth2 refresh token is configured for this website yet.';
       return out;
     }
-    out.serviceAccount = sa.client_email;
 
     if (!customerId) {
       out.error = 'No Google Ads Customer ID saved yet. Enter your 10-digit Customer ID (e.g. 123-456-7890).';
       return out;
     }
-    if (!devToken) {
-      out.error = 'No Google Ads Developer Token saved yet. Paste your Google Ads API Developer Token (from MCC -> Tools -> API Center) or set GOOGLE_ADS_DEV_TOKEN in .env.';
+
+    // Attach Script Bridge metadata (zero-approval live sync fallback)
+    try {
+      const metaB = await readMeta(db);
+      const bRec = (metaB.adsBridge || {})[key];
+      if (bRec) {
+        out.bridge = {
+          configured: !!bRec.token,
+          lastSyncAt: bRec.lastSyncAt || 0,
+          pendingCount: Array.isArray(bRec.queue) ? bRec.queue.filter(q => q && q.state === 'pending').length : 0,
+          recentQueue: Array.isArray(bRec.queue) ? bRec.queue.slice(-8).reverse() : []
+        };
+      }
+    } catch (_) {}
+
+    let client;
+    try {
+      client = await buildAdsClient(key, site, seoSites);
+      out.authMode = client.authMode;
+    } catch (e) {
+      out.error = 'Could not sign in to Google Ads API: ' + adsApiErrMsg(e);
       return out;
     }
 
-    let token;
-    try { token = await svcToken(sa, 'https://www.googleapis.com/auth/adwords'); }
-    catch (e) { out.error = 'Could not sign in to Google Ads API: ' + gscError(e); return out; }
-
-    const headers = {
-      Authorization: 'Bearer ' + token,
-      'developer-token': devToken,
-      'Content-Type': 'application/json'
-    };
-    if (loginCustomerId) headers['login-customer-id'] = loginCustomerId;
-
-    const url = `https://googleads.googleapis.com/v19/customers/${encodeURIComponent(customerId)}/googleAds:searchStream`;
-    const runGaql = async (query) => {
-      const r = await axios.post(url, { query }, { headers, timeout: 20000 });
-      const chunks = Array.isArray(r.data) ? r.data : [];
-      const rows = [];
-      for (const c of chunks) {
-        if (Array.isArray(c.results)) rows.push(...c.results);
-      }
-      return rows;
-    };
-
     try {
-      const acctRows = await runGaql('SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer LIMIT 1');
+      const acctRows = await client.runGaql('SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer LIMIT 1');
       out.connected = true;
       const c = (acctRows[0] && acctRows[0].customer) || {};
       out.account = {
@@ -1973,21 +2234,33 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         timeZone: sstr(c.timeZone || '', 60)
       };
     } catch (e) {
-      const errData = e && e.response && e.response.data;
-      const msg = (Array.isArray(errData) && errData[0] && errData[0].error && errData[0].error.message) || gscError(e);
+      const msg = adsApiErrMsg(e);
       out.error = msg;
-      if (/permission|denied|unauthorized|not enabled|not been used/i.test(msg)) {
-        out.error += ` — Enable "Google Ads API" in GCP project dominonad (625553715649), and add ${sa.client_email} as Admin/Standard in Google Ads → Admin → Access and security.`;
+      if (/permission|denied|unauthorized|not enabled|not been used|test account|explorer/i.test(msg)) {
+        out.error += ` — In GCP project dominonad (625553715649), open Google Ads API Overview and upgrade access from Test to Explorer (for production accounts), or use the zero-approval Google Ads Script Bridge below.`;
       }
+      try {
+        const metaB = await readMeta(db);
+        const bRec = (metaB.adsBridge || {})[key];
+        if (bRec && bRec.lastSyncAt) {
+          out.connected = true;
+          out.authMode = 'script_bridge';
+          out.account = bRec.account || { id: customerId, name: site.name || key, currency: 'PKR', timeZone: '' };
+          out.summary = bRec.summary || out.summary;
+          out.campaigns = Array.isArray(bRec.campaigns) ? bRec.campaigns : [];
+          out.apiWarning = out.error;
+          out.error = '';
+        }
+      } catch (_) {}
       return out;
     }
 
     try {
-      const campRows = await runGaql(
-        'SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, ' +
-        'campaign_budget.amount_micros, metrics.impressions, metrics.clicks, metrics.cost_micros, ' +
+      const campRows = await client.runGaql(
+        'SELECT campaign.id, campaign.resource_name, campaign.name, campaign.status, campaign.advertising_channel_type, ' +
+        'campaign_budget.resource_name, campaign_budget.amount_micros, metrics.impressions, metrics.clicks, metrics.cost_micros, ' +
         'metrics.conversions, metrics.conversions_value ' +
-        'FROM campaign WHERE segments.date DURING LAST_30_DAYS ORDER BY metrics.cost_micros DESC LIMIT 25'
+        "FROM campaign WHERE campaign.status != 'REMOVED' ORDER BY metrics.cost_micros DESC LIMIT 40"
       );
       let spend = 0, impressions = 0, clicks = 0, conversions = 0, conversionsValue = 0;
       out.campaigns = campRows.map(r => {
@@ -2006,9 +2279,11 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         conversionsValue += cVal;
         return {
           id: sstr(cmp.id, 40),
+          resourceName: sstr(cmp.resourceName, 200),
           name: sstr(cmp.name, 160),
           status: sstr(cmp.status, 30),
           channel: sstr(cmp.advertisingChannelType, 40),
+          budgetResource: sstr(bdg.resourceName, 200),
           budget: Number(bdg.amountMicros || 0) / 1e6,
           spend: cSpend,
           impressions: cImp,
@@ -2026,7 +2301,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         conversionsValue
       };
     } catch (e) {
-      out.notes = ['Campaigns: ' + gscError(e)];
+      out.notes = ['Campaigns: ' + adsApiErrMsg(e)];
     }
 
     return out;
@@ -2039,6 +2314,21 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       if (!seoSites[key]) return bad(res, 'That website is not in the register yet.');
       const out = await googleAds(key, seoSites[key], seoSites);
       res.json(out);
+    } catch (e) { bad(res, e.message); }
+  });
+
+  app.post(api + '/google/ads/bridge/script', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      if (!key) return bad(res, 'Website key is required');
+      const originRaw = sstr(b.origin || '', 200).replace(/\/+$/, '');
+      const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+      const host = req.headers['x-forwarded-host'] || req.get('host') || 'whatanagent.duckdns.org';
+      const origin = originRaw && /^https?:\/\//i.test(originRaw) ? originRaw : `${proto}://${host}`;
+      const { token, state } = await ensureBridgeToken(key);
+      const script = buildAdsBridgeScript(origin, key, token);
+      res.json({ ok: true, key, origin, script, lastSyncAt: state.lastSyncAt || 0, pendingCount: (state.queue || []).filter(q => q && q.state === 'pending').length });
     } catch (e) { bad(res, e.message); }
   });
 
@@ -2395,24 +2685,12 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       const site = seoSites[key];
       if (!site) return bad(res, 'That website is not in the register yet.');
 
-      const creds = resolveAdsCreds(key, site);
-      if (!creds.customerId) return bad(res, 'No Google Ads Customer ID saved yet.');
-      if (!creds.devToken) return bad(res, 'No Google Ads Developer Token saved yet.');
-      const sa = resolveGoogleSa(site, seoSites);
-      if (!sa || !sa.client_email) return bad(res, 'No Google service account is stored for this website yet.');
-
       const proj = normalizeAdsProject(b.project || b, key);
       if (!proj.name) return bad(res, 'Campaign name is required.');
       if (!proj.dailyBudget || proj.dailyBudget <= 0) return bad(res, 'Enter a positive daily budget before pushing.');
 
-      const token = await svcToken(sa, 'https://www.googleapis.com/auth/adwords');
-      const headers = {
-        Authorization: 'Bearer ' + token,
-        'developer-token': creds.devToken,
-        'Content-Type': 'application/json'
-      };
-      if (creds.loginCustomerId) headers['login-customer-id'] = creds.loginCustomerId;
-      const base = `https://googleads.googleapis.com/v19/customers/${encodeURIComponent(creds.customerId)}`;
+      const client = await buildAdsClient(key, site, seoSites);
+      const { headers, base } = client;
 
       // 1. Create CampaignBudget
       const budgetMicros = Math.round(proj.dailyBudget * 1e6);
@@ -2436,7 +2714,8 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
             advertisingChannelType: proj.type === 'SHOPPING' ? 'SHOPPING' : 'SEARCH',
             status: 'PAUSED',
             campaignBudget: budgetResource,
-            manualCpc: { enhancedCpcEnabled: true },
+            containsEuPoliticalAdvertising: 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING',
+            manualCpc: {},
             networkSettings: {
               targetGoogleSearch: true,
               targetSearchNetwork: true,
@@ -2448,6 +2727,91 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       }, { headers, timeout: 20000 });
       const campResource = campRes.data && campRes.data.results && campRes.data.results[0] && campRes.data.results[0].resourceName;
       const campId = String(campResource || '').split('/').pop() || '';
+      if (!campResource) return bad(res, 'Google Ads did not return a campaign resource.');
+
+      const counts = { adGroups: 0, keywords: 0, negatives: 0, ads: 0 };
+      const warnings = [];
+
+      // 3. Campaign-level negative keywords
+      if (proj.negativeKeywords.length) {
+        try {
+          await axios.post(`${base}/campaignCriteria:mutate`, {
+            operations: proj.negativeKeywords.map(text => ({
+              create: {
+                campaign: campResource,
+                negative: true,
+                keyword: { text, matchType: 'PHRASE' }
+              }
+            }))
+          }, { headers, timeout: 20000 });
+          counts.negatives = proj.negativeKeywords.length;
+        } catch (e) {
+          warnings.push('Negative keywords: ' + adsApiErrMsg(e));
+        }
+      }
+
+      // 4. Push Ad Groups, Keywords, and Responsive Search Ads (for SEARCH campaigns)
+      if (proj.type !== 'SHOPPING' && proj.adGroups.length) {
+        for (const ag of proj.adGroups) {
+          try {
+            const agRes = await axios.post(`${base}/adGroups:mutate`, {
+              operations: [{
+                create: {
+                  name: ag.name,
+                  status: 'ENABLED',
+                  campaign: campResource,
+                  type: 'SEARCH_STANDARD'
+                }
+              }]
+            }, { headers, timeout: 20000 });
+            const agResource = agRes.data && agRes.data.results && agRes.data.results[0] && agRes.data.results[0].resourceName;
+            if (!agResource) continue;
+            counts.adGroups += 1;
+
+            if (ag.keywords && ag.keywords.length) {
+              try {
+                await axios.post(`${base}/adGroupCriteria:mutate`, {
+                  operations: ag.keywords.map(k => ({
+                    create: {
+                      adGroup: agResource,
+                      status: 'ENABLED',
+                      keyword: { text: k.text, matchType: k.matchType || 'PHRASE' }
+                    }
+                  }))
+                }, { headers, timeout: 20000 });
+                counts.keywords += ag.keywords.length;
+              } catch (e) {
+                warnings.push(`Keywords (${ag.name}): ` + adsApiErrMsg(e));
+              }
+            }
+
+            if (proj.landingUrl && ag.headlines && ag.headlines.length >= 3 && ag.descriptions && ag.descriptions.length >= 2) {
+              try {
+                await axios.post(`${base}/adGroupAds:mutate`, {
+                  operations: [{
+                    create: {
+                      adGroup: agResource,
+                      status: 'ENABLED',
+                      ad: {
+                        finalUrls: [proj.landingUrl],
+                        responsiveSearchAd: {
+                          headlines: ag.headlines.slice(0, 15).map(text => ({ text })),
+                          descriptions: ag.descriptions.slice(0, 4).map(text => ({ text }))
+                        }
+                      }
+                    }
+                  }]
+                }, { headers, timeout: 20000 });
+                counts.ads += 1;
+              } catch (e) {
+                warnings.push(`RSA (${ag.name}): ` + adsApiErrMsg(e));
+              }
+            }
+          } catch (e) {
+            warnings.push(`Ad group (${ag.name}): ` + adsApiErrMsg(e));
+          }
+        }
+      }
 
       proj.status = 'pushed';
       proj.googleCampaignId = campId;
@@ -2463,13 +2827,132 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       adsProjects[key] = existing.slice(0, 40);
       await writeMeta(db, { adsProjects });
 
-      res.json({ ok: true, key, campaignId: campId, resourceName: campResource, project: proj, projects: adsProjects[key] });
+      res.json({ ok: true, key, apiVersion: client.apiVersion, campaignId: campId, resourceName: campResource, pushedCounts: counts, warnings, project: proj, projects: adsProjects[key] });
     } catch (e) {
-      const errData = e && e.response && e.response.data;
-      const msg = (errData && errData.error && errData.error.message)
-        || (Array.isArray(errData) && errData[0] && errData[0].error && errData[0].error.message)
-        || gscError(e);
-      bad(res, msg);
+      bad(res, adsApiErrMsg(e));
+    }
+  });
+
+  app.post(api + '/google/ads/campaign/status', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const campaignId = sstr(b.campaignId, 40).replace(/\D/g, '');
+      const status = String(b.status || '').toUpperCase();
+      if (!key || !campaignId) return bad(res, 'key and campaignId are required');
+      if (!['ENABLED', 'PAUSED', 'REMOVED'].includes(status)) return bad(res, 'status must be ENABLED, PAUSED, or REMOVED');
+      const seoSites = await readSeoSites(db);
+      if (!seoSites[key]) return bad(res, 'That website is not in the register yet.');
+      try {
+        const client = await buildAdsClient(key, seoSites[key], seoSites);
+        const resourceName = `customers/${client.creds.customerId}/campaigns/${campaignId}`;
+      if (status === 'REMOVED') {
+        await axios.post(`${client.base}/campaigns:mutate`, {
+          operations: [{ remove: resourceName }]
+        }, { headers: client.headers, timeout: 20000 });
+      } else {
+        await axios.post(`${client.base}/campaigns:mutate`, {
+          operations: [{
+            update: { resourceName, status },
+            updateMask: 'status'
+          }]
+        }, { headers: client.headers, timeout: 20000 });
+      }
+      res.json({ ok: true, key, campaignId, status, mode: 'api' });
+      } catch (apiErr) {
+        const meta = await readMeta(db);
+        const adsBridge = { ...(meta.adsBridge || {}) };
+        const rec = adsBridge[key];
+        if (!rec || !rec.lastSyncAt) throw apiErr;
+        const cmd = { id: 'cmd_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'), action: 'SET_STATUS', campaignId, status, state: 'pending', createdAt: Date.now() };
+        adsBridge[key] = { ...rec, queue: [...(Array.isArray(rec.queue) ? rec.queue : []), cmd].slice(-30) };
+        await writeMeta(db, { adsBridge });
+        res.json({ ok: true, key, campaignId, status, mode: 'queued', command: cmd });
+      }
+    } catch (e) {
+      bad(res, adsApiErrMsg(e));
+    }
+  });
+
+  app.post(api + '/google/ads/campaign/budget', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const budgetResource = sstr(b.budgetResource, 200).trim();
+      const dailyBudget = Number(b.dailyBudget);
+      if (!key || !budgetResource) return bad(res, 'key and budgetResource are required');
+      if (!Number.isFinite(dailyBudget) || dailyBudget <= 0) return bad(res, 'Enter a positive daily budget.');
+      const seoSites = await readSeoSites(db);
+      if (!seoSites[key]) return bad(res, 'That website is not in the register yet.');
+      if (budgetResource.startsWith('script:')) {
+        const campaignId = budgetResource.slice('script:'.length).replace(/\D/g, '');
+        const meta = await readMeta(db);
+        const adsBridge = { ...(meta.adsBridge || {}) };
+        const rec = adsBridge[key] || {};
+        const cmd = { id: 'cmd_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'), action: 'SET_BUDGET', campaignId, dailyBudget, state: 'pending', createdAt: Date.now() };
+        adsBridge[key] = { ...rec, queue: [...(Array.isArray(rec.queue) ? rec.queue : []), cmd].slice(-30) };
+        await writeMeta(db, { adsBridge });
+        return res.json({ ok: true, key, budgetResource, dailyBudget, mode: 'queued', command: cmd });
+      }
+      const client = await buildAdsClient(key, seoSites[key], seoSites);
+      await axios.post(`${client.base}/campaignBudgets:mutate`, {
+        operations: [{
+          update: {
+            resourceName: budgetResource,
+            amountMicros: String(Math.round(dailyBudget * 1e6))
+          },
+          updateMask: 'amount_micros'
+        }]
+      }, { headers: client.headers, timeout: 20000 });
+      res.json({ ok: true, key, budgetResource, dailyBudget });
+    } catch (e) {
+      bad(res, adsApiErrMsg(e));
+    }
+  });
+
+  app.post(api + '/google/ads/campaign/details', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const campaignId = sstr(b.campaignId, 40).replace(/\D/g, '');
+      if (!key || !campaignId) return bad(res, 'key and campaignId are required');
+      const seoSites = await readSeoSites(db);
+      if (!seoSites[key]) return bad(res, 'That website is not in the register yet.');
+      const client = await buildAdsClient(key, seoSites[key], seoSites);
+      const [agRows, kwRows, adRows] = await Promise.all([
+        client.runGaql(`SELECT ad_group.id, ad_group.name, ad_group.status, ad_group.type FROM ad_group WHERE campaign.id = ${campaignId} AND ad_group.status != 'REMOVED' LIMIT 50`),
+        client.runGaql(`SELECT ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status FROM ad_group_criterion WHERE campaign.id = ${campaignId} AND ad_group_criterion.type = 'KEYWORD' AND ad_group_criterion.status != 'REMOVED' LIMIT 100`),
+        client.runGaql(`SELECT ad_group.name, ad_group_ad.status, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions FROM ad_group_ad WHERE campaign.id = ${campaignId} AND ad_group_ad.status != 'REMOVED' LIMIT 50`)
+      ]);
+      res.json({
+        ok: true,
+        campaignId,
+        adGroups: agRows.map(r => ({
+          id: sstr(r.adGroup && r.adGroup.id, 40),
+          name: sstr(r.adGroup && r.adGroup.name, 160),
+          status: sstr(r.adGroup && r.adGroup.status, 30),
+          type: sstr(r.adGroup && r.adGroup.type, 40)
+        })),
+        keywords: kwRows.map(r => ({
+          adGroup: sstr(r.adGroup && r.adGroup.name, 120),
+          text: sstr(r.adGroupCriterion && r.adGroupCriterion.keyword && r.adGroupCriterion.keyword.text, 120),
+          matchType: sstr(r.adGroupCriterion && r.adGroupCriterion.keyword && r.adGroupCriterion.keyword.matchType, 20),
+          status: sstr(r.adGroupCriterion && r.adGroupCriterion.status, 20)
+        })),
+        ads: adRows.map(r => {
+          const ad = (r.adGroupAd && r.adGroupAd.ad) || {};
+          const rsa = ad.responsiveSearchAd || {};
+          return {
+            adGroup: sstr(r.adGroup && r.adGroup.name, 120),
+            status: sstr(r.adGroupAd && r.adGroupAd.status, 20),
+            finalUrls: Array.isArray(ad.finalUrls) ? ad.finalUrls.slice(0, 3) : [],
+            headlines: Array.isArray(rsa.headlines) ? rsa.headlines.map(h => h.text).filter(Boolean).slice(0, 15) : [],
+            descriptions: Array.isArray(rsa.descriptions) ? rsa.descriptions.map(d => d.text).filter(Boolean).slice(0, 4) : []
+          };
+        })
+      });
+    } catch (e) {
+      bad(res, adsApiErrMsg(e));
     }
   });
 

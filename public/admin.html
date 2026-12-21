@@ -17188,15 +17188,17 @@
         var d = adsReadDraftFromForm(key);
         if (!confirm('Create "' + d.name + '" in Google Ads?\n\nIt will be created in PAUSED status so zero money is spent until you review and enable it.')) return;
         st.pushing = true;
-        st.msg = 'Pushing PAUSED campaign to Google Ads API v19…';
+        st.msg = 'Pushing full PAUSED campaign (budget, campaign, ad groups, keywords, RSAs) to Google Ads API…';
         st.msgKind = '';
         renderSitePage();
         try {
             var r = await api('/google/ads/push', { method: 'POST', body: { key: key, project: d } });
             st.draft = r.project;
             st.projects = r.projects || st.projects;
-            st.msg = '🚀 Created PAUSED campaign in Google Ads (ID ' + (r.campaignId || '—') + '). Review it in Google Ads before enabling.';
-            st.msgKind = 'ok';
+            var pc = r.pushedCounts || {};
+            var summary = 'ID ' + (r.campaignId || '—') + ' · ' + (pc.adGroups || 0) + ' ad groups · ' + (pc.keywords || 0) + ' keywords · ' + (pc.negatives || 0) + ' negatives · ' + (pc.ads || 0) + ' RSAs';
+            st.msg = '🚀 Created PAUSED campaign in Google Ads (' + summary + ').' + ((r.warnings && r.warnings.length) ? (' Notes: ' + r.warnings.join(' | ')) : ' Review it before enabling.');
+            st.msgKind = (r.warnings && r.warnings.length) ? 'warn' : 'ok';
             st.at = 0; // force refresh on overview
         } catch (e) {
             st.msg = '⚠️ Push failed: ' + e.message;
@@ -17205,6 +17207,112 @@
             st.pushing = false;
             renderSitePage();
         }
+    }
+
+    async function adsLoadBridgeScript(key) {
+        var st = adsState(key);
+        st.msg = 'Generating Google Ads Script Bridge…';
+        st.msgKind = '';
+        renderSitePage();
+        try {
+            var r = await api('/google/ads/bridge/script', { method: 'POST', body: { key: key, origin: window.location.origin } });
+            st.bridgeScript = r.script || '';
+            st.bridgeLastSync = r.lastSyncAt || 0;
+            st.bridgePending = r.pendingCount || 0;
+            st.msg = '✅ Script generated! Copy it and paste into Google Ads → Tools → Bulk actions → Scripts → + New script.';
+            st.msgKind = 'ok';
+        } catch (e) {
+            st.msg = '⚠️ Could not generate script: ' + e.message;
+            st.msgKind = 'warn';
+        }
+        renderSitePage();
+    }
+
+    async function adsCopyBridgeScript(key) {
+        var st = adsState(key);
+        if (!st.bridgeScript) { await adsLoadBridgeScript(key); return; }
+        try {
+            await navigator.clipboard.writeText(st.bridgeScript);
+            st.msg = '📋 Google Ads Script copied to clipboard!';
+            st.msgKind = 'ok';
+            renderSitePage();
+        } catch (e) {
+            st.msg = 'Select and copy the script from the box below.';
+            st.msgKind = 'warn';
+            renderSitePage();
+        }
+    }
+
+    async function adsSetCampaignStatus(key, campaignId, status) {
+        var st = adsState(key);
+        var label = status === 'ENABLED' ? 'ENABLE (this will start spending money)' : (status === 'REMOVED' ? 'REMOVE permanently' : 'PAUSE');
+        if (!confirm('Are you sure you want to ' + label + ' campaign ID ' + campaignId + '?')) return;
+        st.msg = 'Updating campaign status…';
+        st.msgKind = '';
+        renderSitePage();
+        try {
+            var r = await api('/google/ads/campaign/status', { method: 'POST', body: { key: key, campaignId: campaignId, status: status } });
+            st.msg = r.mode === 'queued'
+                ? '🕒 Queued ' + status + ' for campaign ' + campaignId + ' (will execute on next Script Bridge run).'
+                : '✅ Campaign ' + campaignId + ' is now ' + status + '.';
+            st.msgKind = 'ok';
+            st.at = 0;
+            await runAds(key);
+        } catch (e) {
+            st.msg = '⚠️ Status update failed: ' + e.message;
+            st.msgKind = 'warn';
+            renderSitePage();
+        }
+    }
+
+    async function adsUpdateBudget(key, budgetResource, currentBudget, cur) {
+        var next = prompt('Enter new daily budget (' + (cur || 'PKR') + '):', String(Math.round(Number(currentBudget) || 0)));
+        if (next === null) return;
+        var val = Number(next);
+        if (!isFinite(val) || val <= 0) { alert('Please enter a positive number.'); return; }
+        var st = adsState(key);
+        st.msg = 'Updating daily budget…';
+        st.msgKind = '';
+        renderSitePage();
+        try {
+            var r = await api('/google/ads/campaign/budget', { method: 'POST', body: { key: key, budgetResource: budgetResource, dailyBudget: val } });
+            st.msg = r.mode === 'queued'
+                ? '🕒 Queued budget change to ' + (cur || 'PKR') + ' ' + val + ' (will execute on next Script Bridge run).'
+                : '✅ Updated daily budget to ' + (cur || 'PKR') + ' ' + val + '.';
+            st.msgKind = 'ok';
+            st.at = 0;
+            await runAds(key);
+        } catch (e) {
+            st.msg = '⚠️ Budget update failed: ' + e.message;
+            st.msgKind = 'warn';
+            renderSitePage();
+        }
+    }
+
+    async function adsInspectCampaign(key, campaignId, name) {
+        var st = adsState(key);
+        if (st.inspectId === campaignId && st.inspectData) {
+            st.inspectId = '';
+            st.inspectData = null;
+            renderSitePage();
+            return;
+        }
+        st.inspectId = campaignId;
+        st.inspectName = name || campaignId;
+        st.inspectData = null;
+        st.msg = 'Loading ad groups, keywords & ads for ' + (name || campaignId) + '…';
+        st.msgKind = '';
+        renderSitePage();
+        try {
+            var r = await api('/google/ads/campaign/details', { method: 'POST', body: { key: key, campaignId: campaignId } });
+            st.inspectData = r;
+            st.msg = '';
+        } catch (e) {
+            st.inspectId = '';
+            st.msg = '⚠️ Could not load campaign details: ' + e.message;
+            st.msgKind = 'warn';
+        }
+        renderSitePage();
     }
 
     function adsFormatKwLines(keywords) {
@@ -17236,10 +17344,10 @@
                 '<div class="ws-row" style="justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">' +
                     '<div style="flex:1;min-width:240px;">' +
                         '<h3 class="ws-h3">\ud83d\udce2 Google Ads Studio</h3>' +
-                        '<p class="ws-hint" style="margin:6px 0 0 0;">Live Google Ads API v19 stats, AI campaign architect, RSA preview, Google Ads Editor CSV export, and safe PAUSED campaign push for <b>' + esc(s.name || key) + '</b>.</p>' +
+                        '<p class="ws-hint" style="margin:6px 0 0 0;">Live Google Ads API ' + esc(d.apiVersion || 'v26') + ' stats, full campaign control, AI campaign architect, RSA preview, Google Ads Editor CSV export, and safe PAUSED campaign push for <b>' + esc(s.name || key) + '</b>.</p>' +
                     '</div>' +
                     '<div class="ws-row" style="gap:8px;flex-wrap:wrap;">' +
-                        '<span class="ws-pill ' + (d.connected ? 'ok' : 'warn') + '">' + (d.connected ? 'API Connected' : (d.hasDevToken ? 'Pending Access' : 'Setup Needed')) + '</span>' +
+                        '<span class="ws-pill ' + (d.connected ? 'ok' : 'warn') + '">' + (d.connected ? 'API Connected' : 'Access Setup') + '</span>' +
                         '<button class="ws-btn dark" onclick="wshopAdsRun(\'' + esc(key) + '\')">' + (st.loading ? '\u23f3 Reading\u2026' : '\u21bb Refresh') + '</button>' +
                     '</div>' +
                 '</div>' +
@@ -17256,8 +17364,8 @@
             var credBadges = [
                 cid ? '<span class="ws-pill ok">Customer ID: ' + esc(cid) + (srcs.customerId ? ' (' + esc(srcs.customerId) + ')' : '') + '</span>' : '<span class="ws-pill warn">Customer ID missing</span>',
                 mid ? '<span class="ws-pill ok">MCC: ' + esc(mid) + (srcs.loginCustomerId ? ' (' + esc(srcs.loginCustomerId) + ')' : '') + '</span>' : '',
-                (d.hasDevToken || s.hasGoogleAdsDevToken) ? '<span class="ws-pill ok">Dev Token: saved' + (srcs.devToken ? ' (' + esc(srcs.devToken) + ')' : '') + '</span>' : '<span class="ws-pill warn">Dev Token missing</span>',
-                d.serviceAccount ? '<span class="ws-pill ok">SA: ' + esc(d.serviceAccount) + '</span>' : ''
+                (d.hasDevToken || s.hasGoogleAdsDevToken) ? '<span class="ws-pill ok">Dev Token: legacy saved</span>' : '<span class="ws-pill ok">Auth: GCP-managed (no dev token needed)</span>',
+                d.authMode === 'script_bridge' ? '<span class="ws-pill ok">Auth: Script Bridge (live sync)</span>' : (d.authMode === 'oauth2' ? '<span class="ws-pill ok">Auth: OAuth2 Refresh Token</span>' : (d.serviceAccount ? '<span class="ws-pill ok">SA: ' + esc(d.serviceAccount) + '</span>' : ''))
             ].filter(Boolean).join(' ');
 
             var credCard = '<div class="ws-card">' +
@@ -17266,25 +17374,40 @@
                     '<div class="ws-row" style="margin-top:12px;gap:8px;align-items:center;flex-wrap:wrap;">' +
                         '<input id="wsAdsCustomerId" class="ws-input" style="max-width:190px;" type="text" value="' + esc(cid) + '" placeholder="Customer ID (10 digits)">' +
                         '<input id="wsAdsLoginId" class="ws-input" style="max-width:180px;" type="text" value="' + esc(mid) + '" placeholder="MCC ID (optional)">' +
-                        '<input id="wsAdsDevToken" class="ws-input" style="max-width:220px;" type="password" value="" placeholder="' + ((d.hasDevToken || s.hasGoogleAdsDevToken) ? 'Dev Token saved' : 'Developer Token') + '" autocomplete="new-password">' +
+                        '<input id="wsAdsDevToken" class="ws-input" style="max-width:220px;" type="password" value="" placeholder="Dev Token (optional / retired)" autocomplete="new-password">' +
                         '<button class="ws-btn" onclick="wshopAdsSave(\'' + esc(key) + '\')">\ud83d\udcbe Save &amp; Connect</button>' +
                         '<button class="ws-btn dark" onclick="wshopAdsTab(\'' + esc(key) + '\',\'builder\')">\u2728 Build New Campaign</button>' +
                     '</div>' +
                 '</div>';
 
-            if (st.loading) return head + credCard + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\udce2</div><b>Reading Google Ads\u2026</b></div></div>';
-            if (st.error) return head + credCard + '<div class="ws-card"><div class="ws-fact warn">\u26a0\ufe0f ' + esc(st.error) + '</div></div>';
-            if (!st.data) return head + credCard + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\udce2</div><b>Not loaded yet</b><div style="margin-top:6px;">Enter your Customer ID and Developer Token, then click Save &amp; Connect — or open Campaign Builder to plan a campaign right away.</div></div></div>';
+            var bridgeMeta = d.bridge || {};
+            var bridgeCard = '<div class="ws-card">' +
+                '<div class="ws-row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                    '<h3 class="ws-h3">\u26a1 Google Ads Script Bridge <span class="ws-sec-n">Zero API Approval</span></h3>' +
+                    '<div class="ws-row" style="gap:6px;flex-wrap:wrap;">' +
+                        (bridgeMeta.lastSyncAt ? '<span class="ws-pill ok">Last sync: ' + esc(new Date(bridgeMeta.lastSyncAt).toLocaleString()) + '</span>' : '<span class="ws-pill warn">Not synced yet</span>') +
+                        (bridgeMeta.pendingCount ? '<span class="ws-pill warn">' + esc(bridgeMeta.pendingCount) + ' queued</span>' : '') +
+                        '<button type="button" class="ws-btn dark" onclick="wshopAdsBridgeGen(\'' + esc(key) + '\')">Generate Script</button>' +
+                        (st.bridgeScript ? '<button type="button" class="ws-btn" onclick="wshopAdsBridgeCopy(\'' + esc(key) + '\')">\ud83d\udccb Copy Script</button>' : '') +
+                    '</div>' +
+                '</div>' +
+                '<p class="ws-hint" style="margin:6px 0 0 0;">Runs inside Google Ads \u2192 <b>Tools \u2192 Bulk actions \u2192 Scripts</b> with zero Explorer/Basic API approval needed. Syncs live 30-day stats hourly and executes Pause / Enable / Budget commands queued from this Workshop.</p>' +
+                (st.bridgeScript ? '<textarea class="ws-input" rows="8" readonly style="margin-top:10px;font-family:monospace;font-size:11.5px;">' + esc(st.bridgeScript) + '</textarea>' : '') +
+            '</div>';
+
+            if (st.loading) return head + credCard + bridgeCard + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\udce2</div><b>Reading Google Ads\u2026</b></div></div>';
+            if (st.error) return head + credCard + bridgeCard + '<div class="ws-card"><div class="ws-fact warn">\u26a0\ufe0f ' + esc(st.error) + '</div></div>';
+            if (!st.data) return head + credCard + bridgeCard + '<div class="ws-card"><div class="ws-empty"><div class="big">\ud83d\udce2</div><b>Not loaded yet</b><div style="margin-top:6px;">Enter your Customer ID and click Save &amp; Connect — or click Generate Script above for instant zero-approval sync.</div></div></div>';
 
             if (!d.connected) {
-                return head + credCard + '<div class="ws-card">' +
+                return head + credCard + bridgeCard + '<div class="ws-card">' +
                     '<h3 class="ws-h3">Connection needed for live API stats</h3>' +
                     '<div class="ws-fact warn" style="margin-top:10px;">\u26a0\ufe0f ' + esc(d.error || 'Not connected yet.') + '</div>' +
                     '<p class="ws-hint" style="margin-top:10px;">You can still use <b>\u2728 Campaign Builder</b> and <b>Export Google Ads Editor CSV</b> right now even before API access is enabled.</p>' +
                     (d.serviceAccount ? '<p class="ws-hint" style="margin-top:8px;">Workshop service account: <b>' + esc(d.serviceAccount) + '</b><br>' +
-                        '1. GCP Console \u2192 Enable <b>Google Ads API</b>.<br>' +
-                        '2. Google Ads \u2192 Admin \u2192 Access and security \u2192 Add <b>' + esc(d.serviceAccount) + '</b>.<br>' +
-                        '3. Google Ads Manager (MCC) \u2192 Tools \u2192 API Center \u2192 copy <b>Developer Token</b>.</p>' : '') +
+                        '1. GCP Console \u2192 Enable <b>Google Ads API</b> &amp; upgrade access level from <b>Test</b> to <b>Explorer</b> (no developer token needed since Sep 2026).<br>' +
+                        '2. Google Ads \u2192 Admin \u2192 Access and security \u2192 Add <b>' + esc(d.serviceAccount) + '</b> as <b>Standard</b>.<br>' +
+                        '3. Click <b>Save &amp; Connect</b> (MCC ID and Developer Token are optional).</p>' : '') +
                 '</div>';
             }
 
@@ -17303,14 +17426,41 @@
                     '</div>' +
                 '</div>';
 
-            var campCard = '<div class="ws-card"><h3 class="ws-h3">Live Campaigns (Last 30 days) <span class="ws-sec-n">' + (d.campaigns || []).length + '</span></h3>' +
-                ((d.campaigns || []).length ? '<div class="ws-list" style="margin-top:10px;">' + d.campaigns.map(function (c) {
-                    return '<div class="ws-li"><span><b>' + esc(c.name) + '</b> \u00b7 ' + esc(c.channel) + ' (' + esc(c.status) + ')</span>' +
-                        '<span>' + esc(cur) + ' ' + Number(c.spend || 0).toFixed(0) + ' spend \u00b7 ' + c.clicks + ' clicks \u00b7 ' + Number(c.conversions || 0).toFixed(1) + ' conv</span></div>';
-                }).join('') + '</div>' : '<p class="ws-hint" style="margin-top:10px;">No campaigns with activity in the last 30 days.</p>') +
+            var campCard = '<div class="ws-card"><h3 class="ws-h3">Live Campaigns &amp; Controls <span class="ws-sec-n">' + (d.campaigns || []).length + '</span></h3>' +
+                ((d.campaigns || []).length ? '<div style="display:grid;gap:8px;margin-top:10px;">' + d.campaigns.map(function (c) {
+                    var isEnabled = c.status === 'ENABLED';
+                    var nextStatus = isEnabled ? 'PAUSED' : 'ENABLED';
+                    var btnStyle = isEnabled ? '' : 'background:#0f766e;color:#fff;border-color:#0f766e;';
+                    var detailHtml = '';
+                    if (st.inspectId === c.id && st.inspectData) {
+                        var det = st.inspectData;
+                        detailHtml = '<div style="margin-top:10px;padding-top:10px;border-top:1px solid #e2e8f0;font-size:12px;">' +
+                            '<b>Ad Groups (' + (det.adGroups || []).length + ')</b>: ' + ((det.adGroups || []).map(function (ag) { return esc(ag.name) + ' (' + esc(ag.status) + ')'; }).join(', ') || 'None') +
+                            '<br><b>Keywords (' + (det.keywords || []).length + ')</b>: ' + ((det.keywords || []).slice(0, 20).map(function (kw) { return esc(kw.text) + ' [' + esc(kw.matchType) + ']'; }).join(', ') || 'None') +
+                            '<br><b>Ads (' + (det.ads || []).length + ')</b>: ' + ((det.ads || []).map(function (ad) { return esc((ad.headlines || []).slice(0, 3).join(' | ')) + ' (' + esc(ad.status) + ')'; }).join(' ; ') || 'None') +
+                        '</div>';
+                    }
+                    return '<div class="ws-cred-box" style="margin-top:0;">' +
+                        '<div class="ws-row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                            '<div>' +
+                                '<b>' + esc(c.name) + '</b> ' +
+                                '<span class="ws-pill ' + (isEnabled ? 'ok' : 'warn') + '">' + esc(c.status) + '</span> ' +
+                                '<span class="ws-hint">' + esc(c.channel) + ' · ID ' + esc(c.id) + '</span>' +
+                                '<div class="ws-hint" style="margin-top:4px;">Budget: <b>' + esc(cur) + ' ' + Number(c.budget || 0).toFixed(0) + '/day</b> · Spend: ' + esc(cur) + ' ' + Number(c.spend || 0).toFixed(0) + ' · ' + (c.clicks || 0) + ' clicks · ' + Number(c.conversions || 0).toFixed(1) + ' conv</div>' +
+                            '</div>' +
+                            '<div class="ws-row" style="gap:6px;flex-wrap:wrap;">' +
+                                '<button type="button" class="ws-btn sm" style="' + btnStyle + '" onclick="wshopAdsSetStatus(\'' + esc(key) + '\',\'' + esc(c.id) + '\',\'' + nextStatus + '\')">' + (isEnabled ? '⏸ Pause' : '▶ Enable') + '</button>' +
+                                (c.budgetResource ? '<button type="button" class="ws-btn sm" onclick="wshopAdsSetBudget(\'' + esc(key) + '\',\'' + esc(c.budgetResource) + '\',' + Number(c.budget || 0) + ',\'' + esc(cur) + '\')">💰 Budget</button>' : '') +
+                                '<button type="button" class="ws-btn sm dark" onclick="wshopAdsInspect(\'' + esc(key) + '\',\'' + esc(c.id) + '\',\'' + esc(c.name) + '\')">' + (st.inspectId === c.id ? 'Hide' : 'Inspect') + '</button>' +
+                                '<button type="button" class="ws-btn sm" onclick="wshopAdsSetStatus(\'' + esc(key) + '\',\'' + esc(c.id) + '\',\'REMOVED\')">Remove</button>' +
+                            '</div>' +
+                        '</div>' +
+                        detailHtml +
+                    '</div>';
+                }).join('') + '</div>' : '<p class="ws-hint" style="margin-top:10px;">No active or paused campaigns found in this account yet.</p>') +
                 '</div>';
 
-            return head + credCard + kpis + campCard;
+            return head + credCard + bridgeCard + kpis + campCard;
         }
 
         /* -------- SUB-TAB 2: CAMPAIGN BUILDER -------- */
@@ -17729,6 +17879,11 @@
     window.wshopAdsDelProj = adsDeleteProject;
     window.wshopAdsExportCsv = adsExportCsv;
     window.wshopAdsPush = adsPushCampaign;
+    window.wshopAdsSetStatus = adsSetCampaignStatus;
+    window.wshopAdsSetBudget = adsUpdateBudget;
+    window.wshopAdsInspect = adsInspectCampaign;
+    window.wshopAdsBridgeGen = adsLoadBridgeScript;
+    window.wshopAdsBridgeCopy = adsCopyBridgeScript;
     window.wshopSaveKeywords = saveKeywords;
     window.wshopToggleSection = toggleSection;
     window.wshopTogglePage = togglePage;
