@@ -3,7 +3,7 @@ import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { doc, runTransaction } from "firebase/firestore";
-import { FaTrash, FaPlus, FaSave, FaCalendarAlt, FaHashtag } from "react-icons/fa";
+import { FaTrash, FaPlus, FaSave, FaCalendarAlt, FaHashtag, FaEdit } from "react-icons/fa";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import SearchableSelect from "../SearchableSelect";
@@ -26,8 +26,10 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
     const [narration, setNarration] = useState("");
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(false);
+    const [unlocked, setUnlocked] = useState(false);
 
     const targetScope = dataScopeId || ownerId || currentUser?.uid;
+    const readOnly = isReadOnly && !unlocked;
 
     useEffect(() => {
         if (invoiceToEdit) {
@@ -36,9 +38,22 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
             setNarration(invoiceToEdit.narration || "");
             setItems(invoiceToEdit.items.map(item => ({ ...item, key: Math.random() })));
         }
-    }, [invoiceToEdit]);
+        setUnlocked(false);
+    }, [invoiceToEdit, isOpen, isReadOnly]);
 
     if (!isOpen || !invoiceToEdit) return null;
+
+    function requestEdit() {
+        showMessageBox(
+            "Confirm Edit",
+            "Enter password to edit this invoice.",
+            "confirm",
+            () => setUnlocked(true),
+            null,
+            true,
+            "abcd"
+        );
+    }
 
     const totalQty = items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 
@@ -182,10 +197,20 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                 <button className="modal-close-btn" onClick={onClose}>&times;</button>
                 <div className="txn-top-bar">
                     <h2 style={{ margin: 0, fontSize: '1.25rem', whiteSpace: 'nowrap', color: '#2c3e50' }}>
-                        Purchase Invoice <span className="doc-badge">{isReadOnly ? 'VIEW' : 'EDIT'}</span>
+                        Purchase Invoice <span className="doc-badge">{readOnly ? 'VIEW' : 'EDIT'}</span>
+                        {readOnly && (
+                            <button
+                                type="button"
+                                className="doc-edit-btn"
+                                onClick={requestEdit}
+                                title="Edit invoice"
+                            >
+                                <FaEdit size={11} /> Edit
+                            </button>
+                        )}
                     </h2>
                     <div className="txn-top-bar-meta">
-                        {isReadOnly ? (
+                        {readOnly ? (
                             <>
                                 <span className="doc-meta-item" title="Invoice date"><FaCalendarAlt size={12} /> {date || '—'}</span>
                                 <span className="doc-meta-item" title="Reference No."><FaHashtag size={12} /> {refNo || '—'}</span>
@@ -212,7 +237,7 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                         const product = products.find(p => p.id === item.productId);
                         return (
                             <div key={item.key} className="txn-item-row">
-                                {isReadOnly ? (
+                                {readOnly ? (
                                     <>
                                         <span className="doc-item-name">{product ? product.name : 'Unknown Product'}</span>
                                         <span className="doc-qty-badge">{Number(item.quantity) || 0} pcs</span>
@@ -249,7 +274,7 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                     })}
                 </div>
 
-                {!isReadOnly && (
+                {!readOnly && (
                     <div style={{ marginTop: '6px' }}>
                         <button type="button" className="btn btn-secondary txn-add-item-btn" onClick={handleAddItem} title="Add item">
                             <FaPlus size={11} /> Item
@@ -258,7 +283,7 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                 )}
 
                 <div className="txn-bottom-bar">
-                    {isReadOnly ? (
+                    {readOnly ? (
                         <div className="doc-narration">
                             <span className="doc-narration-label">Narration</span>
                             <span>{narration || '—'}</span>
