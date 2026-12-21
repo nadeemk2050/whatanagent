@@ -1,0 +1,889 @@
+/* =====================================================================
+   AlignTasks — Mobile WhatsApp-Style Chat Screen
+   Activates automatically on mobile viewports when signed in.
+   Keeps z-index below existing AlignTasks modals (z-40..100001) so all
+   edit, comment, reminder, project, and confirm modals layer cleanly.
+   ===================================================================== */
+
+body.ats-mobile-chat-active {
+    overflow: hidden !important;
+    overscroll-behavior: none;
+}
+
+body.ats-mobile-chat-active #app-screen:not(.hidden) > header,
+body.ats-mobile-chat-active #app-screen:not(.hidden) > div {
+    display: none !important;
+}
+
+#ats-mobile-app {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    height: 100dvh;
+    width: 100%;
+    background: #ffffff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #111b21;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+}
+
+body.ats-mobile-chat-active #ats-mobile-app {
+    display: flex;
+    flex-direction: column;
+}
+
+/* Floating return pill when a mobile user temporarily switches to Classic Board */
+#ats-return-chat-fab {
+    display: none;
+    position: fixed;
+    right: 16px;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    z-index: 35;
+    align-items: center;
+    gap: 7px;
+    padding: 10px 15px;
+    border-radius: 999px;
+    border: none;
+    background: #008069;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    box-shadow: 0 6px 20px rgba(7, 94, 84, 0.35);
+    cursor: pointer;
+}
+
+#ats-return-chat-fab.show {
+    display: inline-flex;
+}
+
+/* ---------- Screen container & smooth view switching ---------- */
+.ats-mc-view {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: #ffffff;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+    will-change: transform;
+}
+
+#ats-mc-list-view {
+    z-index: 1;
+    transform: translateX(0);
+}
+
+#ats-mc-room-view {
+    z-index: 2;
+    transform: translateX(100%);
+    pointer-events: none;
+    background: #efeae2;
+}
+
+#ats-mobile-app.in-room #ats-mc-list-view {
+    transform: translateX(-24%);
+}
+
+#ats-mobile-app.in-room #ats-mc-room-view {
+    transform: translateX(0);
+    pointer-events: auto;
+}
+
+/* ---------- Top App Bar (WhatsApp Emerald Header) ---------- */
+.ats-mc-header {
+    background: #075e54;
+    color: #ffffff;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+    position: relative;
+    z-index: 5;
+}
+
+.ats-mc-header-title-wrap {
+    flex: 1;
+    min-width: 0;
+}
+
+.ats-mc-brand {
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ats-mc-subtitle {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.8);
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 1px;
+}
+
+.ats-mc-icon-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.14s ease;
+}
+
+.ats-mc-icon-btn:active {
+    background: rgba(255, 255, 255, 0.16);
+}
+
+/* ---------- Search Bar (Collapsible) ---------- */
+.ats-mc-search-bar {
+    display: none;
+    background: #ffffff;
+    padding: 8px 12px;
+    border-bottom: 1px solid #e9edef;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.ats-mc-search-bar.open {
+    display: flex;
+}
+
+.ats-mc-search-input {
+    flex: 1;
+    min-width: 0;
+    background: #f0f2f5;
+    border: none;
+    border-radius: 999px;
+    padding: 8px 14px;
+    font-size: 14px;
+    color: #111b21;
+    outline: none;
+}
+
+.ats-mc-search-clear {
+    border: none;
+    background: transparent;
+    color: #667781;
+    font-size: 20px;
+    line-height: 1;
+    padding: 4px 6px;
+    cursor: pointer;
+}
+
+/* ---------- WhatsApp Filter Pills ---------- */
+.ats-mc-pills {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 12px;
+    background: #ffffff;
+    border-bottom: 1px solid #eef1f3;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-shrink: 0;
+}
+
+.ats-mc-pills::-webkit-scrollbar {
+    display: none;
+}
+
+.ats-mc-pill {
+    border: none;
+    background: #f0f2f5;
+    color: #54656f;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 6px 13px;
+    border-radius: 999px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+
+.ats-mc-pill.active {
+    background: #d8fdd2;
+    color: #005c4b;
+}
+
+.ats-mc-pill-count {
+    font-size: 11px;
+    font-weight: 700;
+    margin-left: 4px;
+    opacity: 0.85;
+}
+
+/* ---------- Chat List ---------- */
+.ats-mc-chat-list {
+    flex: 1;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    background: #ffffff;
+    padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+}
+
+.ats-mc-section-divider {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: #667781;
+    padding: 12px 16px 5px;
+    background: #fafafa;
+    border-bottom: 1px solid #f0f2f5;
+}
+
+.ats-mc-chat-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 14px;
+    cursor: pointer;
+    background: #ffffff;
+    border-bottom: 1px solid #f2f4f5;
+    transition: background 0.12s ease;
+}
+
+.ats-mc-chat-row:active {
+    background: #f0f2f5;
+}
+
+.ats-mc-avatar {
+    width: 48px;
+    height: 48px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    font-size: 18px;
+    font-weight: 800;
+    flex-shrink: 0;
+    letter-spacing: 0.3px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+.ats-mc-avatar.sm {
+    width: 36px;
+    height: 36px;
+    font-size: 14px;
+}
+
+.ats-mc-row-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.ats-mc-row-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ats-mc-row-title {
+    font-size: 15.5px;
+    font-weight: 600;
+    color: #111b21;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ats-mc-row-time {
+    font-size: 11.5px;
+    color: #667781;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.ats-mc-row-time.has-pending {
+    color: #00a884;
+    font-weight: 600;
+}
+
+.ats-mc-row-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 3px;
+}
+
+.ats-mc-row-preview {
+    font-size: 13.5px;
+    color: #667781;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+}
+
+.ats-mc-row-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.ats-mc-pin-icon {
+    font-size: 12px;
+    color: #8696a0;
+}
+
+.ats-mc-badge {
+    min-width: 21px;
+    height: 21px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: #25d366;
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.ats-mc-badge.muted {
+    background: #e9edef;
+    color: #54656f;
+}
+
+.ats-mc-tag {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: #e7f8f2;
+    color: #006c56;
+    margin-right: 5px;
+    vertical-align: middle;
+}
+
+.ats-mc-tag.personal {
+    background: #f3e8ff;
+    color: #6b21a8;
+}
+
+/* ---------- FAB on Chat List ---------- */
+.ats-mc-fab {
+    position: absolute;
+    right: 18px;
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+    border: none;
+    background: #00a884;
+    color: #ffffff;
+    font-size: 28px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 6px 18px rgba(0, 128, 105, 0.36);
+    cursor: pointer;
+    z-index: 4;
+    transition: transform 0.12s ease;
+}
+
+.ats-mc-fab:active {
+    transform: scale(0.94);
+}
+
+/* ---------- Dropdown Menu ---------- */
+.ats-mc-menu {
+    display: none;
+    position: fixed;
+    top: calc(54px + env(safe-area-inset-top, 0px));
+    right: 10px;
+    width: 230px;
+    background: #ffffff;
+    border-radius: 12px;
+    box-shadow: 0 10px 32px rgba(11, 20, 26, 0.24);
+    border: 1px solid #e9edef;
+    overflow: hidden;
+    z-index: 20;
+    padding: 4px 0;
+}
+
+.ats-mc-menu.open {
+    display: block;
+}
+
+.ats-mc-menu-item {
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    padding: 11px 16px;
+    font-size: 14px;
+    color: #111b21;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+}
+
+.ats-mc-menu-item:active {
+    background: #f0f2f5;
+}
+
+.ats-mc-menu-item.danger {
+    color: #dc2626;
+}
+
+.ats-mc-menu-sep {
+    height: 1px;
+    background: #eef1f3;
+    margin: 4px 0;
+}
+
+/* ---------- Chat Room Sub-bar (Pending / All / Done) ---------- */
+.ats-mc-room-subbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 10px;
+    background: #f0f2f5;
+    border-bottom: 1px solid #e2e6e9;
+    flex-shrink: 0;
+}
+
+.ats-mc-room-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.ats-mc-room-tab {
+    border: none;
+    background: #ffffff;
+    color: #54656f;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    box-shadow: 0 1px 1px rgba(0, 0, 0, 0.05);
+}
+
+.ats-mc-room-tab.active {
+    background: #008069;
+    color: #ffffff;
+}
+
+.ats-mc-room-mini-btn {
+    border: 1px solid #d1d7db;
+    background: #ffffff;
+    color: #3b4a54;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+/* ---------- Chat Wallpaper & Message Feed ---------- */
+.ats-mc-messages {
+    flex: 1;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 10px 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background-color: #efeae2;
+    background-image: radial-gradient(rgba(11, 20, 26, 0.055) 1px, transparent 0);
+    background-size: 18px 18px;
+}
+
+.ats-mc-date-chip {
+    align-self: center;
+    background: rgba(255, 255, 255, 0.92);
+    color: #54656f;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 11px;
+    border-radius: 8px;
+    box-shadow: 0 1px 1px rgba(11, 20, 26, 0.08);
+    margin: 6px 0 4px;
+}
+
+.ats-mc-msg-wrap {
+    display: flex;
+    flex-direction: column;
+    max-width: 86%;
+}
+
+.ats-mc-msg-wrap.out {
+    align-self: flex-end;
+    align-items: flex-end;
+}
+
+.ats-mc-msg-wrap.in {
+    align-self: flex-start;
+    align-items: flex-start;
+}
+
+.ats-mc-bubble {
+    position: relative;
+    padding: 7px 10px 6px;
+    border-radius: 10px;
+    box-shadow: 0 1px 1.5px rgba(11, 20, 26, 0.13);
+    cursor: pointer;
+    min-width: 90px;
+    max-width: 100%;
+    transition: filter 0.1s ease;
+}
+
+.ats-mc-bubble:active {
+    filter: brightness(0.96);
+}
+
+.ats-mc-msg-wrap.out .ats-mc-bubble {
+    background: #d9fdd3;
+    border-top-right-radius: 2px;
+}
+
+.ats-mc-msg-wrap.in .ats-mc-bubble {
+    background: #ffffff;
+    border-top-left-radius: 2px;
+}
+
+.ats-mc-bubble.is-done {
+    opacity: 0.84;
+}
+
+.ats-mc-sender {
+    font-size: 12px;
+    font-weight: 700;
+    margin-bottom: 2px;
+    line-height: 1.2;
+}
+
+.ats-mc-text {
+    font-size: 14.5px;
+    line-height: 1.38;
+    color: #111b21;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.ats-mc-bubble.is-done .ats-mc-text {
+    text-decoration: line-through;
+    color: #54656f;
+}
+
+.ats-mc-notes {
+    font-size: 12.5px;
+    color: #54656f;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px dashed rgba(17, 27, 33, 0.12);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.ats-mc-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 5px;
+}
+
+.ats-mc-chip {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(17, 27, 33, 0.07);
+    color: #3b4a54;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.ats-mc-chip.overdue {
+    background: #fee2e2;
+    color: #b91c1c;
+}
+
+.ats-mc-chip.urgent {
+    background: #fef3c7;
+    color: #b45309;
+}
+
+.ats-mc-chip.comments {
+    background: rgba(0, 128, 105, 0.13);
+    color: #005c4b;
+    border: none;
+    cursor: pointer;
+}
+
+.ats-mc-meta {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-top: 3px;
+    font-size: 10.5px;
+    color: #667781;
+}
+
+.ats-mc-ticks {
+    font-size: 12px;
+    line-height: 1;
+    font-weight: 700;
+    color: #8696a0;
+}
+
+.ats-mc-ticks.done {
+    color: #0095f6;
+}
+
+.ats-mc-empty {
+    margin: auto;
+    text-align: center;
+    max-width: 280px;
+    background: rgba(255, 255, 255, 0.88);
+    padding: 16px 18px;
+    border-radius: 14px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.07);
+    color: #54656f;
+    font-size: 13.5px;
+    line-height: 1.45;
+}
+
+/* ---------- Composer Bar (WhatsApp Bottom Input) ---------- */
+.ats-mc-composer-wrap {
+    background: #f0f2f5;
+    padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+    flex-shrink: 0;
+    border-top: 1px solid #e2e6e9;
+}
+
+.ats-mc-options-tray {
+    display: none;
+    background: #ffffff;
+    border: 1px solid #e2e6e9;
+    border-radius: 12px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    gap: 7px;
+    flex-wrap: wrap;
+}
+
+.ats-mc-options-tray.open {
+    display: flex;
+}
+
+.ats-mc-opt-field {
+    flex: 1 1 130px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.ats-mc-opt-field label {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #54656f;
+}
+
+.ats-mc-opt-field input,
+.ats-mc-opt-field select {
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid #d1d7db;
+    border-radius: 8px;
+    font-size: 12.5px;
+    background: #f8fafb;
+    color: #111b21;
+    box-sizing: border-box;
+}
+
+.ats-mc-composer-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 7px;
+}
+
+.ats-mc-input-pill {
+    flex: 1;
+    min-width: 0;
+    background: #ffffff;
+    border-radius: 24px;
+    padding: 5px 8px 5px 6px;
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+    box-shadow: 0 1px 2px rgba(11, 20, 26, 0.08);
+}
+
+.ats-mc-opt-toggle {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: #54656f;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.ats-mc-opt-toggle.active {
+    background: #e7f8f2;
+    color: #008069;
+}
+
+.ats-mc-textarea {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    resize: none;
+    background: transparent;
+    font-size: 15px;
+    line-height: 1.35;
+    max-height: 112px;
+    padding: 7px 6px 7px 2px;
+    color: #111b21;
+    font-family: inherit;
+    overflow-y: auto;
+}
+
+.ats-mc-send-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    border: none;
+    background: #00a884;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    box-shadow: 0 2px 6px rgba(0, 128, 105, 0.3);
+    transition: transform 0.1s ease, opacity 0.15s ease;
+}
+
+.ats-mc-send-btn:active {
+    transform: scale(0.93);
+}
+
+.ats-mc-send-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+/* ---------- Bottom Action Sheet (for task actions & new chat) ---------- */
+.ats-mc-sheet-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(11, 20, 26, 0.48);
+    z-index: 36;
+    align-items: flex-end;
+    justify-content: center;
+}
+
+.ats-mc-sheet-backdrop.open {
+    display: flex;
+}
+
+.ats-mc-sheet {
+    width: 100%;
+    max-width: 520px;
+    background: #ffffff;
+    border-radius: 18px 18px 0 0;
+    padding: 10px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.22);
+    animation: atsMcSheetUp 0.18s ease-out;
+}
+
+@keyframes atsMcSheetUp {
+    from { transform: translateY(36px); opacity: 0.5; }
+    to { transform: translateY(0); opacity: 1; }
+}
+
+.ats-mc-sheet-handle {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: #d1d7db;
+    margin: 0 auto 10px;
+}
+
+.ats-mc-sheet-preview {
+    font-size: 13.5px;
+    color: #3b4a54;
+    background: #f0f2f5;
+    padding: 10px 12px;
+    border-radius: 10px;
+    margin-bottom: 10px;
+    max-height: 82px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.ats-mc-sheet-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ats-mc-sheet-btn {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 12px 12px;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #111b21;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    cursor: pointer;
+    text-align: left;
+}
+
+.ats-mc-sheet-btn:active {
+    background: #f0f2f5;
+}
+
+.ats-mc-sheet-btn.primary {
+    color: #008069;
+}
+
+.ats-mc-sheet-btn.danger {
+    color: #dc2626;
+}

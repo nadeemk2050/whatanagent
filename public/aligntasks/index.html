@@ -13,6 +13,7 @@
     <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore-compat.js"></script>
+    <link rel="stylesheet" href="mobile-chat.css?v=1">
     <style>
         html, body { margin: 0; padding: 0; }
         body { min-height: 100vh; }
@@ -885,6 +886,7 @@
                                 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>
                             </button>
                             <div id="account-menu" class="hidden absolute right-0 mt-2 w-56 bg-white ats-menu rounded-xl z-30">
+                                <button id="menu-chat-view" class="ats-menu-item ats-menu-primary">💬 Chat View</button>
                                 <button id="menu-personal-tasks" class="ats-menu-item ats-menu-primary">My Personal Tasks</button>
                                 <button id="menu-completed-tasks" class="ats-menu-item">Completed Tasks</button>
                                 <div class="ats-menu-sep"></div>
@@ -2688,6 +2690,7 @@
                 document.querySelectorAll('.view-nav-item').forEach(b => {
                     b.classList.toggle('active', b.getAttribute('data-view') === taskView);
                 });
+                if (window.__alignMobileRefresh) window.__alignMobileRefresh();
             }
             // Exposed so the offline queue (and the gate) can repaint the board after a queued
             // change, and after the queue has been flushed to the server.
@@ -5854,6 +5857,7 @@
             let currentPersonalFilter = 'all';
 
             function renderPersonalTasks() {
+                if (window.__alignMobileRefresh) window.__alignMobileRefresh();
                 const listEl = document.getElementById('personal-tasks-list');
                 if (!listEl) return;
 
@@ -6172,6 +6176,7 @@
             function renderProjects(projects, staffList) {
                 staffDirectory = (staffList && staffList.length) ? staffList : staffDirectory;
                 projectsCache = projects || [];
+                if (window.__alignMobileRefresh) window.__alignMobileRefresh();
                 const host = document.getElementById('projects-container');
                 if (!host) return;
 
@@ -6221,6 +6226,7 @@
 
             const projectTasksCache = {};
             function paintProjectTasks(projectId) {
+                if (window.__alignMobileRefresh) window.__alignMobileRefresh();
                 const tasks = projectTasksCache[projectId] || [];
                 const listEl = document.getElementById(`project-tasks-${projectId}`);
                 if (!listEl) return;
@@ -6364,6 +6370,7 @@
             // ---------- personal projects ----------
             function renderPersonalProjects(projects) {
                 personalProjectsCache = projects || [];
+                if (window.__alignMobileRefresh) window.__alignMobileRefresh();
                 const host = document.getElementById('personal-projects-container');
                 if (!host) return;
                 const alive = new Set(personalProjectsCache.map(p => p.id));
@@ -6690,6 +6697,7 @@
 
             const ppTasksCache = {};
             function paintPersonalProjectTasks(projectId) {
+                if (window.__alignMobileRefresh) window.__alignMobileRefresh();
                 const tasks = ppTasksCache[projectId] || [];
                 const listEl = document.getElementById(`pp-tasks-${projectId}`);
                 if (!listEl) return;
@@ -9498,6 +9506,164 @@
                 }
             });
 
+            // ===== Mobile WhatsApp-Style Chat Screen Bridge =====
+            const menuChatViewBtn = document.getElementById('menu-chat-view');
+            if (menuChatViewBtn) {
+                menuChatViewBtn.addEventListener('click', () => {
+                    if (accountMenu) accountMenu.classList.add('hidden');
+                    if (window.alignMobileChat) window.alignMobileChat.setMode('chat');
+                });
+            }
+            window.__alignMobileBridge = {
+                getState() {
+                    const ov = typeof window.alignOfflineOverlayList === 'function' ? window.alignOfflineOverlayList : null;
+                    return {
+                        currentUser,
+                        currentUserProfile,
+                        teamCtx,
+                        staffList: staffListCache || [],
+                        tasksForAll: ov ? ov('tasks_for_all', boardForAllRaw) : (boardForAllRaw || []),
+                        personalTasks: ov ? ov('personal', personalTasksCache) : (personalTasksCache || []),
+                        projects: projectsCache || [],
+                        projectTasksMap: projectTasksCache || {},
+                        personalProjects: personalProjectsCache || [],
+                        personalProjectTasksMap: ppTasksCache || {}
+                    };
+                },
+                ensureListeners() {
+                    try { startPersonalProjectsListener(); } catch (e) { /* ignore */ }
+                },
+                async addTaskForAll({ description, assigneeHandle, dueDate }) {
+                    if (!description) return false;
+                    if (window.alignRequireUnlock && !(await window.alignRequireUnlock())) return false;
+                    await window.alignApi('/task/create', {
+                        method: 'POST',
+                        teamId: teamCtx.teamId,
+                        body: {
+                            teamId: teamCtx.teamId,
+                            kind: 'shared',
+                            description,
+                            assigneeHandle: assigneeHandle || '',
+                            dueDate: dueDate || '',
+                            repeat: 'none'
+                        }
+                    });
+                    return true;
+                },
+                async addPersonalTask({ description, category, priority, dueDate }) {
+                    if (!description || !currentUser) return false;
+                    await window.alignApi('/personal', {
+                        method: 'POST',
+                        body: {
+                            description,
+                            category: category || 'General',
+                            priority: priority || 'normal',
+                            dueDate: dueDate || null,
+                            notes: '',
+                            repeat: 'none'
+                        }
+                    });
+                    return true;
+                },
+                async addProjectTask({ projectId, description, assigneeEmail, dueDate }) {
+                    if (!projectId || !description) return false;
+                    await projectTasksCol(projectId).add({
+                        description,
+                        dueDate: dueDate || '',
+                        assigneeEmail: assigneeEmail || '',
+                        assigneeName: personNameByEmail(assigneeEmail || ''),
+                        status: 'To Do',
+                        teamId: teamCtx.teamId,
+                        createdAt: new Date(),
+                        createdBy: (currentUser && currentUser.email) || '',
+                        createdByName: myDisplayName()
+                    });
+                    return true;
+                },
+                async addPersonalProjectTask({ projectId, description, dueDate }) {
+                    if (!projectId || !description) return false;
+                    await personalProjectsCol().doc(projectId).collection('tasks').add({
+                        description,
+                        dueDate: dueDate || '',
+                        status: 'To Do',
+                        createdAt: new Date()
+                    });
+                    return true;
+                },
+                async toggleTaskDone(ctx) {
+                    return runTaskComplete(ctx);
+                },
+                openComments(task, identifiers) {
+                    openCommentModal(task, identifiers);
+                },
+                async openEdit(ctx) {
+                    if (!ctx || !ctx.taskId) return;
+                    const isPersonal = ctx.taskType === 'personal_tasks' || ctx.taskType === 'personal_project';
+                    if (!isPersonal) {
+                        const ok = await promptForAdminPassword('Edit this task — password', 'Continue');
+                        if (!ok) return;
+                    }
+                    if (ctx.taskType === 'personal_tasks') {
+                        openEditPersonalTaskModal(ctx.taskId);
+                    } else if (ctx.taskType === 'personal_project') {
+                        const proj = (personalProjectsCache || []).find(p => p.id === ctx.projectId) || { id: ctx.projectId, name: 'Personal project' };
+                        const task = (ppTasksCache[ctx.projectId] || []).find(t => t.id === ctx.taskId) || null;
+                        showPersonalProjectTaskModal(true, proj, task);
+                    } else {
+                        await openEditTaskModal({ taskId: ctx.taskId, taskType: ctx.taskType, projectId: ctx.projectId });
+                    }
+                },
+                async deleteTask(ctx) {
+                    if (!ctx || !ctx.taskId) return;
+                    const isPersonal = ctx.taskType === 'personal_tasks' || ctx.taskType === 'personal_project';
+                    if (isPersonal) {
+                        if (!confirm('Delete this task?')) return;
+                    } else {
+                        const ok = await promptForAdminPassword('Delete this task — password', 'Delete');
+                        if (!ok) return;
+                        if (window.alignRequireUnlock && !(await window.alignRequireUnlock())) return;
+                    }
+                    try {
+                        if (ctx.taskType === 'project') {
+                            await db.collection(`/artifacts/${appId}/public/data/projects/${ctx.projectId}/tasks`).doc(ctx.taskId).delete();
+                        } else if (ctx.taskType === 'personal_project') {
+                            await db.collection(`/artifacts/${appId}/public/data/users/${currentUser.uid}/personal_projects/${ctx.projectId}/tasks`).doc(ctx.taskId).delete();
+                        } else if (ctx.taskType === 'personal_tasks') {
+                            await window.alignApi('/personal/' + encodeURIComponent(ctx.taskId), { method: 'DELETE' });
+                        } else {
+                            await window.alignApi('/task/delete', {
+                                method: 'POST',
+                                teamId: teamCtx.teamId,
+                                body: { teamId: teamCtx.teamId, id: ctx.taskId, kind: ctx.taskType === 'tasks' ? 'assigned' : 'shared', adminPassword: TASK_ACTION_PASSWORD }
+                            });
+                        }
+                    } catch (err) {
+                        alert('Could not delete the task: ' + (err.message || err));
+                    }
+                },
+                openReminder(taskType, taskId, projectId) {
+                    openWaRemindPicker(taskType, taskId, projectId);
+                },
+                openScheduledReminders(scope) {
+                    openScheduledReminders(scope);
+                },
+                openNewProject() {
+                    showProjectModal(true);
+                },
+                openNewPersonalProject() {
+                    showPersonalProjectModal(true);
+                },
+                openClassicSection(sectionId) {
+                    showMainSection(sectionId);
+                    if (sectionId === 'personal-projects-page') startPersonalProjectsListener();
+                },
+                triggerMenu(elId) {
+                    const el = document.getElementById(elId);
+                    if (el) el.click();
+                }
+            };
+            if (window.__alignMobileRefresh) window.__alignMobileRefresh();
+
 
         });
     </script>
@@ -11402,6 +11568,7 @@
     $('vsl-refresh').addEventListener('click', () => { aiAt = 0; pollOnce().then(loadAi); });
 })();
 </script>
+<script src="mobile-chat.js?v=1"></script>
 </body>
 </html>
 

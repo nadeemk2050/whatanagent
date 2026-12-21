@@ -1,7 +1,9 @@
-const CACHE_NAME = 'task-board-cache-v75'; // Change this version number (v2, v3, etc.) every time you deploy
+const CACHE_NAME = 'task-board-cache-v76'; // Change this version number (v2, v3, etc.) every time you deploy
 const urlsToCache = [
   './',
   './index.html',
+  './mobile-chat.css?v=1',
+  './mobile-chat.js?v=1',
   './manifest.json',
   './icons/192.png',
   './icons/512.png',
