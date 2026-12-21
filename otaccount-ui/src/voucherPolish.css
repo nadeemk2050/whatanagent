@@ -48,7 +48,7 @@
 .doc-badge { display:inline-block; margin-left:10px; padding:3px 9px; border-radius:20px; font-size:.58em; font-weight:700; letter-spacing:.6px; vertical-align:middle; background-color:#eef2f7; color:#5a6b7b; }
 .doc-meta-item { display:inline-flex; align-items:center; gap:5px; padding:6px 10px; border-radius:6px; background-color:#f4f6f8; border:1px solid #e6e9ee; font-size:.85rem; color:#444; white-space:nowrap; max-width:220px; overflow:hidden; text-overflow:ellipsis; }
 .doc-meta-item svg { flex-shrink:0; opacity:.7; }
-.doc-item-name { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; color:#33383d; font-size:.95rem; }
+.doc-item-name { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; word-break:break-word; white-space:normal; line-height:1.35; font-weight:500; color:#33383d; font-size:.95rem; }
 .doc-qty-badge { flex-shrink:0; padding:5px 12px; border-radius:20px; background-color:#eef2f7; color:#3d4d5c; font-weight:700; font-size:.85rem; white-space:nowrap; }
 .doc-narration { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; padding:8px 12px; border-radius:6px; background-color:#f8f9fa; border:1px dashed #dfe3e8; font-size:.9rem; color:#33383d; min-height:42px; }
 .doc-narration-label { font-size:.68rem; text-transform:uppercase; letter-spacing:.6px; color:#8a949e; }

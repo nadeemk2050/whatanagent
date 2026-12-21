@@ -468,9 +468,9 @@ function ViewRow({ v, isDetailedView, products, onViewVoucher, onLongPress }) {
                             {v.items.map((item, idx) => {
                                 const product = products.find(p => p.id === item.productId);
                                 return (
-                                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9em', color: '#555', borderBottom: '1px dashed #ddd', paddingBottom: '3px' }}>
-                                        <span style={{ fontStyle: 'italic' }}>{product ? product.name : "Unknown Product"}</span>
-                                        <span>{item.quantity} pcs</span>
+                                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', fontSize: '0.9em', color: '#555', borderBottom: '1px dashed #ddd', paddingBottom: '3px' }}>
+                                        <span style={{ fontStyle: 'italic', minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{product ? product.name : "Unknown Product"}</span>
+                                        <span style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{item.quantity} pcs</span>
                                     </div>
                                 );
                             })}

@@ -118,12 +118,12 @@ export default function SearchableSelect({ options, value, onChange, placeholder
                 if (value !== opt.id) e.currentTarget.style.backgroundColor = 'transparent';
             }}
         >
-            <span style={{ fontWeight: 500, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                {isRecent && <FaHistory size={12} color="#9ca3af" />}
+            <span style={{ fontWeight: 500, display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                {isRecent && <FaHistory size={12} color="#9ca3af" style={{ flexShrink: 0 }} />}
                 {opt.name}
             </span>
             {opt.stock !== undefined && (
-                <span style={{ fontSize: '0.9em', color: opt.stock > 0 ? '#10b981' : '#ef4444' }}>
+                <span style={{ fontSize: '0.9em', color: opt.stock > 0 ? '#10b981' : '#ef4444', flexShrink: 0, whiteSpace: 'nowrap', marginLeft: '10px' }}>
                     {opt.stock} in stock
                 </span>
             )}
@@ -334,10 +334,10 @@ export default function SearchableSelect({ options, value, onChange, placeholder
                     color: selectedItem ? '#111' : '#6b7280'
                 }}
             >
-                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '90%' }}>
+                <span style={{ flex: 1, minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere', wordBreak: 'break-word', lineHeight: 1.35 }}>
                     {selectedItem ? selectedItem.name : placeholder}
                 </span>
-                <FaChevronDown size={12} color="#6b7280" />
+                <FaChevronDown size={12} color="#6b7280" style={{ flexShrink: 0, marginLeft: '8px' }} />
             </div>
 
             {/* Render Portal when Open */}
