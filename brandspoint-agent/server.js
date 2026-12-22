@@ -5344,7 +5344,7 @@ Describe what is actually visible in the image and connect it naturally to the c
     let lastErr = null;
     for (const modelId of GEMINI_TEXT_CHAIN) {
       try {
-        const model = genAI.getGenerativeModel({ model: modelId, generationConfig: { maxOutputTokens: 100, temperature: 0.2 } });
+        const model = genAI.getGenerativeModel({ model: modelId, generationConfig: { maxOutputTokens: 300, temperature: 0.2 } });
         const res = await model.generateContent({
           contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType: mimeType || 'image/webp', data: buffer.toString('base64') } }] }],
         });
