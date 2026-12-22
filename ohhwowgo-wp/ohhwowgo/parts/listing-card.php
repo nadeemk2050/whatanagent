@@ -22,7 +22,16 @@ $area     = (string) get_post_meta( $post_id, '_owg_area', true );
 ?>
 <a class="listing-card" href="<?php echo esc_url( get_permalink( $post_id ) ); ?>">
 	<?php if ( $photo ) : ?>
-		<?php echo wp_get_attachment_image( $photo, 'owg-card', false, array( 'class' => 'card-art photo', 'loading' => 'lazy', 'alt' => get_the_title( $post_id ) ) ); ?>
+		<?php
+		$card_alt = trim( (string) get_post_meta( $photo, '_wp_attachment_image_alt', true ) );
+		if ( '' === $card_alt && function_exists( 'owg_photo_alt_text' ) ) {
+			$card_alt = owg_photo_alt_text( $post_id, 1 );
+		}
+		if ( '' === $card_alt ) {
+			$card_alt = get_the_title( $post_id );
+		}
+		echo wp_get_attachment_image( $photo, 'owg-card', false, array( 'class' => 'card-art photo', 'loading' => 'lazy', 'alt' => $card_alt ) );
+		?>
 	<?php else : ?>
 		<div class="card-art" style="--a:<?php echo esc_attr( $art[0] ); ?>;--b:<?php echo esc_attr( $art[1] ); ?>" aria-hidden="true">
 			<span class="art-glow"></span>

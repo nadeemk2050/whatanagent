@@ -73,7 +73,16 @@ get_header();
 			<article>
 				<div class="gallery">
 					<?php if ( $main_photo ) : ?>
-						<?php echo wp_get_attachment_image( $main_photo, 'owg-hero', false, array( 'class' => 'gallery-photo', 'alt' => get_the_title() ) ); ?>
+						<?php
+						$hero_alt = trim( (string) get_post_meta( $main_photo, '_wp_attachment_image_alt', true ) );
+						if ( '' === $hero_alt && function_exists( 'owg_photo_alt_text' ) ) {
+							$hero_alt = owg_photo_alt_text( $post_id, 1 );
+						}
+						if ( '' === $hero_alt ) {
+							$hero_alt = get_the_title();
+						}
+						echo wp_get_attachment_image( $main_photo, 'owg-hero', false, array( 'class' => 'gallery-photo', 'alt' => $hero_alt ) );
+						?>
 					<?php else : ?>
 						<div class="card-art" style="--a:<?php echo esc_attr( $art[0] ); ?>;--b:<?php echo esc_attr( $art[1] ); ?>" aria-hidden="true">
 							<span class="art-glow"></span>
@@ -83,9 +92,18 @@ get_header();
 
 					<?php if ( count( $gallery ) > 1 ) : ?>
 						<div class="thumbs">
-							<?php foreach ( $gallery as $attachment_id ) : ?>
+							<?php foreach ( $gallery as $thumb_idx => $attachment_id ) : ?>
+								<?php
+								$thumb_alt = trim( (string) get_post_meta( $attachment_id, '_wp_attachment_image_alt', true ) );
+								if ( '' === $thumb_alt && function_exists( 'owg_photo_alt_text' ) ) {
+									$thumb_alt = owg_photo_alt_text( $post_id, (int) $thumb_idx + 1 );
+								}
+								if ( '' === $thumb_alt ) {
+									$thumb_alt = get_the_title();
+								}
+								?>
 								<a class="gallery-thumb" href="<?php echo esc_url( (string) wp_get_attachment_image_url( $attachment_id, 'full' ) ); ?>" target="_blank" rel="noopener">
-									<?php echo wp_get_attachment_image( $attachment_id, 'thumbnail', false, array( 'alt' => get_the_title() ) ); ?>
+									<?php echo wp_get_attachment_image( $attachment_id, 'thumbnail', false, array( 'alt' => $thumb_alt ) ); ?>
 								</a>
 							<?php endforeach; ?>
 						</div>

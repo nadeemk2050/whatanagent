@@ -308,4 +308,8 @@ function owg_save_meta( int $post_id, WP_Post $post ): void {
 	} else {
 		delete_post_meta( $post_id, '_owg_gallery' );
 	}
+
+	if ( function_exists( 'owg_sync_listing_photo_alts' ) ) {
+		owg_sync_listing_photo_alts( $post_id );
+	}
 }

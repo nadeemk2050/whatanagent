@@ -436,14 +436,139 @@ function owg_optimize_image_file( string $file, string $mime ): bool {
 }
 
 /**
- * A clean, search-friendly file name for an uploaded photo.
+ * Extract a clean SEO subject string for a listing photo based on its category.
  *
- * @param string $title Listing title.
- * @param int    $index 1-based photo number.
+ * - Motors: car make/brand + model + year (+ title context).
+ * - Cosmetics: cosmetics product / brand name (+ shade/size when available).
+ * - Property: property size / layout (e.g. Studio, 2BHK, 3 BR, sqft) + title.
+ * - Other categories: listing title.
+ *
+ * @param int    $post_id        Listing ID.
+ * @param string $fallback_title Fallback title if post has none yet.
  * @return string
  */
-function owg_seo_photo_basename( string $title, int $index ): string {
-	$base = sanitize_title( $title );
+function owg_photo_seo_subject( int $post_id, string $fallback_title = '' ): string {
+	$title = $post_id > 0 ? trim( (string) get_the_title( $post_id ) ) : trim( $fallback_title );
+	if ( '' === $title ) {
+		$title = trim( $fallback_title );
+	}
+	if ( $post_id <= 0 ) {
+		return '' !== $title ? $title : 'ohhwowgo listing';
+	}
+
+	$category_slug = owg_listing_category( $post_id );
+	$attrs_raw     = function_exists( 'owg_attributes' ) ? owg_attributes( $post_id ) : array();
+	$attrs         = array();
+	foreach ( (array) $attrs_raw as $k => $v ) {
+		$key = strtolower( trim( (string) $k ) );
+		$val = trim( (string) $v );
+		if ( '' !== $key && '' !== $val ) {
+			$attrs[ $key ] = $val;
+		}
+	}
+
+	$seen_tokens   = array();
+	$append_unique = static function ( array &$parts, string $value ) use ( &$seen_tokens ): void {
+		$value = trim( preg_replace( '/\s+/', ' ', $value ) ?? '' );
+		if ( '' === $value ) {
+			return;
+		}
+		$kept = array();
+		foreach ( explode( ' ', $value ) as $word ) {
+			$tok = strtolower( preg_replace( '/[^a-z0-9]/i', '', $word ) ?? '' );
+			if ( '' === $tok ) {
+				continue;
+			}
+			if ( isset( $seen_tokens[ $tok ] ) ) {
+				continue;
+			}
+			$seen_tokens[ $tok ] = true;
+			$kept[]              = $word;
+		}
+		if ( $kept ) {
+			$parts[] = implode( ' ', $kept );
+		}
+	};
+
+	$parts = array();
+
+	if ( 'motors' === $category_slug ) {
+		$year  = $attrs['year'] ?? $attrs['model year'] ?? '';
+		$make  = $attrs['make'] ?? $attrs['brand'] ?? '';
+		$model = $attrs['model'] ?? $attrs['car model'] ?? '';
+		$trim  = $attrs['trim'] ?? $attrs['variant'] ?? '';
+		$append_unique( $parts, $make );
+		$append_unique( $parts, $model );
+		$append_unique( $parts, $year );
+		$append_unique( $parts, $trim );
+		$append_unique( $parts, $title );
+	} elseif ( 'cosmetics' === $category_slug ) {
+		$brand   = $attrs['brand'] ?? '';
+		$product = $attrs['product'] ?? $attrs['product name'] ?? $attrs['item'] ?? '';
+		$shade   = $attrs['shade'] ?? $attrs['color'] ?? $attrs['colour'] ?? '';
+		$size    = $attrs['size'] ?? $attrs['volume'] ?? $attrs['weight'] ?? '';
+		$append_unique( $parts, $brand );
+		$append_unique( $parts, $product );
+		$append_unique( $parts, $title );
+		$append_unique( $parts, $shade );
+		$append_unique( $parts, $size );
+	} elseif ( 'property' === $category_slug ) {
+		$size_attr = $attrs['size'] ?? $attrs['area'] ?? $attrs['built-up'] ?? $attrs['sqft'] ?? '';
+		$beds_attr = $attrs['bhk'] ?? $attrs['bedrooms'] ?? $attrs['beds'] ?? $attrs['room'] ?? $attrs['type'] ?? '';
+		$raw_text  = $title . ' ' . wp_strip_all_tags( (string) get_post_field( 'post_content', $post_id ) );
+
+		// Put explicit property layout/size first (e.g. "2BHK", "Studio", "3 Bedroom", "1200 sqft").
+		if ( '' !== $beds_attr ) {
+			if ( preg_match( '/^\d+$/', $beds_attr ) ) {
+				$append_unique( $parts, $beds_attr . 'BHK' );
+			} else {
+				$append_unique( $parts, $beds_attr );
+			}
+		} elseif ( preg_match( '/\b(studio|penthouse|duplex|townhouse|villa|\d+\s*(?:bhk|br|bed(?:room)?s?))\b/i', $raw_text, $m ) ) {
+			$append_unique( $parts, strtoupper( preg_replace( '/\s+/', '', $m[1] ) ?? $m[1] ) === $m[1] ? $m[1] : ( preg_match( '/bhk|br/i', $m[1] ) ? strtoupper( preg_replace( '/\s+/', '', $m[1] ) ?? $m[1] ) : ucwords( strtolower( $m[1] ) ) ) );
+		}
+
+		if ( '' !== $size_attr ) {
+			$append_unique( $parts, $size_attr );
+		} elseif ( preg_match( '/\b(\d{3,5}\s*(?:sq\.?\s*ft|sqft|sqm|m2))\b/i', $raw_text, $m ) ) {
+			$append_unique( $parts, $m[1] );
+		}
+
+		$append_unique( $parts, $title );
+	} else {
+		$append_unique( $parts, $title );
+	}
+
+	$subject = trim( implode( ' ', $parts ) );
+	return '' !== $subject ? $subject : 'ohhwowgo listing';
+}
+
+/**
+ * A clean, search-friendly file name for an uploaded photo.
+ *
+ * @param string $title   Listing title (fallback).
+ * @param int    $index   1-based photo number.
+ * @param int    $post_id Optional listing ID for category-aware SEO naming.
+ * @return string
+ */
+function owg_seo_photo_basename( string $title, int $index, int $post_id = 0 ): string {
+	$subject = $post_id > 0 ? owg_photo_seo_subject( $post_id, $title ) : $title;
+	if ( $post_id > 0 ) {
+		$city = owg_listing_city_label( $post_id );
+		if ( '' !== $city && false === stripos( $subject, $city ) ) {
+			$subject .= ' ' . $city;
+		}
+	}
+
+	$base = sanitize_title( $subject );
+	if ( strlen( $base ) > 80 ) {
+		$base = substr( $base, 0, 80 );
+		$cut  = strrpos( $base, '-' );
+		if ( false !== $cut && $cut > 30 ) {
+			$base = substr( $base, 0, $cut );
+		}
+		$base = rtrim( $base, '-' );
+	}
 	if ( '' === $base ) {
 		$base = 'ohhwowgo-photo';
 	}
@@ -453,12 +578,13 @@ function owg_seo_photo_basename( string $title, int $index ): string {
 /**
  * Rename an uploaded file to its SEO name without changing the extension.
  *
- * @param string $file  Absolute path.
- * @param string $title Listing title.
- * @param int    $index 1-based photo number.
+ * @param string $file    Absolute path.
+ * @param string $title   Listing title.
+ * @param int    $index   1-based photo number.
+ * @param int    $post_id Optional listing ID for category-aware SEO naming.
  * @return string The new path (or the original on failure).
  */
-function owg_rename_uploaded_photo( string $file, string $title, int $index ): string {
+function owg_rename_uploaded_photo( string $file, string $title, int $index, int $post_id = 0 ): string {
 	if ( ! $file || ! is_file( $file ) ) {
 		return $file;
 	}
@@ -468,7 +594,7 @@ function owg_rename_uploaded_photo( string $file, string $title, int $index ): s
 	if ( '' === $dir || ! is_dir( $dir ) ) {
 		return $file;
 	}
-	$name = wp_unique_filename( $dir, owg_seo_photo_basename( $title, $index ) . '.' . $ext );
+	$name = wp_unique_filename( $dir, owg_seo_photo_basename( $title, $index, $post_id ) . '.' . $ext );
 	$new  = trailingslashit( $dir ) . $name;
 	return @rename( $file, $new ) ? $new : $file;
 }
@@ -480,21 +606,25 @@ function owg_rename_uploaded_photo( string $file, string $title, int $index ): s
  * @param int $index   1-based photo number.
  * @return string
  */
-function owg_photo_alt_text( int $post_id, int $index ): string {
-	$title    = get_the_title( $post_id );
+function owg_photo_alt_text( int $post_id, int $index = 1 ): string {
+	$subject  = owg_photo_seo_subject( $post_id );
 	$category = owg_get_category( owg_listing_category( $post_id ) );
 	$city     = owg_listing_city_label( $post_id );
 	$market   = owg_get_market( owg_listing_market( $post_id ) );
 
-	$parts = array( $title );
-	if ( $category ) {
+	$parts = array( $subject );
+	if ( $category && ! empty( $category['name'] ) && false === stripos( $subject, (string) $category['name'] ) ) {
 		$parts[] = (string) $category['name'];
 	}
-	if ( $city ) {
-		$parts[] = $city;
+	$loc = array();
+	if ( $city && false === stripos( $subject, $city ) ) {
+		$loc[] = $city;
 	}
-	if ( $market ) {
-		$parts[] = (string) $market['name'];
+	if ( $market && ! empty( $market['name'] ) && false === stripos( $subject, (string) $market['name'] ) ) {
+		$loc[] = (string) $market['name'];
+	}
+	if ( $loc ) {
+		$parts[] = implode( ', ', $loc );
 	}
 
 	$alt = implode( ' – ', array_filter( $parts ) );
@@ -502,6 +632,34 @@ function owg_photo_alt_text( int $post_id, int $index ): string {
 		$alt .= ' – photo ' . $index;
 	}
 	return $alt;
+}
+
+/**
+ * Refresh SEO alt text for a listing's featured image and gallery attachments.
+ *
+ * @param int $post_id Listing ID.
+ */
+function owg_sync_listing_photo_alts( int $post_id ): void {
+	if ( $post_id <= 0 ) {
+		return;
+	}
+	$ids   = array();
+	$thumb = (int) get_post_thumbnail_id( $post_id );
+	if ( $thumb ) {
+		$ids[] = $thumb;
+	}
+	$gallery = get_post_meta( $post_id, '_owg_gallery', true );
+	if ( is_array( $gallery ) ) {
+		foreach ( $gallery as $gid ) {
+			$gid = (int) $gid;
+			if ( $gid && ! in_array( $gid, $ids, true ) ) {
+				$ids[] = $gid;
+			}
+		}
+	}
+	foreach ( $ids as $idx => $attach_id ) {
+		update_post_meta( $attach_id, '_wp_attachment_image_alt', owg_photo_alt_text( $post_id, $idx + 1 ) );
+	}
 }
 
 /**
@@ -559,11 +717,11 @@ function owg_store_photos( int $post_id, string $title ): int {
 		// Keep the original quality. This only resizes a genuinely huge image
 		// or re-encodes when the file would exceed the upload ceiling.
 		owg_optimize_image_file( (string) $uploaded['file'], (string) $checked['type'] );
-		$uploaded['file'] = owg_rename_uploaded_photo( (string) $uploaded['file'], $title, $stored + 1 );
+		$uploaded['file'] = owg_rename_uploaded_photo( (string) $uploaded['file'], $title, $stored + 1, $post_id );
 
 		$attachment = array(
 			'post_mime_type' => (string) $checked['type'],
-			'post_title'     => $title,
+			'post_title'     => owg_photo_seo_subject( $post_id, $title ),
 			'post_content'   => '',
 			'post_status'    => 'inherit',
 		);

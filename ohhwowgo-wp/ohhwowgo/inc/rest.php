@@ -545,14 +545,27 @@ function owg_rest_attach_photos( int $post_id, $photos, string $title ): array {
 			continue;
 		}
 		if ( $downloaded ) {
-			$path = get_attached_file( $attachment_id );
-			$mime = (string) get_post_mime_type( $attachment_id );
-			if ( $path && owg_optimize_image_file( $path, $mime ) ) {
+			$path      = get_attached_file( $attachment_id );
+			$mime      = (string) get_post_mime_type( $attachment_id );
+			$optimized = $path ? owg_optimize_image_file( $path, $mime ) : false;
+			$renamed   = $path ? owg_rename_uploaded_photo( $path, $title, count( $stored ) + 1, $post_id ) : '';
+			if ( $renamed && $renamed !== $path ) {
+				update_attached_file( $attachment_id, $renamed );
+				$path = $renamed;
+				$optimized = true;
+			}
+			if ( $path && $optimized ) {
 				$metadata = wp_generate_attachment_metadata( $attachment_id, $path );
 				wp_update_attachment_metadata( $attachment_id, $metadata );
 			}
+			wp_update_post(
+				array(
+					'ID'         => $attachment_id,
+					'post_title' => owg_photo_seo_subject( $post_id, $title ),
+				)
+			);
 		}
-		update_post_meta( $attachment_id, '_wp_attachment_image_alt', $title );
+		update_post_meta( $attachment_id, '_wp_attachment_image_alt', owg_photo_alt_text( $post_id, count( $stored ) + 1 ) );
 		if ( ! $stored ) {
 			set_post_thumbnail( $post_id, $attachment_id );
 		} else {
