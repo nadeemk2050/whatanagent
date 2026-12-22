@@ -2,7 +2,8 @@
 (function () {
   const IS_FIREBASE_HOST = /\.(web\.app|firebaseapp\.com)$/i.test(location.hostname);
   const API_BASE = IS_FIREBASE_HOST ? 'https://whatanagent.duckdns.org' : '';
-  const TOKEN_KEY = 'whatanagent_admin_token';
+  const TOKEN_KEY = 'wat_admin_token';
+  const LEGACY_TOKEN_KEY = 'whatanagent_admin_token';
 
   const state = {
     tab: 'overview',
@@ -33,7 +34,19 @@
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
   const countryLabel = (c) => (c === 'MY' ? '🇲🇾 MY' : c === 'ID' ? '🇮🇩 ID' : 'MY & ID');
-  const getToken = () => localStorage.getItem(TOKEN_KEY) || '';
+  const getToken = () => {
+    try {
+      return localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY) || '';
+    } catch {
+      return '';
+    }
+  };
+  const setToken = (val) => {
+    try {
+      if (val && val.trim()) localStorage.setItem(TOKEN_KEY, val.trim());
+      else localStorage.removeItem(TOKEN_KEY);
+    } catch { /* ignore storage errors */ }
+  };
 
   let toastTimer = null;
   function toast(msg, isErr = false) {
@@ -59,12 +72,19 @@
     }
   }
 
-  async function api(path, opts = {}) {
+  async function api(path, opts = {}, retried = false) {
     const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
     const t = getToken();
     if (t) headers['x-admin-token'] = t;
     const res = await fetch(API_BASE + path, Object.assign({}, opts, { headers }));
     if (res.status === 401) {
+      if (!retried) {
+        const entered = prompt('Admin token required (same ADMIN_TOKEN as main dashboard):', t);
+        if (entered && entered.trim()) {
+          setToken(entered.trim());
+          return api(path, opts, true);
+        }
+      }
       toast('Admin token required — click 🔑 Token to set it.', true);
       throw new Error('Unauthorized (401)');
     }
@@ -903,12 +923,13 @@
   $('customerTypeFilter').onchange = renderCustomers;
 
   $('btnToken').onclick = () => {
-    const val = prompt('Enter ADMIN_TOKEN (saved only in this browser):', getToken());
+    const val = prompt('Enter ADMIN_TOKEN (same as main dashboard — saved in this browser):', getToken());
     if (val === null) return;
-    if (val.trim()) localStorage.setItem(TOKEN_KEY, val.trim());
-    else localStorage.removeItem(TOKEN_KEY);
+    setToken(val);
     toast(val.trim() ? 'Admin token saved' : 'Admin token cleared');
     loadAll();
+    loadAiModels();
+    loadAiChats();
   };
   $('btnExportMd').onclick = () => downloadExport('md');
   $('btnExportJson').onclick = () => downloadExport('json');
