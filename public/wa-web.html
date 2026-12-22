@@ -1,0 +1,1119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#202c33" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="WhatsApp AI" />
+  <title>WhatsApp Web — WhatAnAgent</title>
+  <link rel="manifest" href="/wa-web.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/wa-web-icon.svg" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <style>
+    :root {
+      --bg-app: #111b21;
+      --bg-header: #202c33;
+      --bg-wall: #0b141a;
+      --bg-in: #202c33;
+      --bg-out: #005c4b;
+      --bg-input: #2a3942;
+      --bg-hover: #202c33;
+      --bg-active: #2a3942;
+      --border: #222e35;
+      --text: #e9edef;
+      --muted: #8696a0;
+      --accent: #00a884;
+      --accent-bright: #25d366;
+      --tick-blue: #53bdeb;
+      --danger: #f15c6d;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--bg-app);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    /* App Shell */
+    .wa-app {
+      display: flex;
+      height: 100dvh;
+      width: 100%;
+      overflow: hidden;
+      background: var(--bg-app);
+    }
+
+    /* Left Pane — Chat List */
+    .wa-sidebar {
+      width: 360px;
+      min-width: 320px;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-app);
+      border-right: 1px solid var(--border);
+      height: 100%;
+      flex-shrink: 0;
+    }
+    .wa-topbar {
+      padding: calc(10px + var(--safe-top)) 14px 10px 14px;
+      background: var(--bg-header);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 58px;
+      border-bottom: 1px solid var(--border);
+    }
+    .wa-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .wa-brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: block;
+    }
+    .wa-brand-title {
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.15;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .wa-brand-sub {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .wa-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #f59e0b;
+      flex-shrink: 0;
+    }
+    .wa-dot.ok { background: var(--accent-bright); }
+    .wa-dot.err { background: var(--danger); }
+
+    .wa-icon-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .wa-icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: #aebac1;
+      font-size: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .wa-icon-btn:hover { background: rgba(255,255,255,0.08); color: var(--text); }
+    .wa-install-pill {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--accent);
+      background: rgba(0,168,132,0.14);
+      color: var(--accent-bright);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .wa-install-pill.show { display: inline-flex; }
+
+    /* Search Bar */
+    .wa-search-wrap {
+      padding: 8px 12px;
+      background: var(--bg-app);
+      border-bottom: 1px solid var(--border);
+    }
+    .wa-search-box {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--bg-header);
+      border-radius: 10px;
+      padding: 8px 12px;
+    }
+    .wa-search-box input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 14px;
+    }
+    .wa-search-box input::placeholder { color: var(--muted); }
+
+    /* Filter Chips (like WhatsApp mobile: All / Unread / Groups) */
+    .wa-chips {
+      display: flex;
+      gap: 6px;
+      padding: 6px 12px 8px;
+      background: var(--bg-app);
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .wa-chips::-webkit-scrollbar { display: none; }
+    .wa-chip {
+      border: none;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--bg-header);
+      color: var(--muted);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .wa-chip.active {
+      background: #0a332c;
+      color: var(--accent-bright);
+    }
+
+    /* Chat List Items */
+    .wa-chat-list {
+      flex: 1;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .wa-chat-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 14px;
+      cursor: pointer;
+      border-bottom: 1px solid rgba(34,46,53,0.65);
+      transition: background 0.12s;
+    }
+    .wa-chat-item:hover { background: var(--bg-hover); }
+    .wa-chat-item.selected { background: var(--bg-active); }
+    .wa-avatar {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #00a884, #005c4b);
+      color: #fff;
+      font-weight: 700;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .wa-avatar.sm { width: 40px; height: 40px; font-size: 15px; }
+    .wa-chat-meta { flex: 1; min-width: 0; }
+    .wa-chat-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .wa-chat-name {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .wa-chat-time {
+      font-size: 11px;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .wa-chat-time.unread { color: var(--accent-bright); font-weight: 600; }
+    .wa-chat-preview {
+      font-size: 13px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 3px;
+    }
+    .wa-unread-badge {
+      min-width: 20px;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: var(--accent-bright);
+      color: #0b141a;
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    /* Right Pane — Active Chat */
+    .wa-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      background: var(--bg-wall);
+      position: relative;
+    }
+    .wa-empty {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 32px;
+      text-align: center;
+      color: var(--muted);
+    }
+    .wa-empty h2 { color: var(--text); font-weight: 300; font-size: 28px; margin: 16px 0 8px; }
+    .wa-empty p { max-width: 420px; font-size: 14px; line-height: 1.5; margin: 0; }
+    .wa-enc-pill {
+      margin-top: 24px;
+      font-size: 12px;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .wa-active {
+      display: none;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+    }
+    .wa-active.show { display: flex; }
+
+    .wa-chat-header {
+      padding: calc(8px + var(--safe-top)) 10px 8px 10px;
+      background: var(--bg-header);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 58px;
+      flex-shrink: 0;
+    }
+    .wa-chat-peer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+    .wa-back-btn {
+      display: none;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 22px;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .wa-peer-name {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .wa-peer-sub {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .wa-ai-chip {
+      border: 1px solid #22c55e;
+      background: rgba(34,197,94,0.12);
+      color: #86efac;
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .wa-ai-chip.paused {
+      border-color: #f59e0b;
+      background: rgba(245,158,11,0.12);
+      color: #fde68a;
+    }
+
+    /* Messages Wallpaper */
+    .wa-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 4%;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background-color: var(--bg-wall);
+      background-image:
+        radial-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+        radial-gradient(rgba(0,168,132,0.035) 1px, transparent 1px);
+      background-size: 24px 24px;
+      background-position: 0 0, 12px 12px;
+      overscroll-behavior: contain;
+    }
+    .wa-msg {
+      max-width: min(78%, 560px);
+      padding: 7px 10px 6px 10px;
+      border-radius: 8px;
+      font-size: 14.2px;
+      line-height: 1.42;
+      word-wrap: break-word;
+      white-space: pre-wrap;
+      position: relative;
+      box-shadow: 0 1px 0.5px rgba(11,20,26,0.28);
+    }
+    .wa-msg.in {
+      align-self: flex-start;
+      background: var(--bg-in);
+      border-top-left-radius: 0;
+    }
+    .wa-msg.out {
+      align-self: flex-end;
+      background: var(--bg-out);
+      border-top-right-radius: 0;
+    }
+    .wa-msg-sender {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #53bdeb;
+      margin-bottom: 2px;
+    }
+    .wa-msg-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      float: right;
+      margin: 4px 0 -2px 10px;
+      font-size: 10.5px;
+      color: rgba(233,237,239,0.62);
+    }
+    .wa-msg-meta .ticks { color: var(--tick-blue); font-size: 11px; }
+
+    /* Composer */
+    .wa-composer {
+      padding: 8px 10px calc(8px + var(--safe-bottom)) 10px;
+      background: var(--bg-header);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+      border-top: 1px solid var(--border);
+    }
+    .wa-composer input {
+      flex: 1;
+      min-width: 0;
+      background: var(--bg-input);
+      border: none;
+      outline: none;
+      color: var(--text);
+      padding: 12px 16px;
+      border-radius: 24px;
+      font-size: 15px;
+    }
+    .wa-composer input::placeholder { color: var(--muted); }
+    .wa-send-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      font-size: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.1s, background 0.15s;
+    }
+    .wa-send-btn:active { transform: scale(0.94); }
+    .wa-send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* QR Screen */
+    .wa-qr-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: var(--bg-wall);
+      z-index: 90;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      overflow-y: auto;
+    }
+    .wa-qr-overlay.show { display: flex; }
+    .wa-qr-card {
+      background: var(--bg-header);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      max-width: 420px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    }
+    .wa-qr-box {
+      width: 240px;
+      height: 240px;
+      margin: 18px auto;
+      background: #fff;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px;
+      color: #111b21;
+    }
+    .wa-qr-box img { width: 100%; height: 100%; border-radius: 6px; }
+
+    /* Modals & Dropdowns */
+    .wa-modal-bg {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(5,10,16,0.78);
+      backdrop-filter: blur(4px);
+      z-index: 120;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .wa-modal-bg.show { display: flex; }
+    .wa-modal {
+      background: var(--bg-app);
+      border: 1px solid #2a3942;
+      border-radius: 16px;
+      width: 100%;
+      max-width: 560px;
+      max-height: 88dvh;
+      overflow-y: auto;
+      box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+    }
+    .wa-modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 18px;
+      background: var(--bg-header);
+      border-bottom: 1px solid #2a3942;
+      position: sticky;
+      top: 0;
+    }
+    .wa-modal-body {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .wa-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 9px;
+    }
+    .wa-tile {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 11px 13px;
+      border-radius: 11px;
+      border: 1px solid #2a3942;
+      background: var(--bg-header);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+    }
+    .wa-tile:hover { border-color: var(--accent); }
+    .wa-stats-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .wa-stat {
+      background: var(--bg-header);
+      border: 1px solid #2a3942;
+      border-radius: 10px;
+      padding: 10px;
+      text-align: center;
+    }
+    .wa-stat b { display: block; font-size: 16px; color: var(--accent-bright); }
+    .wa-stat span { font-size: 10.5px; color: var(--muted); }
+    .wa-section-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    /* Toast */
+    .wa-toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(74px + var(--safe-bottom));
+      transform: translateX(-50%);
+      background: #182229;
+      border: 1px solid #2a3942;
+      color: var(--text);
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      z-index: 200;
+      display: none;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+    .wa-toast.show { display: block; }
+
+    /* Mobile Full-Screen Adaptive View (100% WhatsApp feel) */
+    @media (max-width: 860px) {
+      .wa-sidebar {
+        width: 100%;
+        max-width: none;
+        min-width: 0;
+        border-right: none;
+      }
+      .wa-main {
+        display: none;
+        width: 100%;
+      }
+      .wa-app.chat-open .wa-sidebar { display: none; }
+      .wa-app.chat-open .wa-main { display: flex; }
+      .wa-back-btn { display: inline-flex; }
+      .wa-msg { max-width: 86%; }
+      .wa-messages { padding: 12px 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="waApp" class="wa-app">
+    <!-- Left Sidebar / Mobile Chats Screen -->
+    <aside class="wa-sidebar">
+      <div class="wa-topbar">
+        <div class="wa-brand">
+          <img src="/wa-web-icon.svg" alt="WhatsApp" class="wa-brand-icon" />
+          <div style="min-width:0;">
+            <div class="wa-brand-title">WhatsApp</div>
+            <div class="wa-brand-sub">
+              <span id="connDot" class="wa-dot"></span>
+              <span id="connText">Connecting...</span>
+            </div>
+          </div>
+        </div>
+        <div class="wa-icon-actions">
+          <button id="installBtn" class="wa-install-pill" onclick="installWaPwa()" title="Install WhatsApp AI as an app">📲 Install</button>
+          <button class="wa-icon-btn" onclick="openFeatures()" title="Manage WhatsApp Web Features">⚙️</button>
+        </div>
+      </div>
+
+      <div class="wa-search-wrap">
+        <div class="wa-search-box">
+          <span style="color:var(--muted);font-size:15px;">🔍</span>
+          <input id="searchInput" type="search" placeholder="Search or start new chat" oninput="renderChats()" />
+        </div>
+      </div>
+
+      <div class="wa-chips">
+        <button class="wa-chip active" data-filter="all" onclick="setFilter('all', this)">All</button>
+        <button class="wa-chip" data-filter="unread" onclick="setFilter('unread', this)">Unread</button>
+        <button class="wa-chip" data-filter="groups" onclick="setFilter('groups', this)">Groups</button>
+      </div>
+
+      <div id="chatList" class="wa-chat-list">
+        <div style="padding:36px 20px;text-align:center;color:var(--muted);font-size:13px;">Loading chats...</div>
+      </div>
+    </aside>
+
+    <!-- Right Pane / Mobile Full-Screen Active Chat -->
+    <main class="wa-main">
+      <div id="emptyState" class="wa-empty">
+        <img src="/wa-web-icon.svg" alt="" style="width:76px;height:76px;opacity:0.9;" />
+        <h2>WhatsApp Web AI</h2>
+        <p>Fast, mobile-adaptive direct WhatsApp with hybrid prefix-cached AI brain, smart Business Data Tank, and zero-token FAQ replies.</p>
+        <div class="wa-enc-pill">🔒 End-to-end connected via WhatAnAgent</div>
+      </div>
+
+      <div id="activeChat" class="wa-active">
+        <div class="wa-chat-header">
+          <div class="wa-chat-peer">
+            <button class="wa-back-btn" onclick="closeMobileChat()" title="Back to chats" aria-label="Back">←</button>
+            <div id="peerAvatar" class="wa-avatar sm">U</div>
+            <div style="min-width:0;">
+              <div id="peerName" class="wa-peer-name">Contact</div>
+              <div id="peerSub" class="wa-peer-sub">WhatsApp</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <button id="aiToggleBtn" class="wa-ai-chip" onclick="toggleCurrentAi()" title="Toggle AI auto-reply for this chat">🤖 AI</button>
+            <button class="wa-icon-btn" onclick="openFeatures()" title="Features & Dashboard">⋮</button>
+          </div>
+        </div>
+
+        <div id="messagesBox" class="wa-messages"></div>
+
+        <form class="wa-composer" onsubmit="sendMessage(event)">
+          <input id="msgInput" type="text" placeholder="Type a message" autocomplete="off" />
+          <button id="sendBtn" type="submit" class="wa-send-btn" title="Send" aria-label="Send">➤</button>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <!-- QR Pairing Overlay (shown only when session is not connected) -->
+  <div id="qrOverlay" class="wa-qr-overlay">
+    <div class="wa-qr-card">
+      <img src="/wa-web-icon.svg" alt="" style="width:48px;height:48px;margin-bottom:8px;" />
+      <h2 style="margin:0 0 6px;font-size:20px;">Link WhatsApp Web</h2>
+      <p style="margin:0;color:var(--muted);font-size:13px;">Open WhatsApp on your phone → Linked Devices → Link a Device, then scan:</p>
+      <div id="qrBox" class="wa-qr-box">
+        <span style="font-size:13px;font-weight:600;">Waiting for QR code...</span>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+        <button class="wa-tile" onclick="loadStatus()">🔄 Refresh Status</button>
+        <a class="wa-tile" href="/admin.html">🧭 Full Dashboard</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Manage WhatsApp Web Features Modal -->
+  <div id="featuresModal" class="wa-modal-bg" onclick="if (event.target === this) closeFeatures()">
+    <div class="wa-modal">
+      <div class="wa-modal-head">
+        <div>
+          <div style="font-size:15px;font-weight:800;">⚙️ Manage WhatsApp Web Features</div>
+          <div style="font-size:11.5px;color:var(--muted);">Live AI Brain stats, full dashboard tools &amp; PWA</div>
+        </div>
+        <button class="wa-icon-btn" onclick="closeFeatures()">✕</button>
+      </div>
+      <div class="wa-modal-body">
+        <div class="wa-stats-row">
+          <div class="wa-stat"><b id="statCache">—</b><span>Cacheable Prefix</span></div>
+          <div class="wa-stat"><b id="statFast">0</b><span>0-Token FAQ Hits</span></div>
+          <div class="wa-stat"><b id="statTank">—</b><span>Business Tank</span></div>
+        </div>
+
+        <div class="wa-section-label">🧠 AI &amp; Full Controls</div>
+        <div class="wa-grid">
+          <a class="wa-tile" href="/admin.html" style="border-color:#00a884;"><span>🧭 Full Admin Dashboard</span><span>↗</span></a>
+          <a class="wa-tile" href="/academy.html#business"><span>🏭 Business Data Tank</span><span>↗</span></a>
+          <a class="wa-tile" href="/trade" target="_blank"><span>📈 Trade Accounts</span><span>↗</span></a>
+          <a class="wa-tile" href="/commission" target="_blank"><span>🧾 Commission</span><span>↗</span></a>
+          <a class="wa-tile" href="/otaccount/" target="_blank"><span>📦 OTACCOUNT</span><span>↗</span></a>
+          <a class="wa-tile" href="/proforma" target="_blank"><span>🚢 Proforma</span><span>↗</span></a>
+        </div>
+
+        <div class="wa-section-label">⚡ App &amp; Session</div>
+        <div class="wa-grid">
+          <button class="wa-tile" onclick="closeFeatures(); loadStatus(); loadChats();"><span>🔄 Sync / Refresh</span></button>
+          <button class="wa-tile" onclick="installWaPwa()"><span>📲 Install App (PWA)</span></button>
+          <button id="logoutTile" class="wa-tile" onclick="disconnectSession()" style="display:none;border-color:#f15c6d;color:#fda4af;"><span>🚪 Disconnect Session</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="waToast" class="wa-toast"></div>
+
+  <script>
+    let allChats = [];
+    let activeFilter = 'all';
+    let currentJid = '';
+    let currentPeer = null;
+    let deferredInstallPrompt = null;
+    let sseSource = null;
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    function toast(msg) {
+      const el = $('waToast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function fmtTime(ts) {
+      if (!ts) return '';
+      const d = new Date(Number(ts) < 1e12 ? Number(ts) * 1000 : Number(ts));
+      if (isNaN(d.getTime())) return '';
+      const now = new Date();
+      if (d.toDateString() === now.toDateString()) {
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+      return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    }
+
+    function displayOf(c) {
+      const phone = String(c.realPhone || '').replace(/\D/g, '');
+      const raw = String(c.name || '').trim();
+      const isPhone = !raw || /^\d+$/.test(raw) || (phone && (raw === '+' + phone || raw === phone));
+      const name = isPhone ? (phone ? '+' + phone : (c.isLid ? 'Unsaved Contact' : 'WhatsApp Contact')) : raw;
+      return { name, phone };
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await fetch('/api/wa-web/status');
+        const data = await res.json();
+        const dot = $('connDot');
+        const txt = $('connText');
+        const qrOverlay = $('qrOverlay');
+        const logoutTile = $('logoutTile');
+
+        if (data.status === 'connected' || data.status === 'open') {
+          dot.className = 'wa-dot ok';
+          txt.textContent = (data.user && data.user.phone) ? '+' + data.user.phone : 'Connected';
+          qrOverlay.classList.remove('show');
+          logoutTile.style.display = 'flex';
+        } else if (data.qr) {
+          dot.className = 'wa-dot';
+          txt.textContent = 'Scan QR to link';
+          $('qrBox').innerHTML = '<img src="' + esc(data.qr) + '" alt="QR Code" />';
+          qrOverlay.classList.add('show');
+          logoutTile.style.display = 'none';
+        } else {
+          dot.className = 'wa-dot err';
+          txt.textContent = data.status || 'Offline';
+          logoutTile.style.display = 'none';
+        }
+
+        if (data.brainTelemetry) {
+          const t = data.brainTelemetry;
+          $('statCache').textContent = t.lastCacheablePct ? t.lastCacheablePct + '%' : 'Ready';
+          $('statFast').textContent = String(t.fastFaqHits || 0);
+        }
+      } catch (e) {
+        $('connDot').className = 'wa-dot err';
+        $('connText').textContent = 'Server unreachable';
+      }
+    }
+
+    async function loadChats() {
+      try {
+        const res = await fetch('/api/wa-web/chats');
+        const data = await res.json();
+        allChats = Array.isArray(data.chats) ? data.chats : [];
+        renderChats();
+      } catch (e) {
+        if (!allChats.length) {
+          $('chatList').innerHTML = '<div style="padding:36px 20px;text-align:center;color:var(--muted);font-size:13px;">Could not load chats. Pull to refresh.</div>';
+        }
+      }
+    }
+
+    function setFilter(f, btn) {
+      activeFilter = f;
+      document.querySelectorAll('.wa-chip').forEach((el) => el.classList.toggle('active', el === btn));
+      renderChats();
+    }
+
+    function renderChats() {
+      const q = ($('searchInput').value || '').trim().toLowerCase();
+      const filtered = allChats.filter((c) => {
+        if (activeFilter === 'unread' && !(Number(c.unreadCount) > 0)) return false;
+        if (activeFilter === 'groups' && !c.isGroup && !String(c.id || '').endsWith('@g.us')) return false;
+        if (!q) return true;
+        const { name, phone } = displayOf(c);
+        return name.toLowerCase().includes(q) || phone.includes(q) || String(c.lastMessage || '').toLowerCase().includes(q);
+      });
+
+      if (!filtered.length) {
+        $('chatList').innerHTML = '<div style="padding:36px 20px;text-align:center;color:var(--muted);font-size:13px;">No matching chats</div>';
+        return;
+      }
+
+      const slice = filtered.slice(0, 250);
+      $('chatList').innerHTML = slice.map((c) => {
+        const { name, phone } = displayOf(c);
+        const unread = Number(c.unreadCount) || 0;
+        const sel = c.id === currentJid ? ' selected' : '';
+        return (
+          '<div class="wa-chat-item' + sel + '" data-jid="' + esc(c.id) + '" data-name="' + esc(name) + '" data-phone="' + esc(phone) + '" onclick="openChat(this.dataset.jid, this.dataset.name, this.dataset.phone)">' +
+          '  <div class="wa-avatar">' + esc((name || 'U').charAt(0).toUpperCase()) + '</div>' +
+          '  <div class="wa-chat-meta">' +
+          '    <div class="wa-chat-row">' +
+          '      <div class="wa-chat-name">' + esc(name) + '</div>' +
+          '      <div class="wa-chat-time' + (unread ? ' unread' : '') + '">' + esc(fmtTime(c.timestamp)) + '</div>' +
+          '    </div>' +
+          '    <div class="wa-chat-row">' +
+          '      <div class="wa-chat-preview">' + esc(c.lastMessage || '(no messages)') + '</div>' +
+          (unread ? '      <span class="wa-unread-badge">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
+          '    </div>' +
+          '  </div>' +
+          '</div>'
+        );
+      }).join('');
+    }
+
+    async function openChat(jid, name, phone) {
+      currentJid = jid;
+      currentPeer = { jid, name, phone };
+      $('emptyState').style.display = 'none';
+      $('activeChat').classList.add('show');
+      $('waApp').classList.add('chat-open');
+      $('peerName').textContent = name || 'WhatsApp Contact';
+      $('peerSub').textContent = phone ? '+' + phone : (jid.endsWith('@g.us') ? 'Group chat' : 'WhatsApp');
+      $('peerAvatar').textContent = (name || 'U').charAt(0).toUpperCase();
+
+      const item = allChats.find((x) => x.id === jid);
+      if (item) {
+        item.unreadCount = 0;
+        const paused = !!item.aiPaused;
+        $('aiToggleBtn').textContent = paused ? '⏸ AI Off' : '🤖 AI On';
+        $('aiToggleBtn').classList.toggle('paused', paused);
+      }
+      renderChats();
+
+      try {
+        if (!history.state || history.state.chat !== jid) {
+          history.pushState({ chat: jid }, '');
+        }
+      } catch (e) {}
+
+      await loadMessages(jid, true);
+    }
+
+    function closeMobileChat() {
+      $('waApp').classList.remove('chat-open');
+      if (window.innerWidth <= 860) {
+        currentJid = '';
+        renderChats();
+      }
+    }
+
+    window.addEventListener('popstate', () => {
+      if (window.innerWidth <= 860 && $('waApp').classList.contains('chat-open')) {
+        $('waApp').classList.remove('chat-open');
+      }
+    });
+
+    async function loadMessages(jid, scrollToBottom) {
+      const box = $('messagesBox');
+      if (scrollToBottom) {
+        box.innerHTML = '<div style="margin:auto;color:var(--muted);font-size:13px;">Loading messages...</div>';
+      }
+      try {
+        const res = await fetch('/api/wa-web/messages?jid=' + encodeURIComponent(jid) + '&limit=300');
+        const data = await res.json();
+        if (currentJid !== jid) return;
+        const msgs = Array.isArray(data.messages) ? data.messages : [];
+        if (!msgs.length) {
+          box.innerHTML = '<div style="margin:auto;color:var(--muted);font-size:13px;">No messages yet. Say hi 👋</div>';
+          return;
+        }
+        box.innerHTML = msgs.map((m) => {
+          const out = !!(m.fromMe || (m.key && m.key.fromMe));
+          const txt = m.text || m.body || (m.mediaType ? '[' + m.mediaType + ']' : '');
+          const sender = (!out && jid.endsWith('@g.us') && m.senderName) ? '<div class="wa-msg-sender">' + esc(m.senderName) + '</div>' : '';
+          return (
+            '<div class="wa-msg ' + (out ? 'out' : 'in') + '">' +
+            sender +
+            '<span>' + esc(txt) + '</span>' +
+            '<span class="wa-msg-meta">' + esc(fmtTime(m.timestamp)) + (out ? ' <span class="ticks">✓✓</span>' : '') + '</span>' +
+            '</div>'
+          );
+        }).join('');
+        if (scrollToBottom) box.scrollTop = box.scrollHeight;
+      } catch (e) {
+        box.innerHTML = '<div style="margin:auto;color:var(--danger);font-size:13px;">Failed to load messages</div>';
+      }
+    }
+
+    async function sendMessage(ev) {
+      ev.preventDefault();
+      if (!currentJid) return;
+      const input = $('msgInput');
+      const text = (input.value || '').trim();
+      if (!text) return;
+
+      const btn = $('sendBtn');
+      btn.disabled = true;
+      input.value = '';
+
+      // Optimistic bubble
+      const box = $('messagesBox');
+      const div = document.createElement('div');
+      div.className = 'wa-msg out';
+      div.innerHTML = '<span>' + esc(text) + '</span><span class="wa-msg-meta">' + esc(fmtTime(Date.now())) + ' <span class="ticks">✓</span></span>';
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+
+      try {
+        const res = await fetch('/api/wa-web/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ to: currentJid, message: text })
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || 'Send failed');
+        const ticks = div.querySelector('.ticks');
+        if (ticks) ticks.textContent = '✓✓';
+      } catch (e) {
+        toast('Send failed: ' + e.message);
+        div.style.opacity = '0.5';
+      } finally {
+        btn.disabled = false;
+        input.focus();
+      }
+    }
+
+    async function toggleCurrentAi() {
+      if (!currentJid) return;
+      try {
+        const item = allChats.find((x) => x.id === currentJid);
+        const nextPaused = !(item && item.aiPaused);
+        const res = await fetch('/api/wa-web/contact/toggle-ai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jid: currentJid, paused: nextPaused })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed');
+        const isPaused = typeof data.paused === 'boolean' ? data.paused : nextPaused;
+        if (item) item.aiPaused = isPaused;
+        $('aiToggleBtn').textContent = isPaused ? '⏸ AI Off' : '🤖 AI On';
+        $('aiToggleBtn').classList.toggle('paused', isPaused);
+        toast(isPaused ? 'AI paused for this chat' : 'AI active for this chat');
+      } catch (e) {
+        toast('Could not toggle AI');
+      }
+    }
+
+    async function openFeatures() {
+      $('featuresModal').classList.add('show');
+      try {
+        const res = await fetch('/api/wa-web/brain-stats');
+        const data = await res.json();
+        if (data && data.telemetry) {
+          $('statCache').textContent = data.telemetry.lastCacheablePct ? data.telemetry.lastCacheablePct + '%' : 'Ready';
+          $('statFast').textContent = String(data.telemetry.fastFaqHits || 0);
+        }
+        if (data && data.tank) {
+          $('statTank').textContent = (data.tank.overallPct || 0) + '%';
+        }
+      } catch (e) {}
+    }
+    function closeFeatures() { $('featuresModal').classList.remove('show'); }
+
+    async function disconnectSession() {
+      if (!confirm('Disconnect this WhatsApp Web session?')) return;
+      try {
+        await fetch('/api/wa-web/logout', { method: 'POST' });
+        closeFeatures();
+        loadStatus();
+        toast('Session disconnected');
+      } catch (e) {
+        toast('Disconnect failed');
+      }
+    }
+
+    function connectSse() {
+      if (sseSource) try { sseSource.close(); } catch (e) {}
+      try {
+        sseSource = new EventSource('/api/wa-web/events');
+        sseSource.onmessage = (ev) => {
+          try {
+            const payload = JSON.parse(ev.data || '{}');
+            loadChats();
+            if (currentJid && (!payload.jid || payload.jid === currentJid)) {
+              loadMessages(currentJid, true);
+            }
+          } catch (e) { loadChats(); }
+        };
+      } catch (e) {}
+    }
+
+    // PWA Installability
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      $('installBtn').classList.add('show');
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      $('installBtn').classList.remove('show');
+      toast('WhatsApp AI installed!');
+    });
+
+    async function installWaPwa() {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') $('installBtn').classList.remove('show');
+        deferredInstallPrompt = null;
+        return;
+      }
+      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      if (isIos) {
+        toast('Tap Share ↗ then "Add to Home Screen"');
+      } else {
+        toast('Use browser menu → "Install app" / "Add to Home Screen"');
+      }
+    }
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/wa-web-sw.js', { scope: '/wa-web' }).catch(() => {});
+    }
+
+    // Boot
+    loadStatus();
+    loadChats();
+    connectSse();
+    setInterval(loadStatus, 15000);
+    setInterval(loadChats, 30000);
+  </script>
+</body>
+</html>

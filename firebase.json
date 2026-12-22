@@ -25,7 +25,9 @@
       { "source": "/nad-mail", "destination": "/nad-mail.html" },
       { "source": "/nad-mail/", "destination": "/nad-mail.html" },
       { "source": "/business-setup-sea", "destination": "/business-setup-sea.html" },
-      { "source": "/business-setup-sea/", "destination": "/business-setup-sea.html" }
+      { "source": "/business-setup-sea/", "destination": "/business-setup-sea.html" },
+      { "source": "/wa-web", "destination": "/wa-web.html" },
+      { "source": "/wa-web/", "destination": "/wa-web.html" }
     ],
     "redirects": [
       {
@@ -147,6 +149,22 @@
       {
         "source": "/business-setup-sea.js",
         "headers": [{ "key": "Cache-Control", "value": "no-cache, must-revalidate" }]
+      },
+      {
+        "source": "/wa-web",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/wa-web.html",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/wa-web.webmanifest",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/wa-web-sw.js",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
       }
     ]
   }

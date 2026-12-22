@@ -552,6 +552,11 @@ const waGuardUnless = (req, res, next) => {
 app.use('/api/wa-web', waGuardUnless);
 app.use('/api/boss-chat', waAdminGuard);
 
+app.get(['/wa-web', '/wa-web/'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.sendFile(path.join(__dirname, 'public', 'wa-web.html'));
+});
+
 app.get('/api/wa-web/status', (req, res) => {
   res.json(getWaWebStatus());
 });

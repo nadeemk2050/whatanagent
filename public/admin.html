@@ -992,6 +992,34 @@
         <!-- ===== WHATSAPP WEB (FULL PAGE EMBEDDED QR & CHAT CLIENT) ===== -->
         <div id="waWebPage" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:#111b21; color:#e9edef; z-index:2800; flex-direction:column; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
 
+            <style>
+                /* Scoped 100% WhatsApp mobile-adaptive polish (never affects any other section) */
+                #waWebChatSection .wa-mobile-back-btn { display: none; }
+                #waWebChatSection .wa-chat-sidebar { width: 360px; flex-shrink: 0; }
+                @media (max-width: 860px) {
+                    #waWebSyncProgressRibbon { padding: 5px 12px !important; gap: 5px !important; }
+                    #waWebChatSection { height: calc(100dvh - 108px) !important; }
+                    #waWebChatSection .wa-chat-sidebar { width: 100% !important; max-width: none !important; border-right: none !important; }
+                    #waWebChatSection #waWebMainChat { display: none !important; width: 100% !important; }
+                    #waWebChatSection.wa-mobile-chat-open .wa-chat-sidebar { display: none !important; }
+                    #waWebChatSection.wa-mobile-chat-open #waWebMainChat { display: flex !important; }
+                    #waWebChatSection .wa-mobile-back-btn { display: inline-flex !important; }
+                    #waWebChatSection .wa-chat-header-bar { padding: 8px 10px !important; flex-wrap: nowrap !important; }
+                    #waWebChatSection .wa-chat-actions-row {
+                        display: flex !important;
+                        flex-wrap: nowrap !important;
+                        overflow-x: auto !important;
+                        -webkit-overflow-scrolling: touch;
+                        scrollbar-width: none;
+                        max-width: 48vw;
+                        gap: 6px !important;
+                    }
+                    #waWebChatSection .wa-chat-actions-row::-webkit-scrollbar { display: none; }
+                    #waWebChatSection #waWebMessagesContainer { padding: 12px 10px !important; }
+                    #waWebChatSection .wa-composer-bar { padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)) !important; }
+                    #waWebChatSection #waWebMsgInput { border-radius: 24px !important; padding: 11px 16px !important; font-size: 15px !important; }
+                }
+            </style>
             <!-- WhatsApp Web Top Bar -->
             <div style="background:#202c33; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #2a3942; z-index:10; flex-wrap:wrap; gap:10px;">
                 <div style="display:flex; align-items:center; gap:12px;">
@@ -1014,37 +1042,79 @@
                         <span id="waWebStatusText">Connecting...</span>
                     </div>
 
-                    <!-- Button 1: Saving & Syncing History -->
-                    <button onclick="openWaWebSyncHistoryModal()" title="View Saved & Synced Data History, Storage and Date Ranges" style="background:#1f2c34; border:1px solid #00a884; color:#00a884; padding:7px 13px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:600; display:flex; align-items:center; gap:6px; transition:all 0.2s;">
-                        <span>📊 Saving & Syncing History</span>
+                    <button id="waWebManageFeaturesBtn" onclick="openWaWebFeaturesModal()" title="Open all WhatsApp Web tools, AI controls, Knowledge Bases & session actions" style="background:linear-gradient(135deg, #1f2c34, #182229); border:1px solid #00a884; color:#e9edef; padding:7px 14px; border-radius:10px; cursor:pointer; font-size:12px; font-weight:700; display:flex; align-items:center; gap:7px; box-shadow:0 2px 10px rgba(0,168,132,0.18); transition:all 0.2s;">
+                        <span>⚙️ Manage WhatsApp Web Features</span>
+                        <span style="background:#00a884; color:#052e16; font-size:10px; padding:1px 6px; border-radius:999px; font-weight:800;">10</span>
                     </button>
 
-                    <!-- Button 2: AI Assistant (Copilot) -->
-                    <button id="waWebBossKbBtn" onclick="openWaWebBossKbModal()" title="Boss Knowledge Base - Boss number, passcode, executive powers & rules" style="background:linear-gradient(135deg, #f59e0b, #d97706); border:none; color:#111827; padding:7px 13px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:800; display:flex; align-items:center; gap:6px; box-shadow:0 0 14px rgba(245,158,11,0.45); transition:all 0.2s;">
-                        <span>👑 Boss KB</span>
-                        <span style="background:#111827; color:#fbbf24; font-size:9px; padding:1px 5px; border-radius:6px; font-weight:800;">EXECUTIVE</span>
-                    </button>
-                    <button onclick="openWaWebKnowledgeBaseModal()" title="Mr. Zaheer Ahmed Knowledge Base (Instructions, FAQs, Auto-Pilot & Rules)" style="background:linear-gradient(135deg, #8b5cf6, #3b82f6); border:none; color:#fff; padding:7px 13px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:bold; display:flex; align-items:center; gap:6px; box-shadow:0 0 12px rgba(139,92,246,0.35);">
-                        <span>🎩 Mr. Zaheer Ahmed Knowledge Base</span>
-                        <span id="waWebAutoReplyStatusBadge" style="background:#22c55e; color:#0f172a; font-size:9px; padding:1px 5px; border-radius:6px; font-weight:800;">WW-AI</span>
-                    </button>
-                    <button onclick="openWaWebAiCopilot()" title="AI WhatsApp Assistant - Discuss any chat, summarize, draft replies" style="background:linear-gradient(135deg, #10b981, #0284c7); border:none; color:#fff; padding:7px 14px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:bold; display:flex; align-items:center; gap:6px; box-shadow:0 0 12px rgba(16,185,129,0.35);">
-                        <span>🤖 AI Assistant</span>
-                        <span style="background:#ffffff; color:#0f172a; font-size:9px; padding:1px 5px; border-radius:6px; font-weight:800;">COPILOT</span>
-                    </button>
-                    <button onclick="openWaReplyGuideModal()" title="See step-by-step how WhatsApp Web AI replies work & live settings" style="background:#1f2c34; border:1px solid #38bdf8; color:#7dd3fc; padding:7px 12px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:600; display:flex; align-items:center; gap:6px;">
-                        <span>🧭 How AI Replies</span>
-                    </button>
-                    <button id="waWebBrainOptBtn" onclick="openWaBrainOptimizerModal()" title="Hybrid Brain, Prefix Cache, Smart Business Tank & 0-Token Fast Lane telemetry" style="background:linear-gradient(135deg, #0f172a, #1e293b); border:1px solid #22c55e; color:#86efac; padding:7px 12px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:700; display:flex; align-items:center; gap:6px; box-shadow:0 0 12px rgba(34,197,94,0.22); transition:all 0.2s;">
-                        <span>🧠 Brain &amp; Cache</span>
-                        <span id="waWebBrainCacheBadge" style="background:#22c55e; color:#052e16; font-size:9px; padding:1px 6px; border-radius:6px; font-weight:800;">HYBRID</span>
-                    </button>
+                    <button onclick="closeWaWebPage()" title="Close Fullscreen" style="background:#00a884; border:none; color:#fff; padding:7px 13px; border-radius:10px; cursor:pointer; font-weight:bold; font-size:12px;">✕ Close</button>
+                </div>
+            </div>
 
-                    <button onclick="refreshWaWebState()" title="Refresh / Sync" style="background:#2a3942; border:none; color:#e9edef; padding:7px 11px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;">🔄 Sync</button>
-                    <button id="waWebLogoutBtn" onclick="disconnectWaWeb()" title="Logout & Unlink" style="display:none; background:#d32f2f; border:none; color:#fff; padding:7px 11px; border-radius:8px; cursor:pointer; font-size:12px; font-weight:600;">🚪 Disconnect</button>
-                    <button onclick="window.openWaManager && window.openWaManager()" title="Manage AI status, handler and data for all contacts and groups" style="background:#4c1d95; border:1px solid #a78bfa; color:#ddd6fe; padding:7px 14px; border-radius:8px; cursor:pointer; font-weight:bold; font-size:12px; display:flex; align-items:center; gap:6px;">🎚️ Manage Contacts &amp; AI</button>
-                    <a href="/trade" target="_blank" style="background:#065f46; border:1px solid #10b981; color:#a7f3d0; padding:7px 14px; border-radius:8px; cursor:pointer; font-weight:bold; font-size:12px; text-decoration:none; display:flex; align-items:center; gap:6px;">📈 Trade Accounts</a>
-                    <button onclick="closeWaWebPage()" style="background:#00a884; border:none; color:#fff; padding:7px 14px; border-radius:8px; cursor:pointer; font-weight:bold; font-size:12px;">✕ Close Fullscreen</button>
+            <!-- Manage WhatsApp Web Features Modal (holds all moved top-bar tools cleanly without clutter) -->
+            <div id="waWebFeaturesModal" onclick="if (event.target === this) closeWaWebFeaturesModal()" style="display:none; position:fixed; inset:0; background:rgba(5,10,16,0.78); backdrop-filter:blur(4px); z-index:10040; align-items:center; justify-content:center; padding:16px;">
+                <div style="background:#111b21; color:#e9edef; border:1px solid #2a3942; border-radius:16px; width:100%; max-width:680px; max-height:90vh; overflow-y:auto; box-shadow:0 24px 64px rgba(0,0,0,0.65);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; padding:16px 20px; background:#202c33; border-bottom:1px solid #2a3942; position:sticky; top:0; z-index:1;">
+                        <div>
+                            <div style="font-size:16px; font-weight:800; color:#e9edef;">⚙️ Manage WhatsApp Web Features</div>
+                            <div style="font-size:12px; color:#8696a0; margin-top:2px;">All AI controls, Knowledge Bases, contacts, history &amp; session actions in one place</div>
+                        </div>
+                        <button onclick="closeWaWebFeaturesModal()" style="background:#182229; border:1px solid #2a3942; color:#e9edef; border-radius:8px; padding:6px 11px; cursor:pointer; font-size:13px; font-weight:700;">✕</button>
+                    </div>
+
+                    <div style="padding:18px 20px; display:flex; flex-direction:column; gap:18px;">
+                        <!-- Group 1: AI & Knowledge -->
+                        <div>
+                            <div style="font-size:11px; font-weight:700; color:#8696a0; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px;">🧠 AI &amp; Knowledge Base</div>
+                            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+                                <button onclick="closeWaWebFeaturesModal(); openWaWebKnowledgeBaseModal()" title="Mr. Zaheer Ahmed Knowledge Base (Instructions, FAQs, Auto-Pilot & Rules)" style="background:linear-gradient(135deg, #8b5cf6, #3b82f6); border:none; color:#fff; padding:12px 14px; border-radius:11px; cursor:pointer; font-size:13px; font-weight:700; display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; box-shadow:0 4px 14px rgba(139,92,246,0.28);">
+                                    <span>🎩 Mr. Zaheer Ahmed KB</span>
+                                    <span id="waWebAutoReplyStatusBadge" style="background:#22c55e; color:#0f172a; font-size:9px; padding:2px 6px; border-radius:6px; font-weight:800; white-space:nowrap;">WW-AI</span>
+                                </button>
+                                <button id="waWebBossKbBtn" onclick="closeWaWebFeaturesModal(); openWaWebBossKbModal()" title="Boss Knowledge Base - Boss number, passcode, executive powers & rules" style="background:linear-gradient(135deg, #f59e0b, #d97706); border:none; color:#111827; padding:12px 14px; border-radius:11px; cursor:pointer; font-size:13px; font-weight:800; display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; box-shadow:0 4px 14px rgba(245,158,11,0.3);">
+                                    <span>👑 Boss KB</span>
+                                    <span style="background:#111827; color:#fbbf24; font-size:9px; padding:2px 6px; border-radius:6px; font-weight:800;">EXECUTIVE</span>
+                                </button>
+                                <button onclick="closeWaWebFeaturesModal(); openWaWebAiCopilot()" title="AI WhatsApp Assistant - Discuss any chat, summarize, draft replies" style="background:linear-gradient(135deg, #10b981, #0284c7); border:none; color:#fff; padding:12px 14px; border-radius:11px; cursor:pointer; font-size:13px; font-weight:700; display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; box-shadow:0 4px 14px rgba(16,185,129,0.28);">
+                                    <span>🤖 AI Assistant</span>
+                                    <span style="background:#ffffff; color:#0f172a; font-size:9px; padding:2px 6px; border-radius:6px; font-weight:800;">COPILOT</span>
+                                </button>
+                                <button id="waWebBrainOptBtn" onclick="closeWaWebFeaturesModal(); openWaBrainOptimizerModal()" title="Hybrid Brain, Prefix Cache, Smart Business Tank & 0-Token Fast Lane telemetry" style="background:linear-gradient(135deg, #0f172a, #1e293b); border:1px solid #22c55e; color:#86efac; padding:12px 14px; border-radius:11px; cursor:pointer; font-size:13px; font-weight:700; display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; box-shadow:0 4px 14px rgba(34,197,94,0.18);">
+                                    <span>🧠 Brain &amp; Cache</span>
+                                    <span id="waWebBrainCacheBadge" style="background:#22c55e; color:#052e16; font-size:9px; padding:2px 6px; border-radius:6px; font-weight:800;">HYBRID</span>
+                                </button>
+                                <button onclick="closeWaWebFeaturesModal(); openWaReplyGuideModal()" title="See step-by-step how WhatsApp Web AI replies work & live settings" style="background:#1f2c34; border:1px solid #38bdf8; color:#7dd3fc; padding:12px 14px; border-radius:11px; cursor:pointer; font-size:13px; font-weight:600; display:flex; align-items:center; gap:8px; text-align:left;">
+                                    <span>🧭 How AI Replies</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Group 2: Contacts, History & Trade -->
+                        <div>
+                            <div style="font-size:11px; font-weight:700; color:#8696a0; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px;">📊 Contacts, Data &amp; Trade</div>
+                            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px;">
+                                <button onclick="closeWaWebFeaturesModal(); window.openWaManager && window.openWaManager()" title="Manage AI status, handler and data for all contacts and groups" style="background:#4c1d95; border:1px solid #a78bfa; color:#ddd6fe; padding:12px 14px; border-radius:11px; cursor:pointer; font-weight:700; font-size:13px; display:flex; align-items:center; gap:8px; text-align:left;">
+                                    <span>🎚️ Manage Contacts &amp; AI</span>
+                                </button>
+                                <button onclick="closeWaWebFeaturesModal(); openWaWebSyncHistoryModal()" title="View Saved & Synced Data History, Storage and Date Ranges" style="background:#1f2c34; border:1px solid #00a884; color:#00a884; padding:12px 14px; border-radius:11px; cursor:pointer; font-size:13px; font-weight:600; display:flex; align-items:center; gap:8px; text-align:left;">
+                                    <span>📊 Saving &amp; Syncing History</span>
+                                </button>
+                                <a href="/trade" target="_blank" onclick="closeWaWebFeaturesModal()" style="background:#065f46; border:1px solid #10b981; color:#a7f3d0; padding:12px 14px; border-radius:11px; cursor:pointer; font-weight:700; font-size:13px; text-decoration:none; display:flex; align-items:center; gap:8px;">
+                                    <span>📈 Trade Accounts</span>
+                                </a>
+                            </div>
+                        </div>
+
+                        <!-- Group 3: Session Controls -->
+                        <div>
+                            <div style="font-size:11px; font-weight:700; color:#8696a0; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px;">⚡ Session &amp; App</div>
+                            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                                <a href="/wa-web" target="_blank" onclick="closeWaWebFeaturesModal()" title="Open lightweight mobile-first standalone WhatsApp Web & installable PWA" style="background:linear-gradient(135deg, #00a884, #005c4b); border:none; color:#fff; padding:10px 16px; border-radius:10px; cursor:pointer; font-size:13px; font-weight:700; text-decoration:none; display:flex; align-items:center; gap:7px;">📲 Standalone PWA App</a>
+                                <button onclick="closeWaWebFeaturesModal(); refreshWaWebState()" title="Refresh / Sync" style="background:#2a3942; border:1px solid #3b4a54; color:#e9edef; padding:10px 16px; border-radius:10px; cursor:pointer; font-size:13px; font-weight:600; display:flex; align-items:center; gap:7px;">🔄 Sync / Refresh</button>
+                                <button id="waWebLogoutBtn" onclick="closeWaWebFeaturesModal(); disconnectWaWeb()" title="Logout & Unlink" style="display:none; background:#d32f2f; border:none; color:#fff; padding:10px 16px; border-radius:10px; cursor:pointer; font-size:13px; font-weight:700; align-items:center; gap:7px;">🚪 Disconnect Session</button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -1139,7 +1209,7 @@
             <div id="waWebChatSection" style="display:none; flex:1; height:calc(100vh - 61px); overflow:hidden;">
 
                 <!-- Left Sidebar: Conversations List -->
-                <div style="width:360px; background:#111b21; border-right:1px solid #2a3942; display:flex; flex-direction:column; height:100%;">
+                <div class="wa-chat-sidebar" style="width:360px; background:#111b21; border-right:1px solid #2a3942; display:flex; flex-direction:column; height:100%;">
 
                     <!-- Search & Start Chat Header -->
                     <div style="padding:10px 14px; background:#202c33; display:flex; gap:8px; align-items:center; border-bottom:1px solid #2a3942;">
@@ -1175,17 +1245,18 @@
                     <div id="waWebActiveChatBox" style="display:none; flex-direction:column; height:100%;">
 
                         <!-- Chat Header -->
-                        <div style="background:#202c33; padding:10px 18px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #2a3942;">
-                            <div style="display:flex; align-items:center; gap:12px;">
-                                <div id="waWebChatAvatar" style="width:40px; height:40px; border-radius:50%; background:#00a884; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:16px;">
+                        <div class="wa-chat-header-bar" style="background:#202c33; padding:10px 18px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #2a3942; gap:8px;">
+                            <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+                                <button type="button" class="wa-mobile-back-btn" onclick="closeWaWebMobileChat()" title="Back to chats" style="background:none; border:none; color:#e9edef; font-size:22px; cursor:pointer; padding:2px 6px; border-radius:50%; align-items:center; justify-content:center; flex-shrink:0;">←</button>
+                                <div id="waWebChatAvatar" style="width:40px; height:40px; border-radius:50%; background:#00a884; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:16px; flex-shrink:0;">
                                     U
                                 </div>
-                                <div>
-                                    <div id="waWebChatName" style="font-weight:600; color:#e9edef; font-size:15px;">User Name</div>
-                                    <div id="waWebChatPhone" style="font-size:12px; color:#8696a0;">+971...</div>
+                                <div style="min-width:0;">
+                                    <div id="waWebChatName" style="font-weight:600; color:#e9edef; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">User Name</div>
+                                    <div id="waWebChatPhone" style="font-size:12px; color:#8696a0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">+971...</div>
                                 </div>
                             </div>
-                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <div class="wa-chat-actions-row" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                                 <button id="waWebChatAiPauseBtn" onclick="toggleCurrentChatAiPause()" title="Toggle AI Auto-Reply for this specific contact" style="background:#202c33; border:1px solid #22c55e; color:#22c55e; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:4px; transition:0.2s;">
                                     <span id="waWebChatAiPauseIcon">🤖</span>
                                     <span id="waWebChatAiPauseText">AI: Active</span>
@@ -1245,7 +1316,7 @@
                         </div>
 
                         <!-- Chat Bottom Input Bar -->
-                        <div style="background:#202c33; padding:10px 16px; display:flex; gap:10px; align-items:center; border-top:1px solid #2a3942;">
+                        <div class="wa-composer-bar" style="background:#202c33; padding:10px 16px; display:flex; gap:10px; align-items:center; border-top:1px solid #2a3942;">
                             <input id="waWebMsgInput" type="text" placeholder="Type a message..." onkeydown="handleWaWebInputKey(event)" style="flex:1; background:#2a3942; border:none; outline:none; color:#e9edef; padding:12px 16px; border-radius:8px; font-size:14px;">
                             <button onclick="sendWaWebChatMessage()" style="background:#00a884; border:none; color:#fff; padding:12px 20px; border-radius:8px; cursor:pointer; font-weight:bold; font-size:14px; display:flex; align-items:center; gap:6px;">
                                 <span>Send</span> ➤
@@ -9428,8 +9499,16 @@
             }
         }
 
+        function closeWaWebMobileChat() {
+            const sec = document.getElementById('waWebChatSection');
+            if (sec) sec.classList.remove('wa-mobile-chat-open');
+        }
+
         async function selectWaWebChat(jid, name, phone) {
             waWebCurrentJid = jid;
+
+            const sec = document.getElementById('waWebChatSection');
+            if (sec) sec.classList.add('wa-mobile-chat-open');
 
             document.getElementById('waWebEmptyPlaceholder').style.display = 'none';
             const activeBox = document.getElementById('waWebActiveChatBox');
@@ -18745,6 +18824,21 @@
             if (body) body.innerHTML = '<div style="color:#f87171;">Could not load brain telemetry: ' + escHtml(err.message) + '</div>';
         }
     };
+
+    window.openWaWebFeaturesModal = function () {
+        var m = document.getElementById('waWebFeaturesModal');
+        if (m) m.style.display = 'flex';
+    };
+    window.closeWaWebFeaturesModal = function () {
+        var m = document.getElementById('waWebFeaturesModal');
+        if (m) m.style.display = 'none';
+    };
+    document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') {
+            var m = document.getElementById('waWebFeaturesModal');
+            if (m && m.style.display !== 'none') m.style.display = 'none';
+        }
+    });
 })();
 </script>
 </body>
