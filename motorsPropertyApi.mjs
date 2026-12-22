@@ -918,6 +918,95 @@ function applyFilters(rows, q = {}) {
   return out;
 }
 
+export function matchBulkPhoneLines(text, items = [], options = {}) {
+  const alsoWhatsapp = Boolean(options.alsoWhatsapp);
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const matches = [];
+  const unmatched = [];
+
+  for (const line of lines) {
+    // Extract phone (supports +971 50 123 4567, 050-123-4567, 971501234567, etc.)
+    const phoneMatch = line.match(/(\+?\d[\d\s\-()]{6,17}\d)\s*$/);
+    let rawPhone = phoneMatch ? phoneMatch[1] : '';
+    if (!rawPhone) {
+      const anyUae = line.match(/(?:\+?971|0)[\s-]*(?:5\d|2|3|4|6|7|9)[\s-]*\d{3}[\s-]*\d{4}\b/);
+      if (anyUae) rawPhone = anyUae[0];
+    }
+    const phone = normalizePhone(rawPhone);
+    if (!phone) {
+      unmatched.push({ line, reason: 'No valid phone number found' });
+      continue;
+    }
+
+    const clue = line.replace(rawPhone, '').replace(/[:\-–|,;\t]+$/g, '').trim();
+    const clueLower = clue.toLowerCase();
+    let best = null;
+    let matchedBy = '';
+
+    // 1) Reference match: Ref#1270 / #1270
+    const refM = clue.match(/(?:ref\s*#?\s*|#\s*)([A-Za-z0-9-]{2,20})/i);
+    if (refM) {
+      const refVal = refM[1].toLowerCase();
+      best = items.find((it) => it.reference && it.reference.toLowerCase() === refVal);
+      if (best) matchedBy = 'Ref#' + refM[1];
+    }
+
+    // 2) Exact price match (with title token tie-breaker)
+    if (!best) {
+      const priceM = clue.match(/(?:aed\s*)?([\d]{1,3}(?:,\d{3})+|\d{4,7})/i);
+      if (priceM) {
+        const p = Number(priceM[1].replace(/,/g, ''));
+        const samePrice = items.filter((it) => Number(it.priceAed) === p);
+        if (samePrice.length === 1) {
+          best = samePrice[0];
+          matchedBy = 'AED ' + p.toLocaleString();
+        } else if (samePrice.length > 1) {
+          const words = clueLower.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 2 && w !== 'aed');
+          let topScore = -1;
+          for (const it of samePrice) {
+            const hay = [it.title, it.make, it.model, it.trim, it.year, it.location].join(' ').toLowerCase();
+            let score = words.reduce((acc, w) => acc + (hay.includes(w) ? 1 : 0), 0);
+            if (!it.phone) score += 0.1;
+            if (score > topScore) { topScore = score; best = it; }
+          }
+          if (best) matchedBy = 'AED ' + p.toLocaleString();
+        }
+      }
+    }
+
+    // 3) Title keyword overlap fallback
+    if (!best && clueLower.length >= 4) {
+      const words = clueLower.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 2);
+      let topScore = 0;
+      for (const it of items) {
+        const hay = [it.title, it.make, it.model, it.trim, it.year, it.location].join(' ').toLowerCase();
+        const score = words.reduce((acc, w) => acc + (hay.includes(w) ? 1 : 0), 0);
+        if (score >= 2 && score > topScore) {
+          topScore = score;
+          best = it;
+        }
+      }
+      if (best) matchedBy = 'Title match';
+    }
+
+    if (!best) {
+      unmatched.push({ line, reason: 'Could not match listing' });
+      continue;
+    }
+
+    const wantWa = alsoWhatsapp || /\bwa\b|whatsapp/i.test(line);
+    matches.push({
+      id: best.id,
+      title: best.title,
+      phone,
+      whatsapp: wantWa ? phone : '',
+      matchedBy
+    });
+  }
+
+  return { matches, unmatched };
+}
+
 export function registerMotorsPropertyRoutes(app, db) {
   firestoreDb = db || null;
   const guard = makeAdminGuard({ adminToken: process.env.ADMIN_TOKEN, label: 'motors-property' });
@@ -994,6 +1083,89 @@ export function registerMotorsPropertyRoutes(app, db) {
           property: all.filter((x) => x.type === 'property').length
         }
       });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  // Single-item quick contact update (inline phone / WhatsApp / seller edit)
+  app.patch(api + '/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const all = await listAllItems();
+      const existing = all.find((x) => x.id === id);
+      if (!existing) return res.status(404).json({ ok: false, error: 'Listing not found.' });
+
+      const body = req.body || {};
+      const updated = { ...existing };
+      if ('phone' in body) updated.phone = body.phone ? (normalizePhone(body.phone) || cleanText(body.phone, 30)) : '';
+      if ('whatsapp' in body) updated.whatsapp = body.whatsapp ? (normalizePhone(body.whatsapp) || cleanText(body.whatsapp, 30)) : '';
+      if ('sellerName' in body) updated.sellerName = stripSourceBranding(body.sellerName, 120);
+      updated.updatedAt = new Date().toISOString();
+
+      if (firestoreDb) {
+        try {
+          await firestoreDb.collection(COLLECTION).doc(id).set(updated, { merge: true });
+        } catch (e) {
+          console.warn('[MOTORS-PROP] Firestore patch failed, using local fallback:', e.message);
+          const next = all.map((x) => (x.id === id ? updated : x));
+          writeLocalAll(next);
+        }
+      } else {
+        const next = all.map((x) => (x.id === id ? updated : x));
+        writeLocalAll(next);
+      }
+
+      res.json({ ok: true, item: toPartnerView(updated) });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  // Bulk paste phone numbers: matches each line by Ref#, price, or title keywords
+  app.post(api + '/bulk-phones', async (req, res) => {
+    try {
+      const text = String((req.body || {}).text || '');
+      const alsoWhatsapp = Boolean((req.body || {}).alsoWhatsapp);
+      if (!text.trim()) {
+        return res.status(400).json({ ok: false, error: 'Please paste at least one line with a listing clue and phone number.' });
+      }
+      const all = await listAllItems();
+      const { matches, unmatched } = matchBulkPhoneLines(text, all, { alsoWhatsapp });
+      if (!matches.length) {
+        return res.json({ ok: true, updated: 0, matches: [], unmatched });
+      }
+
+      const byId = new Map(all.map((x) => [x.id, x]));
+      const toSave = [];
+      for (const m of matches) {
+        const prev = byId.get(m.id);
+        if (!prev) continue;
+        const next = { ...prev, phone: m.phone, updatedAt: new Date().toISOString() };
+        if (m.whatsapp) next.whatsapp = m.whatsapp;
+        byId.set(m.id, next);
+        toSave.push(next);
+      }
+
+      if (firestoreDb && toSave.length) {
+        try {
+          const chunkSize = 400;
+          for (let i = 0; i < toSave.length; i += chunkSize) {
+            const batch = firestoreDb.batch();
+            for (const item of toSave.slice(i, i + chunkSize)) {
+              batch.set(firestoreDb.collection(COLLECTION).doc(item.id), item, { merge: true });
+            }
+            await batch.commit();
+          }
+        } catch (e) {
+          console.warn('[MOTORS-PROP] Firestore bulk phone write failed, using local fallback:', e.message);
+          writeLocalAll(Array.from(byId.values()));
+        }
+      } else if (toSave.length) {
+        writeLocalAll(Array.from(byId.values()));
+      }
+
+      res.json({ ok: true, updated: toSave.length, matches, unmatched });
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message });
     }
