@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Business Setup in Malaysia &amp; Indonesia — WhatAnAgent</title>
+  <style>
+    :root {
+      --bg: #0b1215;
+      --panel: #111b20;
+      --panel-2: #162329;
+      --border: #23363f;
+      --text: #eaf3f5;
+      --muted: #93aeb8;
+      --accent: #14b8a6;
+      --accent-2: #0d9488;
+      --my: #38bdf8;
+      --id: #fb7185;
+      --warn: #f59e0b;
+      --ok: #22c55e;
+      --danger: #ef4444;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(11, 18, 21, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .back-btn {
+      text-decoration: none;
+      color: var(--text);
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    .back-btn:hover { border-color: var(--accent); }
+    .brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .brand .sub { font-size: 12px; color: var(--muted); }
+    .top-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .country-toggle {
+      display: inline-flex;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .country-toggle button {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      padding: 6px 11px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .country-toggle button.active {
+      background: var(--accent-2);
+      color: #fff;
+      font-weight: 600;
+    }
+    input, select, textarea {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn-primary {
+      background: var(--accent-2);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--accent); color: #052e2b; }
+    .btn-sm { padding: 4px 8px; font-size: 12px; border-radius: 6px; }
+    .btn-danger { border-color: rgba(239,68,68,0.4); color: #fca5a5; }
+    .btn-danger:hover { background: rgba(239,68,68,0.16); border-color: var(--danger); }
+
+    nav.tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    nav.tabs button {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    nav.tabs button:hover { color: var(--text); background: var(--panel-2); }
+    nav.tabs button.active {
+      background: rgba(20, 184, 166, 0.16);
+      border-color: var(--accent);
+      color: #5eead4;
+    }
+
+    main {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 18px;
+    }
+    .section { display: none; }
+    .section.active { display: block; }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 90;
+      background: var(--panel-2);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    .toast.show { opacity: 1; }
+    .toast.err { border-color: var(--danger); color: #fecaca; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+    .kpi .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .kpi .val { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+    .kpi .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px;
+      margin-bottom: 12px;
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .card-title { font-weight: 700; font-size: 15px; margin: 0; }
+    .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+      font-size: 11px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--muted);
+    }
+    .badge.MY { border-color: rgba(56,189,248,0.45); color: var(--my); background: rgba(56,189,248,0.1); }
+    .badge.ID { border-color: rgba(251,113,133,0.45); color: var(--id); background: rgba(251,113,133,0.1); }
+    .badge.BOTH { border-color: rgba(20,184,166,0.45); color: #5eead4; background: rgba(20,184,166,0.1); }
+    .badge.ok { border-color: rgba(34,197,94,0.45); color: #86efac; background: rgba(34,197,94,0.1); }
+    .badge.warn { border-color: rgba(245,158,11,0.45); color: #fde68a; background: rgba(245,158,11,0.1); }
+
+    .section-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .section-bar h2 { margin: 0; font-size: 18px; }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .form-grid .full { grid-column: 1 / -1; }
+    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+    .pre-text {
+      white-space: pre-wrap;
+      font-size: 13px;
+      color: #d8e7ec;
+      margin: 6px 0 0;
+    }
+
+    /* Enquiries split view */
+    .split-layout {
+      display: grid;
+      grid-template-columns: 330px 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    .enq-list { max-height: 70vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .enq-item {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px;
+      cursor: pointer;
+    }
+    .enq-item:hover { border-color: var(--accent); }
+    .enq-item.active {
+      border-color: var(--accent);
+      background: rgba(20, 184, 166, 0.1);
+    }
+    .chat-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 430px;
+      overflow-y: auto;
+      padding: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin: 10px 0;
+    }
+    .msg {
+      padding: 9px 12px;
+      border-radius: 10px;
+      max-width: 88%;
+      font-size: 13px;
+      position: relative;
+      border: 1px solid var(--border);
+    }
+    .msg.in { align-self: flex-start; background: var(--panel-2); }
+    .msg.out { align-self: flex-end; background: rgba(13, 148, 136, 0.24); border-color: rgba(20,184,166,0.45); }
+    .msg.note { align-self: stretch; max-width: 100%; background: rgba(245, 158, 11, 0.08); border-color: rgba(245,158,11,0.35); }
+    .msg-head { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--panel-2); }
+    tr:last-child td { border-bottom: none; }
+
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .empty { color: var(--muted); font-size: 13px; padding: 20px; text-align: center; background: var(--panel); border: 1px dashed var(--border); border-radius: var(--radius); }
+    .progress-bar { height: 8px; background: var(--panel-2); border-radius: 999px; overflow: hidden; margin-top: 6px; }
+    .progress-bar > div { height: 100%; background: var(--accent); transition: width 0.25s; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.68);
+      display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      width: 100%; max-width: 660px; max-height: 90vh; overflow-y: auto; padding: 18px;
+    }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .modal-head h3 { margin: 0; font-size: 16px; }
+
+    .discuss-log {
+      max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+      padding: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 10px;
+    }
+
+    @media (max-width: 900px) {
+      .two-col, .split-layout { grid-template-columns: 1fr; }
+      header { padding: 10px 12px; }
+      main { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <a class="back-btn" href="/admin.html">← Dashboard</a>
+      <div>
+        <h1>🌏 Business Setup in Malaysia &amp; Indonesia</h1>
+        <div class="sub">Enquiries, chat history, research, customers, charges, decisions &amp; plan</div>
+      </div>
+    </div>
+    <div class="top-controls">
+      <div class="country-toggle" id="countryToggle">
+        <button data-country="ALL" class="active">All</button>
+        <button data-country="MY">🇲🇾 Malaysia</button>
+        <button data-country="ID">🇮🇩 Indonesia</button>
+      </div>
+      <input type="search" id="globalSearch" placeholder="Search all fields..." style="width:185px;">
+      <button class="btn btn-sm" id="btnToken" title="Save ADMIN_TOKEN if protected">🔑 Token</button>
+      <button class="btn btn-sm" id="btnExportMd" title="Download Markdown report">⬇ MD</button>
+      <button class="btn btn-sm" id="btnExportJson" title="Download JSON backup">⬇ JSON</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="mainTabs">
+    <button data-tab="overview" class="active">📊 Overview</button>
+    <button data-tab="quick">✨ Quick Paste &amp; AI</button>
+    <button data-tab="enquiries">💬 Enquiries &amp; Chats</button>
+    <button data-tab="research">📚 Info &amp; Research</button>
+    <button data-tab="customers">👥 Customers &amp; Contacts</button>
+    <button data-tab="charges">💰 Charges &amp; Costs</button>
+    <button data-tab="decisions">🧭 Decisions &amp; Plan</button>
+  </nav>
+
+  <main>
+    <!-- ==================== OVERVIEW ==================== -->
+    <section class="section active" id="tab-overview">
+      <div class="kpi-grid" id="kpiGrid"></div>
+
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head">
+            <h3 class="card-title">🇲🇾 Malaysia Snapshot</h3>
+            <span class="badge MY">Sdn Bhd / Labuan</span>
+          </div>
+          <div id="mySnapshot" class="pre-text" style="color:var(--muted);">Loading...</div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3 class="card-title">🇮🇩 Indonesia Snapshot</h3>
+            <span class="badge ID">PT PMA / Local PT</span>
+          </div>
+          <div id="idSnapshot" class="pre-text" style="color:var(--muted);">Loading...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3 class="card-title">⚡ Quick Capture — Paste Anything Now</h3>
+          <button class="btn btn-sm" onclick="switchTab('quick')">Open Full Paste &amp; AI →</button>
+        </div>
+        <p style="font-size:13px; color:var(--muted); margin:0 0 10px;">
+          Drop any WhatsApp chat, quote, website paragraph, customer contact, or charge list. Extract structured entries with AI or save directly to a section.
+        </p>
+        <textarea id="ovPasteText" rows="4" style="width:100%;" placeholder="Paste WhatsApp message, agent quote, fee breakdown, website research, or customer contact details..."></textarea>
+        <div class="actions" style="margin-top:10px;">
+          <select id="ovPasteCountry">
+            <option value="MY">🇲🇾 Malaysia</option>
+            <option value="ID">🇮🇩 Indonesia</option>
+            <option value="BOTH">Both MY &amp; ID</option>
+          </select>
+          <button class="btn btn-primary" id="btnOvExtract">✨ Smart Extract (AI)</button>
+          <button class="btn" id="btnOvSaveResearch">Save to Research</button>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head">
+            <h3 class="card-title">💰 Charges Totals by Currency</h3>
+            <button class="btn btn-sm" onclick="switchTab('charges')">Manage →</button>
+          </div>
+          <div id="ovChargeTotals" style="font-size:14px;">No charges saved yet.</div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3 class="card-title">🧭 Plan Progress</h3>
+            <button class="btn btn-sm" onclick="switchTab('decisions')">Open Plan →</button>
+          </div>
+          <div id="ovPlanProgress" style="font-size:14px;">No action plan items yet.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== QUICK PASTE & AI ==================== -->
+    <section class="section" id="tab-quick">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head">
+            <h3 class="card-title">📋 Copy-Paste &amp; Smart Extract (AI)</h3>
+            <span class="badge ok">Uses Qwen · Prefix-cached</span>
+          </div>
+          <p style="font-size:12px; color:var(--muted); margin:0 0 10px;">
+            Paste ANY raw WhatsApp thread, email, web page excerpt, consultant quote, or customer list. AI separates it into Facts, Customers, Charges, Decisions, and Plan Items — nothing is saved until you click Save.
+          </p>
+          <div class="form-grid">
+            <label class="field">Country Scope
+              <select id="qpCountry">
+                <option value="MY">🇲🇾 Malaysia</option>
+                <option value="ID">🇮🇩 Indonesia</option>
+                <option value="BOTH">Both MY &amp; ID</option>
+              </select>
+            </label>
+            <label class="field">Context Hint (optional)
+              <input id="qpHint" placeholder="e.g. Quote from KL corporate secretary">
+            </label>
+            <label class="field full">Raw Pasted Text
+              <textarea id="qpText" rows="9" placeholder="Paste chat history, fees, requirements, URLs, phone numbers, quotes..."></textarea>
+            </label>
+          </div>
+          <div class="actions">
+            <button class="btn btn-primary" id="btnQpExtract">✨ Extract Structured Info</button>
+            <button class="btn" id="btnQpSaveResearch">Save Raw to Research</button>
+            <button class="btn" id="btnQpClear">Clear</button>
+          </div>
+          <div id="qpResults" style="margin-top:14px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3 class="card-title">🤖 Setup Discussion &amp; Advisor</h3>
+            <span class="badge">Ask &amp; Save Answers</span>
+          </div>
+          <p style="font-size:12px; color:var(--muted); margin:0 0 10px;">
+            Discuss Malaysia vs Indonesia options here. Click <strong>Save to Research</strong> or <strong>Save as Decision</strong> on any reply to keep it permanently.
+          </p>
+          <div class="discuss-log" id="discussLog">
+            <div class="empty">Ask a question about company setup, capital, visas, banking, taxes, or comparing Malaysia vs Indonesia.</div>
+          </div>
+          <div class="form-grid">
+            <label class="field full">Your Question
+              <textarea id="discussInput" rows="3" placeholder="e.g. Compare Sdn Bhd vs PT PMA for foreign-owned trading business with initial capital requirements..."></textarea>
+            </label>
+          </div>
+          <div class="actions">
+            <select id="discussCountry">
+              <option value="BOTH">Both MY &amp; ID</option>
+              <option value="MY">🇲🇾 Malaysia</option>
+              <option value="ID">🇮🇩 Indonesia</option>
+            </select>
+            <button class="btn btn-primary" id="btnDiscussSend">Send</button>
+            <button class="btn btn-sm" id="btnDiscussClear">Clear Chat</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ENQUIRIES & CHATS ==================== -->
+    <section class="section" id="tab-enquiries">
+      <div class="section-bar">
+        <h2>💬 Enquiries &amp; Chat History</h2>
+        <button class="btn btn-primary" id="btnNewEnquiry">+ New Enquiry</button>
+      </div>
+      <div class="split-layout">
+        <div>
+          <div class="enq-list" id="enqList"></div>
+        </div>
+        <div class="card" id="enqDetail">
+          <div class="empty">Select an enquiry on the left, or click <strong>+ New Enquiry</strong> to start saving chat history.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== INFO & RESEARCH ==================== -->
+    <section class="section" id="tab-research">
+      <div class="section-bar">
+        <h2>📚 Info Fetched &amp; Research Vault</h2>
+        <div class="actions">
+          <select id="researchCatFilter">
+            <option value="">All Categories</option>
+            <option>Company Structure</option>
+            <option>Capital &amp; Shareholding</option>
+            <option>Licensing &amp; Permits</option>
+            <option>Visa / EP / KITAS</option>
+            <option>Tax &amp; Accounting</option>
+            <option>Banking</option>
+            <option>Office &amp; Address</option>
+            <option>Market Research</option>
+            <option>Links &amp; Sources</option>
+            <option>Other</option>
+          </select>
+          <button class="btn btn-primary" id="btnNewResearch">+ Add Research Info</button>
+        </div>
+      </div>
+      <div id="researchList"></div>
+    </section>
+
+    <!-- ==================== CUSTOMERS & CONTACTS ==================== -->
+    <section class="section" id="tab-customers">
+      <div class="section-bar">
+        <h2>👥 Customers, Partners, Agents &amp; Contacts</h2>
+        <div class="actions">
+          <select id="customerTypeFilter">
+            <option value="">All Types</option>
+            <option>Potential Customer</option>
+            <option>Supplier</option>
+            <option>Partner</option>
+            <option>Formation Agent</option>
+            <option>Lawyer</option>
+            <option>Accountant</option>
+            <option>Bank Contact</option>
+            <option>Official</option>
+            <option>Other</option>
+          </select>
+          <button class="btn btn-primary" id="btnNewCustomer">+ Add Contact / Customer</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Country</th>
+              <th>Name &amp; Company</th>
+              <th>Type</th>
+              <th>Contact Info</th>
+              <th>Status &amp; Notes</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="customersBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ==================== CHARGES & COSTS ==================== -->
+    <section class="section" id="tab-charges">
+      <div class="section-bar">
+        <h2>💰 Charges, Quotes &amp; Setup Costs</h2>
+        <button class="btn btn-primary" id="btnNewCharge">+ Add Charge / Quote</button>
+      </div>
+      <div class="card" id="chargesSummaryBar" style="display:flex; flex-wrap:wrap; gap:14px; align-items:center;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Country</th>
+              <th>Item &amp; Category</th>
+              <th>Amount</th>
+              <th>Frequency / Status</th>
+              <th>Vendor / Notes</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="chargesBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ==================== DECISIONS & PLAN ==================== -->
+    <section class="section" id="tab-decisions">
+      <div class="two-col">
+        <div>
+          <div class="section-bar">
+            <h2>🧭 Decisions Log</h2>
+            <button class="btn btn-primary" id="btnNewDecision">+ Add Decision</button>
+          </div>
+          <div id="decisionsList"></div>
+        </div>
+        <div>
+          <div class="section-bar">
+            <h2>✅ Action Plan &amp; Checklist</h2>
+            <button class="btn btn-primary" id="btnNewPlan">+ Add Plan Item</button>
+          </div>
+          <div id="planList"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Generic CRUD Modal -->
+  <div class="modal-backdrop" id="crudModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modalTitle">Add Entry</h3>
+        <button class="btn btn-sm" id="modalClose">✕</button>
+      </div>
+      <form id="modalForm">
+        <div class="form-grid" id="modalFields"></div>
+        <div class="actions" style="justify-content:flex-end; margin-top:14px;">
+          <button type="button" class="btn" id="modalCancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/business-setup-sea.js"></script>
+</body>
+</html>

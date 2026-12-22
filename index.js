@@ -36,6 +36,7 @@ import { registerBlReviewRoutes } from './blReviews.mjs';
 import { registerBannerRoutes } from './bannerApi.mjs';
 import { registerRuleBookRoutes } from './ruleBookApi.mjs';
 import { registerBusinessRoutes } from './businessTankApi.mjs';
+import { registerSeaBusinessSetupRoutes } from './seaBusinessSetupApi.mjs';
 import { registerAlignRoutes } from './alignApi.mjs';
 import { registerOhhwowgoAiRoutes } from './ohhwowgoAi.mjs';
 import { installBandwidthTracker, bandwidthReport, resetBandwidth, instanceReport } from './bandwidthTracker.mjs';
@@ -264,6 +265,8 @@ registerBannerRoutes(app, db);
 // Ã°Å¸â€œâ€“ Rule Book (app-wide rules for every AI, starting with the Roman Hindi/Urdu rule)
 registerRuleBookRoutes(app, db);
 registerBusinessRoutes(app, db);
+// 🌏 Business Setup in Malaysia & Indonesia — enquiries, chat history, research, customers, charges, decisions & plan
+registerSeaBusinessSetupRoutes(app, db, { adminOk });
 // 🗄️ Databases for Websites — cosmetics catalog + reusable image links for all our sites
 registerCatalogRoutes(app);
 // 📦 OTACCOUNT — stock + accounts for every shop in the Workshop. Files live in
