@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="no-referrer">
 <title>Motors &amp; Properties Portfolio</title>
 <style>
   :root {
@@ -46,7 +47,6 @@
     font-weight: 700;
     font-size: 13px;
     cursor: pointer;
-    transition: 0.15s;
   }
   .tab-btn.active {
     background: var(--accent);
@@ -63,7 +63,7 @@
   .search-input { flex: 1; min-width: 210px; }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
     gap: 16px;
   }
   .card {
@@ -74,8 +74,9 @@
     display: flex;
     flex-direction: column;
     box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+    cursor: pointer;
   }
-  .img-box { position: relative; width: 100%; height: 190px; background: #e2e8f0; }
+  .img-box { position: relative; width: 100%; height: 195px; background: #e2e8f0; }
   .img-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .img-fallback {
     display: none;
@@ -100,19 +101,41 @@
   }
   .badge.motors { background: var(--accent); }
   .badge.property { background: var(--accent-prop); }
-  .card-body { padding: 14px; display: flex; flex-direction: column; gap: 7px; flex: 1; }
+  .photo-count {
+    position: absolute;
+    bottom: 8px;
+    left: 8px;
+    background: rgba(15, 23, 42, 0.78);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 8px;
+  }
+  .card-body { padding: 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
   .price { font-size: 20px; font-weight: 800; color: var(--text); }
+  .makeline { font-size: 12px; font-weight: 700; color: var(--accent); }
   .title { font-size: 14px; font-weight: 700; color: #1e293b; line-height: 1.38; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
   .chip {
     font-size: 11.5px;
-    padding: 3px 9px;
+    padding: 3px 8px;
     background: #f1f5f9;
     border-radius: 7px;
     color: #334155;
     font-weight: 600;
   }
-  .loc { font-size: 12.5px; color: var(--muted); margin-top: auto; padding-top: 6px; }
+  .loc { font-size: 12.5px; color: var(--muted); }
+  .contact-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; }
+  .btn-call, .btn-wa {
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 6px 10px;
+    border-radius: 8px;
+  }
+  .btn-call { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+  .btn-wa { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
   .empty {
     grid-column: 1 / -1;
     background: #fff;
@@ -122,6 +145,39 @@
     text-align: center;
     color: var(--muted);
   }
+  .modal-bg {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.72);
+    z-index: 9000;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .modal-box {
+    background: #fff;
+    border-radius: 14px;
+    width: 100%;
+    max-width: 780px;
+    max-height: 92vh;
+    overflow-y: auto;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  }
+  .spec-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .spec-cell {
+    padding: 8px 10px;
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .spec-cell .k { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .spec-cell .v { font-size: 13px; color: var(--text); font-weight: 700; margin-top: 2px; }
 </style>
 </head>
 <body>
@@ -137,7 +193,7 @@
       <button class="tab-btn active" id="tabAll" onclick="setTab('')">All (<span id="countAll">0</span>)</button>
       <button class="tab-btn" id="tabMotors" onclick="setTab('motors')">Motors (<span id="countMotors">0</span>)</button>
       <button class="tab-btn" id="tabProperty" onclick="setTab('property')">Property (<span id="countProperty">0</span>)</button>
-      <input class="search-input" id="searchInput" type="text" placeholder="Search model, area, year, bedrooms..." oninput="render()">
+      <input class="search-input" id="searchInput" type="text" placeholder="Search model, area, year, bedrooms, phone..." oninput="render()">
       <select class="sort-select" id="sortSelect" onchange="render()">
         <option value="newest">Sort: Latest</option>
         <option value="price_asc">Price: Low to High</option>
@@ -150,9 +206,15 @@
     </div>
   </main>
 
+  <div class="modal-bg" id="detailModal" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box" id="detailContent"></div>
+  </div>
+
 <script>
   var allItems = [];
   var activeTab = '';
+  var modalItem = null;
+  var modalIdx = 0;
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -161,6 +223,41 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function specsList(it) {
+    var rows = [];
+    if (it.type === 'motors') {
+      if (it.make) rows.push(['Make', it.make]);
+      if (it.model) rows.push(['Model', it.model]);
+      if (it.trim) rows.push(['Trim', it.trim]);
+      if (it.year) rows.push(['Year', String(it.year)]);
+      if (it.kilometers) rows.push(['Kilometers', Number(it.kilometers).toLocaleString() + ' km']);
+      if (it.specs) rows.push(['Regional Specs', it.specs]);
+      if (it.steering) rows.push(['Steering', it.steering]);
+      if (it.transmission) rows.push(['Transmission', it.transmission]);
+      if (it.fuelType) rows.push(['Fuel Type', it.fuelType]);
+      if (it.bodyType) rows.push(['Body Type', it.bodyType]);
+      if (it.color) rows.push(['Exterior Color', it.color]);
+      if (it.interiorColor) rows.push(['Interior Color', it.interiorColor]);
+      if (it.doors) rows.push(['Doors', it.doors]);
+      if (it.cylinders) rows.push(['Cylinders', it.cylinders]);
+      if (it.horsepower) rows.push(['Horsepower', it.horsepower]);
+      if (it.warranty) rows.push(['Warranty', it.warranty]);
+      if (it.exportOnly) rows.push(['Export', 'Export Only']);
+    } else {
+      if (it.purpose) rows.push(['Purpose', it.purpose]);
+      if (it.propertyType) rows.push(['Type', it.propertyType]);
+      if (it.bedrooms) rows.push(['Bedrooms', it.bedrooms]);
+      if (it.bathrooms) rows.push(['Bathrooms', it.bathrooms]);
+      if (it.area) rows.push(['Area', it.area]);
+      if (it.furnished) rows.push(['Furnished', it.furnished]);
+      if (it.completionStatus) rows.push(['Status', it.completionStatus]);
+    }
+    if (it.location) rows.push(['Location', it.location]);
+    if (it.reference) rows.push(['Reference', '#' + it.reference]);
+    if (it.sellerName) rows.push(['Seller', it.sellerName + (it.sellerType ? ' (' + it.sellerType + ')' : '')]);
+    return rows;
   }
 
   function setTab(t) {
@@ -179,7 +276,7 @@
     var list = allItems.filter(function (it) {
       if (activeTab && it.type !== activeTab) return false;
       if (!q) return true;
-      var hay = [it.title, it.location, it.make, it.model, it.trim, it.specs, it.year, it.bedrooms, it.propertyType, it.purpose].join(' ').toLowerCase();
+      var hay = [it.title, it.description, it.location, it.make, it.model, it.trim, it.specs, it.transmission, it.fuelType, it.year, it.bedrooms, it.propertyType, it.purpose, it.sellerName, it.phone, it.reference].join(' ').toLowerCase();
       return hay.indexOf(q) !== -1;
     }).slice();
 
@@ -193,14 +290,18 @@
     }
 
     grid.innerHTML = list.map(function (it) {
-      var img = (Array.isArray(it.images) && it.images[0]) ? it.images[0] : '';
+      var imgs = Array.isArray(it.images) ? it.images : [];
+      var img = imgs[0] || '';
       var isProp = it.type === 'property';
+      var makeLine = (it.make || it.model || it.trim) ? [it.make, it.model, it.trim].filter(Boolean).join(' • ') : '';
       var chips = [];
       if (!isProp) {
         if (it.year) chips.push(String(it.year));
         if (it.kilometers) chips.push(Number(it.kilometers).toLocaleString() + ' km');
+        if (it.steering) chips.push(it.steering);
         if (it.specs) chips.push(it.specs);
-        if (it.trim) chips.push(it.trim);
+        if (it.transmission) chips.push(it.transmission);
+        if (it.fuelType) chips.push(it.fuelType);
       } else {
         if (it.purpose) chips.push(it.purpose);
         if (it.bedrooms) chips.push(it.bedrooms);
@@ -210,21 +311,104 @@
       }
       var chipHtml = chips.map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join('');
       var imgInner = img
-        ? '<img src="' + esc(img) + '" alt="' + esc(it.title) + '" loading="lazy" onerror="this.style.display=\'none\'; this.nextElementSibling.style.display=\'flex\';">' +
+        ? '<img src="' + esc(img) + '" referrerpolicy="no-referrer" alt="' + esc(it.title) + '" loading="lazy" onerror="this.style.display=\'none\'; this.nextElementSibling.style.display=\'flex\';">' +
           '<div class="img-fallback">' + (isProp ? '🏢' : '🚗') + '</div>'
         : '<div class="img-fallback" style="display:flex;">' + (isProp ? '🏢' : '🚗') + '</div>';
 
-      return '<article class="card">' +
+      var contactHtml = '';
+      if (it.phone || it.whatsapp) {
+        contactHtml = '<div class="contact-row">';
+        if (it.phone) contactHtml += '<a class="btn-call" href="tel:' + esc(it.phone) + '" onclick="event.stopPropagation()">📞 ' + esc(it.phone) + '</a>';
+        if (it.whatsapp) contactHtml += '<a class="btn-wa" href="https://wa.me/' + esc(it.whatsapp.replace(/[^\d]/g, '')) + '" target="_blank" onclick="event.stopPropagation()">💬 WhatsApp</a>';
+        contactHtml += '</div>';
+      }
+
+      return '<article class="card" onclick="openModal(\'' + esc(it.id) + '\')">' +
         '<div class="img-box">' + imgInner +
         '<span class="badge ' + (isProp ? 'property' : 'motors') + '">' + (isProp ? 'Property' : 'Motors') + '</span>' +
+        (imgs.length ? '<span class="photo-count">📷 ' + imgs.length + '</span>' : '') +
         '</div>' +
         '<div class="card-body">' +
         '<div class="price">AED ' + Number(it.priceAed || 0).toLocaleString() + '</div>' +
+        (makeLine ? '<div class="makeline">' + esc(makeLine) + '</div>' : '') +
         '<div class="title">' + esc(it.title) + '</div>' +
         (chipHtml ? '<div class="chips">' + chipHtml + '</div>' : '') +
         (it.location ? '<div class="loc">📍 ' + esc(it.location) + '</div>' : '') +
+        contactHtml +
         '</div></article>';
     }).join('');
+  }
+
+  function openModal(id) {
+    modalItem = allItems.find(function (x) { return x.id === id; });
+    if (!modalItem) return;
+    modalIdx = 0;
+    document.getElementById('detailModal').style.display = 'flex';
+    renderModal();
+  }
+
+  function closeModal() {
+    document.getElementById('detailModal').style.display = 'none';
+    modalItem = null;
+  }
+
+  function stepImg(d) {
+    if (!modalItem || !Array.isArray(modalItem.images) || !modalItem.images.length) return;
+    modalIdx = (modalIdx + d + modalItem.images.length) % modalItem.images.length;
+    renderModal();
+  }
+
+  function setImg(i) {
+    modalIdx = i;
+    renderModal();
+  }
+
+  function renderModal() {
+    var it = modalItem;
+    if (!it) return;
+    var imgs = Array.isArray(it.images) ? it.images : [];
+    var mainImg = imgs[modalIdx] || '';
+    var gallery = mainImg
+      ? '<div style="position:relative; background:#0f172a; text-align:center;">' +
+        '<img src="' + esc(mainImg) + '" referrerpolicy="no-referrer" style="width:100%; max-height:420px; object-fit:contain; display:block; margin:0 auto;">' +
+        (imgs.length > 1
+          ? '<button onclick="stepImg(-1)" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); background:rgba(15,23,42,0.75); color:#fff; border:none; width:36px; height:36px; border-radius:50%; font-size:18px; cursor:pointer;">‹</button>' +
+            '<button onclick="stepImg(1)" style="position:absolute; right:10px; top:50%; transform:translateY(-50%); background:rgba(15,23,42,0.75); color:#fff; border:none; width:36px; height:36px; border-radius:50%; font-size:18px; cursor:pointer;">›</button>'
+          : '') +
+        '<span style="position:absolute; bottom:10px; right:12px; background:rgba(15,23,42,0.78); color:#fff; font-size:12px; font-weight:700; padding:3px 10px; border-radius:10px;">' + (modalIdx + 1) + ' / ' + imgs.length + '</span>' +
+        '</div>' +
+        (imgs.length > 1
+          ? '<div style="display:flex; gap:6px; overflow-x:auto; padding:10px 14px; background:#f8fafc; border-bottom:1px solid #e2e8f0;">' +
+            imgs.map(function (u, i) {
+              return '<img src="' + esc(u) + '" referrerpolicy="no-referrer" onclick="setImg(' + i + ')" style="width:66px; height:50px; object-fit:cover; border-radius:6px; cursor:pointer; border:2px solid ' + (i === modalIdx ? '#0f766e' : 'transparent') + '; flex-shrink:0;">';
+            }).join('') +
+            '</div>'
+          : '')
+      : '<div style="height:200px; background:#e2e8f0; display:flex; align-items:center; justify-content:center; font-size:48px; color:#64748b;">' + (it.type === 'property' ? '🏢' : '🚗') + '</div>';
+
+    var contactBar = '';
+    if (it.phone || it.whatsapp) {
+      contactBar = '<div style="display:flex; gap:10px; flex-wrap:wrap; margin:12px 0;">';
+      if (it.phone) contactBar += '<a href="tel:' + esc(it.phone) + '" style="text-decoration:none; padding:10px 16px; border-radius:9px; background:#dc2626; color:#fff; font-weight:700; font-size:13.5px;">📞 Call: ' + esc(it.phone) + '</a>';
+      if (it.whatsapp) contactBar += '<a href="https://wa.me/' + esc(it.whatsapp.replace(/[^\d]/g, '')) + '" target="_blank" style="text-decoration:none; padding:10px 16px; border-radius:9px; background:#16a34a; color:#fff; font-weight:700; font-size:13.5px;">💬 WhatsApp: ' + esc(it.whatsapp) + '</a>';
+      contactBar += '</div>';
+    }
+
+    var specsHtml = specsList(it).map(function (pair) {
+      return '<div class="spec-cell"><div class="k">' + esc(pair[0]) + '</div><div class="v">' + esc(pair[1]) + '</div></div>';
+    }).join('');
+
+    document.getElementById('detailContent').innerHTML =
+      '<div style="position:relative;">' + gallery +
+      '<button onclick="closeModal()" style="position:absolute; top:10px; right:10px; background:rgba(15,23,42,0.8); color:#fff; border:none; width:34px; height:34px; border-radius:50%; font-size:18px; cursor:pointer;">✕</button>' +
+      '</div>' +
+      '<div style="padding:18px;">' +
+      '<div style="font-size:24px; font-weight:800;">AED ' + Number(it.priceAed || 0).toLocaleString() + '</div>' +
+      '<h3 style="margin:4px 0 8px 0; font-size:17px;">' + esc(it.title) + '</h3>' +
+      contactBar +
+      '<div class="spec-grid">' + specsHtml + '</div>' +
+      (it.description ? '<div style="margin-top:14px; padding-top:12px; border-top:1px solid #e2e8f0; font-size:13.5px; color:#334155; line-height:1.5; white-space:pre-line;">' + esc(it.description) + '</div>' : '') +
+      '</div>';
   }
 
   async function load() {
