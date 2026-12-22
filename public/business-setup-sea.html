@@ -476,13 +476,18 @@
           <div class="chat-box" id="aiChatMessages" style="min-height:340px; max-height:52vh;">
             <div class="empty">Select an AI model above and start chatting about Malaysia or Indonesia business setup. Every conversation is saved automatically.</div>
           </div>
-          <div class="form-grid" style="margin-top:8px;">
+          <div id="aiChatAttachList" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;"></div>
+          <div class="form-grid" style="margin-top:6px;">
             <label class="field full">Message
-              <textarea id="aiChatInput" rows="3" placeholder="Ask anything about Sdn Bhd, PT PMA, visas, taxes, banks, costs, customer strategy... (Enter to send, Shift+Enter for new line)"></textarea>
+              <textarea id="aiChatInput" rows="3" placeholder="Ask anything about Sdn Bhd, PT PMA, visas, taxes, banks, costs... Paste screenshots (Ctrl+V) or attach Image / PDF below. (Enter to send, Shift+Enter for new line)"></textarea>
             </label>
           </div>
-          <div class="actions" style="justify-content:space-between;">
-            <span id="aiChatMeta" style="font-size:11px; color:var(--muted);"></span>
+          <div class="actions" style="justify-content:space-between; align-items:center;">
+            <div class="actions" style="align-items:center;">
+              <input type="file" id="aiChatFileInput" accept="image/*,application/pdf" multiple style="display:none;">
+              <button type="button" class="btn btn-sm" id="btnAiChatAttach" title="Attach Image or PDF (max 10 MB each)">📎 Attach Image / PDF</button>
+              <span id="aiChatMeta" style="font-size:11px; color:var(--muted);"></span>
+            </div>
             <button class="btn btn-primary" id="btnAiChatSend">Send ➤</button>
           </div>
         </div>

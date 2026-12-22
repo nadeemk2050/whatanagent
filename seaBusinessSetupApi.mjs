@@ -7,11 +7,15 @@ import {
   doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc,
   collection, getDocs, query, orderBy, limit
 } from 'firebase/firestore';
+import { createRequire } from 'module';
+import multer from 'multer';
 import {
   QWEN_TEXT_MODEL,
+  QWEN_VISION_MODEL,
   DEFAULT_TEXT_MODEL,
   GEMINI_TEXT_MODEL,
   GEMINI_TEXT_CHAIN,
+  GEMINI_MEDIA_CHAIN,
   resolveDeepSeek,
   deepseekFetchExtras
 } from './aiProviders.mjs';
@@ -23,6 +27,12 @@ import {
   stableFingerprint
 } from './promptCache.mjs';
 import { recordAiCall } from './aiTracker.mjs';
+
+const require = createRequire(import.meta.url);
+const mediaUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }
+});
 
 const COL = {
   enquiries: 'seaSetupEnquiries',
@@ -37,6 +47,7 @@ const AI_CHATS_COL = 'seaSetupAiChats';
 const EXTRACT_MAX_TOKENS = 1400;
 const DISCUSS_MAX_TOKENS = 1200;
 const SUMMARIZE_MAX_TOKENS = 900;
+const MEDIA_MAX_TOKENS = 1400;
 
 const STABLE_EXTRACT_RULES = [
   'You are a careful business setup analyst for expanding a business into Malaysia and Indonesia.',
@@ -71,12 +82,21 @@ const STABLE_SUMMARIZE_RULES = [
   'Do not invent anything that was not discussed in the chat. Keep it crisp and ready to save for future reference.'
 ].join('\n');
 
+const STABLE_MEDIA_EXTRACT_RULES = [
+  'You are extracting factual text and key structured details from an attached image or PDF document for a Malaysia & Indonesia business setup discussion.',
+  'Transcribe all important text, figures, fees, currencies (MYR, IDR, USD, AED, PKR, SAR), company names, dates, contact details, legal requirements, and line items accurately.',
+  'Do NOT invent or guess values that are unclear or missing — write "[unclear]" where unreadable.',
+  'Keep the output concise, clean, and well-structured so the chat advisor can reference it directly.'
+].join('\n');
+
 const EXTRACT_FINGERPRINT = stableFingerprint(STABLE_EXTRACT_RULES);
 const DISCUSS_FINGERPRINT = stableFingerprint(STABLE_DISCUSS_RULES);
 const SUMMARIZE_FINGERPRINT = stableFingerprint(STABLE_SUMMARIZE_RULES);
+const MEDIA_FINGERPRINT = stableFingerprint(STABLE_MEDIA_EXTRACT_RULES);
 let extractShapeLogged = false;
 let discussShapeLogged = false;
 let summarizeShapeLogged = false;
+let mediaShapeLogged = false;
 
 const sstr = (v, max = 4000) => String(v == null ? '' : v).trim().slice(0, max);
 const snum = (v) => {
@@ -748,11 +768,198 @@ export function registerSeaBusinessSetupRoutes(app, db, deps = {}) {
     }
   });
 
-  // --- AI: Discussion / advisor chat for MY & ID business setup (with selectable model + persistence) ---
+  // --- AI: Read attached Image or PDF as clean text context (cost-first: pdf-parse -> Gemini for PDFs, Qwen Vision -> Gemini for images) ---
+  app.post('/api/sea-setup/ai/read-attachment', mediaUpload.single('file'), async (req, res) => {
+    try {
+      const file = req.file;
+      if (!file || !file.buffer) return res.status(400).json({ error: 'No file uploaded.' });
+
+      const name = sstr(file.originalname || 'attachment', 180);
+      const mimeType = sstr(file.mimetype || 'application/octet-stream', 120).toLowerCase();
+      const size = Number(file.size || file.buffer.length) || 0;
+      const isPdf = mimeType === 'application/pdf' || /\.pdf$/i.test(name);
+      const isImage = mimeType.startsWith('image/');
+
+      if (!isPdf && !isImage) {
+        return res.status(400).json({ error: 'Only images (PNG/JPG/WEBP/GIF) and PDF files are supported.' });
+      }
+
+      const st = await getAppSettings(db);
+      const pool = buildProviderPool(st);
+      const base64 = file.buffer.toString('base64');
+
+      // 1) PDF with a text layer -> pdf-parse (free, instant, exact)
+      if (isPdf) {
+        try {
+          const { PDFParse } = require('pdf-parse');
+          const parsed = await new PDFParse({ data: file.buffer }).getText();
+          const pdfText = sstr(parsed?.text || '', 12000);
+          if (pdfText.length >= 80) {
+            return res.json({
+              name, mimeType: 'application/pdf', size,
+              method: 'pdf-parse', model: 'pdf-parse',
+              text: pdfText, chars: pdfText.length
+            });
+          }
+        } catch (pdfErr) {
+          console.warn('[SEA SETUP] pdf-parse fallback to Gemini:', sstr(pdfErr?.message || pdfErr, 140));
+        }
+      }
+
+      const userInstruction = isPdf
+        ? `Extract all relevant text, figures, fees, requirements, and contact details from this PDF (${name}).`
+        : `Read and extract all relevant text, figures, fees, requirements, tables, and contact details from this image (${name}).`;
+
+      const systemPrompt = orderParts({ stable: [STABLE_MEDIA_EXTRACT_RULES], semi: [], volatile: [] });
+      const userPrompt = orderParts({ stable: [], semi: [], volatile: [userInstruction] });
+      if (!mediaShapeLogged) {
+        mediaShapeLogged = true;
+        logCacheShape('sea-setup-media', cacheStats({ stable: [STABLE_MEDIA_EXTRACT_RULES], semi: [], volatile: [userInstruction] }), MEDIA_FINGERPRINT);
+      }
+
+      let lastErr = null;
+
+      // 2) Images -> Qwen Vision first (cheapest vision model)
+      if (isImage && pool.qwen) {
+        try {
+          const dataUrl = `data:${mimeType};base64,${base64}`;
+          const r = await fetch(pool.qwen.base + '/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + pool.qwen.key
+            },
+            body: JSON.stringify({
+              model: QWEN_VISION_MODEL,
+              temperature: 0.1,
+              max_tokens: MEDIA_MAX_TOKENS,
+              messages: [
+                { role: 'system', content: systemPrompt },
+                {
+                  role: 'user',
+                  content: [
+                    { type: 'text', text: userPrompt },
+                    { type: 'image_url', image_url: { url: dataUrl } }
+                  ]
+                }
+              ]
+            }),
+            signal: AbortSignal.timeout(60000)
+          });
+          if (!r.ok) {
+            const errBody = await r.text().catch(() => '');
+            lastErr = new Error(`qwen-vision HTTP ${r.status}: ${errBody.slice(0, 180)}`);
+          } else {
+            const data = await r.json();
+            const text = sstr(data?.choices?.[0]?.message?.content || '', 12000);
+            const usage = data?.usage || {};
+            const tokensIn = Number(usage.prompt_tokens) || 0;
+            const tokensOut = Number(usage.completion_tokens) || 0;
+            const cachedTokens = cachedTokensFrom(data);
+            recordAiCall({
+              provider: 'qwen',
+              model: QWEN_VISION_MODEL,
+              area: 'sea_setup_media',
+              tokensIn, tokensOut, cachedTokens,
+              prompt: `[image: ${name}] ${userInstruction}`,
+              response: text.slice(0, 1000)
+            });
+            if (text) {
+              return res.json({
+                name, mimeType, size,
+                method: 'qwen-vision', model: QWEN_VISION_MODEL,
+                tokensIn, tokensOut, cachedTokens,
+                text, chars: text.length
+              });
+            }
+          }
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      // 3) PDFs (scanned/fallback) & Image fallback -> Gemini media chain
+      if (pool.gemini) {
+        const chain = Array.isArray(GEMINI_MEDIA_CHAIN) && GEMINI_MEDIA_CHAIN.length ? GEMINI_MEDIA_CHAIN : [GEMINI_TEXT_MODEL];
+        for (const gm of chain) {
+          try {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gm)}:generateContent?key=${encodeURIComponent(pool.gemini.key)}`;
+            const r = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: [{
+                  role: 'user',
+                  parts: [
+                    { text: userPrompt },
+                    { inlineData: { mimeType: isPdf ? 'application/pdf' : mimeType, data: base64 } }
+                  ]
+                }],
+                generationConfig: {
+                  temperature: 0.1,
+                  maxOutputTokens: MEDIA_MAX_TOKENS
+                }
+              }),
+              signal: AbortSignal.timeout(60000)
+            });
+            if (!r.ok) {
+              const errBody = await r.text().catch(() => '');
+              lastErr = new Error(`gemini (${gm}) HTTP ${r.status}: ${errBody.slice(0, 180)}`);
+              continue;
+            }
+            const data = await r.json();
+            const text = sstr(data?.candidates?.[0]?.content?.parts?.[0]?.text || '', 12000);
+            const um = data?.usageMetadata || {};
+            const tokensIn = Number(um.promptTokenCount) || 0;
+            const tokensOut = Number(um.candidatesTokenCount) || 0;
+            const cachedTokens = cachedTokensFrom(data);
+            recordAiCall({
+              provider: 'gemini',
+              model: gm,
+              area: 'sea_setup_media',
+              tokensIn, tokensOut, cachedTokens,
+              prompt: `[${isPdf ? 'pdf' : 'image'}: ${name}] ${userInstruction}`,
+              response: text.slice(0, 1000)
+            });
+            if (text) {
+              return res.json({
+                name, mimeType: isPdf ? 'application/pdf' : mimeType, size,
+                method: 'gemini-media', model: gm,
+                tokensIn, tokensOut, cachedTokens,
+                text, chars: text.length
+              });
+            }
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+      }
+
+      throw lastErr || new Error('No vision/PDF AI provider key configured (QWEN_API_KEY or GEMINI_API_KEY).');
+    } catch (e) {
+      res.status(500).json({ error: e.message || 'Failed to read attachment' });
+    }
+  });
+
+  // --- AI: Discussion / advisor chat for MY & ID business setup (with selectable model + attachments + persistence) ---
   app.post('/api/sea-setup/ai/discuss', async (req, res) => {
     try {
-      const message = sstr(req.body?.message, 6000);
-      if (!message) return res.status(400).json({ error: 'Message is required.' });
+      const attachments = Array.isArray(req.body?.attachments)
+        ? req.body.attachments.slice(0, 3).map((a) => ({
+            name: sstr(a?.name || 'attachment', 180),
+            mimeType: sstr(a?.mimeType || '', 120),
+            size: Number(a?.size) || 0,
+            method: sstr(a?.method || '', 40),
+            text: sstr(a?.text || '', 6000)
+          })).filter((a) => a.text || a.name)
+        : [];
+
+      const rawMessage = sstr(req.body?.message, 6000);
+      if (!rawMessage && !attachments.length) {
+        return res.status(400).json({ error: 'Message or attachment is required.' });
+      }
+      const message = rawMessage || `Please analyze the attached file(s) (${attachments.map((a) => a.name).join(', ')}) for my Malaysia & Indonesia business setup.`;
       const country = normCountry(req.body?.country);
       const modelChoice = sstr(req.body?.modelChoice || 'auto', 40).toLowerCase();
       let chatId = sstr(req.body?.chatId, 120);
@@ -769,12 +976,22 @@ export function registerSeaBusinessSetupRoutes(app, db, deps = {}) {
       }
 
       const historyText = history
-        .map((m) => `${m.role === 'assistant' ? 'Advisor' : 'Owner'}: ${sstr(m.text, 1200)}`)
+        .map((m) => {
+          const attNote = Array.isArray(m.attachments) && m.attachments.length
+            ? '\n' + m.attachments.map((a) => `[Attached ${a.name}]: ${sstr(a.text, 1000)}`).join('\n')
+            : '';
+          return `${m.role === 'assistant' ? 'Advisor' : 'Owner'}: ${sstr(m.text, 1200)}${attNote}`;
+        })
         .join('\n');
+
+      const attachBlock = attachments.length
+        ? attachments.map((a, idx) => `ATTACHED FILE #${idx + 1}: ${a.name} (${a.mimeType || 'file'})\n${a.text}`).join('\n\n')
+        : '';
 
       const semiBlock = `Active country focus: ${country}`;
       const volatileBlock = [
         historyText ? `RECENT DISCUSSION:\n${historyText}` : '',
+        attachBlock ? `NEW ATTACHED CONTEXT:\n${attachBlock}` : '',
         `OWNER QUESTION:\n${message}`
       ].filter(Boolean).join('\n\n');
 
@@ -823,6 +1040,7 @@ export function registerSeaBusinessSetupRoutes(app, db, deps = {}) {
         await addDoc(collection(db, AI_CHATS_COL, chatId, 'messages'), {
           role: 'user',
           text: message,
+          ...(attachments.length ? { attachments } : {}),
           country,
           timestamp: now
         });
@@ -869,9 +1087,17 @@ export function registerSeaBusinessSetupRoutes(app, db, deps = {}) {
       const chatId = sstr(req.body?.chatId, 120);
       let transcript = sstr(req.body?.text, 16000);
 
+      const fmtMsgForSummary = (m, defaultSender) => {
+        const who = m.role === 'assistant' ? 'Advisor' : (m.sender || defaultSender);
+        const att = Array.isArray(m.attachments) && m.attachments.length
+          ? '\n' + m.attachments.map((a) => `[Attached ${a.name}]: ${sstr(a.text, 1500)}`).join('\n')
+          : '';
+        return `${who}: ${sstr(m.text, 2000)}${att}`;
+      };
+
       if (!transcript && Array.isArray(req.body?.messages) && req.body.messages.length) {
         transcript = req.body.messages
-          .map((m) => `${m.role === 'assistant' ? 'Advisor' : (m.sender || 'Owner')}: ${sstr(m.text, 2000)}`)
+          .map((m) => fmtMsgForSummary(m, 'Owner'))
           .join('\n\n')
           .slice(0, 16000);
       }
@@ -880,7 +1106,7 @@ export function registerSeaBusinessSetupRoutes(app, db, deps = {}) {
         const snap = await getDocs(q);
         transcript = snap.docs
           .map((d) => d.data())
-          .map((m) => `${m.role === 'assistant' ? 'Advisor' : 'Owner'}: ${sstr(m.text, 2000)}`)
+          .map((m) => fmtMsgForSummary(m, 'Owner'))
           .join('\n\n')
           .slice(0, 16000);
       }

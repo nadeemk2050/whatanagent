@@ -23,6 +23,7 @@
     aiChats: [],
     activeAiChatId: null,
     activeAiMessages: [],
+    pendingAttachments: [],
     sumCtx: { country: 'BOTH', messages: [], chatId: null, sourceLabel: 'AI Chat' },
     lastExtracted: null,
     modal: { type: null, id: null }
@@ -1041,14 +1042,119 @@
     }
   }
 
+  function fmtBytes(n) {
+    const num = Number(n) || 0;
+    if (num >= 1024 * 1024) return (num / (1024 * 1024)).toFixed(1) + ' MB';
+    if (num >= 1024) return Math.round(num / 1024) + ' KB';
+    return num + ' B';
+  }
+
+  function renderPendingAttachments() {
+    const box = $('aiChatAttachList');
+    if (!box) return;
+    if (!state.pendingAttachments.length) {
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = state.pendingAttachments.map((a, idx) => {
+      const icon = a.mimeType === 'application/pdf' || /\.pdf$/i.test(a.name) ? '📄' : '🖼️';
+      const statusHtml = a.status === 'reading'
+        ? '<span style="color:var(--warn);">reading…</span>'
+        : a.status === 'error'
+          ? `<span style="color:#fca5a5;">${esc(a.error || 'failed')}</span>`
+          : `<span style="color:#86efac;">✓ ${a.chars || (a.text || '').length} chars</span>`;
+      return `<div class="badge" style="display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border-radius:8px; font-size:12px;">
+        <span>${icon} <strong>${esc(a.name)}</strong> (${esc(fmtBytes(a.size))}) · ${statusHtml}</span>
+        <button type="button" class="btn btn-sm btn-danger" style="padding:1px 5px; font-size:10px;" data-rm-att="${idx}">✕</button>
+      </div>`;
+    }).join('');
+    box.querySelectorAll('[data-rm-att]').forEach((b) => {
+      b.onclick = () => {
+        state.pendingAttachments.splice(Number(b.dataset.rmAtt), 1);
+        renderPendingAttachments();
+      };
+    });
+  }
+
+  async function handleChatFiles(fileList) {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (!files.length) return;
+    const slots = Math.max(0, 3 - state.pendingAttachments.length);
+    if (!slots) return toast('Maximum 3 attachments per message.', true);
+
+    const chosen = files.slice(0, slots);
+    for (const file of chosen) {
+      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      const isImg = String(file.type || '').startsWith('image/');
+      if (!isPdf && !isImg) {
+        toast(`Skipped ${file.name}: only images & PDF supported.`, true);
+        continue;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        toast(`Skipped ${file.name}: larger than 10 MB.`, true);
+        continue;
+      }
+      const entry = {
+        name: file.name || (isPdf ? 'document.pdf' : 'image.png'),
+        mimeType: file.type || (isPdf ? 'application/pdf' : 'image/png'),
+        size: file.size,
+        status: 'reading',
+        text: '',
+        method: '',
+        chars: 0,
+        error: ''
+      };
+      state.pendingAttachments.push(entry);
+      renderPendingAttachments();
+
+      try {
+        const fd = new FormData();
+        fd.append('file', file, entry.name);
+        const headers = {};
+        const t = getToken();
+        if (t) headers['x-admin-token'] = t;
+        const res = await fetch(API_BASE + '/api/sea-setup/ai/read-attachment', {
+          method: 'POST',
+          headers,
+          body: fd
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          entry.status = 'error';
+          entry.error = '401 token required';
+          toast('Admin token required — click 🔑 Token first.', true);
+        } else if (!res.ok) {
+          entry.status = 'error';
+          entry.error = data.error || `HTTP ${res.status}`;
+          toast(`Could not read ${entry.name}: ${entry.error}`, true);
+        } else {
+          entry.status = 'ready';
+          entry.text = data.text || '';
+          entry.method = data.method || '';
+          entry.chars = data.chars || entry.text.length;
+          toast(`Attached ${entry.name} (read via ${data.model || data.method})`);
+        }
+      } catch (e) {
+        entry.status = 'error';
+        entry.error = e.message || 'upload failed';
+        toast(`Upload failed: ${entry.error}`, true);
+      }
+      renderPendingAttachments();
+    }
+  }
+
   function renderAiChatMessages() {
     const box = $('aiChatMessages');
     if (!box) return;
     if (!state.activeAiMessages.length) {
-      box.innerHTML = '<div class="empty">Select an AI model above and start chatting about Malaysia or Indonesia business setup. Every conversation is saved automatically.</div>';
+      box.innerHTML = '<div class="empty">Select an AI model above and start chatting about Malaysia or Indonesia business setup. You can also attach images or PDFs.</div>';
       return;
     }
-    box.innerHTML = state.activeAiMessages.map((m, i) => `
+    box.innerHTML = state.activeAiMessages.map((m, i) => {
+      const attHtml = Array.isArray(m.attachments) && m.attachments.length
+        ? `<div class="meta" style="margin:0 0 6px;">${m.attachments.map((a) => `<span class="badge">${a.mimeType === 'application/pdf' || /\.pdf$/i.test(a.name) ? '📄' : '🖼️'} ${esc(a.name)}</span>`).join('')}</div>`
+        : '';
+      return `
       <div class="msg ${m.role === 'assistant' ? 'in' : 'out'}">
         <div class="msg-head">
           <span><strong>${m.role === 'assistant' ? esc(m.model || 'AI Advisor') : 'You'}</strong>${m.cachedTokens ? ` · ${m.cachedTokens} cached` : ''}</span>
@@ -1056,9 +1162,10 @@
             <button class="btn btn-sm" data-aichat-copy="${i}">Copy</button>
           </span>
         </div>
+        ${attHtml}
         <div class="pre-text" style="margin:0;">${esc(m.text)}</div>
-      </div>
-    `).join('');
+      </div>`;
+    }).join('');
     box.querySelectorAll('[data-aichat-copy]').forEach((b) => {
       b.onclick = () => copyText(state.activeAiMessages[Number(b.dataset.aichatCopy)].text, 'Message copied');
     });
@@ -1068,6 +1175,8 @@
   function startNewAiChat() {
     state.activeAiChatId = null;
     state.activeAiMessages = [];
+    state.pendingAttachments = [];
+    renderPendingAttachments();
     if ($('aiChatTitleBar')) $('aiChatTitleBar').textContent = 'New unsaved chat — send a message to save it automatically.';
     if ($('aiChatMeta')) $('aiChatMeta').textContent = '';
     renderAiChatList();
@@ -1076,14 +1185,30 @@
   }
 
   async function sendAiChat() {
+    if (state.pendingAttachments.some((a) => a.status === 'reading')) {
+      return toast('Wait a moment — still reading attached file(s)…', true);
+    }
+    const readyAtts = state.pendingAttachments
+      .filter((a) => a.status === 'ready' && a.text)
+      .map((a) => ({ name: a.name, mimeType: a.mimeType, size: a.size, method: a.method, text: a.text }));
+
     const input = $('aiChatInput');
-    const msg = (input?.value || '').trim();
-    if (!msg) return;
+    const rawMsg = (input?.value || '').trim();
+    if (!rawMsg && !readyAtts.length) return;
+    const msg = rawMsg || `Please analyze the attached file(s) (${readyAtts.map((a) => a.name).join(', ')}) for my Malaysia & Indonesia business setup.`;
     input.value = '';
+    state.pendingAttachments = [];
+    renderPendingAttachments();
+
     const country = $('aiChatCountry')?.value || 'BOTH';
     const modelChoice = $('aiChatModel')?.value || 'auto';
 
-    state.activeAiMessages.push({ role: 'user', text: msg, timestamp: Date.now() });
+    state.activeAiMessages.push({
+      role: 'user',
+      text: msg,
+      ...(readyAtts.length ? { attachments: readyAtts } : {}),
+      timestamp: Date.now()
+    });
     renderAiChatMessages();
 
     const btn = $('btnAiChatSend');
@@ -1095,6 +1220,7 @@
         body: JSON.stringify({
           chatId: state.activeAiChatId || undefined,
           message: msg,
+          attachments: readyAtts,
           country,
           modelChoice,
           history: state.activeAiMessages.slice(-12),
@@ -1217,6 +1343,19 @@
   // Wire AI Chat & Summarize controls
   $('btnNewAiChat').onclick = startNewAiChat;
   $('btnAiChatSend').onclick = sendAiChat;
+  $('btnAiChatAttach').onclick = () => $('aiChatFileInput').click();
+  $('aiChatFileInput').onchange = (e) => {
+    handleChatFiles(e.target.files);
+    e.target.value = '';
+  };
+  $('aiChatInput').onpaste = (e) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const files = items
+      .filter((it) => it.kind === 'file' && (it.type.startsWith('image/') || it.type === 'application/pdf'))
+      .map((it) => it.getAsFile())
+      .filter(Boolean);
+    if (files.length) handleChatFiles(files);
+  };
   $('aiChatInput').onkeydown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
