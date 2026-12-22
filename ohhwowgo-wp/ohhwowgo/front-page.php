@@ -85,10 +85,6 @@ $render_slider = static function ( WP_Query $query ) {
 			wp_reset_postdata();
 			?>
 		</div>
-		<div class="ad-slider-controls">
-			<button type="button" class="ad-slider-btn" data-slide-prev aria-label="<?php esc_attr_e( 'Previous ads', 'ohhwowgo' ); ?>">←</button>
-			<button type="button" class="ad-slider-btn" data-slide-next aria-label="<?php esc_attr_e( 'Next ads', 'ohhwowgo' ); ?>">→</button>
-		</div>
 	</div>
 	<?php
 };
@@ -114,14 +110,12 @@ $render_slider = static function ( WP_Query $query ) {
 					<h1 class="home-h1"><?php esc_html_e( 'Latest listings in Oman & the UAE', 'ohhwowgo' ); ?></h1>
 					<p><?php echo esc_html( sprintf( _n( '%s live ad — free direct WhatsApp contact.', '%s live ads — free direct WhatsApp contact.', $live_count, 'ohhwowgo' ), number_format_i18n( $live_count ) ) ); ?></p>
 				</div>
-				<a class="btn btn-primary btn-sm" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
 			</div>
 			<?php $render_slider( $latest ); ?>
 			<?php owg_json_ld( owg_ld_itemlist( $latest, __( 'Newest listings', 'ohhwowgo' ) ) ); ?>
 		<?php else : ?>
 			<div class="empty">
 				<p><?php esc_html_e( 'No ads yet. Be the first to post in your city.', 'ohhwowgo' ); ?></p>
-				<a class="btn btn-primary" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
 			</div>
 		<?php endif; ?>
 	</div>
@@ -149,7 +143,6 @@ foreach ( $active_categories as $slug => $category ) :
 					<h2><a href="<?php echo esc_url( owg_category_url( $slug ) ); ?>"><?php echo esc_html( $category['name'] ); ?></a></h2>
 					<span class="cat-count-chip"><?php echo esc_html( sprintf( _n( '%s ad', '%s ads', $cat_count, 'ohhwowgo' ), number_format_i18n( $cat_count ) ) ); ?></span>
 				</div>
-				<a class="btn btn-ghost btn-sm" href="<?php echo esc_url( owg_category_url( $slug ) ); ?>"><?php esc_html_e( 'View all →', 'ohhwowgo' ); ?></a>
 			</div>
 			<?php $render_slider( $cat_query ); ?>
 		</div>
@@ -167,7 +160,6 @@ if ( $recent_grid->have_posts() ) :
 					<h2><?php esc_html_e( 'All recent listings', 'ohhwowgo' ); ?></h2>
 					<p><?php esc_html_e( 'Browse the latest ads across Oman & the UAE.', 'ohhwowgo' ); ?></p>
 				</div>
-				<a class="btn btn-ghost btn-sm" href="<?php echo esc_url( home_url( '/?s=' ) ); ?>"><?php esc_html_e( 'Browse all →', 'ohhwowgo' ); ?></a>
 			</div>
 			<div class="grid-listings">
 				<?php
@@ -259,7 +251,6 @@ if ( $recent_grid->have_posts() ) :
 				<p class="lead"><?php esc_html_e( 'Simple, direct classifieds for cars, property, phones, jobs, cosmetics and machinery. Post in a minute and chat directly on WhatsApp.', 'ohhwowgo' ); ?></p>
 
 				<div class="hero-actions">
-					<a class="btn btn-primary" href="<?php echo esc_url( owg_post_url() ); ?>"><?php esc_html_e( 'Post a free ad', 'ohhwowgo' ); ?></a>
 					<?php foreach ( owg_markets() as $slug => $market ) : ?>
 						<a class="btn btn-ghost" href="<?php echo esc_url( owg_market_url( $slug ) ); ?>"><?php echo esc_html( 'Browse ' . $market['name'] ); ?></a>
 					<?php endforeach; ?>
