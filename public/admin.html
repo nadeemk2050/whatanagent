@@ -923,6 +923,10 @@
                 <span>🗄️ Databases for Websites</span>
                 <span style="font-size:8px; padding:1px 7px; border-radius:12px; background:#0284c7; color:#fff; font-weight:bold;">NEW</span>
             </div>
+            <div class="menu-item" onclick="showSection('motorsProperty'); if (typeof loadMotorsPropertyDb === 'function') loadMotorsPropertyDb();" title="Saved motors and properties database with HTML import and white-label partner view" style="display:flex; justify-content:space-between; align-items:center; background: rgba(15, 118, 110, 0.08); border-left: 4px solid #0f766e; cursor:pointer;">
+                <span>🚗 Motors and Properties Database</span>
+                <span style="font-size:8px; padding:1px 7px; border-radius:12px; background:#0f766e; color:#fff; font-weight:bold;">DB</span>
+            </div>
             <div class="menu-item" onclick="window.location.href='/banner-studio.html'" title="Banner Studio — smart banners for your websites and campaigns" style="display:flex; justify-content:space-between; align-items:center; background: rgba(219, 39, 119, 0.08); border-left: 4px solid #db2777; cursor:pointer;">
                 <span>🎨 Banner Studio</span>
                 <span style="font-size:8px; padding:1px 7px; border-radius:12px; background:#db2777; color:#fff; font-weight:bold;">OPEN</span>
@@ -2746,6 +2750,73 @@
                 </div>
             </div>
 
+            <!-- Motors and Properties Database Section -->
+            <div id="motorsPropertySection" class="app-section">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+                    <div>
+                        <h2 style="margin:0 0 4px 0;">🚗 Motors and Properties Database</h2>
+                        <p class="subtitle" style="margin:0;">Save vehicle and property listings here to review anytime and share with partners via a clean catalog view (source website names are hidden in partner view).</p>
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button onclick="openMpImportModal()" style="padding:10px 16px; background:#0f766e; color:#fff; border:none; border-radius:9px; font-weight:700; cursor:pointer; font-size:13.5px;">📥 Import data from HTML of dubizzle</button>
+                        <button onclick="window.open('/motors-properties-catalog','_blank')" style="padding:10px 16px; background:#1e293b; color:#fff; border:none; border-radius:9px; font-weight:700; cursor:pointer; font-size:13.5px;">🔗 Open Partner View</button>
+                    </div>
+                </div>
+
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px;">
+                    <button id="mpTabAll" onclick="setMpTab('')" style="padding:8px 14px; border-radius:20px; border:1px solid #0f766e; background:#0f766e; color:#fff; font-weight:700; cursor:pointer; font-size:13px;">All (<span id="mpCountAll">0</span>)</button>
+                    <button id="mpTabMotors" onclick="setMpTab('motors')" style="padding:8px 14px; border-radius:20px; border:1px solid var(--border); background:#fff; color:#0f172a; font-weight:700; cursor:pointer; font-size:13px;">1. Motors (<span id="mpCountMotors">0</span>)</button>
+                    <button id="mpTabProperty" onclick="setMpTab('property')" style="padding:8px 14px; border-radius:20px; border:1px solid var(--border); background:#fff; color:#0f172a; font-weight:700; cursor:pointer; font-size:13px;">2. Property (<span id="mpCountProperty">0</span>)</button>
+                    <input id="mpSearchInput" type="text" placeholder="🔍 Search model, area, year, trim..." oninput="renderMpList()" style="flex:1; min-width:200px; padding:9px 12px; border:1px solid var(--border); border-radius:9px; font-size:13.5px; box-sizing:border-box;">
+                    <select id="mpSortSelect" onchange="renderMpList()" style="padding:9px 12px; border:1px solid var(--border); border-radius:9px; font-size:13.5px; background:#fff;">
+                        <option value="newest">Sort: Newest Added</option>
+                        <option value="price_asc">Price: Low to High</option>
+                        <option value="price_desc">Price: High to Low</option>
+                        <option value="year_desc">Year: Newest First</option>
+                    </select>
+                    <button onclick="loadMotorsPropertyDb()" style="padding:9px 13px; border:1px solid var(--border); background:#fff; border-radius:9px; cursor:pointer; font-weight:600; font-size:13px;">🔄</button>
+                </div>
+
+                <div id="mpStatusBar" style="display:none; padding:10px 14px; border-radius:10px; font-size:13px; font-weight:600; margin-bottom:14px;"></div>
+
+                <div id="mpGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(275px,1fr)); gap:14px;">
+                    <p class="subtitle">Loading database…</p>
+                </div>
+
+                <!-- Import Modal -->
+                <div id="mpImportModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.6); z-index:9000; align-items:center; justify-content:center; padding:16px;">
+                    <div style="background:#fff; border-radius:14px; width:100%; max-width:500px; padding:22px; box-shadow:0 20px 50px rgba(0,0,0,0.25); box-sizing:border-box;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                            <h3 style="margin:0; font-size:18px; color:#0f172a;">📥 Import data from HTML of dubizzle</h3>
+                            <button onclick="closeMpImportModal()" style="border:none; background:none; font-size:20px; cursor:pointer; color:#64748b;">✕</button>
+                        </div>
+                        <p style="margin:0 0 14px 0; font-size:13px; color:#475569;">Step 1: Which type of database is this?</p>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:18px;">
+                            <button type="button" id="mpTypeBtnMotors" onclick="selectMpImportType('motors')" style="padding:14px 12px; border-radius:11px; border:2px solid #cbd5e1; background:#f8fafc; cursor:pointer; text-align:left; transition:0.15s;">
+                                <div style="font-size:20px; margin-bottom:4px;">🚗</div>
+                                <div style="font-weight:800; font-size:14px; color:#0f172a;">1. Motors</div>
+                                <div style="font-size:11.5px; color:#64748b;">Cars, SUVs, vehicles</div>
+                            </button>
+                            <button type="button" id="mpTypeBtnProperty" onclick="selectMpImportType('property')" style="padding:14px 12px; border-radius:11px; border:2px solid #cbd5e1; background:#f8fafc; cursor:pointer; text-align:left; transition:0.15s;">
+                                <div style="font-size:20px; margin-bottom:4px;">🏢</div>
+                                <div style="font-weight:800; font-size:14px; color:#0f172a;">2. Property</div>
+                                <div style="font-size:11.5px; color:#64748b;">Apartments, villas, offices</div>
+                            </button>
+                        </div>
+
+                        <div id="mpFileStep" style="display:none;">
+                            <p style="margin:0 0 8px 0; font-size:13px; color:#475569;">Step 2: Select your saved <b>.html</b> file</p>
+                            <input id="mpHtmlFileInput" type="file" accept=".html,.htm,text/html" style="width:100%; padding:10px; border:1px dashed #94a3b8; border-radius:10px; background:#f8fafc; box-sizing:border-box; margin-bottom:12px;">
+                            <div id="mpImportError" style="display:none; color:#b91c1c; background:#fef2f2; border:1px solid #fecaca; padding:8px 10px; border-radius:8px; font-size:12.5px; margin-bottom:10px;"></div>
+                            <div style="display:flex; justify-content:flex-end; gap:8px;">
+                                <button type="button" onclick="closeMpImportModal()" style="padding:9px 14px; border:1px solid #cbd5e1; background:#fff; border-radius:8px; cursor:pointer; font-weight:600;">Cancel</button>
+                                <button type="button" id="mpSubmitImportBtn" onclick="submitMpImport()" style="padding:9px 16px; border:none; background:#0f766e; color:#fff; border-radius:8px; cursor:pointer; font-weight:700;">Import Listings</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <div id="notebookSection" class="app-section">
                 <style>@keyframes notePulse{0%,100%{opacity:1}50%{opacity:.5}}</style>
                 <h2 style="margin-bottom:5px;">📓 Note Book</h2>
@@ -4289,6 +4360,8 @@
                     if (typeof loadSeoAgent === 'function') loadSeoAgent();
                 } else if (id === 'rulebook') {
                     if (typeof loadRuleBook === 'function') loadRuleBook();
+                } else if (id === 'motorsProperty') {
+                    if (typeof loadMotorsPropertyDb === 'function') loadMotorsPropertyDb();
                 } else if (id === 'contactbook') {
                     if (typeof loadContactBook === 'function') loadContactBook();
                 } else if (id === 'leadsbook') {
@@ -18843,6 +18916,250 @@
             if (m && m.style.display !== 'none') m.style.display = 'none';
         }
     });
+})();
+</script>
+
+<script>
+(function () {
+    var mpItems = [];
+    var mpActiveTab = '';
+    var mpSelectedImportType = '';
+
+    function mpEsc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function mpToken() {
+        try { return (typeof adminToken === 'function') ? adminToken() : (localStorage.getItem('wat_admin_token') || ''); } catch (e) { return ''; }
+    }
+
+    function mpHeaders() {
+        var h = {};
+        var t = mpToken();
+        if (t) h['x-admin-token'] = t;
+        return h;
+    }
+
+    function mpShowStatus(msg, isError) {
+        var el = document.getElementById('mpStatusBar');
+        if (!el) return;
+        el.style.display = 'block';
+        el.textContent = msg;
+        el.style.background = isError ? '#fef2f2' : '#f0fdf4';
+        el.style.color = isError ? '#b91c1c' : '#166534';
+        el.style.border = isError ? '1px solid #fecaca' : '1px solid #bbf7d0';
+    }
+
+    window.loadMotorsPropertyDb = async function () {
+        var grid = document.getElementById('mpGrid');
+        if (grid) grid.innerHTML = '<p class="subtitle">Loading database…</p>';
+        try {
+            var res = await fetch('/api/motors-property', { headers: mpHeaders() });
+            if (res.status === 401) {
+                var nt = window.prompt('Admin token required.\n\nPaste your ADMIN_TOKEN:');
+                if (nt && nt.trim()) {
+                    try { localStorage.setItem('wat_admin_token', nt.trim()); } catch (e) {}
+                    res = await fetch('/api/motors-property', { headers: mpHeaders() });
+                }
+            }
+            var data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+            mpItems = Array.isArray(data.items) ? data.items : [];
+            var c = data.counts || { total: mpItems.length, motors: 0, property: 0 };
+            var elAll = document.getElementById('mpCountAll');
+            var elM = document.getElementById('mpCountMotors');
+            var elP = document.getElementById('mpCountProperty');
+            if (elAll) elAll.textContent = String(c.total || 0);
+            if (elM) elM.textContent = String(c.motors || 0);
+            if (elP) elP.textContent = String(c.property || 0);
+            window.renderMpList();
+        } catch (err) {
+            if (grid) grid.innerHTML = '<p style="color:#b91c1c; font-weight:600;">Could not load database: ' + mpEsc(err.message) + '</p>';
+        }
+    };
+
+    window.setMpTab = function (tab) {
+        mpActiveTab = tab || '';
+        var styles = [
+            ['mpTabAll', ''],
+            ['mpTabMotors', 'motors'],
+            ['mpTabProperty', 'property']
+        ];
+        styles.forEach(function (pair) {
+            var btn = document.getElementById(pair[0]);
+            if (!btn) return;
+            var active = pair[1] === mpActiveTab;
+            btn.style.background = active ? '#0f766e' : '#fff';
+            btn.style.color = active ? '#fff' : '#0f172a';
+            btn.style.borderColor = active ? '#0f766e' : 'var(--border)';
+        });
+        window.renderMpList();
+    };
+
+    window.renderMpList = function () {
+        var grid = document.getElementById('mpGrid');
+        if (!grid) return;
+        var q = String((document.getElementById('mpSearchInput') || {}).value || '').trim().toLowerCase();
+        var sort = String((document.getElementById('mpSortSelect') || {}).value || 'newest');
+
+        var list = mpItems.filter(function (item) {
+            if (mpActiveTab && item.type !== mpActiveTab) return false;
+            if (!q) return true;
+            var hay = [item.title, item.location, item.make, item.model, item.trim, item.specs, item.year, item.bedrooms, item.propertyType, item.purpose].join(' ').toLowerCase();
+            return hay.indexOf(q) !== -1;
+        });
+
+        list = list.slice();
+        if (sort === 'price_asc') list.sort(function (a, b) { return (a.priceAed || 0) - (b.priceAed || 0); });
+        else if (sort === 'price_desc') list.sort(function (a, b) { return (b.priceAed || 0) - (a.priceAed || 0); });
+        else if (sort === 'year_desc') list.sort(function (a, b) { return (b.year || 0) - (a.year || 0); });
+
+        if (!list.length) {
+            grid.innerHTML = '<div style="grid-column:1/-1; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:12px; padding:28px; text-align:center; color:#475569;">' +
+                '<div style="font-size:28px; margin-bottom:6px;">📂</div>' +
+                '<div style="font-weight:700; margin-bottom:4px;">No saved listings yet</div>' +
+                '<div style="font-size:13px;">Click <b>"Import data from HTML of dubizzle"</b> above, pick <b>1. Motors</b> or <b>2. Property</b>, and upload your saved HTML file.</div>' +
+                '</div>';
+            return;
+        }
+
+        grid.innerHTML = list.map(function (it) {
+            var img = (Array.isArray(it.images) && it.images[0]) ? it.images[0] : '';
+            var badgeBg = it.type === 'property' ? '#1d4ed8' : '#0f766e';
+            var badgeLabel = it.type === 'property' ? 'PROPERTY' : 'MOTORS';
+            var chips = [];
+            if (it.type === 'motors') {
+                if (it.year) chips.push(String(it.year));
+                if (it.kilometers) chips.push(Number(it.kilometers).toLocaleString() + ' km');
+                if (it.specs) chips.push(it.specs);
+                if (it.trim) chips.push(it.trim);
+            } else {
+                if (it.purpose) chips.push(it.purpose);
+                if (it.bedrooms) chips.push(it.bedrooms);
+                if (it.bathrooms) chips.push(it.bathrooms);
+                if (it.area) chips.push(it.area);
+                if (it.propertyType) chips.push(it.propertyType);
+            }
+            var chipHtml = chips.map(function (c) {
+                return '<span style="font-size:11.5px; padding:3px 8px; background:#f1f5f9; border-radius:6px; color:#334155; font-weight:600;">' + mpEsc(c) + '</span>';
+            }).join('');
+
+            var imgHtml = img
+                ? '<img src="' + mpEsc(img) + '" alt="' + mpEsc(it.title) + '" loading="lazy" style="width:100%; height:170px; object-fit:cover; display:block;" onerror="this.style.display=\'none\'; this.nextElementSibling.style.display=\'flex\';">' +
+                  '<div style="display:none; width:100%; height:170px; background:#e2e8f0; align-items:center; justify-content:center; color:#64748b; font-size:32px;">' + (it.type === 'property' ? '🏢' : '🚗') + '</div>'
+                : '<div style="display:flex; width:100%; height:170px; background:#e2e8f0; align-items:center; justify-content:center; color:#64748b; font-size:32px;">' + (it.type === 'property' ? '🏢' : '🚗') + '</div>';
+
+            return '<div style="background:#fff; border:1px solid var(--border); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 1px 4px rgba(0,0,0,0.04);">' +
+                '<div style="position:relative;">' + imgHtml +
+                '<span style="position:absolute; top:8px; left:8px; background:' + badgeBg + '; color:#fff; font-size:10px; font-weight:800; padding:3px 8px; border-radius:12px; letter-spacing:0.4px;">' + badgeLabel + '</span>' +
+                '</div>' +
+                '<div style="padding:12px; display:flex; flex-direction:column; gap:6px; flex:1;">' +
+                '<div style="font-size:18px; font-weight:800; color:#0f172a;">AED ' + Number(it.priceAed || 0).toLocaleString() + '</div>' +
+                '<div style="font-size:13.5px; font-weight:700; color:#1e293b; line-height:1.35;">' + mpEsc(it.title) + '</div>' +
+                (chipHtml ? '<div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:2px;">' + chipHtml + '</div>' : '') +
+                (it.location ? '<div style="font-size:12px; color:#64748b; margin-top:2px;">📍 ' + mpEsc(it.location) + '</div>' : '') +
+                '<div style="margin-top:auto; padding-top:8px; display:flex; justify-content:space-between; align-items:center; border-top:1px solid #f1f5f9;">' +
+                '<span style="font-size:11px; color:#94a3b8;">' + mpEsc(it.sellerName || 'Direct Listing') + '</span>' +
+                '<button onclick="deleteMpItem(\'' + mpEsc(it.id) + '\')" style="border:1px solid #fecaca; background:#fff; color:#b91c1c; border-radius:6px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer;">Delete</button>' +
+                '</div></div></div>';
+        }).join('');
+    };
+
+    window.deleteMpItem = async function (id) {
+        if (!window.confirm('Delete this listing from the database?')) return;
+        try {
+            var res = await fetch('/api/motors-property/' + encodeURIComponent(id), { method: 'DELETE', headers: mpHeaders() });
+            var data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+            mpShowStatus('Listing deleted.', false);
+            await window.loadMotorsPropertyDb();
+        } catch (err) {
+            mpShowStatus('Delete failed: ' + err.message, true);
+        }
+    };
+
+    window.openMpImportModal = function () {
+        mpSelectedImportType = '';
+        var m = document.getElementById('mpImportModal');
+        var step = document.getElementById('mpFileStep');
+        var err = document.getElementById('mpImportError');
+        var fi = document.getElementById('mpHtmlFileInput');
+        if (step) step.style.display = 'none';
+        if (err) { err.style.display = 'none'; err.textContent = ''; }
+        if (fi) fi.value = '';
+        ['mpTypeBtnMotors', 'mpTypeBtnProperty'].forEach(function (id) {
+            var b = document.getElementById(id);
+            if (b) { b.style.borderColor = '#cbd5e1'; b.style.background = '#f8fafc'; }
+        });
+        if (m) m.style.display = 'flex';
+    };
+
+    window.closeMpImportModal = function () {
+        var m = document.getElementById('mpImportModal');
+        if (m) m.style.display = 'none';
+    };
+
+    window.selectMpImportType = function (type) {
+        mpSelectedImportType = type;
+        var bM = document.getElementById('mpTypeBtnMotors');
+        var bP = document.getElementById('mpTypeBtnProperty');
+        if (bM) {
+            bM.style.borderColor = type === 'motors' ? '#0f766e' : '#cbd5e1';
+            bM.style.background = type === 'motors' ? '#f0fdfa' : '#f8fafc';
+        }
+        if (bP) {
+            bP.style.borderColor = type === 'property' ? '#1d4ed8' : '#cbd5e1';
+            bP.style.background = type === 'property' ? '#eff6ff' : '#f8fafc';
+        }
+        var step = document.getElementById('mpFileStep');
+        if (step) step.style.display = 'block';
+    };
+
+    window.submitMpImport = async function () {
+        var err = document.getElementById('mpImportError');
+        var fi = document.getElementById('mpHtmlFileInput');
+        var btn = document.getElementById('mpSubmitImportBtn');
+        if (err) { err.style.display = 'none'; err.textContent = ''; }
+
+        if (!mpSelectedImportType) {
+            if (err) { err.style.display = 'block'; err.textContent = 'Please select 1. Motors or 2. Property first.'; }
+            return;
+        }
+        var file = fi && fi.files && fi.files[0];
+        if (!file) {
+            if (err) { err.style.display = 'block'; err.textContent = 'Please select your saved .html file.'; }
+            return;
+        }
+
+        var fd = new FormData();
+        fd.append('type', mpSelectedImportType);
+        fd.append('file', file);
+
+        if (btn) { btn.disabled = true; btn.textContent = 'Importing…'; }
+        try {
+            var res = await fetch('/api/motors-property/import-html', {
+                method: 'POST',
+                headers: mpHeaders(),
+                body: fd
+            });
+            var data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+            window.closeMpImportModal();
+            var label = mpSelectedImportType === 'property' ? '2. Property' : '1. Motors';
+            mpShowStatus('Imported ' + data.imported + ' new ' + label + ' listing(s) (' + data.skipped + ' duplicates skipped).', false);
+            window.setMpTab(mpSelectedImportType);
+            await window.loadMotorsPropertyDb();
+        } catch (e) {
+            if (err) { err.style.display = 'block'; err.textContent = e.message; }
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Import Listings'; }
+        }
+    };
 })();
 </script>
 </body>

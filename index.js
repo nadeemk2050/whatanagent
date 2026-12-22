@@ -35,6 +35,7 @@ import { registerStorefrontSearchRoutes } from './storefrontSearch.mjs';
 import { registerBlReviewRoutes } from './blReviews.mjs';
 import { registerBannerRoutes } from './bannerApi.mjs';
 import { registerRuleBookRoutes } from './ruleBookApi.mjs';
+import { registerMotorsPropertyRoutes } from './motorsPropertyApi.mjs';
 import { registerBusinessRoutes } from './businessTankApi.mjs';
 import { registerSeaBusinessSetupRoutes } from './seaBusinessSetupApi.mjs';
 import { registerAlignRoutes } from './alignApi.mjs';
@@ -264,6 +265,7 @@ registerPricesRoutes(app, db);
 registerBannerRoutes(app, db);
 // Ã°Å¸â€œâ€“ Rule Book (app-wide rules for every AI, starting with the Roman Hindi/Urdu rule)
 registerRuleBookRoutes(app, db);
+registerMotorsPropertyRoutes(app, db);
 registerBusinessRoutes(app, db);
 // 🌏 Business Setup in Malaysia & Indonesia — enquiries, chat history, research, customers, charges, decisions & plan
 registerSeaBusinessSetupRoutes(app, db, { adminOk });
