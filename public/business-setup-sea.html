@@ -371,6 +371,7 @@
 
   <nav class="tabs" id="mainTabs">
     <button data-tab="overview" class="active">📊 Overview</button>
+    <button data-tab="aichat">🤖 AI Chat</button>
     <button data-tab="quick">✨ Quick Paste &amp; AI</button>
     <button data-tab="enquiries">💬 Enquiries &amp; Chats</button>
     <button data-tab="research">📚 Info &amp; Research</button>
@@ -435,6 +436,55 @@
             <button class="btn btn-sm" onclick="switchTab('decisions')">Open Plan →</button>
           </div>
           <div id="ovPlanProgress" style="font-size:14px;">No action plan items yet.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== AI CHAT PLATFORM ==================== -->
+    <section class="section" id="tab-aichat">
+      <div class="section-bar">
+        <h2>🤖 AI Business Setup Chat</h2>
+        <div class="actions">
+          <button class="btn btn-primary" id="btnNewAiChat">+ New Chat</button>
+        </div>
+      </div>
+      <div class="split-layout">
+        <div>
+          <div class="enq-list" id="aiChatList"></div>
+        </div>
+        <div class="card" style="display:flex; flex-direction:column;">
+          <div class="card-head" style="flex-wrap:wrap; align-items:center;">
+            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+              <label style="font-size:12px; color:var(--muted);">AI Model
+                <select id="aiChatModel" style="margin-left:4px;"></select>
+              </label>
+              <label style="font-size:12px; color:var(--muted);">Focus
+                <select id="aiChatCountry" style="margin-left:4px;">
+                  <option value="BOTH">🌏 Both (All)</option>
+                  <option value="MY">🇲🇾 Malaysia</option>
+                  <option value="ID">🇮🇩 Indonesia</option>
+                </select>
+              </label>
+            </div>
+            <div class="actions">
+              <button class="btn btn-sm" id="btnAiChatCopy">Copy Chat</button>
+              <button class="btn btn-sm btn-primary" id="btnAiChatSummarize">📝 Summarize &amp; Save</button>
+              <button class="btn btn-sm btn-danger" id="btnAiChatDelete" title="Delete current thread">Delete</button>
+            </div>
+          </div>
+          <div id="aiChatTitleBar" style="font-size:12px; color:var(--muted); margin-bottom:6px;">Start a new chat or select a saved conversation on the left.</div>
+          <div class="chat-box" id="aiChatMessages" style="min-height:340px; max-height:52vh;">
+            <div class="empty">Select an AI model above and start chatting about Malaysia or Indonesia business setup. Every conversation is saved automatically.</div>
+          </div>
+          <div class="form-grid" style="margin-top:8px;">
+            <label class="field full">Message
+              <textarea id="aiChatInput" rows="3" placeholder="Ask anything about Sdn Bhd, PT PMA, visas, taxes, banks, costs, customer strategy... (Enter to send, Shift+Enter for new line)"></textarea>
+            </label>
+          </div>
+          <div class="actions" style="justify-content:space-between;">
+            <span id="aiChatMeta" style="font-size:11px; color:var(--muted);"></span>
+            <button class="btn btn-primary" id="btnAiChatSend">Send ➤</button>
+          </div>
         </div>
       </div>
     </section>
@@ -638,6 +688,53 @@
           <button type="submit" class="btn btn-primary">Save</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Summarize & Save Chat Modal -->
+  <div class="modal-backdrop" id="summarizeModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>📝 Summarize Chat in Bullet Points &amp; Save</h3>
+        <button class="btn btn-sm" id="sumModalClose">✕</button>
+      </div>
+      <div class="form-grid">
+        <div class="field full">
+          <span>Where should this summary be saved?</span>
+          <div class="actions" id="sumCountryBtns" style="margin-top:6px;">
+            <button type="button" class="btn" data-sum-country="MY">🇲🇾 Malaysia</button>
+            <button type="button" class="btn" data-sum-country="ID">🇮🇩 Indonesia</button>
+            <button type="button" class="btn btn-primary" data-sum-country="BOTH">🌏 All (Both MY &amp; ID)</button>
+          </div>
+        </div>
+        <label class="field">Category in Info &amp; Research
+          <select id="sumCategory">
+            <option>Market Research</option>
+            <option>Company Structure</option>
+            <option>Capital &amp; Shareholding</option>
+            <option>Licensing &amp; Permits</option>
+            <option>Visa / EP / KITAS</option>
+            <option>Tax &amp; Accounting</option>
+            <option>Banking</option>
+            <option>Office &amp; Address</option>
+            <option>Other</option>
+          </select>
+        </label>
+        <label class="field">Title
+          <input id="sumTitle" placeholder="Auto-filled after generating...">
+        </label>
+        <label class="field full">Bullet Summary Preview (editable before saving)
+          <textarea id="sumPreview" rows="10" placeholder="Click 'Generate Bullet Summary' to summarize the chat into clear points..."></textarea>
+        </label>
+      </div>
+      <div id="sumMeta" style="font-size:11px; color:var(--muted); margin-top:4px;"></div>
+      <div class="actions" style="justify-content:space-between; margin-top:12px;">
+        <button type="button" class="btn" id="btnSumGenerate">✨ Generate Bullet Summary</button>
+        <div class="actions">
+          <button type="button" class="btn" id="sumModalCancel">Cancel</button>
+          <button type="button" class="btn btn-primary" id="btnSumSave" disabled>💾 Save Summary</button>
+        </div>
+      </div>
     </div>
   </div>
 

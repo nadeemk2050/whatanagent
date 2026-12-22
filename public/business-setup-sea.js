@@ -18,6 +18,11 @@
     activeEnquiryId: null,
     activeMessages: [],
     discussHistory: [],
+    aiModels: [],
+    aiChats: [],
+    activeAiChatId: null,
+    activeAiMessages: [],
+    sumCtx: { country: 'BOTH', messages: [], chatId: null, sourceLabel: 'AI Chat' },
     lastExtracted: null,
     modal: { type: null, id: null }
   };
@@ -236,7 +241,8 @@
         </div>
         <div class="actions">
           <button class="btn btn-sm" id="btnEnqCopyAll">Copy Thread</button>
-          <button class="btn btn-sm btn-primary" id="btnEnqExtract">✨ Extract Info (AI)</button>
+          <button class="btn btn-sm btn-primary" id="btnEnqSummarize">📝 Summarize &amp; Save</button>
+          <button class="btn btn-sm" id="btnEnqExtract">✨ Extract Info (AI)</button>
           <button class="btn btn-sm" id="btnEnqEdit">Edit</button>
           <button class="btn btn-sm btn-danger" id="btnEnqDel">Delete</button>
         </div>
@@ -276,6 +282,15 @@
         ...state.activeMessages.map((m) => `[${new Date(m.timestamp || Date.now()).toLocaleString()}] ${m.sender}: ${m.text}`)
       ].join('\n');
       copyText(full, 'Full chat thread copied');
+    };
+    $('btnEnqSummarize').onclick = () => {
+      if (!state.activeMessages.length) return toast('Add some messages first.', true);
+      openSummarizeModal({
+        country: enq.country || 'BOTH',
+        messages: state.activeMessages.map((m) => ({ role: m.role === 'out' ? 'user' : 'assistant', sender: m.sender, text: m.text })),
+        chatId: null,
+        sourceLabel: `Enquiry: ${enq.title}`
+      });
     };
     $('btnEnqExtract').onclick = () => {
       const transcript = state.activeMessages.map((m) => `${m.sender}: ${m.text}`).join('\n');
@@ -933,5 +948,301 @@
   $('btnDiscussSend').onclick = sendDiscuss;
   $('btnDiscussClear').onclick = () => { state.discussHistory = []; renderDiscussLog(); };
 
+  // ==================== AI CHAT PLATFORM (SELECTABLE MODELS + SAVED THREADS) ====================
+  async function loadAiModels() {
+    try {
+      const data = await api('/api/sea-setup/ai/models');
+      state.aiModels = data.models || [];
+      const sel = $('aiChatModel');
+      if (sel) {
+        sel.innerHTML = state.aiModels.map((m) =>
+          `<option value="${esc(m.id)}" ${m.id === (data.defaultId || 'qwen') ? 'selected' : ''} ${m.available ? '' : 'disabled'}>${esc(m.label)}${m.available ? '' : ' [no key]'}</option>`
+        ).join('');
+      }
+    } catch (e) {
+      const sel = $('aiChatModel');
+      if (sel) sel.innerHTML = '<option value="auto">Auto</option>';
+    }
+  }
+
+  async function loadAiChats() {
+    try {
+      const data = await api('/api/sea-setup/ai/chats');
+      state.aiChats = data.items || [];
+      renderAiChatList();
+    } catch (e) {
+      toast('Could not load AI chats: ' + e.message, true);
+    }
+  }
+
+  function renderAiChatList() {
+    const el = $('aiChatList');
+    if (!el) return;
+    if (!state.aiChats.length) {
+      el.innerHTML = '<div class="empty">No saved AI chats yet. Type a message on the right to start one.</div>';
+      return;
+    }
+    el.innerHTML = state.aiChats.map((ch) => `
+      <div class="enq-item ${ch.id === state.activeAiChatId ? 'active' : ''}" data-ai-chat-id="${esc(ch.id)}">
+        <div style="display:flex; justify-content:space-between; gap:6px;">
+          <strong style="font-size:13px;">${esc(ch.title || 'AI Chat')}</strong>
+          <span class="badge ${esc(ch.country || 'BOTH')}">${esc(countryLabel(ch.country || 'BOTH'))}</span>
+        </div>
+        <div style="font-size:11px; color:var(--muted); margin-top:3px;">
+          ${esc(ch.modelChoice || 'auto')} · ${Number(ch.messageCount || 0)} msgs
+        </div>
+        ${ch.lastMessage ? `<div style="font-size:11px; color:#b9cfd6; margin-top:3px;">${esc(ch.lastMessage.slice(0, 80))}${ch.lastMessage.length > 80 ? '…' : ''}</div>` : ''}
+      </div>
+    `).join('');
+    el.querySelectorAll('[data-ai-chat-id]').forEach((item) => {
+      item.onclick = () => selectAiChat(item.dataset.aiChatId);
+    });
+  }
+
+  async function selectAiChat(id) {
+    state.activeAiChatId = id;
+    const ch = state.aiChats.find((x) => x.id === id);
+    if (ch) {
+      if (ch.country && $('aiChatCountry')) $('aiChatCountry').value = ch.country;
+      if (ch.modelChoice && $('aiChatModel')) {
+        const opt = Array.from($('aiChatModel').options).find((o) => o.value === ch.modelChoice && !o.disabled);
+        if (opt) $('aiChatModel').value = ch.modelChoice;
+      }
+      if ($('aiChatTitleBar')) $('aiChatTitleBar').textContent = `Chat: ${ch.title} (${countryLabel(ch.country)})`;
+    }
+    renderAiChatList();
+    try {
+      const data = await api(`/api/sea-setup/ai/chats/${encodeURIComponent(id)}/messages`);
+      state.activeAiMessages = data.messages || [];
+      renderAiChatMessages();
+    } catch (e) {
+      toast('Failed to load messages: ' + e.message, true);
+    }
+  }
+
+  function renderAiChatMessages() {
+    const box = $('aiChatMessages');
+    if (!box) return;
+    if (!state.activeAiMessages.length) {
+      box.innerHTML = '<div class="empty">Select an AI model above and start chatting about Malaysia or Indonesia business setup. Every conversation is saved automatically.</div>';
+      return;
+    }
+    box.innerHTML = state.activeAiMessages.map((m, i) => `
+      <div class="msg ${m.role === 'assistant' ? 'in' : 'out'}">
+        <div class="msg-head">
+          <span><strong>${m.role === 'assistant' ? esc(m.model || 'AI Advisor') : 'You'}</strong>${m.cachedTokens ? ` · ${m.cachedTokens} cached` : ''}</span>
+          <span class="actions">
+            <button class="btn btn-sm" data-aichat-copy="${i}">Copy</button>
+          </span>
+        </div>
+        <div class="pre-text" style="margin:0;">${esc(m.text)}</div>
+      </div>
+    `).join('');
+    box.querySelectorAll('[data-aichat-copy]').forEach((b) => {
+      b.onclick = () => copyText(state.activeAiMessages[Number(b.dataset.aichatCopy)].text, 'Message copied');
+    });
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function startNewAiChat() {
+    state.activeAiChatId = null;
+    state.activeAiMessages = [];
+    if ($('aiChatTitleBar')) $('aiChatTitleBar').textContent = 'New unsaved chat — send a message to save it automatically.';
+    if ($('aiChatMeta')) $('aiChatMeta').textContent = '';
+    renderAiChatList();
+    renderAiChatMessages();
+    $('aiChatInput')?.focus();
+  }
+
+  async function sendAiChat() {
+    const input = $('aiChatInput');
+    const msg = (input?.value || '').trim();
+    if (!msg) return;
+    input.value = '';
+    const country = $('aiChatCountry')?.value || 'BOTH';
+    const modelChoice = $('aiChatModel')?.value || 'auto';
+
+    state.activeAiMessages.push({ role: 'user', text: msg, timestamp: Date.now() });
+    renderAiChatMessages();
+
+    const btn = $('btnAiChatSend');
+    btn.disabled = true;
+    btn.textContent = 'Thinking...';
+    try {
+      const res = await api('/api/sea-setup/ai/discuss', {
+        method: 'POST',
+        body: JSON.stringify({
+          chatId: state.activeAiChatId || undefined,
+          message: msg,
+          country,
+          modelChoice,
+          history: state.activeAiMessages.slice(-12),
+          persist: true
+        })
+      });
+      if (res.chatId) state.activeAiChatId = res.chatId;
+      state.activeAiMessages.push({
+        role: 'assistant',
+        text: res.reply,
+        model: res.model,
+        provider: res.provider,
+        tokensIn: res.tokensIn,
+        tokensOut: res.tokensOut,
+        cachedTokens: res.cachedTokens,
+        timestamp: Date.now()
+      });
+      renderAiChatMessages();
+      if ($('aiChatMeta')) {
+        $('aiChatMeta').textContent = `${res.model} · in ${res.tokensIn || 0} / out ${res.tokensOut || 0} / cached ${res.cachedTokens || 0}`;
+      }
+      if ($('aiChatTitleBar') && res.chat) {
+        $('aiChatTitleBar').textContent = `Chat: ${res.chat.title} (${countryLabel(country)})`;
+      }
+      await loadAiChats();
+    } catch (e) {
+      toast('AI chat failed: ' + e.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Send ➤';
+    }
+  }
+
+  // ==================== SUMMARIZE IN BULLET POINTS & SAVE MODAL ====================
+  function setSumCountry(country) {
+    state.sumCtx.country = country;
+    document.querySelectorAll('#sumCountryBtns [data-sum-country]').forEach((b) => {
+      const active = b.dataset.sumCountry === country;
+      b.classList.toggle('btn-primary', active);
+    });
+  }
+
+  function openSummarizeModal({ country = 'BOTH', messages = [], chatId = null, sourceLabel = 'AI Chat' }) {
+    state.sumCtx = { country: country || 'BOTH', messages, chatId, sourceLabel };
+    setSumCountry(state.sumCtx.country);
+    const scopeName = state.sumCtx.country === 'MY' ? 'Malaysia' : state.sumCtx.country === 'ID' ? 'Indonesia' : 'Malaysia & Indonesia';
+    $('sumTitle').value = `${sourceLabel} Summary — ${scopeName} (${new Date().toISOString().slice(0, 10)})`;
+    $('sumPreview').value = '';
+    $('sumMeta').textContent = `${messages.length} messages ready to summarize.`;
+    $('btnSumSave').disabled = true;
+    $('summarizeModal').classList.add('open');
+  }
+
+  function closeSummarizeModal() {
+    $('summarizeModal').classList.remove('open');
+  }
+
+  async function generateBulletSummary() {
+    const btn = $('btnSumGenerate');
+    btn.disabled = true;
+    btn.textContent = '⏳ Summarizing...';
+    $('sumMeta').textContent = 'Generating concise bullet points...';
+    try {
+      const res = await api('/api/sea-setup/ai/summarize-chat', {
+        method: 'POST',
+        body: JSON.stringify({
+          chatId: state.sumCtx.chatId || undefined,
+          messages: state.sumCtx.messages,
+          country: state.sumCtx.country,
+          modelChoice: $('aiChatModel')?.value || 'auto',
+          saveToResearch: false
+        })
+      });
+      $('sumPreview').value = res.summary || '';
+      $('sumMeta').textContent = `Model: ${res.model} · in ${res.tokensIn || 0} / out ${res.tokensOut || 0} / cached ${res.cachedTokens || 0}`;
+      $('btnSumSave').disabled = !$('sumPreview').value.trim();
+      toast('Summary ready — choose Malaysia, Indonesia, or All and click Save!');
+    } catch (e) {
+      $('sumMeta').textContent = 'Error: ' + e.message;
+      toast('Summarize failed: ' + e.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✨ Generate Bullet Summary';
+    }
+  }
+
+  async function saveBulletSummary() {
+    const details = $('sumPreview').value.trim();
+    if (!details) return toast('Generate or type a summary first.', true);
+    const country = state.sumCtx.country || 'BOTH';
+    const title = $('sumTitle').value.trim() || `Chat Summary (${country})`;
+    const category = $('sumCategory').value || 'Market Research';
+    const btn = $('btnSumSave');
+    btn.disabled = true;
+    try {
+      await api('/api/sea-setup/research', {
+        method: 'POST',
+        body: JSON.stringify({
+          country,
+          category,
+          title,
+          details,
+          sourceType: 'Discussion AI',
+          sourceRef: state.sumCtx.chatId ? `AI Chat #${state.sumCtx.chatId}` : state.sumCtx.sourceLabel,
+          verified: false,
+          tags: ['chat-summary', country.toLowerCase()]
+        })
+      });
+      const label = country === 'MY' ? 'Malaysia' : country === 'ID' ? 'Indonesia' : 'All (MY & ID)';
+      toast(`Summary saved to ${label} → Info & Research!`);
+      closeSummarizeModal();
+      await loadAll();
+    } catch (e) {
+      toast('Save failed: ' + e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // Wire AI Chat & Summarize controls
+  $('btnNewAiChat').onclick = startNewAiChat;
+  $('btnAiChatSend').onclick = sendAiChat;
+  $('aiChatInput').onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendAiChat();
+    }
+  };
+  $('btnAiChatCopy').onclick = () => {
+    if (!state.activeAiMessages.length) return toast('Nothing to copy yet.', true);
+    const full = state.activeAiMessages.map((m) => `${m.role === 'assistant' ? (m.model || 'AI') : 'You'}: ${m.text}`).join('\n\n');
+    copyText(full, 'AI chat copied');
+  };
+  $('btnAiChatSummarize').onclick = () => {
+    if (!state.activeAiMessages.length) return toast('Start a chat first before summarizing.', true);
+    openSummarizeModal({
+      country: $('aiChatCountry')?.value || 'BOTH',
+      messages: state.activeAiMessages,
+      chatId: state.activeAiChatId,
+      sourceLabel: 'AI Chat'
+    });
+  };
+  $('btnAiChatDelete').onclick = async () => {
+    if (!state.activeAiChatId) return startNewAiChat();
+    if (!confirm('Delete this saved AI chat thread?')) return;
+    try {
+      await api(`/api/sea-setup/ai/chats/${encodeURIComponent(state.activeAiChatId)}`, { method: 'DELETE' });
+      toast('AI chat deleted');
+      startNewAiChat();
+      await loadAiChats();
+    } catch (e) { toast(e.message, true); }
+  };
+
+  document.querySelectorAll('#sumCountryBtns [data-sum-country]').forEach((b) => {
+    b.onclick = () => {
+      setSumCountry(b.dataset.sumCountry);
+      const scopeName = b.dataset.sumCountry === 'MY' ? 'Malaysia' : b.dataset.sumCountry === 'ID' ? 'Indonesia' : 'Malaysia & Indonesia';
+      if ($('sumTitle').value.includes('Summary — ')) {
+        $('sumTitle').value = `${state.sumCtx.sourceLabel} Summary — ${scopeName} (${new Date().toISOString().slice(0, 10)})`;
+      }
+    };
+  });
+  $('sumModalClose').onclick = closeSummarizeModal;
+  $('sumModalCancel').onclick = closeSummarizeModal;
+  $('btnSumGenerate').onclick = generateBulletSummary;
+  $('btnSumSave').onclick = saveBulletSummary;
+  $('sumPreview').oninput = () => { $('btnSumSave').disabled = !$('sumPreview').value.trim(); };
+
   loadAll();
+  loadAiModels();
+  loadAiChats();
 })();

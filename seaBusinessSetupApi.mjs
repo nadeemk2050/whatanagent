@@ -10,6 +10,8 @@ import {
 import {
   QWEN_TEXT_MODEL,
   DEFAULT_TEXT_MODEL,
+  GEMINI_TEXT_MODEL,
+  GEMINI_TEXT_CHAIN,
   resolveDeepSeek,
   deepseekFetchExtras
 } from './aiProviders.mjs';
@@ -30,9 +32,11 @@ const COL = {
   decisions: 'seaSetupDecisions',
   plan: 'seaSetupPlan'
 };
+const AI_CHATS_COL = 'seaSetupAiChats';
 
 const EXTRACT_MAX_TOKENS = 1400;
 const DISCUSS_MAX_TOKENS = 1200;
+const SUMMARIZE_MAX_TOKENS = 900;
 
 const STABLE_EXTRACT_RULES = [
   'You are a careful business setup analyst for expanding a business into Malaysia and Indonesia.',
@@ -59,10 +63,20 @@ const STABLE_DISCUSS_RULES = [
   'Keep responses focused and easy to copy-paste into research notes or decisions.'
 ].join('\n');
 
+const STABLE_SUMMARIZE_RULES = [
+  'You are a concise executive note-taker for a Malaysia & Indonesia business setup project.',
+  'Summarize the provided chat conversation into clear, scannable bullet points.',
+  'Use short plain sections only when relevant: Key Facts, Costs / Fees Mentioned, Decisions / Recommendations, Open Questions, Next Action Items.',
+  'Preserve exact figures, currencies (MYR, IDR, USD, AED, PKR, SAR), company types, timelines, and contact names mentioned in the chat.',
+  'Do not invent anything that was not discussed in the chat. Keep it crisp and ready to save for future reference.'
+].join('\n');
+
 const EXTRACT_FINGERPRINT = stableFingerprint(STABLE_EXTRACT_RULES);
 const DISCUSS_FINGERPRINT = stableFingerprint(STABLE_DISCUSS_RULES);
+const SUMMARIZE_FINGERPRINT = stableFingerprint(STABLE_SUMMARIZE_RULES);
 let extractShapeLogged = false;
 let discussShapeLogged = false;
+let summarizeShapeLogged = false;
 
 const sstr = (v, max = 4000) => String(v == null ? '' : v).trim().slice(0, max);
 const snum = (v) => {
@@ -104,39 +118,111 @@ async function listCollection(db, colName, maxDocs = 300) {
   }
 }
 
-async function callSeaTextAI(db, { systemPrompt, userText, maxTokens, area, temperature = 0.25 }) {
-  const st = await getAppSettings(db);
+function buildProviderPool(st) {
   const qwenKey = st.QWEN_API_KEY || process.env.QWEN_API_KEY || st.DASHSCOPE_API_KEY || process.env.DASHSCOPE_API_KEY || '';
   const qwenBase = String(st.QWEN_BASE_URL || process.env.QWEN_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1').replace(/\/+$/, '');
   const qwenModel = QWEN_TEXT_MODEL || DEFAULT_TEXT_MODEL;
   const ds = resolveDeepSeek(st);
+  const geminiKey = st.GEMINI_API_KEY || process.env.GEMINI_API_KEY || st.geminiApiKey || '';
 
-  const candidates = [];
-  if (qwenKey) {
-    candidates.push({
+  return {
+    qwen: qwenKey ? {
       provider: 'qwen',
       base: qwenBase,
       key: qwenKey,
       model: qwenModel,
       extras: { enable_thinking: false }
-    });
-  }
-  if (ds.key) {
-    candidates.push({
+    } : null,
+    deepseek: ds.key ? {
       provider: 'deepseek',
       base: ds.base,
       key: ds.key,
       model: ds.model,
       extras: deepseekFetchExtras(ds.base)
-    });
+    } : null,
+    gemini: geminiKey ? {
+      provider: 'gemini',
+      key: geminiKey,
+      model: GEMINI_TEXT_MODEL,
+      chain: GEMINI_TEXT_CHAIN
+    } : null
+  };
+}
+
+async function callSeaTextAI(db, { systemPrompt, userText, maxTokens, area, temperature = 0.25, preferredProvider = 'auto' }) {
+  const st = await getAppSettings(db);
+  const pool = buildProviderPool(st);
+  const pref = String(preferredProvider || 'auto').toLowerCase();
+
+  // Respect user's explicit model choice first; fall back cheapest-first for text work.
+  const order = [];
+  if (pref === 'deepseek' && pool.deepseek) order.push(pool.deepseek);
+  else if (pref === 'gemini' && pool.gemini) order.push(pool.gemini);
+  else if (pref === 'qwen' && pool.qwen) order.push(pool.qwen);
+
+  for (const key of ['qwen', 'deepseek', 'gemini']) {
+    const c = pool[key];
+    if (c && !order.includes(c)) order.push(c);
   }
 
-  if (!candidates.length) {
-    throw new Error('No AI provider key configured (QWEN_API_KEY or DEEPSEEK_API_KEY).');
+  if (!order.length) {
+    throw new Error('No AI provider key configured (QWEN_API_KEY, DEEPSEEK_API_KEY, or GEMINI_API_KEY).');
   }
 
   let lastErr = null;
-  for (const c of candidates) {
+  for (const c of order) {
+    if (c.provider === 'gemini') {
+      const chain = Array.isArray(c.chain) && c.chain.length ? c.chain : [GEMINI_TEXT_MODEL];
+      for (const gm of chain) {
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gm)}:generateContent?key=${encodeURIComponent(c.key)}`;
+          const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: 'user', parts: [{ text: userText }] }],
+              generationConfig: {
+                temperature,
+                maxOutputTokens: maxTokens
+              }
+            }),
+            signal: AbortSignal.timeout(45000)
+          });
+          if (!r.ok) {
+            const errBody = await r.text().catch(() => '');
+            lastErr = new Error(`gemini (${gm}) HTTP ${r.status}: ${errBody.slice(0, 180)}`);
+            continue;
+          }
+          const data = await r.json();
+          const text = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+          const um = data?.usageMetadata || {};
+          const tokensIn = Number(um.promptTokenCount) || 0;
+          const tokensOut = Number(um.candidatesTokenCount) || 0;
+          const cachedTokens = cachedTokensFrom(data);
+
+          recordAiCall({
+            provider: 'gemini',
+            model: gm,
+            area,
+            tokensIn,
+            tokensOut,
+            cachedTokens,
+            prompt: systemPrompt.slice(0, 500) + '\n...\n' + userText.slice(0, 500),
+            response: text.slice(0, 1000)
+          });
+
+          if (text) {
+            return { text, model: gm, provider: 'gemini', tokensIn, tokensOut, cachedTokens };
+          }
+          lastErr = new Error(`gemini (${gm}) returned empty content`);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      continue;
+    }
+
     try {
       const r = await fetch(c.base + '/chat/completions', {
         method: 'POST',
@@ -575,15 +661,115 @@ export function registerSeaBusinessSetupRoutes(app, db, deps = {}) {
     }
   });
 
-  // --- AI: Discussion / advisor chat for MY & ID business setup ---
+  // --- AI: Available selectable models (imported strictly from aiProviders.mjs) ---
+  app.get('/api/sea-setup/ai/models', async (req, res) => {
+    try {
+      const st = await getAppSettings(db);
+      const pool = buildProviderPool(st);
+      const models = [
+        {
+          id: 'auto',
+          label: `Auto (Cheapest: ${QWEN_TEXT_MODEL})`,
+          provider: 'auto',
+          available: !!(pool.qwen || pool.deepseek || pool.gemini)
+        },
+        {
+          id: 'qwen',
+          label: `Qwen · ${pool.qwen ? pool.qwen.model : QWEN_TEXT_MODEL} (recommended)`,
+          provider: 'qwen',
+          available: !!pool.qwen
+        },
+        {
+          id: 'deepseek',
+          label: `DeepSeek · ${pool.deepseek ? pool.deepseek.model : resolveDeepSeek({}).model}`,
+          provider: 'deepseek',
+          available: !!pool.deepseek
+        },
+        {
+          id: 'gemini',
+          label: `Gemini · ${GEMINI_TEXT_MODEL} (alt)`,
+          provider: 'gemini',
+          available: !!pool.gemini
+        }
+      ];
+      res.json({ models, defaultId: pool.qwen ? 'qwen' : 'auto' });
+    } catch (e) {
+      res.status(500).json({ error: e.message || 'Failed to load AI models' });
+    }
+  });
+
+  // --- AI: Persistent chat threads for Business Setup ---
+  app.get('/api/sea-setup/ai/chats', async (req, res) => {
+    try {
+      const items = await listCollection(db, AI_CHATS_COL, 100);
+      res.json({ items });
+    } catch (e) {
+      res.status(500).json({ error: e.message || 'Failed to list AI chats' });
+    }
+  });
+
+  app.post('/api/sea-setup/ai/chats', async (req, res) => {
+    try {
+      const now = Date.now();
+      const payload = {
+        title: sstr(req.body?.title || 'New AI Setup Chat', 160),
+        country: normCountry(req.body?.country),
+        modelChoice: sstr(req.body?.modelChoice || 'qwen', 40).toLowerCase(),
+        messageCount: 0,
+        createdAt: now,
+        updatedAt: now
+      };
+      const ref = await addDoc(collection(db, AI_CHATS_COL), payload);
+      res.status(201).json({ id: ref.id, item: { id: ref.id, ...payload } });
+    } catch (e) {
+      res.status(500).json({ error: e.message || 'Failed to create AI chat' });
+    }
+  });
+
+  app.delete('/api/sea-setup/ai/chats/:id', async (req, res) => {
+    try {
+      const id = sstr(req.params.id, 120);
+      await deleteDoc(doc(db, AI_CHATS_COL, id));
+      res.json({ ok: true, id });
+    } catch (e) {
+      res.status(500).json({ error: e.message || 'Failed to delete AI chat' });
+    }
+  });
+
+  app.get('/api/sea-setup/ai/chats/:id/messages', async (req, res) => {
+    try {
+      const id = sstr(req.params.id, 120);
+      const q = query(collection(db, AI_CHATS_COL, id, 'messages'), orderBy('timestamp', 'asc'), limit(300));
+      const snap = await getDocs(q);
+      const messages = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      res.json({ messages });
+    } catch (e) {
+      res.status(500).json({ error: e.message || 'Failed to load chat messages' });
+    }
+  });
+
+  // --- AI: Discussion / advisor chat for MY & ID business setup (with selectable model + persistence) ---
   app.post('/api/sea-setup/ai/discuss', async (req, res) => {
     try {
       const message = sstr(req.body?.message, 6000);
       if (!message) return res.status(400).json({ error: 'Message is required.' });
       const country = normCountry(req.body?.country);
-      const history = Array.isArray(req.body?.history) ? req.body.history.slice(-10) : [];
+      const modelChoice = sstr(req.body?.modelChoice || 'auto', 40).toLowerCase();
+      let chatId = sstr(req.body?.chatId, 120);
+
+      let history = Array.isArray(req.body?.history) ? req.body.history.slice(-12) : [];
+      if (chatId) {
+        try {
+          const q = query(collection(db, AI_CHATS_COL, chatId, 'messages'), orderBy('timestamp', 'asc'), limit(30));
+          const snap = await getDocs(q);
+          if (!snap.empty) {
+            history = snap.docs.map((d) => d.data()).slice(-12);
+          }
+        } catch { /* fall back to request history */ }
+      }
+
       const historyText = history
-        .map((m) => `${m.role === 'assistant' ? 'Advisor' : 'Owner'}: ${sstr(m.text, 1000)}`)
+        .map((m) => `${m.role === 'assistant' ? 'Advisor' : 'Owner'}: ${sstr(m.text, 1200)}`)
         .join('\n');
 
       const semiBlock = `Active country focus: ${country}`;
@@ -613,10 +799,56 @@ export function registerSeaBusinessSetupRoutes(app, db, deps = {}) {
         userText: userPrompt,
         maxTokens: DISCUSS_MAX_TOKENS,
         area: 'sea_setup_discuss',
-        temperature: 0.35
+        temperature: 0.35,
+        preferredProvider: modelChoice
       });
 
+      // Persist both user & assistant messages into seaSetupAiChats when chatId is passed or auto-created
+      const now = Date.now();
+      let savedChat = null;
+      if (req.body?.persist !== false) {
+        if (!chatId) {
+          const title = message.replace(/\s+/g, ' ').slice(0, 64) || 'AI Setup Chat';
+          const ref = await addDoc(collection(db, AI_CHATS_COL), {
+            title,
+            country,
+            modelChoice,
+            messageCount: 0,
+            createdAt: now,
+            updatedAt: now
+          });
+          chatId = ref.id;
+          savedChat = { id: chatId, title, country, modelChoice };
+        }
+        await addDoc(collection(db, AI_CHATS_COL, chatId, 'messages'), {
+          role: 'user',
+          text: message,
+          country,
+          timestamp: now
+        });
+        await addDoc(collection(db, AI_CHATS_COL, chatId, 'messages'), {
+          role: 'assistant',
+          text: aiRes.text,
+          model: aiRes.model,
+          provider: aiRes.provider,
+          tokensIn: aiRes.tokensIn,
+          tokensOut: aiRes.tokensOut,
+          cachedTokens: aiRes.cachedTokens,
+          country,
+          timestamp: now + 1
+        });
+        await setDoc(doc(db, AI_CHATS_COL, chatId), {
+          updatedAt: now + 1,
+          country,
+          modelChoice,
+          lastMessage: aiRes.text.slice(0, 140),
+          messageCount: history.length + 2
+        }, { merge: true });
+      }
+
       res.json({
+        chatId: chatId || null,
+        chat: savedChat,
         reply: aiRes.text,
         model: aiRes.model,
         provider: aiRes.provider,
@@ -626,6 +858,93 @@ export function registerSeaBusinessSetupRoutes(app, db, deps = {}) {
       });
     } catch (e) {
       res.status(500).json({ error: e.message || 'AI discussion failed' });
+    }
+  });
+
+  // --- AI: Summarize a chat in bullet points (optionally save directly to MY / ID / BOTH Research) ---
+  app.post('/api/sea-setup/ai/summarize-chat', async (req, res) => {
+    try {
+      const targetCountry = normCountry(req.body?.country);
+      const modelChoice = sstr(req.body?.modelChoice || 'auto', 40).toLowerCase();
+      const chatId = sstr(req.body?.chatId, 120);
+      let transcript = sstr(req.body?.text, 16000);
+
+      if (!transcript && Array.isArray(req.body?.messages) && req.body.messages.length) {
+        transcript = req.body.messages
+          .map((m) => `${m.role === 'assistant' ? 'Advisor' : (m.sender || 'Owner')}: ${sstr(m.text, 2000)}`)
+          .join('\n\n')
+          .slice(0, 16000);
+      }
+      if (!transcript && chatId) {
+        const q = query(collection(db, AI_CHATS_COL, chatId, 'messages'), orderBy('timestamp', 'asc'), limit(200));
+        const snap = await getDocs(q);
+        transcript = snap.docs
+          .map((d) => d.data())
+          .map((m) => `${m.role === 'assistant' ? 'Advisor' : 'Owner'}: ${sstr(m.text, 2000)}`)
+          .join('\n\n')
+          .slice(0, 16000);
+      }
+      if (!transcript) return res.status(400).json({ error: 'No chat messages to summarize.' });
+
+      const semiBlock = `Target save scope: ${targetCountry === 'MY' ? 'Malaysia' : targetCountry === 'ID' ? 'Indonesia' : 'Both Malaysia & Indonesia (All)'}`;
+      const volatileBlock = `CHAT TRANSCRIPT:\n${transcript}`;
+
+      const systemPrompt = orderParts({
+        stable: [STABLE_SUMMARIZE_RULES],
+        semi: [],
+        volatile: []
+      });
+      const userPrompt = orderParts({
+        stable: [],
+        semi: [semiBlock],
+        volatile: [volatileBlock]
+      });
+
+      if (!summarizeShapeLogged) {
+        summarizeShapeLogged = true;
+        logCacheShape('sea-setup-summarize', cacheStats({ stable: [STABLE_SUMMARIZE_RULES], semi: [semiBlock], volatile: [volatileBlock] }), SUMMARIZE_FINGERPRINT);
+      }
+
+      const aiRes = await callSeaTextAI(db, {
+        systemPrompt,
+        userText: userPrompt,
+        maxTokens: SUMMARIZE_MAX_TOKENS,
+        area: 'sea_setup_summarize',
+        temperature: 0.2,
+        preferredProvider: modelChoice
+      });
+
+      let saved = null;
+      if (req.body?.saveToResearch) {
+        const now = Date.now();
+        const scopeLabel = targetCountry === 'MY' ? 'Malaysia' : targetCountry === 'ID' ? 'Indonesia' : 'Malaysia & Indonesia';
+        const title = sstr(req.body?.title || `Chat Summary — ${scopeLabel} (${new Date(now).toISOString().slice(0, 10)})`, 240);
+        const payload = sanitizeByType('research', {
+          country: targetCountry,
+          category: sstr(req.body?.category || 'Market Research', 80),
+          title,
+          details: aiRes.text,
+          sourceType: 'Discussion AI',
+          sourceRef: chatId ? `AI Chat #${chatId} (${aiRes.model})` : `AI Chat (${aiRes.model})`,
+          verified: false,
+          tags: ['chat-summary', targetCountry.toLowerCase()]
+        }, false);
+        const ref = await addDoc(collection(db, COL.research), payload);
+        saved = { id: ref.id, ...payload };
+      }
+
+      res.json({
+        summary: aiRes.text,
+        country: targetCountry,
+        model: aiRes.model,
+        provider: aiRes.provider,
+        tokensIn: aiRes.tokensIn,
+        tokensOut: aiRes.tokensOut,
+        cachedTokens: aiRes.cachedTokens,
+        saved
+      });
+    } catch (e) {
+      res.status(500).json({ error: e.message || 'Failed to summarize chat' });
     }
   });
 
