@@ -458,6 +458,13 @@ app.get(['/mail', '/mail/', '/nad-mail', '/nad-mail/'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(nadMailPage);
 });
+
+// 🌏 Business Setup in Malaysia & Indonesia — pretty URL route for the VPS.
+const businessSetupSeaPage = path.join(__dirname, 'public', 'business-setup-sea.html');
+app.get(['/business-setup-sea', '/business-setup-sea/'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(businessSetupSeaPage);
+});
 // Health probe (Railway / uptime monitors) - also reports node role + scheduler isolation state
 app.get('/healthz', (req, res) => {
   res.json({ ok: true, service: 'whatanagent', role: NODE_ROLE, staging: STAGING_MODE, dryRun: DRY_RUN, schedulers: schedulerState, uptimeSec: Math.round(process.uptime()) });
