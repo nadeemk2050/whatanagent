@@ -1,6 +1,6 @@
 // Service Worker for standalone WhatsApp Web PWA (/wa-web)
 // Strategy: cache the tiny app shell for fast launch & installability; NEVER cache /api/* or SSE.
-const CACHE_NAME = 'wa-web-pwa-v1';
+const CACHE_NAME = 'wa-web-pwa-v2';
 const SHELL = ['/wa-web', '/wa-web.html', '/wa-web.webmanifest', '/wa-web-icon.svg'];
 
 self.addEventListener('install', (event) => {

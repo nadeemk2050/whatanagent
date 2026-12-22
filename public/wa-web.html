@@ -766,6 +766,40 @@
   <div id="waToast" class="wa-toast"></div>
 
   <script>
+    // Forward /api/* to the VPS backend when opened from Firebase Hosting, and attach wat_admin_token.
+    const IS_FIREBASE_HOST = location.hostname.endsWith('.web.app') || location.hostname.endsWith('.firebaseapp.com');
+    const API_ORIGIN = IS_FIREBASE_HOST ? 'https://whatanagent.duckdns.org' : '';
+    (function installWaFetchGuard() {
+      const origFetch = window.fetch.bind(window);
+      window.fetch = function (input, init) {
+        init = Object.assign({}, init || {});
+        if (typeof input === 'string' && input.startsWith('/api/')) {
+          const isGuarded = input.startsWith('/api/wa-web') || input.startsWith('/api/boss-chat');
+          const fullUrl = API_ORIGIN + input;
+          if (isGuarded) {
+            let tok = '';
+            try { tok = localStorage.getItem('wat_admin_token') || ''; } catch (e) {}
+            init.headers = Object.assign({}, init.headers || {});
+            if (tok) init.headers['x-admin-token'] = tok;
+          }
+          return origFetch(fullUrl, init).then((res) => {
+            if (isGuarded && res.status === 401 && !installWaFetchGuard._prompted) {
+              installWaFetchGuard._prompted = true;
+              let nt = null;
+              try { nt = window.prompt('Admin token required for WhatsApp Web. Paste your ADMIN_TOKEN:'); } catch (e) {}
+              if (nt && nt.trim()) {
+                try { localStorage.setItem('wat_admin_token', nt.trim()); } catch (e) {}
+                init.headers = Object.assign({}, init.headers || {}, { 'x-admin-token': nt.trim() });
+                return origFetch(fullUrl, init);
+              }
+            }
+            return res;
+          });
+        }
+        return origFetch(input, init);
+      };
+    })();
+
     let allChats = [];
     let activeFilter = 'all';
     let currentJid = '';
