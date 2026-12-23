@@ -14076,6 +14076,7 @@
     function postsInit() {
         var sel = $('wsPostSite');
         if (!sel) return;
+        var prev = sel.value;
         var sites = ((WS.data && WS.data.sites) || []).filter(function (s) {
             return s.key && /wordpress/i.test(s.cmsPlatform || 'wordpress');
         });
@@ -14086,14 +14087,28 @@
         var wrap = $('wsMpWrap');
         if (wrap) wrap.style.display = sites.length ? 'block' : 'none';
         if (!sites.length) return;
+        var isExactOwg = function (s) {
+            return /^(www\.)?ohhwowgo\.com$/i.test(String(s.key || '').trim());
+        };
+        var exactOwg = sites.filter(isExactOwg)[0];
         if (WS.preferredPostSite && sites.some(function (s) { return s.key === WS.preferredPostSite; })) {
             sel.value = WS.preferredPostSite;
             WS.preferredPostSite = '';
-        } else if (!sel.value) {
+        } else if (prev && sites.some(function (s) { return s.key === prev; })) {
+            sel.value = prev;
+        } else if (exactOwg) {
+            sel.value = exactOwg.key;
+        } else {
             var owg = sites.filter(function (s) { return /ohhwowgo/i.test(String(s.key || '') + ' ' + String(s.url || '')); })[0];
             sel.value = (owg || sites[0]).key;
         }
-        mpSection(WS.mpSection || 'list');
+        var target = (WS.mpSection === 'add' || WS.mpSection === 'bulk') ? WS.mpSection : 'list';
+        WS.mpSection = target;
+        ['list', 'add', 'bulk'].forEach(function (n) {
+            var b = $('wsMpBtn-' + n), p = $('wsMpPane-' + n);
+            if (b) b.classList.toggle('active', n === target);
+            if (p) p.style.display = (n === target) ? 'block' : 'none';
+        });
         postSiteChanged();
     }
 
@@ -14118,6 +14133,11 @@
             postRecent();
         } catch (e) {
             $('wsPostMsg').textContent = e.message;
+            WS.mpItems = [];
+            WS.mpSummary = {};
+            mpRenderStats([], { total: 0, published: 0, drafts: 0, has_media_stats: false });
+            var rbox = $('wsPostRecent');
+            if (rbox) rbox.innerHTML = '<div class="ws-empty" style="margin-top:8px;"><div class="big">ℹ️</div><b>This website is not a marketplace site</b><div style="margin-top:6px;">' + esc(e.message) + '</div><div class="ws-hint" style="margin-top:6px;">Choose <b>ohhwowgo.com</b> in the Website dropdown above to view and manage marketplace ads.</div></div>';
         }
     }
 
