@@ -3940,7 +3940,13 @@
                                     </div>
 
                                     <div id="wsBulkPreviewWrap" style="margin-top:14px; display:none;">
-                                        <h4 style="margin:0 0 8px; font-size:13px; color:#0f172a;">Preview (<span id="wsBulkCount">0</span> rows)</h4>
+                                        <div class="ws-row" style="justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+                                            <h4 style="margin:0; font-size:13px; color:#0f172a;">Preview (<span id="wsBulkCount">0</span> rows · <span id="wsBulkSelCount" style="color:#0f766e;">0 selected</span>)</h4>
+                                            <div class="ws-row" style="gap:6px; flex-wrap:wrap;">
+                                                <button type="button" class="ws-btn sm" onclick="wshopBulkSelectAll(true)">☑ Select all</button>
+                                                <button type="button" class="ws-btn sm" onclick="wshopBulkSelectAll(false)">☐ Deselect all</button>
+                                            </div>
+                                        </div>
                                         <div id="wsBulkPreview" style="overflow:auto;"></div>
                                     </div>
 
@@ -15037,6 +15043,65 @@
         reader.readAsText(file);
     }
 
+    function bulkSyncSelection() {
+        var rows = WS.bulkRows || [];
+        var selected = WS.bulkSelected || {};
+        var count = 0;
+        for (var i = 0; i < rows.length; i++) {
+            if (selected[i]) count++;
+        }
+        var selEl = $('wsBulkSelCount');
+        if (selEl) selEl.textContent = count + ' selected';
+        var allChk = $('wsBulkSelectAll');
+        if (allChk) {
+            allChk.checked = rows.length > 0 && count === rows.length;
+            allChk.indeterminate = count > 0 && count < rows.length;
+        }
+        var btn = $('wsBulkImportBtn');
+        if (btn) {
+            btn.disabled = count === 0;
+            btn.textContent = count === 0
+                ? '📤 Import selected (0)'
+                : (count === rows.length
+                    ? '📤 Import all (' + count + ')'
+                    : '📤 Import selected (' + count + ')');
+        }
+    }
+
+    function bulkSelectAll(checked) {
+        var rows = WS.bulkRows || [];
+        var sel = {};
+        if (checked) {
+            for (var i = 0; i < rows.length; i++) sel[i] = true;
+        }
+        WS.bulkSelected = sel;
+        var box = $('wsBulkPreview');
+        if (box) {
+            box.querySelectorAll('.ws-bulk-row-chk').forEach(function (chk) {
+                chk.checked = !!checked;
+                var tr = chk.closest('tr');
+                if (tr) tr.style.background = checked ? '' : '#f8fafc';
+            });
+        }
+        bulkSyncSelection();
+    }
+
+    function bulkToggleRow(idx, checked) {
+        WS.bulkSelected = WS.bulkSelected || {};
+        if (checked) WS.bulkSelected[idx] = true;
+        else delete WS.bulkSelected[idx];
+        var box = $('wsBulkPreview');
+        if (box) {
+            var chk = box.querySelector('.ws-bulk-row-chk[data-idx="' + idx + '"]');
+            if (chk) {
+                chk.checked = !!checked;
+                var tr = chk.closest('tr');
+                if (tr) tr.style.background = checked ? '' : '#f8fafc';
+            }
+        }
+        bulkSyncSelection();
+    }
+
     function bulkPreview() {
         var msg = $('wsBulkMsg');
         var wrap = $('wsBulkPreviewWrap');
@@ -15056,16 +15121,18 @@
             msg.textContent = 'Could not parse input: ' + e.message;
             msg.style.color = '#b91c1c';
             WS.bulkRows = [];
+            WS.bulkSelected = {};
             wrap.style.display = 'none';
-            btn.disabled = true;
+            bulkSyncSelection();
             return;
         }
         msg.style.color = '';
         if (!rows.length) {
             msg.textContent = 'No rows detected. Paste a CSV with headers or a JSON array.';
             WS.bulkRows = [];
+            WS.bulkSelected = {};
             wrap.style.display = 'none';
-            btn.disabled = true;
+            bulkSyncSelection();
             return;
         }
         if (rows.length > 100) {
@@ -15073,11 +15140,17 @@
             rows = rows.slice(0, 100);
         }
         WS.bulkRows = rows;
+        var sel = {};
+        for (var i = 0; i < rows.length; i++) sel[i] = true;
+        WS.bulkSelected = sel;
         countEl.textContent = String(rows.length);
-        var h = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr><th>#</th><th>Title</th><th>Market / City</th><th>Category</th><th>Price</th><th>Owner</th><th>WhatsApp</th><th>Photos</th></tr></thead><tbody>';
+        var h = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr>' +
+            '<th style="width:38px;text-align:center;"><input type="checkbox" id="wsBulkSelectAll" checked onchange="wshopBulkSelectAll(this.checked)" title="Select / deselect all" style="width:16px;height:16px;cursor:pointer;"></th>' +
+            '<th>#</th><th>Title</th><th>Market / City</th><th>Category</th><th>Price</th><th>Owner</th><th>WhatsApp</th><th>Photos</th></tr></thead><tbody>';
         rows.forEach(function (r, idx) {
             var photoCount = Array.isArray(r.photos) ? r.photos.length : (r.photos ? String(r.photos).split(/[\s,|]+/).filter(Boolean).length : 0);
-            h += '<tr>' +
+            h += '<tr style="cursor:pointer;" onclick="if(event.target.tagName!==\'INPUT\'&&!event.target.closest(\'a\')&&!event.target.closest(\'button\')){var c=this.querySelector(\'.ws-bulk-row-chk\');if(c)wshopBulkToggleRow(' + idx + ',!c.checked);}">' +
+                '<td style="text-align:center;"><input type="checkbox" class="ws-bulk-row-chk" data-idx="' + idx + '" checked onchange="wshopBulkToggleRow(' + idx + ',this.checked)" style="width:16px;height:16px;cursor:pointer;"></td>' +
                 '<td>' + (idx + 1) + '</td>' +
                 '<td><b>' + esc(r.title || '⚠ missing') + '</b></td>' +
                 '<td>' + esc((r.market || '—') + (r.city ? ' · ' + r.city : '')) + '</td>' +
@@ -15091,20 +15164,34 @@
         h += '</tbody></table></div>';
         box.innerHTML = h;
         wrap.style.display = 'block';
-        btn.disabled = false;
+        bulkSyncSelection();
     }
 
     async function bulkImport() {
         var key = val('wsPostSite');
-        var rows = WS.bulkRows || [];
+        var allRows = WS.bulkRows || [];
+        var selected = WS.bulkSelected || {};
         if (!key) { $('wsBulkMsg').textContent = 'Select a website first.'; return; }
-        if (!rows.length) { $('wsBulkMsg').textContent = 'Preview rows before importing.'; return; }
+        if (!allRows.length) { $('wsBulkMsg').textContent = 'Preview rows before importing.'; return; }
+        var rows = [];
+        var origIndices = [];
+        for (var i = 0; i < allRows.length; i++) {
+            if (selected[i]) {
+                rows.push(allRows[i]);
+                origIndices.push(i + 1);
+            }
+        }
+        if (!rows.length) {
+            $('wsBulkMsg').style.color = '#b91c1c';
+            $('wsBulkMsg').textContent = 'Select at least 1 row to import.';
+            return;
+        }
         var btn = $('wsBulkImportBtn');
         var msg = $('wsBulkMsg');
         var resBox = $('wsBulkResult');
         btn.disabled = true;
         msg.style.color = '';
-        msg.textContent = 'Importing ' + rows.length + ' posting(s)… please wait.';
+        msg.textContent = 'Importing ' + rows.length + ' selected posting(s)… please wait.';
         resBox.innerHTML = '';
         try {
             var d = await api('/posts/bulk', {
@@ -15118,11 +15205,12 @@
                     }
                 }
             });
-            msg.textContent = 'Done: ' + d.succeeded + ' succeeded, ' + d.failed + ' failed.';
+            msg.textContent = 'Done: ' + d.succeeded + ' succeeded, ' + d.failed + ' failed (of ' + rows.length + ' selected).';
             var h = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr><th>Row</th><th>Title</th><th>Result</th><th>Links</th></tr></thead><tbody>';
-            (d.results || []).forEach(function (r) {
+            (d.results || []).forEach(function (r, idx) {
+                var rowNum = origIndices[idx] || r.index;
                 h += '<tr>' +
-                    '<td>' + esc(String(r.index)) + '</td>' +
+                    '<td>' + esc(String(rowNum)) + '</td>' +
                     '<td><b>' + esc(r.title || '—') + '</b></td>' +
                     '<td>' + (r.ok
                         ? '<span style="color:#166534;font-weight:700;">✓ ' + esc(r.status || 'published') + ' (#' + esc(String(r.id || '')) + ')</span>'
@@ -15139,7 +15227,7 @@
             msg.textContent = e.message;
             msg.style.color = '#b91c1c';
         } finally {
-            btn.disabled = false;
+            bulkSyncSelection();
         }
     }
 
@@ -15147,11 +15235,13 @@
         $('wsBulkText').value = '';
         var f = $('wsBulkFile'); if (f) f.value = '';
         WS.bulkRows = [];
+        WS.bulkSelected = {};
         $('wsBulkPreviewWrap').style.display = 'none';
         $('wsBulkPreview').innerHTML = '';
         $('wsBulkResult').innerHTML = '';
         $('wsBulkMsg').textContent = '';
-        $('wsBulkImportBtn').disabled = true;
+        var btn = $('wsBulkImportBtn');
+        if (btn) { btn.disabled = true; btn.textContent = '📤 Import bulk postings'; }
     }
 
     async function postSubmit() {
@@ -18909,6 +18999,8 @@
     window.wshopBulkTemplate = bulkTemplate;
     window.wshopBulkPreview = bulkPreview;
     window.wshopBulkImport = bulkImport;
+    window.wshopBulkSelectAll = bulkSelectAll;
+    window.wshopBulkToggleRow = bulkToggleRow;
     window.wshopBulkClear = bulkClear;
     window.wshopLoad = function () { return load(false); };
     window.wshopInspect = inspect;
