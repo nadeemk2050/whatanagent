@@ -451,7 +451,7 @@ function owg_wa_link( int $post_id ): string {
 	}
 	$text = sprintf(
 		/* translators: 1: listing title, 2: listing URL. */
-		__( 'Hello, I saw "%1$s" on OhhWowGo (%2$s) and I am interested.', 'ohhwowgo' ),
+		__( 'Hello, I saw "%1$s" on OhhWowGo (%2$s) and I am interested. Is this still available? Please reply Yes or No.', 'ohhwowgo' ),
 		get_the_title( $post_id ),
 		get_permalink( $post_id )
 	);
