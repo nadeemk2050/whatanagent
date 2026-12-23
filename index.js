@@ -277,8 +277,8 @@ registerOtAccountRoutes(app);
 // \U0001F3E2 ACCPRO DATA CENTRE — company records synced from the ACCPRO app to this VPS.
 // Storage: data/accpro/accpro.db (SQLite when node:sqlite exists, JSON fallback otherwise).
 registerAccProRoutes(app);
-// Ã°Å¸Å½Â¯ AlignTasks: name-based staff login, team unlock gate, stamped task writes
-registerAlignRoutes(app);
+// 🎯 AlignTasks: name-based staff login, team unlock gate, stamped task writes
+registerAlignRoutes(app, db);
 // 🛍️ OhhWowGo — the WordPress classifieds theme calls this server-side for AI drafts;
 // the shared secret and the provider key stay on the server, never in the browser.
 registerOhhwowgoAiRoutes(app);

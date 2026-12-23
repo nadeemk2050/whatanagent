@@ -10088,7 +10088,7 @@
                 }
             })();
             const data = await res.json().catch(() => ({}));
-            if (res.status === 503 || res.status === 502) {
+            if ((res.status === 503 || res.status === 502) && !data.error) {
                 const err = new Error('The server is restarting. Try again in a few seconds.');
                 err.status = res.status;
                 throw err;

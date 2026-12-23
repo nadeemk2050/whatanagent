@@ -34,7 +34,10 @@ import { setContact } from './contactStore.mjs';
 import { registerAlignCrmRoutes } from './alignCrm.mjs';
 import { registerAlignVesselRoutes } from './alignVessel.mjs';
 import { registerAlignContainerRoutes } from './alignContainer.mjs';
-import { GEMINI_AUDIO_CHAIN } from './aiProviders.mjs';
+import { doc as fsDoc, getDoc as fsGetDoc } from 'firebase/firestore';
+import {
+  QWEN_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, resolveDeepSeek, deepseekFetchExtras, GEMINI_AUDIO_CHAIN
+} from './aiProviders.mjs';
 import { orderParts, cacheStats, cachedTokensFrom, stableFingerprint, logCacheShape } from './promptCache.mjs';
 import { recordAiCall } from './aiTracker.mjs';
 
@@ -216,7 +219,7 @@ async function ensureBoardUser(rec) {
 }
 
 // ---------------------------------------------------------------- routes
-export function registerAlignRoutes(app) {
+export function registerAlignRoutes(app, mainDb = null) {
   const api = '/api/align';
   const guard = makeAdminGuard({ adminToken: process.env.ADMIN_TOKEN, label: 'align' });
   // These responses are per-user and change constantly; a cached 200 would show stale
@@ -1670,30 +1673,68 @@ export function registerAlignRoutes(app) {
   });
 
   // ---------------------------------------------------------------- Voice Note -> AI Task Summary
+  // 1) Audio -> transcript via waWebClient.transcribeAudioBuffer (Qwen3-ASR-Flash first, Gemini fallback)
+  // 2) Transcript -> clean actionable task JSON via Qwen (QWEN_TEXT_MODEL), with DeepSeek & Gemini fallbacks
   // Static rules sit first (prefix-cache friendly via promptCache.orderParts).
   const VOICE_TASK_STABLE_RULES = [
-    'You are AlignTasks Voice Assistant. Listen carefully to the attached voice note (may be Urdu, Hindi, Roman Urdu, English, Arabic, or a mix) and convert it into clean, actionable task(s).',
+    'You are AlignTasks Voice Assistant. Turn the speaker\'s voice transcript (may be Urdu, Hindi, Roman Urdu, English, Arabic, or a mix) into clean, actionable task(s).',
     'Rules:',
-    '1. Produce a crisp, well-written, actionable task summary with zero filler words ("um", "ek kaam karo", "please add", etc.).',
+    '1. Produce a crisp, well-written, actionable task summary with zero filler words ("um", "ek kaam karo", "please add", "acha", etc.).',
     '2. Preserve all important details exactly: names, companies, phone numbers, amounts, currencies, dates/times, container/BL/invoice/order numbers.',
-    '3. Write the task summary in clear, natural English by default unless the speaker explicitly asks to write it in Urdu or Arabic.',
+    '3. Write the task summary in clear, natural English by default unless the speaker explicitly asks to write it in Urdu or Arabic. NEVER output Devanagari/Hindi script.',
     '4. If the speaker clearly describes 2 or more separate, independent tasks, list each one cleanly in the "tasks" array (max 5). Otherwise put a single concise summary in both "summary" and "tasks" (1 item).',
     '5. If a specific due date or time is spoken, resolve it relative to the current date/time provided at the end and return "dueDate" as "YYYY-MM-DDTHH:MM" (24-hour local time); otherwise return "".',
     '6. Set "priority" to "urgent", "high", or "normal" based on tone and wording.',
     '7. If a team member name from the provided staff list is clearly assigned, return their exact name in "assigneeHint"; otherwise return "".',
     '8. Keep "notes" concise (only extra background details that do not fit in a crisp 1-2 line task summary, otherwise "").',
-    '9. Return ONLY valid JSON matching this schema: {"summary": string, "tasks": string[], "notes": string, "dueDate": string, "priority": "normal"|"high"|"urgent", "assigneeHint": string, "transcript": string}.'
+    '9. Return ONLY valid JSON matching this schema: {"summary": string, "tasks": string[], "notes": string, "dueDate": string, "priority": "normal"|"high"|"urgent", "assigneeHint": string}.'
   ].join('\n');
   let voiceTaskLastShape = '';
 
-  async function resolveGeminiKeyForAlign() {
-    const envKey = String(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
-    if (envKey) return envKey;
+  let cachedAlignAiSettings = null;
+  let cachedAlignAiSettingsAt = 0;
+  async function loadMainAiSettings() {
+    if (cachedAlignAiSettings && (Date.now() - cachedAlignAiSettingsAt) < 120000) return cachedAlignAiSettings;
+    let d = {};
     try {
-      const snap = await alignDb().doc('appData/settings').get();
-      const d = snap.exists ? (snap.data() || {}) : {};
-      return String(d.GEMINI_API_KEY || d.geminiApiKey || '').trim();
-    } catch (e) { return ''; }
+      if (mainDb) {
+        const snap = await fsGetDoc(fsDoc(mainDb, 'appData', 'settings'));
+        if (snap.exists()) d = snap.data() || {};
+      }
+    } catch (e) { /* env fallback */ }
+    cachedAlignAiSettings = d;
+    cachedAlignAiSettingsAt = Date.now();
+    return d;
+  }
+
+  function parseVoiceTaskJson(rawText, fallbackTranscript) {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(String(rawText || '').replace(/^```json\s*|\s*```$/gi, '').trim());
+    } catch (_) {
+      const cleaned = String(rawText || '').trim();
+      if (cleaned) parsed = { summary: cleaned, tasks: [cleaned], notes: '', dueDate: '', priority: 'normal', assigneeHint: '' };
+    }
+    if (!parsed) return null;
+    const summary = sstr(parsed.summary || '', 1500).trim();
+    const tasks = Array.isArray(parsed.tasks)
+      ? parsed.tasks.map(t => sstr(t, 1500).trim()).filter(Boolean).slice(0, 5)
+      : [];
+    if (!tasks.length && summary) tasks.push(summary);
+    const finalSummary = summary || tasks[0] || sstr(fallbackTranscript || '', 1500).trim();
+    if (!finalSummary) return null;
+    const dueRaw = sstr(parsed.dueDate || '', 30).trim();
+    const dueDate = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(dueRaw) ? dueRaw.slice(0, 16) : '';
+    const prioRaw = String(parsed.priority || 'normal').trim().toLowerCase();
+    const priority = (prioRaw === 'urgent' || prioRaw === 'high') ? prioRaw : 'normal';
+    return {
+      summary: finalSummary,
+      tasks: tasks.length ? tasks : [finalSummary],
+      notes: sstr(parsed.notes || '', 1000).trim(),
+      dueDate,
+      priority,
+      assigneeHint: sstr(parsed.assigneeHint || '', 80).trim()
+    };
   }
 
   app.post(api + '/voice-task', requireStaff, async (req, res) => {
@@ -1712,8 +1753,8 @@ export function registerAlignRoutes(app) {
         ? (rawMime === 'audio/m4a' || rawMime === 'audio/x-m4a' ? 'audio/mp4' : (rawMime === 'audio/mp3' ? 'audio/mpeg' : rawMime))
         : 'audio/webm';
 
-      const key = await resolveGeminiKeyForAlign();
-      if (!key) return bad(res, 'AI voice transcription is not configured on the server (missing GEMINI_API_KEY).', 503);
+      const audioBuffer = Buffer.from(rawAudio, 'base64');
+      if (!audioBuffer.length) return bad(res, 'Audio recording is empty.');
 
       const sectionKind = sstr(b.sectionKind || 'tasks_for_all', 40);
       const sectionTitle = sstr(b.sectionTitle || 'Tasks', 120);
@@ -1723,120 +1764,200 @@ export function registerAlignRoutes(app) {
       const tz = sstr(b.timezone || 'Asia/Dubai', 60);
       const nowIso = sstr(b.nowLocal || new Date().toISOString(), 60);
 
+      // Step 1: Transcribe audio using the app's proven audio engine (Qwen3-ASR-Flash first, Gemini fallback)
+      let transcript = '';
+      try {
+        const { transcribeAudioBuffer } = await import('./waWebClient.js');
+        transcript = sstr(await transcribeAudioBuffer(audioBuffer, mimeType), 4000).trim();
+      } catch (e) {
+        console.warn('[ALIGN VOICE] transcribeAudioBuffer error:', (e && e.message) || e);
+      }
+
+      const st = await loadMainAiSettings();
+      const qwenKey = String(process.env.QWEN_API_KEY || process.env.DASHSCOPE_API_KEY || st.QWEN_API_KEY || st.DASHSCOPE_API_KEY || '').trim();
+      const qwenBase = String(process.env.QWEN_BASE_URL || st.QWEN_BASE_URL || DASHSCOPE_COMPAT_BASE).replace(/\/+$/, '');
+      const ds = resolveDeepSeek(st);
+      const geminiKey = String(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || st.GEMINI_API_KEY || st.geminiApiKey || '').trim();
+
       const semiBlock = [
         `Target section: ${sectionTitle} (${sectionKind})`,
         staffNames.length ? `Team members: ${staffNames.join(', ')}` : ''
       ].filter(Boolean).join('\n');
-      const volatileBlock = `Current local date/time (${tz}): ${nowIso}\nAnalyze the attached audio and return the JSON task summary.`;
 
-      const promptParts = {
-        stable: [VOICE_TASK_STABLE_RULES],
-        semi: [semiBlock],
-        volatile: [volatileBlock]
-      };
-      const promptText = orderParts(promptParts);
-      const fp = stableFingerprint(promptParts.stable);
-      const shapeKey = fp + ':' + (staffNames.length ? 's' : 'n');
-      if (shapeKey !== voiceTaskLastShape) {
-        voiceTaskLastShape = shapeKey;
-        logCacheShape('align-voice-task', cacheStats(promptParts), fp);
+      // Step 2: If we have a transcript, summarize with Qwen -> DeepSeek -> Gemini (prefix-cache ordered)
+      if (transcript) {
+        const volatileBlock = `Current local date/time (${tz}): ${nowIso}\nVoice transcript:\n${transcript}`;
+        const promptParts = { stable: [VOICE_TASK_STABLE_RULES], semi: [semiBlock], volatile: [volatileBlock] };
+        const systemPrompt = orderParts({ stable: promptParts.stable, semi: promptParts.semi });
+        const fp = stableFingerprint(promptParts.stable);
+        const shapeKey = fp + ':' + (staffNames.length ? 's' : 'n');
+        if (shapeKey !== voiceTaskLastShape) {
+          voiceTaskLastShape = shapeKey;
+          logCacheShape('align-voice-task', cacheStats(promptParts), fp);
+        }
+
+        // 2a) Qwen (cheapest capable text engine)
+        if (qwenKey) {
+          const t0 = Date.now();
+          try {
+            const r = await fetch(qwenBase + '/chat/completions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + qwenKey },
+              body: JSON.stringify({
+                model: QWEN_TEXT_MODEL,
+                enable_thinking: false,
+                temperature: 0.2,
+                max_tokens: 500,
+                response_format: { type: 'json_object' },
+                messages: [
+                  { role: 'system', content: systemPrompt },
+                  { role: 'user', content: volatileBlock }
+                ]
+              }),
+              signal: AbortSignal.timeout(30000)
+            });
+            const j = await r.json().catch(() => ({}));
+            const rawText = String(j?.choices?.[0]?.message?.content || '').trim();
+            recordAiCall({
+              provider: 'qwen',
+              model: QWEN_TEXT_MODEL,
+              area: 'AlignTasks Voice Task',
+              status: r.ok ? 'success' : 'failed',
+              error: r.ok ? undefined : (j?.error?.message || ('HTTP ' + r.status)),
+              tokensIn: Number(j?.usage?.prompt_tokens) || 0,
+              tokensOut: Number(j?.usage?.completion_tokens) || 0,
+              cachedTokens: cachedTokensFrom(j),
+              prompt: `[voice-task:${sectionKind}] ${transcript.slice(0, 200)}`,
+              response: rawText,
+              durationMs: Date.now() - t0
+            });
+            if (r.ok && rawText) {
+              const out = parseVoiceTaskJson(rawText, transcript);
+              if (out) return res.json({ ok: true, model: QWEN_TEXT_MODEL, transcript, ...out });
+            }
+          } catch (e) {
+            console.warn('[ALIGN VOICE] Qwen summarize error:', (e && e.message) || e);
+          }
+        }
+
+        // 2b) DeepSeek fallback
+        if (ds.key) {
+          const t0 = Date.now();
+          try {
+            const r = await fetch(ds.base + '/chat/completions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + ds.key },
+              body: JSON.stringify({
+                model: ds.model,
+                ...deepseekFetchExtras(ds.base),
+                temperature: 0.2,
+                max_tokens: 500,
+                response_format: { type: 'json_object' },
+                messages: [
+                  { role: 'system', content: systemPrompt },
+                  { role: 'user', content: volatileBlock }
+                ]
+              }),
+              signal: AbortSignal.timeout(30000)
+            });
+            const j = await r.json().catch(() => ({}));
+            const rawText = String(j?.choices?.[0]?.message?.content || '').trim();
+            recordAiCall({
+              provider: 'deepseek',
+              model: ds.model,
+              area: 'AlignTasks Voice Task',
+              status: r.ok ? 'success' : 'failed',
+              error: r.ok ? undefined : (j?.error?.message || ('HTTP ' + r.status)),
+              tokensIn: Number(j?.usage?.prompt_tokens) || 0,
+              tokensOut: Number(j?.usage?.completion_tokens) || 0,
+              cachedTokens: cachedTokensFrom(j),
+              prompt: `[voice-task:${sectionKind}] ${transcript.slice(0, 200)}`,
+              response: rawText,
+              durationMs: Date.now() - t0
+            });
+            if (r.ok && rawText) {
+              const out = parseVoiceTaskJson(rawText, transcript);
+              if (out) return res.json({ ok: true, model: ds.model, transcript, ...out });
+            }
+          } catch (e) {
+            console.warn('[ALIGN VOICE] DeepSeek summarize error:', (e && e.message) || e);
+          }
+        }
+
+        // 2c) Guaranteed fallback: never lose a working transcript even if text LLM is busy
+        return res.json({
+          ok: true,
+          model: 'asr-direct',
+          summary: transcript,
+          tasks: [transcript],
+          notes: '',
+          dueDate: '',
+          priority: 'normal',
+          assigneeHint: '',
+          transcript
+        });
       }
 
-      let lastErr = '';
-      for (const model of GEMINI_AUDIO_CHAIN) {
-        const t0 = Date.now();
-        try {
-          const r = await fetch(
-            'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key),
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{
-                  role: 'user',
-                  parts: [
-                    { text: promptText },
-                    { inlineData: { mimeType, data: rawAudio } }
-                  ]
-                }],
-                generationConfig: {
-                  responseMimeType: 'application/json',
-                  temperature: 0.2,
-                  maxOutputTokens: 600
-                }
-              }),
-              signal: AbortSignal.timeout(45000)
-            }
-          );
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok) {
-            lastErr = (j && j.error && j.error.message) || ('HTTP ' + r.status);
+      // Step 3: If ASR returned empty, try direct Gemini multimodal audio-to-JSON if a Gemini key exists
+      let lastErr = 'Could not detect clear speech in the audio.';
+      if (geminiKey) {
+        const volatileBlock = `Current local date/time (${tz}): ${nowIso}\nAnalyze the attached audio and return the JSON task summary.`;
+        const promptParts = { stable: [VOICE_TASK_STABLE_RULES], semi: [semiBlock], volatile: [volatileBlock] };
+        const promptText = orderParts(promptParts);
+        for (const model of GEMINI_AUDIO_CHAIN) {
+          const t0 = Date.now();
+          try {
+            const r = await fetch(
+              'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(geminiKey),
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{
+                    role: 'user',
+                    parts: [
+                      { text: promptText },
+                      { inlineData: { mimeType, data: rawAudio } }
+                    ]
+                  }],
+                  generationConfig: {
+                    responseMimeType: 'application/json',
+                    temperature: 0.2,
+                    maxOutputTokens: 500
+                  }
+                }),
+                signal: AbortSignal.timeout(45000)
+              }
+            );
+            const j = await r.json().catch(() => ({}));
+            const rawText = String(j?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
             recordAiCall({
               provider: 'gemini',
               model,
               area: 'AlignTasks Voice Task',
-              status: 'failed',
-              error: lastErr,
+              status: r.ok ? 'success' : 'failed',
+              error: r.ok ? undefined : ((j && j.error && j.error.message) || ('HTTP ' + r.status)),
               tokensIn: Number(j?.usageMetadata?.promptTokenCount) || 0,
               tokensOut: Number(j?.usageMetadata?.candidatesTokenCount) || 0,
               cachedTokens: cachedTokensFrom(j),
+              prompt: `[voice-task-direct:${sectionKind}] ${sectionTitle}`,
+              response: rawText,
               durationMs: Date.now() - t0
             });
-            continue;
+            if (!r.ok) {
+              lastErr = (j && j.error && j.error.message) || ('HTTP ' + r.status);
+              continue;
+            }
+            const out = parseVoiceTaskJson(rawText, '');
+            if (out) return res.json({ ok: true, model, transcript: '', ...out });
+          } catch (err) {
+            lastErr = (err && err.message) || String(err);
           }
-
-          const rawText = String(j?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
-          recordAiCall({
-            provider: 'gemini',
-            model,
-            area: 'AlignTasks Voice Task',
-            tokensIn: Number(j?.usageMetadata?.promptTokenCount) || 0,
-            tokensOut: Number(j?.usageMetadata?.candidatesTokenCount) || 0,
-            cachedTokens: cachedTokensFrom(j),
-            prompt: `[voice-task:${sectionKind}] ${sectionTitle}`,
-            response: rawText,
-            durationMs: Date.now() - t0
-          });
-
-          let parsed = null;
-          try {
-            parsed = JSON.parse(rawText.replace(/^```json\s*|\s*```$/gi, '').trim());
-          } catch (_) {
-            if (rawText) parsed = { summary: rawText, tasks: [rawText], notes: '', dueDate: '', priority: 'normal', assigneeHint: '', transcript: rawText };
-          }
-          if (!parsed) { lastErr = 'Empty AI response'; continue; }
-
-          const summary = sstr(parsed.summary || '', 1500).trim();
-          const tasks = Array.isArray(parsed.tasks)
-            ? parsed.tasks.map(t => sstr(t, 1500).trim()).filter(Boolean).slice(0, 5)
-            : [];
-          if (!tasks.length && summary) tasks.push(summary);
-          const finalSummary = summary || tasks[0] || '';
-          if (!finalSummary) {
-            return bad(res, 'Could not detect any clear speech in the audio. Please try speaking closer to the mic.', 422);
-          }
-
-          const dueRaw = sstr(parsed.dueDate || '', 30).trim();
-          const dueDate = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(dueRaw) ? dueRaw.slice(0, 16) : '';
-          const prioRaw = String(parsed.priority || 'normal').trim().toLowerCase();
-          const priority = (prioRaw === 'urgent' || prioRaw === 'high') ? prioRaw : 'normal';
-
-          return res.json({
-            ok: true,
-            model,
-            summary: finalSummary,
-            tasks,
-            notes: sstr(parsed.notes || '', 1000).trim(),
-            dueDate,
-            priority,
-            assigneeHint: sstr(parsed.assigneeHint || '', 80).trim(),
-            transcript: sstr(parsed.transcript || '', 1500).trim()
-          });
-        } catch (err) {
-          lastErr = (err && err.message) || String(err);
         }
       }
-      return bad(res, 'AI could not analyze the audio right now: ' + (lastErr || 'model unavailable'), 502);
+
+      // Never return 502/503 here — AlignTasks client treats 502/503 as "server restarting"
+      return bad(res, 'Could not analyze the voice note: ' + lastErr, 422);
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message || 'Voice analysis failed' });
     }
