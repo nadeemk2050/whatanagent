@@ -3880,13 +3880,13 @@
                                 <div id="wsMpPane-bulk" style="display:none;">
                                     <div style="margin-bottom:12px;">
                                         <h3 class="ws-h3">📦 Import Bulk Postings</h3>
-                                        <p class="ws-hint" style="margin:6px 0 0; max-width:760px;">Upload a CSV or JSON file (up to 100 ads per batch) or paste rows below. Photo URLs (up to 4 separated by <code>|</code>) are automatically downloaded and attached to each listing.</p>
+                                        <p class="ws-hint" style="margin:6px 0 0; max-width:760px;">Upload a CSV, JSON, or saved <b>Dubizzle HTML</b> file (up to 100 ads per batch) or paste rows below. Photo URLs (up to 4 separated by <code>|</code>) are automatically downloaded and attached to each listing.</p>
                                     </div>
 
                                     <div class="ws-row" style="gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
                                         <div class="ws-field">
-                                            <label>Upload CSV or JSON file</label>
-                                            <input type="file" id="wsBulkFile" accept=".csv,.json,text/csv,application/json" class="ws-input" style="padding:7px 10px;" onchange="wshopBulkFileChanged(this)">
+                                            <label>Upload CSV, JSON, or HTML file</label>
+                                            <input type="file" id="wsBulkFile" accept=".csv,.json,.html,.htm,text/csv,application/json,text/html" class="ws-input" style="padding:7px 10px;" onchange="wshopBulkFileChanged(this)">
                                         </div>
                                         <div class="ws-field">
                                             <label>Default status</label>
@@ -3902,8 +3902,33 @@
                                         <button type="button" class="ws-btn" onclick="wshopBulkTemplate()">⬇ Download CSV Template</button>
                                     </div>
 
+                                    <div class="ws-card" style="padding:12px 14px; margin-bottom:12px; background:#f0fdfa; border:1px solid #99f6e4; box-shadow:none;">
+                                        <div style="font-size:12.5px; font-weight:800; color:#0f766e; margin-bottom:8px;">🌐 Fetch data from Dubizzle HTML</div>
+                                        <div class="ws-row" style="gap:10px; flex-wrap:wrap; align-items:flex-end;">
+                                            <div class="ws-field">
+                                                <label>Category</label>
+                                                <select id="wsBulkDbzType" class="ws-select">
+                                                    <option value="auto">Auto-detect</option>
+                                                    <option value="motors">Motors (Cars)</option>
+                                                    <option value="property">Property</option>
+                                                </select>
+                                            </div>
+                                            <div class="ws-field">
+                                                <label>Default WhatsApp (if missing in HTML)</label>
+                                                <input id="wsBulkDbzWa" class="ws-input" placeholder="+971501234567" style="min-width:170px;">
+                                            </div>
+                                            <div class="ws-field">
+                                                <label>Default seller name (optional)</label>
+                                                <input id="wsBulkDbzName" class="ws-input" placeholder="e.g. Dealer / Owner" style="min-width:160px;">
+                                            </div>
+                                            <button type="button" class="ws-btn dark" id="wsBulkDbzBtn" onclick="wshopBulkPickDubizzle()">📥 Fetch from Dubizzle HTML</button>
+                                            <input type="file" id="wsBulkDbzFile" accept=".html,.htm,text/html" style="display:none;" onchange="wshopBulkDubizzleChanged(this)">
+                                        </div>
+                                        <div class="ws-hint" style="margin-top:6px;">Open a Dubizzle search or listing page in Chrome, press <b>Ctrl+S</b> (Webpage, HTML Only or Complete), then upload it here to extract title, price, city/area, specs, seller name, and up to 4 photos per ad.</div>
+                                    </div>
+
                                     <div class="ws-field">
-                                        <label>Paste CSV or JSON rows</label>
+                                        <label>Paste CSV, JSON, or Dubizzle HTML</label>
                                         <textarea id="wsBulkText" class="ws-textarea" rows="7" placeholder="title,market,category,type,city,area,condition,price,price_unit,name,whatsapp,link,description,photos&#10;2022 Toyota Camry,uae,motors,sell,dubai,Al Quoz,used,78000,total,Ahmed,+971501234567,,Clean car full service history,https://example.com/photo1.jpg|https://example.com/photo2.jpg"></textarea>
                                     </div>
 
@@ -14938,13 +14963,76 @@
         return rows;
     }
 
+    function bulkIsHtml(text, filename) {
+        if (filename && /\.html?$/i.test(filename)) return true;
+        var t = String(text || '').trim().slice(0, 600);
+        return /<!doctype html|<html[\s>]|__NEXT_DATA__|dbz-images\.dubizzle/i.test(t);
+    }
+
+    function bulkPickDubizzle() {
+        var f = $('wsBulkDbzFile');
+        if (f) { f.value = ''; f.click(); }
+    }
+
+    async function bulkParseDubizzleHtml(html, filename) {
+        var msg = $('wsBulkMsg');
+        var btn = $('wsBulkDbzBtn');
+        var importBtn = $('wsBulkImportBtn');
+        msg.style.color = '';
+        msg.textContent = 'Parsing Dubizzle HTML' + (filename ? ' (' + filename + ')' : '') + '…';
+        if (btn) { btn.disabled = true; btn.textContent = 'Parsing HTML…'; }
+        if (importBtn) importBtn.disabled = true;
+        try {
+            var d = await api('/posts/parse-dubizzle-html', {
+                method: 'POST',
+                body: {
+                    html: html,
+                    type: val('wsBulkDbzType') || 'auto',
+                    default_whatsapp: val('wsBulkDbzWa') || '',
+                    default_name: val('wsBulkDbzName') || ''
+                }
+            });
+            var rows = Array.isArray(d.rows) ? d.rows : [];
+            if (!rows.length) {
+                throw new Error('No listings found in that Dubizzle HTML file.');
+            }
+            $('wsBulkText').value = JSON.stringify(rows, null, 2);
+            bulkPreview();
+            var label = d.type === 'property' ? 'Property' : 'Motors';
+            msg.style.color = '#0f766e';
+            msg.textContent = 'Fetched ' + rows.length + ' ' + label + ' listing(s) from Dubizzle HTML' +
+                (d.total_found > rows.length ? ' (first 100 of ' + d.total_found + ')' : '') +
+                ' — ' + (d.with_photos || 0) + ' with photos, ' + (d.with_phone || 0) + ' with WhatsApp. Review below then click Import bulk postings.';
+        } catch (e) {
+            msg.style.color = '#b91c1c';
+            msg.textContent = e.message;
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '📥 Fetch from Dubizzle HTML'; }
+        }
+    }
+
+    function bulkDubizzleChanged(input) {
+        var file = input && input.files && input.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+            bulkParseDubizzleHtml(String(reader.result || ''), file.name);
+        };
+        reader.readAsText(file);
+    }
+
     function bulkFileChanged(input) {
         var file = input && input.files && input.files[0];
         if (!file) return;
         var reader = new FileReader();
         reader.onload = function () {
-            $('wsBulkText').value = String(reader.result || '');
-            bulkPreview();
+            var content = String(reader.result || '');
+            if (bulkIsHtml(content, file.name)) {
+                bulkParseDubizzleHtml(content, file.name);
+            } else {
+                $('wsBulkText').value = content;
+                bulkPreview();
+            }
         };
         reader.readAsText(file);
     }
@@ -14955,10 +15043,15 @@
         var box = $('wsBulkPreview');
         var countEl = $('wsBulkCount');
         var btn = $('wsBulkImportBtn');
+        var raw = val('wsBulkText');
+        if (bulkIsHtml(raw, '')) {
+            bulkParseDubizzleHtml(raw, '');
+            return;
+        }
         msg.textContent = '';
         var rows = [];
         try {
-            rows = bulkParseText(val('wsBulkText'));
+            rows = bulkParseText(raw);
         } catch (e) {
             msg.textContent = 'Could not parse input: ' + e.message;
             msg.style.color = '#b91c1c';
@@ -18811,6 +18904,8 @@
     window.wshopMpQuickAction = mpQuickAction;
     window.wshopMpCopy = mpCopy;
     window.wshopBulkFileChanged = bulkFileChanged;
+    window.wshopBulkPickDubizzle = bulkPickDubizzle;
+    window.wshopBulkDubizzleChanged = bulkDubizzleChanged;
     window.wshopBulkTemplate = bulkTemplate;
     window.wshopBulkPreview = bulkPreview;
     window.wshopBulkImport = bulkImport;

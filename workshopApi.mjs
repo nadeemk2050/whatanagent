@@ -39,6 +39,7 @@ import { saveNames as saveAppNames, saveMany as saveManyAppNames } from './appNa
 import { orderParts, cacheStats, cachedTokensFrom, logCacheShape, stableFingerprint } from './promptCache.mjs';
 import { QWEN_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, resolveDeepSeek, deepseekFetchExtras } from './aiProviders.mjs';
 import { recordAiCall } from './aiTracker.mjs';
+import { parseDubizzleHtml } from './motorsPropertyApi.mjs';
 
 const WORKSHOP = 'websitesWorkshop';
 const SEO = 'seoAgent';
@@ -3821,6 +3822,156 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     } catch (e) {
       console.error('[WORKSHOP] list posts failed:', e.message);
       bad(res, e.message);
+    }
+  });
+
+  function inferUaeCity(locationText, htmlTitle = '') {
+    const hay = `${locationText || ''} ${htmlTitle || ''}`.toLowerCase();
+    const map = [
+      ['abu-dhabi', /\babu\s*dhabi\b/],
+      ['al-ain', /\bal\s*ain\b/],
+      ['sharjah', /\bsharjah\b/],
+      ['ajman', /\bajman\b/],
+      ['ras-al-khaimah', /\bras\s*al\s*khaimah\b|\brak\b/],
+      ['fujairah', /\bfujairah\b/],
+      ['umm-al-quwain', /\bumm\s*al\s*quwain\b|\buaq\b/],
+      ['dubai', /\bdubai\b/],
+    ];
+    for (const [slug, re] of map) {
+      if (re.test(hay)) return slug;
+    }
+    return 'dubai';
+  }
+
+  function cleanDubizzleArea(locationText) {
+    const raw = sstr(locationText, 140);
+    if (!raw) return '';
+    return raw
+      .replace(/,\s*(Dubai|Sharjah|Abu Dhabi|Ajman|Al Ain|Ras Al Khaimah|Fujairah|Umm Al Quwain)\s*$/i, '')
+      .trim()
+      .slice(0, 60);
+  }
+
+  function dedupeDubizzlePhotos(images) {
+    if (!Array.isArray(images)) return [];
+    const byBase = new Map();
+    for (const u of images) {
+      const url = sstr(u, 500);
+      if (!/^https?:\/\//i.test(url)) continue;
+      const base = url.split('?')[0];
+      const existing = byBase.get(base);
+      // Prefer full/large policy (lpv or no dpv) when the same image appears twice
+      if (!existing) {
+        byBase.set(base, url);
+      } else if (/impolicy=dpv/i.test(existing) && /impolicy=lpv/i.test(url)) {
+        byBase.set(base, url);
+      }
+    }
+    return Array.from(byBase.values()).slice(0, 4);
+  }
+
+  function buildDubizzleDescription(item, type) {
+    if (item.description && String(item.description).trim().length >= 20) {
+      return sstr(item.description, 5000);
+    }
+    const lines = [];
+    if (item.title) lines.push(item.title);
+    const details = [];
+    if (type === 'motors') {
+      if (item.make || item.model) details.push(`Vehicle: ${[item.make, item.model, item.trim].filter(Boolean).join(' ')}`);
+      if (item.year) details.push(`Year: ${item.year}`);
+      if (item.kilometers) details.push(`Mileage: ${Number(item.kilometers).toLocaleString('en-US')} km`);
+      if (item.specs) details.push(`Specs: ${item.specs}`);
+      if (item.transmission) details.push(`Transmission: ${item.transmission}`);
+      if (item.fuelType) details.push(`Fuel: ${item.fuelType}`);
+      if (item.bodyType) details.push(`Body Type: ${item.bodyType}`);
+      if (item.color) details.push(`Color: ${item.color}`);
+      if (item.interiorColor) details.push(`Interior: ${item.interiorColor}`);
+      if (item.cylinders) details.push(`Cylinders: ${item.cylinders}`);
+      if (item.horsepower) details.push(`Horsepower: ${item.horsepower}`);
+      if (item.doors) details.push(`Doors: ${item.doors}`);
+      if (item.steering) details.push(`Steering: ${item.steering}`);
+      if (item.warranty) details.push(`Warranty: ${item.warranty}`);
+      if (item.exportOnly) details.push('Note: Export only');
+    } else {
+      if (item.propertyType) details.push(`Property Type: ${item.propertyType}`);
+      if (item.purpose) details.push(`Purpose: ${item.purpose}`);
+      if (item.bedrooms) details.push(`Bedrooms: ${item.bedrooms}`);
+      if (item.bathrooms) details.push(`Bathrooms: ${item.bathrooms}`);
+      if (item.area) details.push(`Area: ${item.area}`);
+      if (item.furnished) details.push(`Furnished: ${item.furnished}`);
+      if (item.completionStatus) details.push(`Status: ${item.completionStatus}`);
+    }
+    if (item.location) details.push(`Location: ${item.location}`);
+    if (item.sellerName) details.push(`Seller: ${item.sellerName}`);
+    if (item.reference) details.push(`Ref: ${item.reference}`);
+    if (details.length) lines.push('', ...details);
+    return sstr(lines.join('\n'), 5000);
+  }
+
+  function detectDubizzleType(html, requestedType) {
+    const rt = String(requestedType || 'auto').toLowerCase();
+    if (rt === 'motors' || rt === 'property') return rt;
+    const titleMatch = String(html || '').match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const titleText = titleMatch ? titleMatch[1] : '';
+    const sample = `${titleText} ${String(html || '').slice(0, 12000)}`;
+    if (/property-for-sale|property-for-rent|apartment|villa|townhouse|penthouse|bedrooms|bathrooms|sq\s*ft/i.test(sample) && !/used cars|toyota|nissan|mercedes|bmw|ford|motors/i.test(titleText)) {
+      return 'property';
+    }
+    return 'motors';
+  }
+
+  app.post(api + '/posts/parse-dubizzle-html', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const html = typeof b.html === 'string' ? b.html : '';
+      if (!html.trim()) return bad(res, 'No HTML content received.');
+      const detectedType = detectDubizzleType(html, b.type);
+      const defaultWhatsapp = sstr(b.default_whatsapp, 40);
+      const defaultName = sstr(b.default_name, 60);
+      const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const htmlTitle = titleMatch ? titleMatch[1] : '';
+
+      const items = parseDubizzleHtml(html, detectedType);
+      if (!items.length) {
+        return bad(res, 'No listings found in that HTML file. Save the Dubizzle search/listing page as complete HTML and try again.');
+      }
+
+      const rows = items.slice(0, 100).map((it) => {
+        const isRent = detectedType === 'property' && /rent/i.test(String(it.purpose || ''));
+        const isNew = /\bbrand new\b|\b0\s*km\b|\bzero\s*km\b/i.test(String(it.title || ''));
+        return {
+          title: sstr(it.title, 120),
+          market: 'uae',
+          category: detectedType === 'property' ? 'property' : 'motors',
+          type: isRent ? 'rent' : 'sell',
+          city: inferUaeCity(it.location, htmlTitle),
+          area: cleanDubizzleArea(it.location),
+          condition: isNew ? 'new' : 'used',
+          price: it.priceAed ? String(it.priceAed) : '',
+          price_unit: isRent ? 'year' : 'total',
+          name: sstr(it.sellerName || defaultName, 60),
+          whatsapp: sstr(it.whatsapp || it.phone || defaultWhatsapp, 40),
+          link: '',
+          description: buildDubizzleDescription(it, detectedType),
+          photos: dedupeDubizzlePhotos(it.images),
+        };
+      });
+
+      const withPhotos = rows.filter((r) => r.photos.length > 0).length;
+      const withPhone = rows.filter((r) => !!r.whatsapp).length;
+      res.json({
+        ok: true,
+        type: detectedType,
+        total_found: items.length,
+        returned: rows.length,
+        with_photos: withPhotos,
+        with_phone: withPhone,
+        rows,
+      });
+    } catch (e) {
+      console.error('[WORKSHOP] parse dubizzle html failed:', e.message);
+      bad(res, 'Failed to parse HTML: ' + e.message);
     }
   });
 
