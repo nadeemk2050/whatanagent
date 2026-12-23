@@ -3886,6 +3886,134 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     }
   });
 
+  app.post(api + '/posts/update', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const id = Number(b.id) || 0;
+      if (!id) return bad(res, 'Missing listing ID.');
+      const seoSites = await readSeoSites(db);
+      const site = seoSites[key];
+      if (!site) return bad(res, 'That website is not in the register yet.');
+      if (!site.cmsUsername || !site.cmsPassword) {
+        return bad(res, 'Add the WordPress username and application password to this website first.');
+      }
+
+      const payload = {};
+      if (b.title !== undefined) payload.title = sstr(b.title, 120);
+      if (b.description !== undefined) payload.description = sstr(b.description, 5000);
+      if (b.status !== undefined) payload.status = (b.status === 'draft' || b.status === 'pending' || b.status === 'private') ? b.status : 'publish';
+      if (b.market !== undefined) payload.market = sstr(b.market, 20);
+      if (b.category !== undefined) payload.category = sstr(b.category, 40);
+      if (b.type !== undefined) payload.type = sstr(b.type, 20);
+      if (b.city !== undefined) payload.city = sstr(b.city, 60);
+      if (b.area !== undefined) payload.area = sstr(b.area, 60);
+      if (b.condition !== undefined) payload.condition = sstr(b.condition, 20);
+      if (b.price !== undefined) payload.price = sstr(b.price, 30);
+      if (b.price_unit !== undefined) payload.price_unit = sstr(b.price_unit, 10) || 'total';
+      if (b.link !== undefined) payload.link = sstr(b.link, 300);
+      if (b.name !== undefined || b.seller !== undefined) payload.name = sstr(b.name !== undefined ? b.name : b.seller, 60);
+      if (b.whatsapp !== undefined) payload.whatsapp = sstr(b.whatsapp, 40);
+      if (b.featured !== undefined) payload.featured = !!b.featured;
+      if (b.verified !== undefined) payload.verified = !!b.verified;
+      if (b.price_from !== undefined) payload.price_from = !!b.price_from;
+      if (b.negotiable !== undefined) payload.negotiable = !!b.negotiable;
+
+      const r = await wpCall(site, key, 'post', '/owg/v1/admin-listing/' + id, payload);
+      if (r.status >= 200 && r.status < 300) {
+        return res.json(Object.assign({ ok: true, id, fallback: false }, r.data || {}));
+      }
+      // Graceful fallback to standard WP REST API if the live theme has not been redeployed yet.
+      if (r.status === 404) {
+        const wpBody = {};
+        if (payload.title !== undefined) wpBody.title = payload.title;
+        if (payload.description !== undefined) wpBody.content = payload.description;
+        if (payload.status !== undefined) wpBody.status = payload.status;
+        const f = await wpCall(site, key, 'post', '/wp/v2/listing/' + id, wpBody);
+        if (f.status >= 200 && f.status < 300) {
+          return res.json({
+            ok: true,
+            id,
+            status: f.data && f.data.status,
+            view_url: f.data && f.data.link,
+            fallback: true,
+            note: 'Updated title/description/status via WordPress REST. Deploy latest inc/rest.php for full custom-field editing.',
+          });
+        }
+        const fmsg = (f.data && (f.data.message || f.data.error)) || ('WordPress returned HTTP ' + f.status);
+        return bad(res, fmsg);
+      }
+      const msg = (r.data && (r.data.message || r.data.error)) || ('WordPress returned HTTP ' + r.status);
+      bad(res, msg);
+    } catch (e) {
+      console.error('[WORKSHOP] update post failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  app.post(api + '/posts/action', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const id = Number(b.id) || 0;
+      const action = sstr(b.action, 30).toLowerCase();
+      const reason = sstr(b.reason, 300);
+      const allowed = ['delete', 'hide', 'suspend', 'publish', 'restore', 'unhide', 'feature', 'unfeature', 'verify', 'unverify'];
+      if (!id) return bad(res, 'Missing listing ID.');
+      if (!allowed.includes(action)) return bad(res, 'Unsupported action.');
+
+      const needsPassword = action === 'delete' || action === 'hide' || action === 'suspend';
+      if (needsPassword) {
+        const expected = String(process.env.MP_ACTION_PASSWORD || 'abcd');
+        const provided = String(b.password || '');
+        if (provided !== expected) {
+          return res.status(403).json({ ok: false, error: 'Incorrect password. Action cancelled.' });
+        }
+      }
+
+      const seoSites = await readSeoSites(db);
+      const site = seoSites[key];
+      if (!site) return bad(res, 'That website is not in the register yet.');
+      if (!site.cmsUsername || !site.cmsPassword) {
+        return bad(res, 'Add the WordPress username and application password to this website first.');
+      }
+
+      const r = await wpCall(site, key, 'post', '/owg/v1/admin-listing/' + id + '/action', { action, reason });
+      if (r.status >= 200 && r.status < 300) {
+        return res.json(Object.assign({ ok: true, id, action, fallback: false }, r.data || {}));
+      }
+      // Graceful fallback to standard WP REST API if the live theme has not been redeployed yet.
+      if (r.status === 404) {
+        if (action === 'delete') {
+          const f = await wpCall(site, key, 'delete', '/wp/v2/listing/' + id);
+          if (f.status >= 200 && f.status < 300) return res.json({ ok: true, id, action: 'delete', status: 'trash', fallback: true });
+          const fmsg = (f.data && (f.data.message || f.data.error)) || ('WordPress returned HTTP ' + f.status);
+          return bad(res, fmsg);
+        }
+        if (action === 'hide' || action === 'suspend') {
+          const f = await wpCall(site, key, 'post', '/wp/v2/listing/' + id, { status: 'draft' });
+          if (f.status >= 200 && f.status < 300) {
+            return res.json({ ok: true, id, action, status: 'draft', fallback: true, note: 'Listing moved to Draft (hidden from public). Deploy latest inc/rest.php to keep the dedicated ' + action + ' tag.' });
+          }
+          const fmsg = (f.data && (f.data.message || f.data.error)) || ('WordPress returned HTTP ' + f.status);
+          return bad(res, fmsg);
+        }
+        if (action === 'publish' || action === 'restore' || action === 'unhide') {
+          const f = await wpCall(site, key, 'post', '/wp/v2/listing/' + id, { status: 'publish' });
+          if (f.status >= 200 && f.status < 300) return res.json({ ok: true, id, action: 'publish', status: 'publish', fallback: true });
+          const fmsg = (f.data && (f.data.message || f.data.error)) || ('WordPress returned HTTP ' + f.status);
+          return bad(res, fmsg);
+        }
+        return bad(res, 'Deploy the latest OhhWowGo theme (inc/rest.php) to use ' + action + '.');
+      }
+      const msg = (r.data && (r.data.message || r.data.error)) || ('WordPress returned HTTP ' + r.status);
+      bad(res, msg);
+    } catch (e) {
+      console.error('[WORKSHOP] post action failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
   // ---------------------------------------------------------------------------
   // 👥 Customers Data & Interaction (Shopify + manual customers per site)
   // ---------------------------------------------------------------------------

@@ -141,6 +141,30 @@ function owg_register_rest_routes(): void {
 			},
 		)
 	);
+
+	register_rest_route(
+		'owg/v1',
+		'/admin-listing/(?P<id>\d+)',
+		array(
+			'methods'             => 'POST',
+			'callback'            => 'owg_rest_admin_listing_update',
+			'permission_callback' => static function () {
+				return current_user_can( 'edit_posts' );
+			},
+		)
+	);
+
+	register_rest_route(
+		'owg/v1',
+		'/admin-listing/(?P<id>\d+)/action',
+		array(
+			'methods'             => 'POST',
+			'callback'            => 'owg_rest_admin_listing_action',
+			'permission_callback' => static function () {
+				return current_user_can( 'edit_posts' );
+			},
+		)
+	);
 }
 
 /**
@@ -749,9 +773,16 @@ function owg_rest_admin_listings( ?WP_REST_Request $request = null ): WP_REST_Re
 			'images_count'  => $images_count,
 			'storage_bytes' => $storage_bytes,
 			'storage_human' => size_format( $storage_bytes, 1 ),
-			'source'        => (string) get_post_meta( $id, '_owg_source', true ),
-			'featured'      => (bool) get_post_meta( $id, '_owg_featured', true ),
-			'verified'      => (bool) get_post_meta( $id, '_owg_verified', true ),
+			'source'           => (string) get_post_meta( $id, '_owg_source', true ),
+			'description'      => (string) $post->post_content,
+			'price_unit'       => (string) get_post_meta( $id, '_owg_price_unit', true ),
+			'price_from'       => (bool) get_post_meta( $id, '_owg_price_from', true ),
+			'negotiable'       => (bool) get_post_meta( $id, '_owg_negotiable', true ),
+			'hidden'           => (bool) get_post_meta( $id, '_owg_hidden', true ),
+			'suspended'        => (bool) get_post_meta( $id, '_owg_suspended', true ),
+			'suspended_reason' => (string) get_post_meta( $id, '_owg_suspended_reason', true ),
+			'featured'         => (bool) get_post_meta( $id, '_owg_featured', true ),
+			'verified'         => (bool) get_post_meta( $id, '_owg_verified', true ),
 		);
 	}
 
@@ -766,6 +797,152 @@ function owg_rest_admin_listings( ?WP_REST_Request $request = null ): WP_REST_Re
 		),
 		200
 	);
+}
+
+/**
+ * Update an existing listing from the Websites Workshop Edit modal.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
+function owg_rest_admin_listing_update( WP_REST_Request $request ) {
+	$post_id = (int) $request->get_param( 'id' );
+	$post    = get_post( $post_id );
+	if ( ! $post || 'listing' !== $post->post_type ) {
+		return new WP_Error( 'owg_not_found', 'Listing not found.', array( 'status' => 404 ) );
+	}
+
+	$update = array( 'ID' => $post_id );
+	if ( $request->has_param( 'title' ) ) {
+		$title = sanitize_text_field( (string) $request->get_param( 'title' ) );
+		if ( strlen( $title ) < 2 ) {
+			return new WP_Error( 'owg_title', 'Title is required.', array( 'status' => 400 ) );
+		}
+		$update['post_title'] = $title;
+	}
+	if ( $request->has_param( 'description' ) ) {
+		$update['post_content'] = sanitize_textarea_field( (string) $request->get_param( 'description' ) );
+	}
+	if ( $request->has_param( 'status' ) ) {
+		$status = sanitize_key( (string) $request->get_param( 'status' ) );
+		if ( in_array( $status, array( 'publish', 'draft', 'pending', 'private' ), true ) ) {
+			$update['post_status'] = $status;
+		}
+	}
+	wp_update_post( $update );
+
+	$meta_text = array(
+		'price'      => '_owg_price',
+		'price_unit' => '_owg_price_unit',
+		'area'       => '_owg_area',
+		'condition'  => '_owg_condition',
+		'link'       => '_owg_link',
+		'name'       => '_owg_seller_name',
+		'seller'     => '_owg_seller_name',
+		'whatsapp'   => '_owg_whatsapp',
+		'type'       => '_owg_type',
+	);
+	foreach ( $meta_text as $param => $meta_key ) {
+		if ( $request->has_param( $param ) ) {
+			$val = ( 'link' === $param )
+				? owg_normalise_link( (string) $request->get_param( $param ) )
+				: sanitize_text_field( (string) $request->get_param( $param ) );
+			update_post_meta( $post_id, $meta_key, $val );
+		}
+	}
+
+	if ( $request->has_param( 'market' ) && taxonomy_exists( 'market' ) ) {
+		wp_set_object_terms( $post_id, sanitize_key( (string) $request->get_param( 'market' ) ), 'market' );
+	}
+	if ( $request->has_param( 'category' ) && taxonomy_exists( 'listing_category' ) ) {
+		wp_set_object_terms( $post_id, sanitize_key( (string) $request->get_param( 'category' ) ), 'listing_category' );
+	}
+	if ( $request->has_param( 'city' ) && taxonomy_exists( 'listing_city' ) ) {
+		wp_set_object_terms( $post_id, sanitize_key( (string) $request->get_param( 'city' ) ), 'listing_city' );
+	}
+
+	foreach ( array( 'featured' => '_owg_featured', 'verified' => '_owg_verified', 'price_from' => '_owg_price_from', 'negotiable' => '_owg_negotiable' ) as $flag => $meta_key ) {
+		if ( $request->has_param( $flag ) ) {
+			update_post_meta( $post_id, $meta_key, $request->get_param( $flag ) ? '1' : '' );
+		}
+	}
+
+	return new WP_REST_Response(
+		array(
+			'ok'       => true,
+			'id'       => $post_id,
+			'status'   => get_post_status( $post_id ),
+			'view_url' => get_permalink( $post_id ),
+			'edit_url' => get_edit_post_link( $post_id, 'raw' ),
+		),
+		200
+	);
+}
+
+/**
+ * Perform a moderation action on a listing (delete/hide/suspend/publish/feature/verify).
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
+function owg_rest_admin_listing_action( WP_REST_Request $request ) {
+	$post_id = (int) $request->get_param( 'id' );
+	$post    = get_post( $post_id );
+	if ( ! $post || 'listing' !== $post->post_type ) {
+		return new WP_Error( 'owg_not_found', 'Listing not found.', array( 'status' => 404 ) );
+	}
+
+	$action = sanitize_key( (string) $request->get_param( 'action' ) );
+	$reason = sanitize_text_field( (string) $request->get_param( 'reason' ) );
+
+	if ( 'delete' === $action ) {
+		$deleted = wp_trash_post( $post_id );
+		if ( ! $deleted ) {
+			return new WP_Error( 'owg_delete_failed', 'Could not move listing to trash.', array( 'status' => 500 ) );
+		}
+		return new WP_REST_Response( array( 'ok' => true, 'id' => $post_id, 'action' => 'delete', 'status' => 'trash' ), 200 );
+	}
+	if ( 'hide' === $action ) {
+		wp_update_post( array( 'ID' => $post_id, 'post_status' => 'draft' ) );
+		update_post_meta( $post_id, '_owg_hidden', '1' );
+		delete_post_meta( $post_id, '_owg_suspended' );
+		return new WP_REST_Response( array( 'ok' => true, 'id' => $post_id, 'action' => 'hide', 'status' => 'draft' ), 200 );
+	}
+	if ( 'suspend' === $action ) {
+		wp_update_post( array( 'ID' => $post_id, 'post_status' => 'draft' ) );
+		update_post_meta( $post_id, '_owg_suspended', '1' );
+		delete_post_meta( $post_id, '_owg_hidden' );
+		if ( '' !== $reason ) {
+			update_post_meta( $post_id, '_owg_suspended_reason', $reason );
+		}
+		update_post_meta( $post_id, '_owg_suspended_at', wp_date( 'c' ) );
+		return new WP_REST_Response( array( 'ok' => true, 'id' => $post_id, 'action' => 'suspend', 'status' => 'draft' ), 200 );
+	}
+	if ( 'publish' === $action || 'restore' === $action || 'unhide' === $action ) {
+		wp_update_post( array( 'ID' => $post_id, 'post_status' => 'publish' ) );
+		delete_post_meta( $post_id, '_owg_hidden' );
+		delete_post_meta( $post_id, '_owg_suspended' );
+		delete_post_meta( $post_id, '_owg_suspended_reason' );
+		return new WP_REST_Response( array( 'ok' => true, 'id' => $post_id, 'action' => 'publish', 'status' => 'publish' ), 200 );
+	}
+	if ( 'feature' === $action ) {
+		update_post_meta( $post_id, '_owg_featured', '1' );
+		return new WP_REST_Response( array( 'ok' => true, 'id' => $post_id, 'action' => 'feature', 'featured' => true ), 200 );
+	}
+	if ( 'unfeature' === $action ) {
+		update_post_meta( $post_id, '_owg_featured', '' );
+		return new WP_REST_Response( array( 'ok' => true, 'id' => $post_id, 'action' => 'unfeature', 'featured' => false ), 200 );
+	}
+	if ( 'verify' === $action ) {
+		update_post_meta( $post_id, '_owg_verified', '1' );
+		return new WP_REST_Response( array( 'ok' => true, 'id' => $post_id, 'action' => 'verify', 'verified' => true ), 200 );
+	}
+	if ( 'unverify' === $action ) {
+		update_post_meta( $post_id, '_owg_verified', '' );
+		return new WP_REST_Response( array( 'ok' => true, 'id' => $post_id, 'action' => 'unverify', 'verified' => false ), 200 );
+	}
+
+	return new WP_Error( 'owg_bad_action', 'Unsupported listing action.', array( 'status' => 400 ) );
 }
 function owg_rest_status(): WP_REST_Response {
 	$demo = new WP_Query(

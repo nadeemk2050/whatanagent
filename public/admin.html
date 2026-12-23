@@ -14458,7 +14458,8 @@
             box.innerHTML = '<p class="ws-hint">No matching postings found on this website.</p>';
             return;
         }
-        var h = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr>' +
+        var h = '<p class="ws-hint" style="margin:0 0 8px;">Tip: <b>Long-press</b> (or right-click / click <b>⋮</b>) any posting row to Edit, Delete, Hide, Suspend, Feature, Verify, or Copy.</p>';
+        h += '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr>' +
             '<th>Web Serial No.</th>' +
             '<th>Date Added</th>' +
             '<th>Name of Product</th>' +
@@ -14475,29 +14476,330 @@
                 ? (waDigits ? '<a href="https://wa.me/' + esc(waDigits) + '" target="_blank" rel="noopener">' + esc(waRaw) + '</a>' : esc(waRaw))
                 : '—';
             var dateStr = String(p.date || '').replace('T', ' ').slice(0, 16) || '—';
-            var statusBadge = p.status === 'publish'
-                ? '<span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:10.5px;font-weight:700;background:#dcfce7;color:#166534;">Published</span>'
-                : '<span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:10.5px;font-weight:700;background:#f1f5f9;color:#475569;">' + esc(p.status || '—') + '</span>';
+            var statusBadge = p.suspended
+                ? '<span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:10.5px;font-weight:700;background:#fee2e2;color:#b91c1c;">⛔ Suspended</span>'
+                : p.hidden
+                    ? '<span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:10.5px;font-weight:700;background:#fef3c7;color:#92400e;">🙈 Hidden</span>'
+                    : p.status === 'publish'
+                        ? '<span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:10.5px;font-weight:700;background:#dcfce7;color:#166534;">Published</span>'
+                        : '<span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:10.5px;font-weight:700;background:#f1f5f9;color:#475569;">' + esc(p.status || '—') + '</span>';
+            var badges = statusBadge
+                + (p.featured ? ' <span style="display:inline-block;padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700;background:#fef9c3;color:#854d0e;">⭐ Featured</span>' : '')
+                + (p.verified ? ' <span style="display:inline-block;padding:1px 6px;border-radius:99px;font-size:10px;font-weight:700;background:#ccfbf1;color:#115e59;">✔ Verified</span>' : '');
             var metaParts = [p.market || '', p.city || '', (p.price ? ((p.currency ? p.currency + ' ' : '') + p.price) : '')].filter(Boolean);
             var imgCount = (typeof p.images_count === 'number') ? String(p.images_count) : '—';
             var storageText = (typeof p.storage_bytes === 'number') ? mpFormatBytes(p.storage_bytes) : '—';
-            h += '<tr>' +
+            h += '<tr data-post-id="' + esc(String(p.id)) + '" style="cursor:pointer;-webkit-touch-callout:none;user-select:none;">' +
                 '<td style="white-space:nowrap;"><b>' + esc(p.serial || '—') + '</b></td>' +
                 '<td style="white-space:nowrap;">' + esc(dateStr) + '</td>' +
-                '<td><b>' + esc(p.title || '—') + '</b><br><span class="ws-hint">' + statusBadge + (metaParts.length ? ' · ' + esc(metaParts.join(' · ')) : '') + '</span></td>' +
+                '<td><b>' + esc(p.title || '—') + '</b><br><span class="ws-hint">' + badges + (metaParts.length ? ' · ' + esc(metaParts.join(' · ')) : '') + '</span></td>' +
                 '<td>' + esc(p.seller || '—') + '</td>' +
                 '<td style="white-space:nowrap;">' + waCell + '</td>' +
                 '<td style="text-align:center;">' + esc(imgCount) + '</td>' +
                 '<td style="text-align:right;white-space:nowrap;">' + esc(storageText) + '</td>' +
                 '<td style="white-space:nowrap;">' +
-                    (p.view_url ? '<a href="' + esc(p.view_url) + '" target="_blank" rel="noopener">View</a>' : '') +
-                    (p.view_url && p.edit_url ? ' · ' : '') +
-                    (p.edit_url ? '<a href="' + esc(p.edit_url) + '" target="_blank" rel="noopener">Edit</a>' : '') +
+                    (p.view_url ? '<a href="' + esc(p.view_url) + '" target="_blank" rel="noopener">View</a> · ' : '') +
+                    '<button type="button" class="ws-btn sm" style="padding:3px 8px;" onclick="event.stopPropagation();wshopMpMenu(' + Number(p.id) + ')" title="More actions">⋮</button>' +
                 '</td>' +
                 '</tr>';
         });
         h += '</tbody></table></div>';
         box.innerHTML = h;
+        mpBindRowLongPress(box);
+    }
+
+    function mpFindPost(id) {
+        var target = Number(id) || 0;
+        return (WS.mpItems || []).filter(function (p) { return Number(p.id) === target; })[0] || null;
+    }
+
+    function mpEnsureOverlay() {
+        var el = $('wsMpOverlay');
+        if (el) return el;
+        el = document.createElement('div');
+        el.id = 'wsMpOverlay';
+        el.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,.52);display:none;align-items:center;justify-content:center;padding:16px;overflow-y:auto;';
+        el.addEventListener('click', function (ev) {
+            if (ev.target === el) mpCloseOverlay();
+        });
+        document.body.appendChild(el);
+        return el;
+    }
+
+    function mpCloseOverlay() {
+        var el = $('wsMpOverlay');
+        if (el) { el.style.display = 'none'; el.innerHTML = ''; }
+    }
+
+    function mpCopy(text, label) {
+        var v = String(text || '');
+        if (!v) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(v).then(function () {
+                alert((label || 'Value') + ' copied: ' + v);
+            }).catch(function () { window.prompt('Copy ' + (label || 'value') + ':', v); });
+        } else {
+            window.prompt('Copy ' + (label || 'value') + ':', v);
+        }
+    }
+
+    function mpBindRowLongPress(box) {
+        var rows = box.querySelectorAll('tr[data-post-id]');
+        rows.forEach(function (tr) {
+            var postId = Number(tr.getAttribute('data-post-id')) || 0;
+            if (!postId) return;
+            var timer = null;
+            var startX = 0;
+            var startY = 0;
+            var clear = function () {
+                if (timer) { clearTimeout(timer); timer = null; }
+                tr.style.background = '';
+            };
+            var start = function (x, y, target) {
+                if (target && (target.closest('a') || target.closest('button'))) return;
+                clear();
+                startX = x; startY = y;
+                tr.style.background = '#f0fdfa';
+                timer = setTimeout(function () {
+                    timer = null;
+                    tr.style.background = '';
+                    if (navigator.vibrate) try { navigator.vibrate(25); } catch (e) { }
+                    mpOpenActionMenu(postId);
+                }, 500);
+            };
+            tr.addEventListener('touchstart', function (e) {
+                var t = e.touches && e.touches[0];
+                if (t) start(t.clientX, t.clientY, e.target);
+            }, { passive: true });
+            tr.addEventListener('touchmove', function (e) {
+                var t = e.touches && e.touches[0];
+                if (t && (Math.abs(t.clientX - startX) > 10 || Math.abs(t.clientY - startY) > 10)) clear();
+            }, { passive: true });
+            tr.addEventListener('touchend', clear);
+            tr.addEventListener('touchcancel', clear);
+            tr.addEventListener('mousedown', function (e) {
+                if (e.button !== 0) return;
+                start(e.clientX, e.clientY, e.target);
+            });
+            tr.addEventListener('mousemove', function (e) {
+                if (timer && (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10)) clear();
+            });
+            tr.addEventListener('mouseup', clear);
+            tr.addEventListener('mouseleave', clear);
+            tr.addEventListener('contextmenu', function (e) {
+                if (e.target && (e.target.closest('a') || e.target.closest('button'))) return;
+                e.preventDefault();
+                clear();
+                mpOpenActionMenu(postId);
+            });
+        });
+    }
+
+    function mpOpenActionMenu(postId) {
+        var p = mpFindPost(postId);
+        if (!p) return;
+        var el = mpEnsureOverlay();
+        var waDigits = String(p.whatsapp || '').replace(/\D+/g, '');
+        var isLive = p.status === 'publish' && !p.hidden && !p.suspended;
+        var btnStyle = 'display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;padding:11px 14px;border-radius:10px;border:1px solid #e2e8f0;background:#fff;color:#0f172a;font-size:13.5px;font-weight:700;cursor:pointer;margin-bottom:8px;';
+        var lockBadge = '<span style="font-size:11px;font-weight:600;color:#64748b;background:#f1f5f9;padding:2px 8px;border-radius:99px;">🔒 Password</span>';
+        var freeBadge = '<span style="font-size:11px;font-weight:600;color:#0f766e;background:#ccfbf1;padding:2px 8px;border-radius:99px;">No password</span>';
+        el.innerHTML =
+            '<div style="background:#fff;border-radius:16px;width:100%;max-width:440px;padding:18px;box-shadow:0 24px 60px rgba(15,23,42,.35);">' +
+                '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #e2e8f0;">' +
+                    '<div style="min-width:0;">' +
+                        '<div style="font-size:11px;font-weight:800;color:#0f766e;letter-spacing:.5px;">' + esc(p.serial || ('#' + p.id)) + ' · ' + esc(p.status || '—') + '</div>' +
+                        '<div style="font-size:15px;font-weight:800;color:#0f172a;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(p.title || 'Untitled posting') + '</div>' +
+                        '<div style="font-size:12px;color:#64748b;margin-top:2px;">Owner: ' + esc(p.seller || '—') + (p.whatsapp ? ' · ' + esc(p.whatsapp) : '') + '</div>' +
+                    '</div>' +
+                    '<button type="button" class="ws-btn sm" onclick="wshopMpClose()">✕</button>' +
+                '</div>' +
+                '<button type="button" style="' + btnStyle + '" onclick="wshopMpEdit(' + p.id + ')"><span>✏️ 1. Edit posting (save &amp; update)</span>' + freeBadge + '</button>' +
+                '<button type="button" style="' + btnStyle + 'border-color:#fecaca;color:#b91c1c;" onclick="wshopMpActionPrompt(' + p.id + ',\'delete\')"><span>🗑️ 2. Delete posting</span>' + lockBadge + '</button>' +
+                '<button type="button" style="' + btnStyle + 'border-color:#fde68a;color:#92400e;" onclick="wshopMpActionPrompt(' + p.id + ',\'hide\')"><span>🙈 3. Hide posting</span>' + lockBadge + '</button>' +
+                '<button type="button" style="' + btnStyle + 'border-color:#fed7aa;color:#9a3412;" onclick="wshopMpActionPrompt(' + p.id + ',\'suspend\')"><span>⛔ 4. Suspend posting</span>' + lockBadge + '</button>' +
+                '<div style="height:1px;background:#e2e8f0;margin:10px 0;"></div>' +
+                '<div style="font-size:11px;font-weight:800;color:#64748b;letter-spacing:.5px;text-transform:uppercase;margin-bottom:8px;">More quick actions</div>' +
+                '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">' +
+                    (!isLive ? '<button type="button" class="ws-btn sm primary" onclick="wshopMpQuickAction(' + p.id + ',\'publish\')">✅ Publish / Unhide</button>' : '<button type="button" class="ws-btn sm" onclick="wshopMpQuickAction(' + p.id + ',\'' + (p.featured ? 'unfeature' : 'feature') + '\')">' + (p.featured ? '☆ Unfeature' : '⭐ Feature Ad') + '</button>') +
+                    '<button type="button" class="ws-btn sm" onclick="wshopMpQuickAction(' + p.id + ',\'' + (p.verified ? 'unverify' : 'verify') + '\')">' + (p.verified ? 'Remove Verified' : '✔ Verify Seller') + '</button>' +
+                    (p.view_url ? '<a class="ws-btn sm" style="text-align:center;text-decoration:none;" href="' + esc(p.view_url) + '" target="_blank" rel="noopener">🌐 View Live Ad</a>' : '') +
+                    (waDigits ? '<a class="ws-btn sm" style="text-align:center;text-decoration:none;" href="https://wa.me/' + esc(waDigits) + '" target="_blank" rel="noopener">💬 WhatsApp Owner</a>' : '') +
+                    (p.view_url ? '<button type="button" class="ws-btn sm" onclick="wshopMpCopy(\'' + esc(p.view_url).replace(/'/g, '&#39;') + '\',\'Listing URL\')">📋 Copy Link</button>' : '') +
+                    '<button type="button" class="ws-btn sm" onclick="wshopMpCopy(\'' + esc(p.serial || ('#' + p.id)) + '\',\'Serial No.\')">🔖 Copy ' + esc(p.serial || ('#' + p.id)) + '</button>' +
+                '</div>' +
+            '</div>';
+        el.style.display = 'flex';
+    }
+
+    function mpOpenEditModal(postId) {
+        var p = mpFindPost(postId);
+        if (!p) return;
+        var el = mpEnsureOverlay();
+        var opt = function (list, cur) {
+            return (list || []).map(function (x) {
+                return '<option value="' + esc(x[0]) + '"' + (String(cur || '') === String(x[0]) ? ' selected' : '') + '>' + esc(x[1]) + '</option>';
+            }).join('');
+        };
+        var pf = WS.postForm || {};
+        var markets = (pf.markets || []).map(function (m) { return [m.slug, m.name]; });
+        var categories = (pf.categories || []).map(function (c) { return [c.slug, c.name]; });
+        var types = (pf.types || []).map(function (t) { return [t.slug, t.label]; });
+        var conditions = (pf.conditions || [{ slug: 'new', name: 'New' }, { slug: 'used', name: 'Used' }, { slug: 'refurbished', name: 'Refurbished' }]).map(function (c) { return [c.slug, c.name]; });
+        var units = (pf.price_units || [{ slug: 'total', name: 'Total price' }, { slug: 'month', name: 'Per month' }, { slug: 'year', name: 'Per year' }]).map(function (u) { return [u.slug, u.name]; });
+        el.innerHTML =
+            '<div style="background:#fff;border-radius:16px;width:100%;max-width:680px;max-height:90vh;overflow-y:auto;padding:20px;box-shadow:0 24px 60px rgba(15,23,42,.35);">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #e2e8f0;">' +
+                    '<div><div style="font-size:11px;font-weight:800;color:#0f766e;">' + esc(p.serial || ('#' + p.id)) + ' · NO PASSWORD REQUIRED</div><h3 class="ws-h3" style="margin:2px 0 0;">✏️ Edit Posting</h3></div>' +
+                    '<button type="button" class="ws-btn sm" onclick="wshopMpClose()">✕</button>' +
+                '</div>' +
+                '<div class="ws-grid2">' +
+                    '<div class="ws-field" style="grid-column:1/-1;"><label>Name of Product / Title *</label><input id="mpEditTitle" class="ws-input" maxlength="120" value="' + esc(p.title || '') + '"></div>' +
+                    '<div class="ws-field"><label>Market</label><select id="mpEditMarket" class="ws-select">' + (markets.length ? opt(markets, p.market) : '<option value="' + esc(p.market || '') + '">' + esc(p.market || '—') + '</option>') + '</select></div>' +
+                    '<div class="ws-field"><label>Category</label><select id="mpEditCategory" class="ws-select">' + (categories.length ? opt(categories, p.category) : '<option value="' + esc(p.category || '') + '">' + esc(p.category || '—') + '</option>') + '</select></div>' +
+                    '<div class="ws-field"><label>Ad Type</label><select id="mpEditType" class="ws-select">' + (types.length ? opt(types, p.type) : '<option value="' + esc(p.type || '') + '">' + esc(p.type || '—') + '</option>') + '</select></div>' +
+                    '<div class="ws-field"><label>City</label><input id="mpEditCity" class="ws-input" value="' + esc(p.city || '') + '"></div>' +
+                    '<div class="ws-field"><label>Area / Neighbourhood</label><input id="mpEditArea" class="ws-input" value="' + esc(p.area || '') + '"></div>' +
+                    '<div class="ws-field"><label>Condition</label><select id="mpEditCondition" class="ws-select">' + opt(conditions, p.condition) + '</select></div>' +
+                    '<div class="ws-field"><label>Price</label><input id="mpEditPrice" class="ws-input" value="' + esc(p.price || '') + '"></div>' +
+                    '<div class="ws-field"><label>Price Period</label><select id="mpEditUnit" class="ws-select">' + opt(units, p.price_unit || 'total') + '</select></div>' +
+                    '<div class="ws-field"><label>Name of Owner / Seller</label><input id="mpEditName" class="ws-input" value="' + esc(p.seller || '') + '"></div>' +
+                    '<div class="ws-field"><label>WhatsApp Number</label><input id="mpEditWhatsapp" class="ws-input" value="' + esc(p.whatsapp || '') + '"></div>' +
+                    '<div class="ws-field"><label>Status</label><select id="mpEditStatus" class="ws-select"><option value="publish"' + (p.status === 'publish' ? ' selected' : '') + '>Published</option><option value="draft"' + (p.status === 'draft' ? ' selected' : '') + '>Draft / Hidden</option></select></div>' +
+                    '<div class="ws-field" style="grid-column:1/-1;"><label>Product Website (optional)</label><input id="mpEditLink" class="ws-input" value="' + esc(p.link || '') + '"></div>' +
+                    '<div class="ws-field" style="grid-column:1/-1;"><label>Description</label><textarea id="mpEditDesc" class="ws-textarea" rows="5">' + esc(p.description || '') + '</textarea></div>' +
+                '</div>' +
+                '<div class="ws-row" style="margin-top:12px;gap:16px;flex-wrap:wrap;">' +
+                    '<label style="font-size:12px;font-weight:700;color:#334155;"><input type="checkbox" id="mpEditFeatured"' + (p.featured ? ' checked' : '') + '> Featured</label>' +
+                    '<label style="font-size:12px;font-weight:700;color:#334155;"><input type="checkbox" id="mpEditVerified"' + (p.verified ? ' checked' : '') + '> Verified seller</label>' +
+                    '<label style="font-size:12px;font-weight:700;color:#334155;"><input type="checkbox" id="mpEditPriceFrom"' + (p.price_from ? ' checked' : '') + '> Price is “from”</label>' +
+                    '<label style="font-size:12px;font-weight:700;color:#334155;"><input type="checkbox" id="mpEditNegotiable"' + (p.negotiable ? ' checked' : '') + '> Negotiable</label>' +
+                '</div>' +
+                '<div id="mpEditMsg" class="ws-hint" style="margin-top:10px;"></div>' +
+                '<div class="ws-row" style="justify-content:flex-end;gap:8px;margin-top:14px;">' +
+                    '<button type="button" class="ws-btn" onclick="wshopMpClose()">Cancel</button>' +
+                    '<button type="button" class="ws-btn dark" id="mpEditSaveBtn" onclick="wshopMpSaveEdit(' + p.id + ')">💾 Save &amp; Update</button>' +
+                '</div>' +
+            '</div>';
+        el.style.display = 'flex';
+    }
+
+    async function mpSaveEdit(postId) {
+        var key = val('wsPostSite');
+        var btn = $('mpEditSaveBtn');
+        var msg = $('mpEditMsg');
+        if (!key || !postId) return;
+        btn.disabled = true;
+        msg.style.color = '';
+        msg.textContent = 'Saving changes…';
+        try {
+            var r = await api('/posts/update', {
+                method: 'POST',
+                body: {
+                    key: key,
+                    id: postId,
+                    title: val('mpEditTitle'),
+                    market: val('mpEditMarket'),
+                    category: val('mpEditCategory'),
+                    type: val('mpEditType'),
+                    city: val('mpEditCity'),
+                    area: val('mpEditArea'),
+                    condition: val('mpEditCondition'),
+                    price: val('mpEditPrice'),
+                    price_unit: val('mpEditUnit'),
+                    name: val('mpEditName'),
+                    whatsapp: val('mpEditWhatsapp'),
+                    link: val('mpEditLink'),
+                    description: val('mpEditDesc'),
+                    status: val('mpEditStatus'),
+                    featured: !!$('mpEditFeatured').checked,
+                    verified: !!$('mpEditVerified').checked,
+                    price_from: !!$('mpEditPriceFrom').checked,
+                    negotiable: !!$('mpEditNegotiable').checked
+                }
+            });
+            mpCloseOverlay();
+            if (r && r.note) alert(r.note);
+            await postRecent();
+        } catch (e) {
+            msg.style.color = '#b91c1c';
+            msg.textContent = e.message;
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function mpPromptAction(postId, action) {
+        var p = mpFindPost(postId);
+        if (!p) return;
+        var el = mpEnsureOverlay();
+        var meta = {
+            delete: { title: '🗑️ Delete Posting', desc: 'Move this posting to Trash. Enter password to confirm.', btn: 'Confirm Delete', color: '#b91c1c' },
+            hide: { title: '🙈 Hide Posting', desc: 'Hide this posting from the public website (moved to Draft / Hidden). Enter password to confirm.', btn: 'Confirm Hide', color: '#92400e' },
+            suspend: { title: '⛔ Suspend Posting', desc: 'Suspend this posting and remove it from public listings. Enter password to confirm.', btn: 'Confirm Suspend', color: '#9a3412' }
+        }[action];
+        if (!meta) return;
+        el.innerHTML =
+            '<div style="background:#fff;border-radius:16px;width:100%;max-width:420px;padding:20px;box-shadow:0 24px 60px rgba(15,23,42,.35);">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
+                    '<h3 class="ws-h3" style="margin:0;color:' + meta.color + ';">' + meta.title + '</h3>' +
+                    '<button type="button" class="ws-btn sm" onclick="wshopMpClose()">✕</button>' +
+                '</div>' +
+                '<div style="font-size:13px;color:#334155;margin-bottom:10px;"><b>' + esc(p.serial || ('#' + p.id)) + '</b> — ' + esc(p.title || '') + '</div>' +
+                '<p class="ws-hint" style="margin:0 0 12px;">' + meta.desc + '</p>' +
+                (action === 'suspend' ? '<div class="ws-field" style="margin-bottom:10px;"><label>Reason (optional)</label><input id="mpActionReason" class="ws-input" placeholder="e.g. Policy violation, duplicate, sold…"></div>' : '') +
+                '<div class="ws-field"><label>Password *</label><input id="mpActionPwd" class="ws-input" type="password" autocomplete="off" placeholder="Enter password" onkeydown="if(event.key===\'Enter\')wshopMpConfirmAction(' + p.id + ',\'' + action + '\')"></div>' +
+                '<div id="mpActionMsg" class="ws-hint" style="margin-top:8px;"></div>' +
+                '<div class="ws-row" style="justify-content:flex-end;gap:8px;margin-top:14px;">' +
+                    '<button type="button" class="ws-btn" onclick="wshopMpClose()">Cancel</button>' +
+                    '<button type="button" class="ws-btn" id="mpActionOkBtn" style="background:' + meta.color + ';border-color:' + meta.color + ';color:#fff;" onclick="wshopMpConfirmAction(' + p.id + ',\'' + action + '\')">' + meta.btn + '</button>' +
+                '</div>' +
+            '</div>';
+        el.style.display = 'flex';
+        setTimeout(function () { var i = $('mpActionPwd'); if (i) i.focus(); }, 60);
+    }
+
+    async function mpRunAction(postId, action, password, reason) {
+        var key = val('wsPostSite');
+        if (!key || !postId) return;
+        var r = await api('/posts/action', {
+            method: 'POST',
+            body: { key: key, id: postId, action: action, password: password || '', reason: reason || '' }
+        });
+        return r;
+    }
+
+    async function mpConfirmAction(postId, action) {
+        var pwd = val('mpActionPwd');
+        var reason = $('mpActionReason') ? val('mpActionReason') : '';
+        var msg = $('mpActionMsg');
+        var btn = $('mpActionOkBtn');
+        if (!pwd) { msg.style.color = '#b91c1c'; msg.textContent = 'Please enter the password.'; return; }
+        btn.disabled = true;
+        msg.style.color = '';
+        msg.textContent = 'Processing…';
+        try {
+            var r = await mpRunAction(postId, action, pwd, reason);
+            mpCloseOverlay();
+            if (r && r.note) alert(r.note);
+            await postRecent();
+        } catch (e) {
+            msg.style.color = '#b91c1c';
+            msg.textContent = e.message;
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function mpQuickAction(postId, action) {
+        try {
+            var r = await mpRunAction(postId, action, '', '');
+            mpCloseOverlay();
+            if (r && r.note) alert(r.note);
+            await postRecent();
+        } catch (e) {
+            alert(e.message);
+        }
     }
 
     function mpFilter() {
@@ -18500,6 +18802,14 @@
     window.wshopMpSection = mpSection;
     window.wshopMpFilter = mpFilter;
     window.wshopMpExportCsv = mpExportCsv;
+    window.wshopMpMenu = mpOpenActionMenu;
+    window.wshopMpClose = mpCloseOverlay;
+    window.wshopMpEdit = mpOpenEditModal;
+    window.wshopMpSaveEdit = mpSaveEdit;
+    window.wshopMpActionPrompt = mpPromptAction;
+    window.wshopMpConfirmAction = mpConfirmAction;
+    window.wshopMpQuickAction = mpQuickAction;
+    window.wshopMpCopy = mpCopy;
     window.wshopBulkFileChanged = bulkFileChanged;
     window.wshopBulkTemplate = bulkTemplate;
     window.wshopBulkPreview = bulkPreview;
