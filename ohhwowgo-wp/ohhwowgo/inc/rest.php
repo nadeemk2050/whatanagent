@@ -659,48 +659,109 @@ function owg_rest_admin_media( WP_REST_Request $request ) {
 }
 
 /**
- * Recent listings for the manager screen.
+ * Listings for the manager / marketplace control screen.
  *
+ * Returns deterministic serial numbers starting at ow001 (oldest first) while
+ * sorting the response newest-first by default.
+ *
+ * @param WP_REST_Request|null $request Optional REST request.
  * @return WP_REST_Response
  */
-function owg_rest_admin_listings(): WP_REST_Response {
+function owg_rest_admin_listings( ?WP_REST_Request $request = null ): WP_REST_Response {
+	$per_page = 500;
+	if ( $request ) {
+		$req_pp = (int) $request->get_param( 'per_page' );
+		if ( $req_pp > 0 ) {
+			$per_page = min( 1000, $req_pp );
+		}
+	}
+
+	// Fetch oldest-first so serial numbers (ow001, ow002, ...) stay stable.
 	$query = new WP_Query(
 		array(
 			'post_type'      => 'listing',
 			'post_status'    => array( 'publish', 'draft', 'pending', 'future', 'private' ),
-			'posts_per_page' => 30,
-			'orderby'        => 'date',
-			'order'          => 'DESC',
+			'posts_per_page' => $per_page,
+			'orderby'        => array(
+				'date' => 'ASC',
+				'ID'   => 'ASC',
+			),
 		)
 	);
 
-	$items = array();
+	$items  = array();
+	$serial = 0;
 	foreach ( $query->posts as $post ) {
-		$id      = (int) $post->ID;
-		$market  = owg_listing_market( $id );
+		$serial++;
+		$id     = (int) $post->ID;
+		$market = owg_listing_market( $id );
+
+		$att_ids       = owg_gallery_ids( $id );
+		$images_count  = count( $att_ids );
+		$storage_bytes = 0;
+		$uploads_dir   = wp_get_upload_dir();
+		$base_dir      = isset( $uploads_dir['basedir'] ) ? wp_normalize_path( (string) $uploads_dir['basedir'] ) : '';
+		foreach ( $att_ids as $att_id ) {
+			$file = get_attached_file( $att_id );
+			if ( ! $file ) {
+				continue;
+			}
+			$file_norm = wp_normalize_path( $file );
+			if ( file_exists( $file_norm ) ) {
+				$storage_bytes += (int) filesize( $file_norm );
+			}
+			$meta = wp_get_attachment_metadata( $att_id );
+			if ( is_array( $meta ) && ! empty( $meta['sizes'] ) && is_array( $meta['sizes'] ) ) {
+				$dir = dirname( $file_norm );
+				if ( ! $base_dir || 0 === strpos( $dir, $base_dir ) ) {
+					foreach ( $meta['sizes'] as $size_info ) {
+						if ( ! empty( $size_info['file'] ) ) {
+							$size_path = $dir . '/' . basename( (string) $size_info['file'] );
+							if ( file_exists( $size_path ) && $size_path !== $file_norm ) {
+								$storage_bytes += (int) filesize( $size_path );
+							}
+						}
+					}
+				}
+			}
+		}
+
+		$seller = (string) get_post_meta( $id, '_owg_seller_name', true );
 		$items[] = array(
-			'id'       => $id,
-			'title'    => get_the_title( $id ),
-			'status'   => get_post_status( $id ),
-			'date'     => get_post_time( 'c', false, $id ),
-			'view_url' => get_permalink( $id ),
-			'edit_url' => get_edit_post_link( $id, 'raw' ),
-			'market'   => $market,
-			'category' => owg_listing_category( $id ),
-			'city'     => owg_listing_city( $id ),
-			'price'    => (string) get_post_meta( $id, '_owg_price', true ),
-			'currency' => owg_currency_for( $market ),
-			'link'     => owg_listing_website( $id ),
-			'whatsapp' => (string) get_post_meta( $id, '_owg_whatsapp', true ),
-			'source'   => (string) get_post_meta( $id, '_owg_source', true ),
-			'featured' => (bool) get_post_meta( $id, '_owg_featured', true ),
-			'verified' => (bool) get_post_meta( $id, '_owg_verified', true ),
+			'id'            => $id,
+			'serial'        => 'ow' . str_pad( (string) $serial, 3, '0', STR_PAD_LEFT ),
+			'title'         => get_the_title( $id ),
+			'status'        => get_post_status( $id ),
+			'date'          => get_post_time( 'c', false, $id ),
+			'view_url'      => get_permalink( $id ),
+			'edit_url'      => get_edit_post_link( $id, 'raw' ),
+			'market'        => $market,
+			'category'      => owg_listing_category( $id ),
+			'city'          => owg_listing_city( $id ),
+			'area'          => (string) get_post_meta( $id, '_owg_area', true ),
+			'type'          => (string) get_post_meta( $id, '_owg_type', true ),
+			'condition'     => (string) get_post_meta( $id, '_owg_condition', true ),
+			'price'         => (string) get_post_meta( $id, '_owg_price', true ),
+			'currency'      => owg_currency_for( $market ),
+			'link'          => owg_listing_website( $id ),
+			'seller'        => $seller,
+			'whatsapp'      => (string) get_post_meta( $id, '_owg_whatsapp', true ),
+			'images_count'  => $images_count,
+			'storage_bytes' => $storage_bytes,
+			'storage_human' => size_format( $storage_bytes, 1 ),
+			'source'        => (string) get_post_meta( $id, '_owg_source', true ),
+			'featured'      => (bool) get_post_meta( $id, '_owg_featured', true ),
+			'verified'      => (bool) get_post_meta( $id, '_owg_verified', true ),
 		);
 	}
+
+	// Present newest-first in the UI while preserving ow001 = oldest listing.
+	$items = array_reverse( $items );
 
 	return new WP_REST_Response(
 		array(
 			'ok'    => true,
+			'total' => (int) $query->found_posts,
 			'items' => $items,
 		),
 		200

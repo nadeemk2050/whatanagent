@@ -3719,6 +3719,37 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     }
   });
 
+  function buildPostPayload(b, defaults = {}) {
+    const photosRaw = Array.isArray(b.photos)
+      ? b.photos
+      : typeof b.photos === 'string'
+        ? b.photos.split(/[\s,|]+/)
+        : [];
+    return {
+      market:       sstr(b.market || defaults.market, 20),
+      category:     sstr(b.category || defaults.category, 40),
+      type:         sstr(b.type || defaults.type, 20),
+      city:         sstr(b.city || defaults.city, 60),
+      title:        sstr(b.title, 120),
+      description:  sstr(b.description, 5000),
+      price:        sstr(b.price, 30),
+      price_unit:   sstr(b.price_unit || defaults.price_unit, 10) || 'total',
+      price_from:   !!(b.price_from === true || b.price_from === '1' || b.price_from === 'true' || b.price_from === 'yes'),
+      negotiable:   !!(b.negotiable === true || b.negotiable === '1' || b.negotiable === 'true' || b.negotiable === 'yes'),
+      area:         sstr(b.area, 60),
+      condition:    sstr(b.condition || defaults.condition, 20),
+      link:         sstr(b.link, 300),
+      name:         sstr(b.name || b.seller || b.owner, 60),
+      whatsapp:     sstr(b.whatsapp, 40),
+      status:       (b.status || defaults.status) === 'draft' ? 'draft' : 'publish',
+      featured:     !!(b.featured === true || b.featured === '1' || b.featured === 'true' || b.featured === 'yes'),
+      verified:     !!(b.verified === true || b.verified === '1' || b.verified === 'true' || b.verified === 'yes'),
+      expires_days: Math.max(1, Math.min(365, Number(b.expires_days || defaults.expires_days) || 30)),
+      source:       sstr(b.source || defaults.source, 30) || 'workshop',
+      photos:       photosRaw.slice(0, 4).map(x => sstr(x, 500)).filter(Boolean),
+    };
+  }
+
   app.get(api + '/posts/list', async (req, res) => {
     try {
       const key = sstr((req.query || {}).key, 200).toLowerCase();
@@ -3728,13 +3759,129 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       if (!site.cmsUsername || !site.cmsPassword) {
         return bad(res, 'Add the WordPress username and application password to this website first.');
       }
-      const base = trimSlash(site.url || ('https://' + key));
-      const r = await wpCall(site, key, 'get', '/owg/v1/admin-listings');
-      if (r.status >= 200 && r.status < 300) return res.json(r.data);
-      const msg = (r.data && (r.data.message || r.data.error)) || ('WordPress returned HTTP ' + r.status);
-      bad(res, msg);
+      const r = await wpCall(site, key, 'get', '/owg/v1/admin-listings?per_page=500');
+      if (r.status < 200 || r.status >= 300) {
+        const msg = (r.data && (r.data.message || r.data.error)) || ('WordPress returned HTTP ' + r.status);
+        return bad(res, msg);
+      }
+
+      const rawItems = Array.isArray(r.data && r.data.items) ? r.data.items : [];
+      const hasMediaStats = rawItems.some(it => typeof it.images_count === 'number' || typeof it.storage_bytes === 'number');
+      const hasSeller = rawItems.some(it => typeof it.seller === 'string');
+
+      // Assign stable serial numbers (ow001, ow002, ...) oldest-first when the
+      // live WordPress theme has not yet been updated to include them.
+      const chronological = rawItems.slice().sort((a, b) => {
+        const da = Date.parse(a.date || '') || 0;
+        const dbTime = Date.parse(b.date || '') || 0;
+        if (da !== dbTime) return da - dbTime;
+        return (Number(a.id) || 0) - (Number(b.id) || 0);
+      });
+      const serialById = new Map();
+      chronological.forEach((it, idx) => {
+        const code = 'ow' + String(idx + 1).padStart(3, '0');
+        serialById.set(String(it.id), code);
+      });
+
+      let published = 0;
+      let drafts = 0;
+      let totalImages = 0;
+      let totalStorageBytes = 0;
+      const items = rawItems.map(it => {
+        const status = String(it.status || '').toLowerCase();
+        if (status === 'publish') published++;
+        else if (status === 'draft') drafts++;
+        const imgCount = typeof it.images_count === 'number' ? it.images_count : null;
+        const bytes = typeof it.storage_bytes === 'number' ? it.storage_bytes : null;
+        if (imgCount !== null) totalImages += imgCount;
+        if (bytes !== null) totalStorageBytes += bytes;
+        return {
+          ...it,
+          serial: it.serial || serialById.get(String(it.id)) || '',
+          seller: typeof it.seller === 'string' ? it.seller : (it.owner || ''),
+          images_count: imgCount,
+          storage_bytes: bytes,
+        };
+      });
+
+      res.json({
+        ok: true,
+        total: Number(r.data && r.data.total) || items.length,
+        items,
+        summary: {
+          total: items.length,
+          published,
+          drafts,
+          total_images: totalImages,
+          total_storage_bytes: totalStorageBytes,
+          has_media_stats: hasMediaStats,
+          has_seller: hasSeller,
+        },
+      });
     } catch (e) {
       console.error('[WORKSHOP] list posts failed:', e.message);
+      bad(res, e.message);
+    }
+  });
+
+  app.post(api + '/posts/bulk', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = sstr(b.key, 200).toLowerCase();
+      const seoSites = await readSeoSites(db);
+      const site = seoSites[key];
+      if (!site) return bad(res, 'That website is not in the register yet.');
+      if (!site.cmsUsername || !site.cmsPassword) {
+        return bad(res, 'Add the WordPress username and application password to this website first.');
+      }
+      const rows = Array.isArray(b.rows) ? b.rows : [];
+      if (!rows.length) return bad(res, 'No rows provided for bulk import.');
+      if (rows.length > 100) return bad(res, 'Import up to 100 postings per batch.');
+
+      const defaults = {
+        status: b.defaults && b.defaults.status === 'draft' ? 'draft' : 'publish',
+        expires_days: Math.max(1, Math.min(365, Number(b.defaults && b.defaults.expires_days) || 30)),
+        source: 'workshop-bulk',
+      };
+
+      const results = [];
+      let succeeded = 0;
+      let failed = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i] || {};
+        const payload = buildPostPayload(row, defaults);
+        if (!payload.title) {
+          failed++;
+          results.push({ index: i + 1, ok: false, title: '', error: 'Missing title' });
+          continue;
+        }
+        try {
+          const r = await wpCall(site, key, 'post', '/owg/v1/admin-listing', payload);
+          if (r.status >= 200 && r.status < 300) {
+            succeeded++;
+            results.push({
+              index: i + 1,
+              ok: true,
+              title: payload.title,
+              id: r.data && r.data.id,
+              status: (r.data && r.data.status) || payload.status,
+              view_url: r.data && r.data.view_url,
+              edit_url: r.data && r.data.edit_url,
+            });
+          } else {
+            failed++;
+            const msg = (r.data && (r.data.message || r.data.error)) || ('WordPress returned HTTP ' + r.status);
+            results.push({ index: i + 1, ok: false, title: payload.title, error: msg });
+          }
+        } catch (err) {
+          failed++;
+          results.push({ index: i + 1, ok: false, title: payload.title, error: err.message });
+        }
+      }
+
+      res.json({ ok: true, total: rows.length, succeeded, failed, results });
+    } catch (e) {
+      console.error('[WORKSHOP] bulk posts failed:', e.message);
       bad(res, e.message);
     }
   });

@@ -3635,7 +3635,7 @@
                         <button class="ws-tab active" id="wsTabBtn-add" onclick="wshopTab('add')">➕ Add New Website</button>
                         <button class="ws-tab" id="wsTabBtn-office" onclick="wshopTab('office')">🏢 Workshop Office</button>
                         <button class="ws-tab" id="wsTabBtn-sites" onclick="wshopTab('sites')">🌐 Websites Register</button>
-                        <button class="ws-tab" id="wsTabBtn-posts" onclick="wshopTab('posts')">📝 Managerial Add Posts</button>
+                        <button class="ws-tab" id="wsTabBtn-posts" onclick="wshopTab('posts')">🛒 Control Market Place Ads</button>
                         <button class="ws-tab" id="wsTabBtn-meeting" onclick="wshopTab('meeting')">🚪 Meeting Room <span class="ws-soon">SOON</span></button>
                     </div>
 
@@ -3770,15 +3770,16 @@
                         </div>
                     </div>
 
-                    <!-- ---------------- TAB : MANAGERIAL ADD POSTS ----------------
-                         The manager publishes an ad for a friend or client. Every field
-                         the public /post/ form uses is here, plus any WhatsApp number. -->
+                    <!-- ---------------- TAB : CONTROL MARKET PLACE ADS ----------------
+                         1. List of all the postings (detailed columns: ow001+, date added, product, owner, WhatsApp, images, storage)
+                         2. Add directly managerial ads (moved "📝 Managerial Add Posts" section)
+                         3. Import bulk postings (CSV / JSON upload + preview + batch publish) -->
                     <div class="ws-pane" id="wsPane-posts">
                         <div class="ws-card">
-                            <div class="ws-row" style="justify-content:space-between; align-items:flex-end; gap:16px;">
+                            <div class="ws-row" style="justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap;">
                                 <div>
-                                    <h3 class="ws-h3">📝 Managerial Add Posts</h3>
-                                    <p class="ws-hint" style="margin:6px 0 0; max-width:720px;">Publish an ad on behalf of a friend or client. The manager fills the same fields as the public posting form — including any WhatsApp number — and the ad's Chat button opens that number.</p>
+                                    <h3 class="ws-h3">🛒 Control Market Place Ads</h3>
+                                    <p class="ws-hint" style="margin:6px 0 0; max-width:720px;">Manage all marketplace postings for the selected website: inspect every listing with serial numbers and media storage, add managerial ads directly, or import postings in bulk.</p>
                                 </div>
                                 <div class="ws-field" style="min-width:280px;">
                                     <label>Website</label>
@@ -3791,60 +3792,135 @@
                                 <div style="margin-top:6px;">Add a site in the <b>Websites Register</b> first, including its WordPress username and application password.</div>
                             </div>
 
-                            <div id="wsPostFormWrap" style="margin-top:14px; display:none;">
-                                <div class="ws-grid2">
-                                    <div class="ws-field" style="grid-column:1/-1;"><label>Title *</label><input id="wsPostTitle" class="ws-input" maxlength="100" placeholder="e.g. 2021 Toyota Corolla — 60,000 km, full service history"></div>
-                                    <div class="ws-field"><label>Market *</label><select id="wsPostMarket" class="ws-select" onchange="wshopPostMarketChanged()"></select></div>
-                                    <div class="ws-field"><label>Category *</label><select id="wsPostCategory" class="ws-select"></select></div>
-                                    <div class="ws-field"><label>Ad type *</label><select id="wsPostType" class="ws-select"></select></div>
-                                    <div class="ws-field"><label>City *</label><select id="wsPostCity" class="ws-select"></select></div>
-                                    <div class="ws-field"><label>Area / neighbourhood</label><input id="wsPostArea" class="ws-input" maxlength="60" placeholder="e.g. Al Khuwair"></div>
-                                    <div class="ws-field"><label>Condition</label><select id="wsPostCondition" class="ws-select"></select></div>
-                                    <div class="ws-field"><label>Price</label><input id="wsPostPrice" class="ws-input" inputmode="decimal" placeholder="e.g. 14500"></div>
-                                    <div class="ws-field"><label>Price period</label><select id="wsPostUnit" class="ws-select"></select></div>
-                                    <div class="ws-field"><label>Seller / contact name *</label><input id="wsPostName" class="ws-input" maxlength="60" placeholder="Name shown on the ad"></div>
-                                    <div class="ws-field"><label>WhatsApp number * <span style="color:#0f766e;">(any country)</span></label><input id="wsPostWhatsapp" class="ws-input" inputmode="tel" placeholder="e.g. +92 300 1234567 or +44 7911 123456"><span class="ws-hint">This is the number the Chat button opens. It can be your friend's number, not the account owner's.</span></div>
-                                    <div class="ws-field" style="grid-column:1/-1;"><label>Product website (optional)</label><input id="wsPostLink" class="ws-input" maxlength="300" inputmode="url" placeholder="https://your-product-website.com"><span class="ws-hint">If this cosmetics product has its own website or shop page, the ad gets a “Visit product website” button. Leave empty to hide it.</span></div>
-                                    <div class="ws-field" style="grid-column:1/-1;"><label>Description *</label><textarea id="wsPostDesc" class="ws-input" rows="6" maxlength="5000" style="resize:vertical;" placeholder="Full details: condition, what is included, viewing and pickup, payment terms, any defects..."></textarea></div>
-                                    <div class="ws-field" style="grid-column:1/-1;">
-                                        <label>Photos <span style="color:#0f766e;">(camera or gallery, high-quality PNG)</span></label>
-                                        <div class="ws-photo-box">
-                                            <div class="ws-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
-                                                <button type="button" class="ws-btn" onclick="wshopPostCamera()">📷 Take photo</button>
-                                                <button type="button" class="ws-btn" onclick="wshopPostGallery()">🖼 Choose from gallery</button>
-                                                <span class="ws-hint" id="wsPostPhotoStatus" role="status" aria-live="polite"></span>
-                                                <span class="ws-hint" id="wsPostPhotoCount" style="margin-left:auto;">0 / 4</span>
-                                            </div>
-                                            <input type="file" id="wsPostPhotos" accept="image/*" multiple style="display:none;">
-                                            <div id="wsPostPhotoPreview" class="ws-photo-grid"></div>
-                                            <div class="ws-hint" style="margin-top:6px;">The first photo is the cover. Photos are saved at high quality and only resized if very large.</div>
+                            <div id="wsMpWrap" style="display:none; margin-top:16px;">
+                                <!-- Section selector buttons -->
+                                <div class="ws-tabs" id="wsMpSubtabs" style="margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid var(--ws-line);">
+                                    <button type="button" class="ws-tab active" id="wsMpBtn-list" onclick="wshopMpSection('list')">📋 1. List of all the postings</button>
+                                    <button type="button" class="ws-tab" id="wsMpBtn-add" onclick="wshopMpSection('add')">📝 2. Add directly managerial ads</button>
+                                    <button type="button" class="ws-tab" id="wsMpBtn-bulk" onclick="wshopMpSection('bulk')">📦 3. Import bulk postings</button>
+                                </div>
+
+                                <!-- SECTION 1: LIST OF ALL THE POSTINGS (DETAILED COLUMNS) -->
+                                <div id="wsMpPane-list">
+                                    <div class="ws-chips" id="wsMpStats" style="margin-bottom:12px;">
+                                        <span class="ws-chip">Total Postings <b>—</b></span>
+                                        <span class="ws-chip">Published <b>—</b></span>
+                                        <span class="ws-chip">Drafts <b>—</b></span>
+                                        <span class="ws-chip">Total Images <b>—</b></span>
+                                        <span class="ws-chip">Storage Used <b>—</b></span>
+                                    </div>
+                                    <div class="ws-row" style="justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+                                        <input id="wsMpSearch" class="ws-input" style="flex:1; min-width:220px; max-width:420px;" placeholder="Search by serial (ow001), product, owner, WhatsApp, city…" oninput="wshopMpFilter()">
+                                        <div class="ws-row" style="gap:8px; flex-wrap:wrap;">
+                                            <button type="button" class="ws-btn sm" onclick="wshopMpExportCsv()">⬇ Export CSV</button>
+                                            <button type="button" class="ws-btn sm dark" onclick="wshopPostRecent()">↻ Refresh list</button>
                                         </div>
                                     </div>
-                                    <div class="ws-field"><label>Status</label><select id="wsPostStatus" class="ws-select"><option value="publish">Publish now</option><option value="draft">Save as draft</option></select></div>
-                                    <div class="ws-field"><label>Expires in (days)</label><input id="wsPostDays" class="ws-input" type="number" min="1" max="365" value="30"></div>
+                                    <div id="wsMpListNote" class="ws-hint" style="margin-bottom:8px;"></div>
+                                    <div id="wsPostRecent" style="overflow:auto;"></div>
                                 </div>
 
-                                <div class="ws-row" style="margin-top:12px; align-items:center; gap:18px; flex-wrap:wrap;">
-                                    <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostFeatured"> Featured</label>
-                                    <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostVerified"> Verified seller</label>
-                                    <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostPriceFrom"> Price is “from”</label>
-                                    <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostNegotiable"> Negotiable</label>
+                                <!-- SECTION 2: ADD DIRECTLY MANAGERIAL ADS (MOVED) -->
+                                <div id="wsMpPane-add" style="display:none;">
+                                    <div style="margin-bottom:12px;">
+                                        <h3 class="ws-h3">📝 Managerial Add Posts</h3>
+                                        <p class="ws-hint" style="margin:6px 0 0; max-width:720px;">Publish an ad on behalf of a friend or client. The manager fills the same fields as the public posting form — including any WhatsApp number — and the ad's Chat button opens that number.</p>
+                                    </div>
+
+                                    <div id="wsPostFormWrap" style="margin-top:14px;">
+                                        <div class="ws-grid2">
+                                            <div class="ws-field" style="grid-column:1/-1;"><label>Title *</label><input id="wsPostTitle" class="ws-input" maxlength="100" placeholder="e.g. 2021 Toyota Corolla — 60,000 km, full service history"></div>
+                                            <div class="ws-field"><label>Market *</label><select id="wsPostMarket" class="ws-select" onchange="wshopPostMarketChanged()"></select></div>
+                                            <div class="ws-field"><label>Category *</label><select id="wsPostCategory" class="ws-select"></select></div>
+                                            <div class="ws-field"><label>Ad type *</label><select id="wsPostType" class="ws-select"></select></div>
+                                            <div class="ws-field"><label>City *</label><select id="wsPostCity" class="ws-select"></select></div>
+                                            <div class="ws-field"><label>Area / neighbourhood</label><input id="wsPostArea" class="ws-input" maxlength="60" placeholder="e.g. Al Khuwair"></div>
+                                            <div class="ws-field"><label>Condition</label><select id="wsPostCondition" class="ws-select"></select></div>
+                                            <div class="ws-field"><label>Price</label><input id="wsPostPrice" class="ws-input" inputmode="decimal" placeholder="e.g. 14500"></div>
+                                            <div class="ws-field"><label>Price period</label><select id="wsPostUnit" class="ws-select"></select></div>
+                                            <div class="ws-field"><label>Seller / contact name *</label><input id="wsPostName" class="ws-input" maxlength="60" placeholder="Name shown on the ad"></div>
+                                            <div class="ws-field"><label>WhatsApp number * <span style="color:#0f766e;">(any country)</span></label><input id="wsPostWhatsapp" class="ws-input" inputmode="tel" placeholder="e.g. +92 300 1234567 or +44 7911 123456"><span class="ws-hint">This is the number the Chat button opens. It can be your friend's number, not the account owner's.</span></div>
+                                            <div class="ws-field" style="grid-column:1/-1;"><label>Product website (optional)</label><input id="wsPostLink" class="ws-input" maxlength="300" inputmode="url" placeholder="https://your-product-website.com"><span class="ws-hint">If this cosmetics product has its own website or shop page, the ad gets a “Visit product website” button. Leave empty to hide it.</span></div>
+                                            <div class="ws-field" style="grid-column:1/-1;"><label>Description *</label><textarea id="wsPostDesc" class="ws-input" rows="6" maxlength="5000" style="resize:vertical;" placeholder="Full details: condition, what is included, viewing and pickup, payment terms, any defects..."></textarea></div>
+                                            <div class="ws-field" style="grid-column:1/-1;">
+                                                <label>Photos <span style="color:#0f766e;">(camera or gallery, high-quality PNG)</span></label>
+                                                <div class="ws-photo-box">
+                                                    <div class="ws-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+                                                        <button type="button" class="ws-btn" onclick="wshopPostCamera()">📷 Take photo</button>
+                                                        <button type="button" class="ws-btn" onclick="wshopPostGallery()">🖼 Choose from gallery</button>
+                                                        <span class="ws-hint" id="wsPostPhotoStatus" role="status" aria-live="polite"></span>
+                                                        <span class="ws-hint" id="wsPostPhotoCount" style="margin-left:auto;">0 / 4</span>
+                                                    </div>
+                                                    <input type="file" id="wsPostPhotos" accept="image/*" multiple style="display:none;">
+                                                    <div id="wsPostPhotoPreview" class="ws-photo-grid"></div>
+                                                    <div class="ws-hint" style="margin-top:6px;">The first photo is the cover. Photos are saved at high quality and only resized if very large.</div>
+                                                </div>
+                                            </div>
+                                            <div class="ws-field"><label>Status</label><select id="wsPostStatus" class="ws-select"><option value="publish">Publish now</option><option value="draft">Save as draft</option></select></div>
+                                            <div class="ws-field"><label>Expires in (days)</label><input id="wsPostDays" class="ws-input" type="number" min="1" max="365" value="30"></div>
+                                        </div>
+
+                                        <div class="ws-row" style="margin-top:12px; align-items:center; gap:18px; flex-wrap:wrap;">
+                                            <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostFeatured"> Featured</label>
+                                            <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostVerified"> Verified seller</label>
+                                            <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostPriceFrom"> Price is “from”</label>
+                                            <label style="font-size:12px; font-weight:700; color:#334155;"><input type="checkbox" id="wsPostNegotiable"> Negotiable</label>
+                                        </div>
+
+                                        <div class="ws-row" style="margin-top:14px;">
+                                            <button class="ws-btn dark" id="wsPostSubmit" onclick="wshopPostSubmit()">📤 Publish post</button>
+                                            <button class="ws-btn" onclick="wshopPostReset()">Clear form</button>
+                                            <span class="ws-hint" id="wsPostMsg"></span>
+                                        </div>
+                                        <div id="wsPostResult" style="margin-top:12px;"></div>
+                                    </div>
                                 </div>
 
-                                <div class="ws-row" style="margin-top:14px;">
-                                    <button class="ws-btn dark" id="wsPostSubmit" onclick="wshopPostSubmit()">📤 Publish post</button>
-                                    <button class="ws-btn" onclick="wshopPostReset()">Clear form</button>
-                                    <span class="ws-hint" id="wsPostMsg"></span>
-                                </div>
-                                <div id="wsPostResult" style="margin-top:12px;"></div>
-                            </div>
+                                <!-- SECTION 3: IMPORT BULK POSTINGS -->
+                                <div id="wsMpPane-bulk" style="display:none;">
+                                    <div style="margin-bottom:12px;">
+                                        <h3 class="ws-h3">📦 Import Bulk Postings</h3>
+                                        <p class="ws-hint" style="margin:6px 0 0; max-width:760px;">Upload a CSV or JSON file (up to 100 ads per batch) or paste rows below. Photo URLs (up to 4 separated by <code>|</code>) are automatically downloaded and attached to each listing.</p>
+                                    </div>
 
-                            <div id="wsPostRecentWrap" style="margin-top:20px; display:none;">
-                                <div class="ws-row" style="justify-content:space-between;">
-                                    <h3 class="ws-h3">Recent posts on this website</h3>
-                                    <button class="ws-btn sm" onclick="wshopPostRecent()">↻ Refresh</button>
+                                    <div class="ws-row" style="gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
+                                        <div class="ws-field">
+                                            <label>Upload CSV or JSON file</label>
+                                            <input type="file" id="wsBulkFile" accept=".csv,.json,text/csv,application/json" class="ws-input" style="padding:7px 10px;" onchange="wshopBulkFileChanged(this)">
+                                        </div>
+                                        <div class="ws-field">
+                                            <label>Default status</label>
+                                            <select id="wsBulkStatus" class="ws-select">
+                                                <option value="publish">Publish now</option>
+                                                <option value="draft">Save as draft</option>
+                                            </select>
+                                        </div>
+                                        <div class="ws-field" style="width:130px;">
+                                            <label>Expires (days)</label>
+                                            <input id="wsBulkDays" class="ws-input" type="number" min="1" max="365" value="30">
+                                        </div>
+                                        <button type="button" class="ws-btn" onclick="wshopBulkTemplate()">⬇ Download CSV Template</button>
+                                    </div>
+
+                                    <div class="ws-field">
+                                        <label>Paste CSV or JSON rows</label>
+                                        <textarea id="wsBulkText" class="ws-textarea" rows="7" placeholder="title,market,category,type,city,area,condition,price,price_unit,name,whatsapp,link,description,photos&#10;2022 Toyota Camry,uae,motors,sell,dubai,Al Quoz,used,78000,total,Ahmed,+971501234567,,Clean car full service history,https://example.com/photo1.jpg|https://example.com/photo2.jpg"></textarea>
+                                    </div>
+
+                                    <div class="ws-row" style="margin-top:12px; gap:10px; flex-wrap:wrap; align-items:center;">
+                                        <button type="button" class="ws-btn" onclick="wshopBulkPreview()">👁 Preview rows</button>
+                                        <button type="button" class="ws-btn dark" id="wsBulkImportBtn" onclick="wshopBulkImport()" disabled>📤 Import bulk postings</button>
+                                        <button type="button" class="ws-btn" onclick="wshopBulkClear()">Clear</button>
+                                        <span class="ws-hint" id="wsBulkMsg"></span>
+                                    </div>
+
+                                    <div id="wsBulkPreviewWrap" style="margin-top:14px; display:none;">
+                                        <h4 style="margin:0 0 8px; font-size:13px; color:#0f172a;">Preview (<span id="wsBulkCount">0</span> rows)</h4>
+                                        <div id="wsBulkPreview" style="overflow:auto;"></div>
+                                    </div>
+
+                                    <div id="wsBulkResult" style="margin-top:14px;"></div>
                                 </div>
-                                <div id="wsPostRecent" style="margin-top:8px; overflow:auto;"></div>
                             </div>
                         </div>
                     </div>
@@ -13986,6 +14062,17 @@
         }).join('');
     }
 
+    function mpSection(name) {
+        var target = (name === 'add' || name === 'bulk') ? name : 'list';
+        WS.mpSection = target;
+        ['list', 'add', 'bulk'].forEach(function (n) {
+            var b = $('wsMpBtn-' + n), p = $('wsMpPane-' + n);
+            if (b) b.classList.toggle('active', n === target);
+            if (p) p.style.display = (n === target) ? 'block' : 'none';
+        });
+        if (target === 'list' && val('wsPostSite')) postRecent();
+    }
+
     function postsInit() {
         var sel = $('wsPostSite');
         if (!sel) return;
@@ -13996,10 +14083,17 @@
             return '<option value="' + esc(s.key) + '">' + esc(s.name || s.key) + ' — ' + esc(s.url || ('https://' + s.key)) + '</option>';
         }).join('');
         $('wsPostEmpty').style.display = sites.length ? 'none' : 'block';
-        $('wsPostFormWrap').style.display = sites.length ? 'block' : 'none';
-        $('wsPostRecentWrap').style.display = sites.length ? 'block' : 'none';
+        var wrap = $('wsMpWrap');
+        if (wrap) wrap.style.display = sites.length ? 'block' : 'none';
         if (!sites.length) return;
-        if (!sel.value) sel.value = sites[0].key;
+        if (WS.preferredPostSite && sites.some(function (s) { return s.key === WS.preferredPostSite; })) {
+            sel.value = WS.preferredPostSite;
+            WS.preferredPostSite = '';
+        } else if (!sel.value) {
+            var owg = sites.filter(function (s) { return /ohhwowgo/i.test(String(s.key || '') + ' ' + String(s.url || '')); })[0];
+            sel.value = (owg || sites[0]).key;
+        }
+        mpSection(WS.mpSection || 'list');
         postSiteChanged();
     }
 
@@ -14310,31 +14404,339 @@
         });
     })();
 
+    function mpFormatBytes(bytes) {
+        if (bytes === null || bytes === undefined || isNaN(bytes)) return '—';
+        var n = Number(bytes) || 0;
+        if (n <= 0) return '0 B';
+        if (n >= 1048576) return (n / 1048576).toFixed(2) + ' MB';
+        if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+        return n + ' B';
+    }
+
+    function mpRenderStats(items, summary) {
+        var el = $('wsMpStats');
+        if (!el) return;
+        var s = summary || {};
+        var total = typeof s.total === 'number' ? s.total : items.length;
+        var pub = typeof s.published === 'number' ? s.published : items.filter(function (i) { return i.status === 'publish'; }).length;
+        var drafts = typeof s.drafts === 'number' ? s.drafts : items.filter(function (i) { return i.status === 'draft'; }).length;
+        var hasMedia = !!s.has_media_stats;
+        var imgs = hasMedia ? String(s.total_images || 0) : '—';
+        var storage = hasMedia ? mpFormatBytes(s.total_storage_bytes || 0) : '—';
+        el.innerHTML =
+            '<span class="ws-chip">Total Postings <b>' + esc(String(total)) + '</b></span>' +
+            '<span class="ws-chip">Published <b>' + esc(String(pub)) + '</b></span>' +
+            '<span class="ws-chip">Drafts <b>' + esc(String(drafts)) + '</b></span>' +
+            '<span class="ws-chip">Total Images <b>' + esc(imgs) + '</b></span>' +
+            '<span class="ws-chip">Storage Used <b>' + esc(storage) + '</b></span>';
+    }
+
+    function mpRenderTable(items) {
+        var box = $('wsPostRecent');
+        if (!box) return;
+        if (!items.length) {
+            box.innerHTML = '<p class="ws-hint">No matching postings found on this website.</p>';
+            return;
+        }
+        var h = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr>' +
+            '<th>Web Serial No.</th>' +
+            '<th>Date Added</th>' +
+            '<th>Name of Product</th>' +
+            '<th>Name of Owner</th>' +
+            '<th>WhatsApp Number</th>' +
+            '<th style="text-align:center;">No. of Images</th>' +
+            '<th style="text-align:right;">Storage Used</th>' +
+            '<th>Actions</th>' +
+            '</tr></thead><tbody>';
+        items.forEach(function (p) {
+            var waRaw = String(p.whatsapp || '').trim();
+            var waDigits = waRaw.replace(/\D+/g, '');
+            var waCell = waRaw
+                ? (waDigits ? '<a href="https://wa.me/' + esc(waDigits) + '" target="_blank" rel="noopener">' + esc(waRaw) + '</a>' : esc(waRaw))
+                : '—';
+            var dateStr = String(p.date || '').replace('T', ' ').slice(0, 16) || '—';
+            var statusBadge = p.status === 'publish'
+                ? '<span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:10.5px;font-weight:700;background:#dcfce7;color:#166534;">Published</span>'
+                : '<span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:10.5px;font-weight:700;background:#f1f5f9;color:#475569;">' + esc(p.status || '—') + '</span>';
+            var metaParts = [p.market || '', p.city || '', (p.price ? ((p.currency ? p.currency + ' ' : '') + p.price) : '')].filter(Boolean);
+            var imgCount = (typeof p.images_count === 'number') ? String(p.images_count) : '—';
+            var storageText = (typeof p.storage_bytes === 'number') ? mpFormatBytes(p.storage_bytes) : '—';
+            h += '<tr>' +
+                '<td style="white-space:nowrap;"><b>' + esc(p.serial || '—') + '</b></td>' +
+                '<td style="white-space:nowrap;">' + esc(dateStr) + '</td>' +
+                '<td><b>' + esc(p.title || '—') + '</b><br><span class="ws-hint">' + statusBadge + (metaParts.length ? ' · ' + esc(metaParts.join(' · ')) : '') + '</span></td>' +
+                '<td>' + esc(p.seller || '—') + '</td>' +
+                '<td style="white-space:nowrap;">' + waCell + '</td>' +
+                '<td style="text-align:center;">' + esc(imgCount) + '</td>' +
+                '<td style="text-align:right;white-space:nowrap;">' + esc(storageText) + '</td>' +
+                '<td style="white-space:nowrap;">' +
+                    (p.view_url ? '<a href="' + esc(p.view_url) + '" target="_blank" rel="noopener">View</a>' : '') +
+                    (p.view_url && p.edit_url ? ' · ' : '') +
+                    (p.edit_url ? '<a href="' + esc(p.edit_url) + '" target="_blank" rel="noopener">Edit</a>' : '') +
+                '</td>' +
+                '</tr>';
+        });
+        h += '</tbody></table></div>';
+        box.innerHTML = h;
+    }
+
+    function mpFilter() {
+        var q = String(val('wsMpSearch') || '').trim().toLowerCase();
+        var all = WS.mpItems || [];
+        var filtered = !q ? all : all.filter(function (p) {
+            var hay = [p.serial, p.title, p.seller, p.whatsapp, p.market, p.city, p.category, p.status, p.date].join(' ').toLowerCase();
+            return hay.indexOf(q) >= 0;
+        });
+        mpRenderTable(filtered);
+    }
+
+    function mpExportCsv() {
+        var rows = WS.mpItems || [];
+        if (!rows.length) { alert('No postings to export yet.'); return; }
+        var qCsv = function (v) {
+            var s = String(v == null ? '' : v);
+            return '"' + s.replace(/"/g, '""') + '"';
+        };
+        var lines = ['Web Serial No.,Date Added,Name of Product,Status,Market,City,Price,Name of Owner,WhatsApp Number,No. of Images,Storage Used (Bytes),View URL'];
+        rows.forEach(function (p) {
+            lines.push([
+                qCsv(p.serial || ''),
+                qCsv(String(p.date || '').replace('T', ' ').slice(0, 16)),
+                qCsv(p.title || ''),
+                qCsv(p.status || ''),
+                qCsv(p.market || ''),
+                qCsv(p.city || ''),
+                qCsv((p.currency ? p.currency + ' ' : '') + (p.price || '')),
+                qCsv(p.seller || ''),
+                qCsv(p.whatsapp || ''),
+                qCsv(typeof p.images_count === 'number' ? p.images_count : ''),
+                qCsv(typeof p.storage_bytes === 'number' ? p.storage_bytes : ''),
+                qCsv(p.view_url || '')
+            ].join(','));
+        });
+        var blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'marketplace-postings-' + (val('wsPostSite') || 'site') + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
     async function postRecent() {
         var key = val('wsPostSite');
         var box = $('wsPostRecent');
+        var note = $('wsMpListNote');
         if (!key || !box) return;
-        box.innerHTML = '<p class="ws-hint">Loading recent posts…</p>';
+        box.innerHTML = '<p class="ws-hint">Loading all postings…</p>';
+        if (note) note.textContent = '';
         try {
             var d = await api('/posts/list?key=' + encodeURIComponent(key));
             var items = d.items || [];
-            if (!items.length) { box.innerHTML = '<p class="ws-hint">No posts yet on this website.</p>'; return; }
-            var h = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr><th>Post</th><th>Status</th><th>Market</th><th>Price</th><th>WhatsApp</th><th>Actions</th></tr></thead><tbody>';
-            items.forEach(function (p) {
+            WS.mpItems = items;
+            WS.mpSummary = d.summary || {};
+            mpRenderStats(items, WS.mpSummary);
+            if (note) {
+                if (items.length && (!WS.mpSummary.has_media_stats || !WS.mpSummary.has_seller)) {
+                    note.textContent = 'Note: Deploy the updated OhhWowGo WordPress theme (inc/rest.php) to populate Owner name, exact Image count, and Storage used from the server.';
+                } else {
+                    note.textContent = '';
+                }
+            }
+            if (!items.length) {
+                box.innerHTML = '<p class="ws-hint">No postings yet on this website.</p>';
+                return;
+            }
+            mpFilter();
+        } catch (e) {
+            box.innerHTML = '<p class="ws-hint" style="color:#b91c1c;">' + esc(e.message) + '</p>';
+        }
+    }
+
+    /* ---------------- bulk postings import ---------------- */
+    function bulkTemplate() {
+        var csv = [
+            'title,market,category,type,city,area,condition,price,price_unit,name,whatsapp,link,description,photos,featured,verified,negotiable,price_from',
+            '"2022 Toyota Camry SE",uae,motors,sell,dubai,"Al Quoz",used,78000,total,"Ahmed Khan","+971501234567","","Clean car, full service history, GCC specs, single owner.","",no,yes,yes,no',
+            '"Office Desk Set",oman,furniture,sell,muscat,"Al Khuwair",new,120,total,"Fatima Ali","+96891234567","","Brand new wooden executive desk with ergonomic chair.","",no,no,yes,no'
+        ].join('\n');
+        var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'ohhwowgo-bulk-postings-template.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    function bulkParseCsvLine(line) {
+        var out = [];
+        var cur = '';
+        var inQ = false;
+        for (var i = 0; i < line.length; i++) {
+            var ch = line[i];
+            if (inQ) {
+                if (ch === '"') {
+                    if (line[i + 1] === '"') { cur += '"'; i++; }
+                    else inQ = false;
+                } else cur += ch;
+            } else {
+                if (ch === '"') inQ = true;
+                else if (ch === ',') { out.push(cur); cur = ''; }
+                else cur += ch;
+            }
+        }
+        out.push(cur);
+        return out;
+    }
+
+    function bulkParseText(raw) {
+        var text = String(raw || '').trim();
+        if (!text) return [];
+        if (text[0] === '[' || text[0] === '{') {
+            var parsed = JSON.parse(text);
+            return Array.isArray(parsed) ? parsed : (parsed.rows || parsed.items || [parsed]);
+        }
+        var lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').filter(function (l) { return l.trim().length > 0; });
+        if (lines.length < 2) return [];
+        var headers = bulkParseCsvLine(lines[0]).map(function (h) { return h.trim().toLowerCase().replace(/\s+/g, '_'); });
+        var rows = [];
+        for (var r = 1; r < lines.length; r++) {
+            var cols = bulkParseCsvLine(lines[r]);
+            var obj = {};
+            headers.forEach(function (h, idx) {
+                if (h) obj[h] = (cols[idx] !== undefined ? cols[idx].trim() : '');
+            });
+            rows.push(obj);
+        }
+        return rows;
+    }
+
+    function bulkFileChanged(input) {
+        var file = input && input.files && input.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+            $('wsBulkText').value = String(reader.result || '');
+            bulkPreview();
+        };
+        reader.readAsText(file);
+    }
+
+    function bulkPreview() {
+        var msg = $('wsBulkMsg');
+        var wrap = $('wsBulkPreviewWrap');
+        var box = $('wsBulkPreview');
+        var countEl = $('wsBulkCount');
+        var btn = $('wsBulkImportBtn');
+        msg.textContent = '';
+        var rows = [];
+        try {
+            rows = bulkParseText(val('wsBulkText'));
+        } catch (e) {
+            msg.textContent = 'Could not parse input: ' + e.message;
+            msg.style.color = '#b91c1c';
+            WS.bulkRows = [];
+            wrap.style.display = 'none';
+            btn.disabled = true;
+            return;
+        }
+        msg.style.color = '';
+        if (!rows.length) {
+            msg.textContent = 'No rows detected. Paste a CSV with headers or a JSON array.';
+            WS.bulkRows = [];
+            wrap.style.display = 'none';
+            btn.disabled = true;
+            return;
+        }
+        if (rows.length > 100) {
+            msg.textContent = 'Showing first 100 rows (max 100 per batch).';
+            rows = rows.slice(0, 100);
+        }
+        WS.bulkRows = rows;
+        countEl.textContent = String(rows.length);
+        var h = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr><th>#</th><th>Title</th><th>Market / City</th><th>Category</th><th>Price</th><th>Owner</th><th>WhatsApp</th><th>Photos</th></tr></thead><tbody>';
+        rows.forEach(function (r, idx) {
+            var photoCount = Array.isArray(r.photos) ? r.photos.length : (r.photos ? String(r.photos).split(/[\s,|]+/).filter(Boolean).length : 0);
+            h += '<tr>' +
+                '<td>' + (idx + 1) + '</td>' +
+                '<td><b>' + esc(r.title || '⚠ missing') + '</b></td>' +
+                '<td>' + esc((r.market || '—') + (r.city ? ' · ' + r.city : '')) + '</td>' +
+                '<td>' + esc(r.category || '—') + '</td>' +
+                '<td>' + esc(r.price || '—') + '</td>' +
+                '<td>' + esc(r.name || r.seller || r.owner || '—') + '</td>' +
+                '<td>' + esc(r.whatsapp || '—') + '</td>' +
+                '<td>' + esc(String(photoCount)) + '</td>' +
+                '</tr>';
+        });
+        h += '</tbody></table></div>';
+        box.innerHTML = h;
+        wrap.style.display = 'block';
+        btn.disabled = false;
+    }
+
+    async function bulkImport() {
+        var key = val('wsPostSite');
+        var rows = WS.bulkRows || [];
+        if (!key) { $('wsBulkMsg').textContent = 'Select a website first.'; return; }
+        if (!rows.length) { $('wsBulkMsg').textContent = 'Preview rows before importing.'; return; }
+        var btn = $('wsBulkImportBtn');
+        var msg = $('wsBulkMsg');
+        var resBox = $('wsBulkResult');
+        btn.disabled = true;
+        msg.style.color = '';
+        msg.textContent = 'Importing ' + rows.length + ' posting(s)… please wait.';
+        resBox.innerHTML = '';
+        try {
+            var d = await api('/posts/bulk', {
+                method: 'POST',
+                body: {
+                    key: key,
+                    rows: rows,
+                    defaults: {
+                        status: val('wsBulkStatus') || 'publish',
+                        expires_days: Number(val('wsBulkDays')) || 30
+                    }
+                }
+            });
+            msg.textContent = 'Done: ' + d.succeeded + ' succeeded, ' + d.failed + ' failed.';
+            var h = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr><th>Row</th><th>Title</th><th>Result</th><th>Links</th></tr></thead><tbody>';
+            (d.results || []).forEach(function (r) {
                 h += '<tr>' +
-                    '<td><b>' + esc(p.title) + '</b><br><span class="ws-hint">' + esc(String(p.date || '').replace('T', ' ').slice(0, 16)) + '</span></td>' +
-                    '<td>' + esc(p.status) + '</td>' +
-                    '<td>' + esc(p.market || '—') + (p.city ? ' · ' + esc(p.city) : '') + '</td>' +
-                    '<td>' + esc((p.currency || '') + ' ' + (p.price || '—')) + '</td>' +
-                    '<td>' + esc(p.whatsapp || '—') + '</td>' +
-                    '<td><a href="' + esc(p.view_url) + '" target="_blank" rel="noopener">View</a> · <a href="' + esc(p.edit_url) + '" target="_blank" rel="noopener">Edit</a></td>' +
+                    '<td>' + esc(String(r.index)) + '</td>' +
+                    '<td><b>' + esc(r.title || '—') + '</b></td>' +
+                    '<td>' + (r.ok
+                        ? '<span style="color:#166534;font-weight:700;">✓ ' + esc(r.status || 'published') + ' (#' + esc(String(r.id || '')) + ')</span>'
+                        : '<span style="color:#b91c1c;font-weight:700;">✗ ' + esc(r.error || 'Failed') + '</span>') + '</td>' +
+                    '<td>' + (r.view_url ? '<a href="' + esc(r.view_url) + '" target="_blank" rel="noopener">View</a>' : '') +
+                        (r.view_url && r.edit_url ? ' · ' : '') +
+                        (r.edit_url ? '<a href="' + esc(r.edit_url) + '" target="_blank" rel="noopener">Edit</a>' : '') + '</td>' +
                     '</tr>';
             });
             h += '</tbody></table></div>';
-            box.innerHTML = h;
+            resBox.innerHTML = h;
+            if (d.succeeded > 0) postRecent();
         } catch (e) {
-            box.innerHTML = '<p class="ws-hint">' + esc(e.message) + '</p>';
+            msg.textContent = e.message;
+            msg.style.color = '#b91c1c';
+        } finally {
+            btn.disabled = false;
         }
+    }
+
+    function bulkClear() {
+        $('wsBulkText').value = '';
+        var f = $('wsBulkFile'); if (f) f.value = '';
+        WS.bulkRows = [];
+        $('wsBulkPreviewWrap').style.display = 'none';
+        $('wsBulkPreview').innerHTML = '';
+        $('wsBulkResult').innerHTML = '';
+        $('wsBulkMsg').textContent = '';
+        $('wsBulkImportBtn').disabled = true;
     }
 
     async function postSubmit() {
@@ -15056,6 +15458,7 @@
         { id: 'ecommerce', label: '\ud83d\uded2 E-commerce AI' },
         { id: 'otaccount', label: '\ud83d\udce6 OT Account' },
         { id: 'gbp', label: '\ud83d\udccd GBP' },
+        { id: 'marketplace', label: '\ud83d\uded2 Control Market Place Ads' },
         { id: 'soon', label: '\u23f3 Coming soon' }
     ];
 
@@ -15114,7 +15517,14 @@
         try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { }
     }
 
-    function siteSwitch(view) { WS.siteView = view; renderSitePage(); if (view === 'google' || view === 'workspace') ensureGoogle(WS.siteKey); if (view === 'merchant') ensureMerchant(WS.siteKey); if (view === 'ads') ensureAds(WS.siteKey); if (view === 'workspace') ensureCustomers(WS.siteKey); }
+    function siteSwitch(view) {
+        if (view === 'marketplace') {
+            WS.preferredPostSite = WS.siteKey || '';
+            tab('posts');
+            return;
+        }
+        WS.siteView = view; renderSitePage(); if (view === 'google' || view === 'workspace') ensureGoogle(WS.siteKey); if (view === 'merchant') ensureMerchant(WS.siteKey); if (view === 'ads') ensureAds(WS.siteKey); if (view === 'workspace') ensureCustomers(WS.siteKey);
+    }
 
     function renderSitePage() {
         if (!WS.siteKey || !$('wsSiteBody')) return;
@@ -18067,6 +18477,14 @@
     window.wshopPostSubmit = postSubmit;
     window.wshopPostRecent = postRecent;
     window.wshopPostReset = postReset;
+    window.wshopMpSection = mpSection;
+    window.wshopMpFilter = mpFilter;
+    window.wshopMpExportCsv = mpExportCsv;
+    window.wshopBulkFileChanged = bulkFileChanged;
+    window.wshopBulkTemplate = bulkTemplate;
+    window.wshopBulkPreview = bulkPreview;
+    window.wshopBulkImport = bulkImport;
+    window.wshopBulkClear = bulkClear;
     window.wshopLoad = function () { return load(false); };
     window.wshopInspect = inspect;
     window.wshopSaveNames = saveSiteNames;
