@@ -375,6 +375,7 @@ body.admin-bar .site-header { top: 32px; }
 .chip-job { background: #f5f3ff; color: #5b21b6; }
 .chip-service { background: #f0fdfa; color: #115e59; }
 .chip-wanted { background: #fffbeb; color: #92400e; }
+.chip-available { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; text-transform: none; letter-spacing: 0; font-weight: 600; }
 .listing-card h3 {
 	font-size: 0.92rem;
 	font-weight: 500;

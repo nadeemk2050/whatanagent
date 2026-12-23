@@ -444,16 +444,225 @@ function owg_photo_id( int $post_id ): int {
 /**
  * WhatsApp chat link for a listing, with the ad title and URL prefilled.
  */
+/**
+ * Stable per-listing secret token used for 1-tap Yes / Sold seller links.
+ */
+function owg_status_token( int $post_id ): string {
+	if ( $post_id <= 0 ) {
+		return '';
+	}
+	$token = (string) get_post_meta( $post_id, '_owg_status_token', true );
+	if ( strlen( $token ) >= 16 ) {
+		return $token;
+	}
+	try {
+		$token = bin2hex( random_bytes( 12 ) );
+	} catch ( Throwable $e ) {
+		$token = wp_generate_password( 24, false, false );
+	}
+	update_post_meta( $post_id, '_owg_status_token', $token );
+	return $token;
+}
+
+/**
+ * 1-tap confirmation URL for a listing seller ("yes" = available today, "sold" = hide listing).
+ */
+function owg_status_url( int $post_id, string $action ): string {
+	$action = 'sold' === $action ? 'sold' : 'yes';
+	$token  = owg_status_token( $post_id );
+	if ( '' === $token ) {
+		return '';
+	}
+	return add_query_arg(
+		array(
+			'owg_confirm' => $action,
+			'id'          => $post_id,
+			't'           => $token,
+		),
+		home_url( '/' )
+	);
+}
+
+/**
+ * Human-friendly availability verification badge label when confirmed recently.
+ */
+function owg_available_badge_label( int $post_id ): string {
+	$date = trim( (string) get_post_meta( $post_id, '_owg_verified_available_at', true ) );
+	if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+		return '';
+	}
+	$today     = wp_date( 'Y-m-d' );
+	$yesterday = wp_date( 'Y-m-d', time() - DAY_IN_SECONDS );
+	if ( $date === $today ) {
+		return __( 'Verified available today', 'ohhwowgo' );
+	}
+	if ( $date === $yesterday ) {
+		return __( 'Verified available yesterday', 'ohhwowgo' );
+	}
+	$ts = strtotime( $date . ' 12:00:00 UTC' );
+	if ( $ts && ( time() - $ts ) <= 7 * DAY_IN_SECONDS ) {
+		return sprintf(
+			/* translators: %s: formatted date such as Dec 20. */
+			__( 'Verified available %s', 'ohhwowgo' ),
+			wp_date( 'M j', $ts )
+		);
+	}
+	return '';
+}
+
+add_action( 'template_redirect', 'owg_handle_status_confirm', 1 );
+
+/**
+ * Handle 1-tap seller confirmation links (?owg_confirm=yes|sold&id=POST_ID&t=TOKEN).
+ */
+function owg_handle_status_confirm(): void {
+	if ( empty( $_GET['owg_confirm'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		return;
+	}
+	nocache_headers();
+	if ( ! headers_sent() ) {
+		header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0' );
+		header( 'X-Robots-Tag: noindex, nofollow', true );
+	}
+
+	$action  = sanitize_key( (string) wp_unslash( $_GET['owg_confirm'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	$post_id = isset( $_GET['id'] ) ? absint( $_GET['id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	$token   = isset( $_GET['t'] ) ? sanitize_text_field( (string) wp_unslash( $_GET['t'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+
+	$stored = $post_id ? (string) get_post_meta( $post_id, '_owg_status_token', true ) : '';
+	$valid  = ( $post_id > 0 )
+		&& ( 'listing' === get_post_type( $post_id ) )
+		&& in_array( $action, array( 'yes', 'sold' ), true )
+		&& ( '' !== $stored )
+		&& ( '' !== $token )
+		&& hash_equals( $stored, $token );
+
+	if ( ! $valid ) {
+		status_header( 403 );
+		owg_render_status_page(
+			__( 'Link expired or invalid', 'ohhwowgo' ),
+			__( 'This availability link could not be verified. Please open the listing directly or post a fresh ad.', 'ohhwowgo' ),
+			home_url( '/' ),
+			__( 'Go to OhhWowGo', 'ohhwowgo' ),
+			'',
+			'',
+			'error'
+		);
+		exit;
+	}
+
+	$title = get_the_title( $post_id );
+
+	if ( 'yes' === $action ) {
+		update_post_meta( $post_id, '_owg_verified_available_at', wp_date( 'Y-m-d' ) );
+		delete_post_meta( $post_id, '_owg_sold' );
+		if ( 'draft' === get_post_status( $post_id ) ) {
+			wp_update_post(
+				array(
+					'ID'          => $post_id,
+					'post_status' => 'publish',
+				)
+			);
+		}
+		owg_render_status_page(
+			__( 'Marked as Available today', 'ohhwowgo' ),
+			sprintf(
+				/* translators: %s: listing title. */
+				__( 'Thank you! "%s" is live and now shows a "Verified available today" badge to buyers.', 'ohhwowgo' ),
+				$title
+			),
+			get_permalink( $post_id ),
+			__( 'View live listing', 'ohhwowgo' ),
+			owg_status_url( $post_id, 'sold' ),
+			__( 'Sold already? Mark as Sold', 'ohhwowgo' ),
+			'ok'
+		);
+		exit;
+	}
+
+	update_post_meta( $post_id, '_owg_sold', '1' );
+	delete_post_meta( $post_id, '_owg_verified_available_at' );
+	if ( 'publish' === get_post_status( $post_id ) ) {
+		wp_update_post(
+			array(
+				'ID'          => $post_id,
+				'post_status' => 'draft',
+			)
+		);
+	}
+	owg_render_status_page(
+		__( 'Marked as Sold & hidden', 'ohhwowgo' ),
+		sprintf(
+			/* translators: %s: listing title. */
+			__( 'Done! "%s" has been hidden from OhhWowGo so buyers will not message you about it anymore.', 'ohhwowgo' ),
+			$title
+		),
+		home_url( '/' ),
+		__( 'Back to OhhWowGo', 'ohhwowgo' ),
+		owg_status_url( $post_id, 'yes' ),
+		__( 'Clicked by mistake? Restore as Available', 'ohhwowgo' ),
+		'sold'
+	);
+	exit;
+}
+
+/**
+ * Minimal, mobile-friendly confirmation screen for 1-tap seller status links.
+ */
+function owg_render_status_page( string $heading, string $message, string $primary_url, string $primary_label, string $secondary_url, string $secondary_label, string $tone = 'ok' ): void {
+	$badge_bg    = 'ok' === $tone ? '#ecfdf5' : ( 'sold' === $tone ? '#f3f4f6' : '#fef2f2' );
+	$badge_color = 'ok' === $tone ? '#065f46' : ( 'sold' === $tone ? '#374151' : '#991b1b' );
+	$badge_text  = 'ok' === $tone ? '✓ AVAILABLE' : ( 'sold' === $tone ? 'SOLD' : 'ERROR' );
+	?><!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex, nofollow">
+	<title><?php echo esc_html( $heading ); ?> – OhhWowGo</title>
+	<style>
+		body{margin:0;background:#f4f5f7;color:#111827;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;display:grid;place-items:center;min-height:100vh;padding:16px;box-sizing:border-box}
+		.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;max-width:440px;width:100%;padding:28px 24px;text-align:center;box-shadow:0 6px 20px rgba(17,24,39,.06)}
+		.badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;letter-spacing:.04em;background:<?php echo esc_attr( $badge_bg ); ?>;color:<?php echo esc_attr( $badge_color ); ?>;margin-bottom:14px}
+		h1{font-size:20px;margin:0 0 10px;line-height:1.3}
+		p{font-size:14.5px;color:#4b5563;line-height:1.55;margin:0 0 22px}
+		.btn{display:block;padding:11px 16px;border-radius:8px;font-size:14px;font-weight:600;text-decoration:none;margin-bottom:10px}
+		.btn-primary{background:#c82333;color:#fff}
+		.btn-primary:hover{background:#a71d2a}
+		.btn-ghost{background:#fff;color:#374151;border:1px solid #d1d5db}
+		.brand{font-size:13px;font-weight:700;color:#6b7280;margin-top:16px}
+		.brand span{color:#c82333}
+	</style>
+</head>
+<body>
+	<div class="card">
+		<div class="badge"><?php echo esc_html( $badge_text ); ?></div>
+		<h1><?php echo esc_html( $heading ); ?></h1>
+		<p><?php echo esc_html( $message ); ?></p>
+		<a class="btn btn-primary" href="<?php echo esc_url( $primary_url ); ?>"><?php echo esc_html( $primary_label ); ?></a>
+		<?php if ( $secondary_url && $secondary_label ) : ?>
+			<a class="btn btn-ghost" href="<?php echo esc_url( $secondary_url ); ?>"><?php echo esc_html( $secondary_label ); ?></a>
+		<?php endif; ?>
+		<div class="brand">Ohh<span>Wow</span>Go</div>
+	</div>
+</body>
+</html><?php
+}
+
 function owg_wa_link( int $post_id ): string {
 	$number = preg_replace( '/\D+/', '', (string) get_post_meta( $post_id, '_owg_whatsapp', true ) );
 	if ( ! $number ) {
 		return '';
 	}
-	$text = sprintf(
-		/* translators: 1: listing title, 2: listing URL. */
-		__( 'Hello, I saw "%1$s" on OhhWowGo (%2$s) and I am interested. Is this still available? Please reply Yes or No.', 'ohhwowgo' ),
+	$yes_url  = owg_status_url( $post_id, 'yes' );
+	$sold_url = owg_status_url( $post_id, 'sold' );
+	$text     = sprintf(
+		/* translators: 1: listing title, 2: listing URL, 3: 1-tap Yes URL, 4: 1-tap Sold URL. */
+		__( "Hello, I saw \"%1\$s\" on OhhWowGo (%2\$s) and I am interested. Is this still available?\n\nSeller 1-tap status update:\nYes, available: %3\$s\nNo, sold: %4\$s", 'ohhwowgo' ),
 		get_the_title( $post_id ),
-		get_permalink( $post_id )
+		get_permalink( $post_id ),
+		$yes_url,
+		$sold_url
 	);
 	return 'https://wa.me/' . rawurlencode( $number ) . '?text=' . rawurlencode( $text );
 }

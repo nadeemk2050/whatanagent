@@ -43,6 +43,10 @@ $area     = (string) get_post_meta( $post_id, '_owg_area', true );
 		<div class="chips">
 			<span class="chip chip-<?php echo esc_attr( sanitize_html_class( $type ) ); ?>"><?php echo esc_html( owg_type_label( $post_id ) ); ?></span>
 			<span class="chip chip-soft"><?php echo esc_html( owg_get_category( $category )['name'] ?? $category ); ?></span>
+			<?php $avail_label = function_exists( 'owg_available_badge_label' ) ? owg_available_badge_label( $post_id ) : ''; ?>
+			<?php if ( '' !== $avail_label ) : ?>
+				<span class="chip chip-available">✓ <?php echo esc_html( $avail_label ); ?></span>
+			<?php endif; ?>
 		</div>
 		<h3><?php echo esc_html( get_the_title( $post_id ) ); ?></h3>
 		<p class="price"><?php echo esc_html( owg_price_label( $post_id ) ); ?></p>

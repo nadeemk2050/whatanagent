@@ -112,6 +112,10 @@ get_header();
 
 				<div class="chips" style="margin-top:18px">
 					<span class="chip chip-<?php echo esc_attr( sanitize_html_class( $type ) ); ?>"><?php echo esc_html( owg_type_label( $post_id ) ); ?></span>
+					<?php $avail_label = function_exists( 'owg_available_badge_label' ) ? owg_available_badge_label( $post_id ) : ''; ?>
+					<?php if ( '' !== $avail_label ) : ?>
+						<span class="chip chip-available">✓ <?php echo esc_html( $avail_label ); ?></span>
+					<?php endif; ?>
 					<span class="chip chip-soft"><?php echo esc_html( $category_name ); ?></span>
 					<?php if ( $condition ) : ?>
 						<span class="chip chip-soft"><?php echo esc_html( owg_condition_label( $condition ) ); ?></span>
