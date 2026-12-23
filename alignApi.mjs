@@ -34,6 +34,9 @@ import { setContact } from './contactStore.mjs';
 import { registerAlignCrmRoutes } from './alignCrm.mjs';
 import { registerAlignVesselRoutes } from './alignVessel.mjs';
 import { registerAlignContainerRoutes } from './alignContainer.mjs';
+import { GEMINI_AUDIO_CHAIN } from './aiProviders.mjs';
+import { orderParts, cacheStats, cachedTokensFrom, stableFingerprint, logCacheShape } from './promptCache.mjs';
+import { recordAiCall } from './aiTracker.mjs';
 
 const sstr = (v, n = 2000) => String(v == null ? '' : v).slice(0, n);
 const bad = (res, msg, code = 400) => res.status(code).json({ ok: false, error: msg });
@@ -1666,7 +1669,180 @@ export function registerAlignRoutes(app) {
     }
   });
 
-  console.log('[ALIGN]    routes: login, team unlock, personal tasks, stamped task writes, audit');
+  // ---------------------------------------------------------------- Voice Note -> AI Task Summary
+  // Static rules sit first (prefix-cache friendly via promptCache.orderParts).
+  const VOICE_TASK_STABLE_RULES = [
+    'You are AlignTasks Voice Assistant. Listen carefully to the attached voice note (may be Urdu, Hindi, Roman Urdu, English, Arabic, or a mix) and convert it into clean, actionable task(s).',
+    'Rules:',
+    '1. Produce a crisp, well-written, actionable task summary with zero filler words ("um", "ek kaam karo", "please add", etc.).',
+    '2. Preserve all important details exactly: names, companies, phone numbers, amounts, currencies, dates/times, container/BL/invoice/order numbers.',
+    '3. Write the task summary in clear, natural English by default unless the speaker explicitly asks to write it in Urdu or Arabic.',
+    '4. If the speaker clearly describes 2 or more separate, independent tasks, list each one cleanly in the "tasks" array (max 5). Otherwise put a single concise summary in both "summary" and "tasks" (1 item).',
+    '5. If a specific due date or time is spoken, resolve it relative to the current date/time provided at the end and return "dueDate" as "YYYY-MM-DDTHH:MM" (24-hour local time); otherwise return "".',
+    '6. Set "priority" to "urgent", "high", or "normal" based on tone and wording.',
+    '7. If a team member name from the provided staff list is clearly assigned, return their exact name in "assigneeHint"; otherwise return "".',
+    '8. Keep "notes" concise (only extra background details that do not fit in a crisp 1-2 line task summary, otherwise "").',
+    '9. Return ONLY valid JSON matching this schema: {"summary": string, "tasks": string[], "notes": string, "dueDate": string, "priority": "normal"|"high"|"urgent", "assigneeHint": string, "transcript": string}.'
+  ].join('\n');
+  let voiceTaskLastShape = '';
+
+  async function resolveGeminiKeyForAlign() {
+    const envKey = String(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
+    if (envKey) return envKey;
+    try {
+      const snap = await alignDb().doc('appData/settings').get();
+      const d = snap.exists ? (snap.data() || {}) : {};
+      return String(d.GEMINI_API_KEY || d.geminiApiKey || '').trim();
+    } catch (e) { return ''; }
+  }
+
+  app.post(api + '/voice-task', requireStaff, async (req, res) => {
+    try {
+      const b = req.body || {};
+      const rawAudio = String(b.audioBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+      if (!rawAudio) return bad(res, 'Audio recording is empty.');
+      if (rawAudio.length > 16 * 1024 * 1024) return bad(res, 'Audio recording is too large (max ~12 MB).', 413);
+
+      const rawMime = String(b.mimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
+      const allowedMimes = new Set([
+        'audio/webm', 'audio/mp4', 'audio/m4a', 'audio/x-m4a',
+        'audio/ogg', 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/aac', 'audio/flac', 'audio/3gpp'
+      ]);
+      const mimeType = allowedMimes.has(rawMime)
+        ? (rawMime === 'audio/m4a' || rawMime === 'audio/x-m4a' ? 'audio/mp4' : (rawMime === 'audio/mp3' ? 'audio/mpeg' : rawMime))
+        : 'audio/webm';
+
+      const key = await resolveGeminiKeyForAlign();
+      if (!key) return bad(res, 'AI voice transcription is not configured on the server (missing GEMINI_API_KEY).', 503);
+
+      const sectionKind = sstr(b.sectionKind || 'tasks_for_all', 40);
+      const sectionTitle = sstr(b.sectionTitle || 'Tasks', 120);
+      const staffNames = Array.isArray(b.staffNames)
+        ? b.staffNames.map(x => sstr(x, 60).trim()).filter(Boolean).slice(0, 40)
+        : [];
+      const tz = sstr(b.timezone || 'Asia/Dubai', 60);
+      const nowIso = sstr(b.nowLocal || new Date().toISOString(), 60);
+
+      const semiBlock = [
+        `Target section: ${sectionTitle} (${sectionKind})`,
+        staffNames.length ? `Team members: ${staffNames.join(', ')}` : ''
+      ].filter(Boolean).join('\n');
+      const volatileBlock = `Current local date/time (${tz}): ${nowIso}\nAnalyze the attached audio and return the JSON task summary.`;
+
+      const promptParts = {
+        stable: [VOICE_TASK_STABLE_RULES],
+        semi: [semiBlock],
+        volatile: [volatileBlock]
+      };
+      const promptText = orderParts(promptParts);
+      const fp = stableFingerprint(promptParts.stable);
+      const shapeKey = fp + ':' + (staffNames.length ? 's' : 'n');
+      if (shapeKey !== voiceTaskLastShape) {
+        voiceTaskLastShape = shapeKey;
+        logCacheShape('align-voice-task', cacheStats(promptParts), fp);
+      }
+
+      let lastErr = '';
+      for (const model of GEMINI_AUDIO_CHAIN) {
+        const t0 = Date.now();
+        try {
+          const r = await fetch(
+            'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key),
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{
+                  role: 'user',
+                  parts: [
+                    { text: promptText },
+                    { inlineData: { mimeType, data: rawAudio } }
+                  ]
+                }],
+                generationConfig: {
+                  responseMimeType: 'application/json',
+                  temperature: 0.2,
+                  maxOutputTokens: 600
+                }
+              }),
+              signal: AbortSignal.timeout(45000)
+            }
+          );
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            lastErr = (j && j.error && j.error.message) || ('HTTP ' + r.status);
+            recordAiCall({
+              provider: 'gemini',
+              model,
+              area: 'AlignTasks Voice Task',
+              status: 'failed',
+              error: lastErr,
+              tokensIn: Number(j?.usageMetadata?.promptTokenCount) || 0,
+              tokensOut: Number(j?.usageMetadata?.candidatesTokenCount) || 0,
+              cachedTokens: cachedTokensFrom(j),
+              durationMs: Date.now() - t0
+            });
+            continue;
+          }
+
+          const rawText = String(j?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+          recordAiCall({
+            provider: 'gemini',
+            model,
+            area: 'AlignTasks Voice Task',
+            tokensIn: Number(j?.usageMetadata?.promptTokenCount) || 0,
+            tokensOut: Number(j?.usageMetadata?.candidatesTokenCount) || 0,
+            cachedTokens: cachedTokensFrom(j),
+            prompt: `[voice-task:${sectionKind}] ${sectionTitle}`,
+            response: rawText,
+            durationMs: Date.now() - t0
+          });
+
+          let parsed = null;
+          try {
+            parsed = JSON.parse(rawText.replace(/^```json\s*|\s*```$/gi, '').trim());
+          } catch (_) {
+            if (rawText) parsed = { summary: rawText, tasks: [rawText], notes: '', dueDate: '', priority: 'normal', assigneeHint: '', transcript: rawText };
+          }
+          if (!parsed) { lastErr = 'Empty AI response'; continue; }
+
+          const summary = sstr(parsed.summary || '', 1500).trim();
+          const tasks = Array.isArray(parsed.tasks)
+            ? parsed.tasks.map(t => sstr(t, 1500).trim()).filter(Boolean).slice(0, 5)
+            : [];
+          if (!tasks.length && summary) tasks.push(summary);
+          const finalSummary = summary || tasks[0] || '';
+          if (!finalSummary) {
+            return bad(res, 'Could not detect any clear speech in the audio. Please try speaking closer to the mic.', 422);
+          }
+
+          const dueRaw = sstr(parsed.dueDate || '', 30).trim();
+          const dueDate = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(dueRaw) ? dueRaw.slice(0, 16) : '';
+          const prioRaw = String(parsed.priority || 'normal').trim().toLowerCase();
+          const priority = (prioRaw === 'urgent' || prioRaw === 'high') ? prioRaw : 'normal';
+
+          return res.json({
+            ok: true,
+            model,
+            summary: finalSummary,
+            tasks,
+            notes: sstr(parsed.notes || '', 1000).trim(),
+            dueDate,
+            priority,
+            assigneeHint: sstr(parsed.assigneeHint || '', 80).trim(),
+            transcript: sstr(parsed.transcript || '', 1500).trim()
+          });
+        } catch (err) {
+          lastErr = (err && err.message) || String(err);
+        }
+      }
+      return bad(res, 'AI could not analyze the audio right now: ' + (lastErr || 'model unavailable'), 502);
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message || 'Voice analysis failed' });
+    }
+  });
+
+  console.log('[ALIGN]    routes: login, team unlock, personal tasks, stamped task writes, voice-task AI, audit');
 }
 
 // Append-only audit trail for task activity.

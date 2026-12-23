@@ -887,3 +887,180 @@ body.ats-mobile-chat-active #ats-mobile-app {
 .ats-mc-sheet-btn.danger {
     color: #dc2626;
 }
+
+/* ---------- WhatsApp-Style Voice Recording & AI Status ---------- */
+.ats-mc-composer-wrap.recording .ats-mc-composer-row {
+    display: none;
+}
+
+.ats-mc-rec-row {
+    display: none;
+    align-items: center;
+    gap: 8px;
+}
+
+.ats-mc-composer-wrap.recording .ats-mc-rec-row {
+    display: flex;
+}
+
+.ats-mc-rec-cancel {
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    border: none;
+    background: #fee2e2;
+    color: #dc2626;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.ats-mc-rec-cancel:active {
+    transform: scale(0.93);
+}
+
+.ats-mc-rec-pill {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    background: #ffffff;
+    border-radius: 24px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    box-shadow: 0 1px 2px rgba(11, 20, 26, 0.08);
+}
+
+.ats-mc-rec-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: #ef4444;
+    flex-shrink: 0;
+    animation: atsMcPulse 1s ease-in-out infinite;
+}
+
+@keyframes atsMcPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.8); }
+}
+
+.ats-mc-rec-timer {
+    font-size: 14.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #111b21;
+    flex-shrink: 0;
+}
+
+.ats-mc-rec-bars {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 18px;
+    margin-left: 2px;
+}
+
+.ats-mc-rec-bars span {
+    width: 3px;
+    border-radius: 999px;
+    background: #00a884;
+    animation: atsMcWave 0.9s ease-in-out infinite;
+}
+
+.ats-mc-rec-bars span:nth-child(1) { height: 7px; animation-delay: 0s; }
+.ats-mc-rec-bars span:nth-child(2) { height: 15px; animation-delay: 0.15s; }
+.ats-mc-rec-bars span:nth-child(3) { height: 10px; animation-delay: 0.3s; }
+.ats-mc-rec-bars span:nth-child(4) { height: 17px; animation-delay: 0.45s; }
+.ats-mc-rec-bars span:nth-child(5) { height: 9px; animation-delay: 0.6s; }
+
+@keyframes atsMcWave {
+    0%, 100% { transform: scaleY(0.45); opacity: 0.65; }
+    50% { transform: scaleY(1); opacity: 1; }
+}
+
+.ats-mc-rec-hint {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: #667781;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ats-mc-ai-status {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    background: #e7f8f2;
+    color: #005c4b;
+    border: 1px solid #b7ead8;
+    border-radius: 12px;
+    padding: 8px 12px;
+    margin-bottom: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.ats-mc-ai-status.show {
+    display: flex;
+}
+
+.ats-mc-ai-spinner {
+    width: 15px;
+    height: 15px;
+    border: 2.2px solid rgba(0, 92, 75, 0.22);
+    border-top-color: #008069;
+    border-radius: 999px;
+    flex-shrink: 0;
+    animation: atsMcSpin 0.75s linear infinite;
+}
+
+@keyframes atsMcSpin {
+    to { transform: rotate(360deg); }
+}
+
+.ats-mc-audio-upload-btn {
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px dashed #00a884;
+    border-radius: 8px;
+    background: #f0fdf9;
+    color: #005c4b;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+.ats-mc-toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%) translateY(14px);
+    background: #111b21;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 9px 15px;
+    border-radius: 999px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    z-index: 38;
+    max-width: 90vw;
+    text-align: center;
+}
+
+.ats-mc-toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+

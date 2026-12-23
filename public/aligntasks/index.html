@@ -13,7 +13,7 @@
     <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore-compat.js"></script>
-    <link rel="stylesheet" href="mobile-chat.css?v=1">
+    <link rel="stylesheet" href="mobile-chat.css?v=2">
     <style>
         html, body { margin: 0; padding: 0; }
         body { min-height: 100vh; }
@@ -9550,7 +9550,7 @@
                     });
                     return true;
                 },
-                async addPersonalTask({ description, category, priority, dueDate }) {
+                async addPersonalTask({ description, category, priority, dueDate, notes }) {
                     if (!description || !currentUser) return false;
                     await window.alignApi('/personal', {
                         method: 'POST',
@@ -9559,11 +9559,17 @@
                             category: category || 'General',
                             priority: priority || 'normal',
                             dueDate: dueDate || null,
-                            notes: '',
+                            notes: notes || '',
                             repeat: 'none'
                         }
                     });
                     return true;
+                },
+                async analyzeVoiceTask(payload) {
+                    return window.alignApi('/voice-task', {
+                        method: 'POST',
+                        body: payload
+                    });
                 },
                 async addProjectTask({ projectId, description, assigneeEmail, dueDate }) {
                     if (!projectId || !description) return false;
@@ -11568,7 +11574,7 @@
     $('vsl-refresh').addEventListener('click', () => { aiAt = 0; pollOnce().then(loadAi); });
 })();
 </script>
-<script src="mobile-chat.js?v=1"></script>
+<script src="mobile-chat.js?v=3"></script>
 </body>
 </html>
 

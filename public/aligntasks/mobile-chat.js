@@ -24,7 +24,7 @@
     ];
 
     const state = {
-        forceMode: null,        // null = auto (chat on mobile, classic on desktop) | 'chat' | 'classic'
+        forceMode: 'classic',   // 'classic' (default landing page) | 'chat' (opt-in from menu)
         activeChatId: null,     // 'tasks_for_all' | 'personal_tasks' | 'project:<id>' | 'personal_project:<id>'
         listFilter: 'all',      // 'all' | 'tasks' | 'projects' | 'personal'
         listQuery: '',
@@ -52,9 +52,7 @@
 
     function shouldShowChat() {
         if (!isAppLoggedIn()) return false;
-        if (state.forceMode === 'classic') return false;
-        if (state.forceMode === 'chat') return true;
-        return isMobileViewport();
+        return state.forceMode === 'chat';
     }
 
     function esc(str) {
@@ -381,16 +379,41 @@
                                 <option value="urgent">Urgent</option>
                             </select>
                         </div>
+                        <div class="ats-mc-opt-field" style="flex:1 1 100%;">
+                            <input id="ats-mc-audio-file" type="file" accept="audio/*" style="display:none;" />
+                            <button type="button" id="ats-mc-audio-upload-btn" class="ats-mc-audio-upload-btn">🎙️ Upload voice / audio file (AI summary)</button>
+                        </div>
+                    </div>
+
+                    <div id="ats-mc-ai-status" class="ats-mc-ai-status" role="status" aria-live="polite">
+                        <span class="ats-mc-ai-spinner"></span>
+                        <span id="ats-mc-ai-status-text">✨ AI is analyzing your voice note…</span>
                     </div>
 
                     <div class="ats-mc-composer-row">
                         <div class="ats-mc-input-pill">
-                            <button type="button" id="ats-mc-opt-toggle" class="ats-mc-opt-toggle" title="Due date / Assignee / Options" aria-label="Task options">
+                            <button type="button" id="ats-mc-opt-toggle" class="ats-mc-opt-toggle" title="Due date / Assignee / Audio upload" aria-label="Task options">
                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="16"></line><line x1="8" y1="12" x2="16" y2="12"></line></svg>
                             </button>
-                            <textarea id="ats-mc-input" class="ats-mc-textarea" rows="1" placeholder="Type a task…"></textarea>
+                            <textarea id="ats-mc-input" class="ats-mc-textarea" rows="1" placeholder="Type a task or tap mic…"></textarea>
                         </div>
-                        <button type="submit" id="ats-mc-send-btn" class="ats-mc-send-btn" title="Send task" aria-label="Send task">
+                        <button type="submit" id="ats-mc-send-btn" class="ats-mc-send-btn" data-mode="mic" title="Record voice note (AI summary)" aria-label="Record voice note">
+                            <svg class="ats-mc-icon-mic" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10v2a7 7 0 0 0 14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line><line x1="8" y1="22" x2="16" y2="22"></line></svg>
+                            <svg class="ats-mc-icon-send" style="display:none;" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+                        </button>
+                    </div>
+
+                    <div class="ats-mc-rec-row">
+                        <button type="button" id="ats-mc-rec-cancel" class="ats-mc-rec-cancel" title="Cancel recording" aria-label="Cancel recording">
+                            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>
+                        </button>
+                        <div class="ats-mc-rec-pill">
+                            <span class="ats-mc-rec-dot"></span>
+                            <span id="ats-mc-rec-timer" class="ats-mc-rec-timer">0:00</span>
+                            <span class="ats-mc-rec-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
+                            <span class="ats-mc-rec-hint">Tap ➤ for AI task</span>
+                        </div>
+                        <button type="button" id="ats-mc-rec-send" class="ats-mc-send-btn" title="Send audio for AI task summary" aria-label="Send recording">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
                         </button>
                     </div>
@@ -405,6 +428,8 @@
                     <div id="ats-mc-sheet-actions" class="ats-mc-sheet-actions"></div>
                 </div>
             </div>
+
+            <div id="ats-mc-toast" class="ats-mc-toast" role="status" aria-live="polite"></div>
         `;
         document.body.appendChild(root);
 
@@ -657,7 +682,7 @@
             openSheet(task.description || '', actions);
         });
 
-        // Options tray toggle (due date / assignee / category)
+        // Options tray toggle (due date / assignee / category / upload audio)
         const optToggle = document.getElementById('ats-mc-opt-toggle');
         const optTray = document.getElementById('ats-mc-options-tray');
         optToggle.addEventListener('click', () => {
@@ -666,72 +691,100 @@
             optToggle.classList.toggle('active', state.optionsOpen);
         });
 
-        // Auto-grow composer textarea
+        // Upload audio file fallback (for WhatsApp voice notes or devices without live mic)
+        const audioFileInput = document.getElementById('ats-mc-audio-file');
+        const audioUploadBtn = document.getElementById('ats-mc-audio-upload-btn');
+        if (audioUploadBtn && audioFileInput) {
+            audioUploadBtn.addEventListener('click', () => audioFileInput.click());
+            audioFileInput.addEventListener('change', async () => {
+                const file = audioFileInput.files && audioFileInput.files[0];
+                audioFileInput.value = '';
+                if (!file) return;
+                if (state.optionsOpen) {
+                    state.optionsOpen = false;
+                    optTray.classList.remove('open');
+                    optToggle.classList.remove('active');
+                }
+                await processAudioBlob(file, file.type || 'audio/webm');
+            });
+        }
+
+        // Auto-grow composer textarea & toggle Mic <-> Send icon like WhatsApp
         const input = document.getElementById('ats-mc-input');
-        input.addEventListener('input', () => autoGrowTextarea(input));
+        const actionBtn = document.getElementById('ats-mc-send-btn');
+        const updateActionBtn = () => {
+            if (!actionBtn) return;
+            const hasText = Boolean((input.value || '').trim());
+            actionBtn.setAttribute('data-mode', hasText ? 'send' : 'mic');
+            actionBtn.title = hasText ? 'Send task' : 'Record voice note (AI summary)';
+            actionBtn.setAttribute('aria-label', hasText ? 'Send task' : 'Record voice note');
+            const sendIcon = actionBtn.querySelector('.ats-mc-icon-send');
+            const micIcon = actionBtn.querySelector('.ats-mc-icon-mic');
+            if (sendIcon) sendIcon.style.display = hasText ? '' : 'none';
+            if (micIcon) micIcon.style.display = hasText ? 'none' : '';
+        };
+        updateActionBtn();
+        input.addEventListener('input', () => {
+            autoGrowTextarea(input);
+            updateActionBtn();
+        });
         input.addEventListener('keydown', e => {
             // Desktop convenience: Enter sends (Shift+Enter adds newline); on touch phones Enter makes newline and green button sends
             if (e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) {
                 e.preventDefault();
-                document.getElementById('ats-mc-composer').requestSubmit();
+                if ((input.value || '').trim()) {
+                    document.getElementById('ats-mc-composer').requestSubmit();
+                }
             }
         });
 
-        // Composer submit -> directly save task into active section!
+        // Voice recording bar buttons
+        const recCancelBtn = document.getElementById('ats-mc-rec-cancel');
+        const recSendBtn = document.getElementById('ats-mc-rec-send');
+        if (recCancelBtn) recCancelBtn.addEventListener('click', () => stopVoiceRecording(false));
+        if (recSendBtn) recSendBtn.addEventListener('click', () => stopVoiceRecording(true));
+
+        // Composer submit -> send text task OR start voice recording when empty
         document.getElementById('ats-mc-composer').addEventListener('submit', async e => {
             e.preventDefault();
-            if (state.sending) return;
+            if (state.sending || voiceState.busy) return;
             const text = (input.value || '').trim();
+            if (!text) {
+                await startVoiceRecording();
+                return;
+            }
             const chat = getActiveChat();
             const b = getBridge();
-            if (!text || !chat || !b) return;
+            if (!chat || !b) return;
 
-            const sendBtn = document.getElementById('ats-mc-send-btn');
             const dueVal = (document.getElementById('ats-mc-opt-due') || {}).value || '';
             const assigneeVal = (document.getElementById('ats-mc-opt-assignee') || {}).value || '';
             const catVal = (document.getElementById('ats-mc-opt-cat') || {}).value || 'General';
             const prioVal = (document.getElementById('ats-mc-opt-prio') || {}).value || 'normal';
 
             state.sending = true;
-            sendBtn.disabled = true;
+            actionBtn.disabled = true;
             try {
-                let ok = false;
-                if (chat.kind === 'tasks_for_all') {
-                    ok = await b.addTaskForAll({ description: text, assigneeHandle: assigneeVal, dueDate: dueVal });
-                } else if (chat.kind === 'personal_tasks') {
-                    ok = await b.addPersonalTask({ description: text, category: catVal, priority: prioVal, dueDate: dueVal });
-                } else if (chat.kind === 'project') {
-                    ok = await b.addProjectTask({ projectId: chat.projectId, description: text, assigneeEmail: assigneeVal, dueDate: dueVal });
-                } else if (chat.kind === 'personal_project') {
-                    ok = await b.addPersonalProjectTask({ projectId: chat.projectId, description: text, dueDate: dueVal });
-                }
+                const ok = await saveTaskToChat(chat, b, {
+                    description: text,
+                    assignee: assigneeVal,
+                    dueDate: dueVal,
+                    category: catVal,
+                    priority: prioVal,
+                    notes: ''
+                });
                 if (ok !== false) {
                     input.value = '';
                     autoGrowTextarea(input);
-                    if (document.getElementById('ats-mc-opt-due')) document.getElementById('ats-mc-opt-due').value = '';
-                    if (document.getElementById('ats-mc-opt-assignee')) document.getElementById('ats-mc-opt-assignee').value = '';
-                    if (state.optionsOpen) {
-                        state.optionsOpen = false;
-                        optTray.classList.remove('open');
-                        optToggle.classList.remove('active');
-                    }
-                    // Ensure newly added pending task is immediately visible if user was viewing Done
-                    if (state.roomFilter === 'done') {
-                        state.roomFilter = 'pending';
-                        document.querySelectorAll('.ats-mc-room-tab').forEach(t => {
-                            t.classList.toggle('active', t.getAttribute('data-rfilter') === 'pending');
-                        });
-                    }
-                    setTimeout(() => {
-                        renderRoom(true);
-                        scrollMessagesToBottom();
-                    }, 80);
+                    updateActionBtn();
+                    resetComposerOptions();
+                    afterTaskSaved();
                 }
             } catch (err) {
                 alert('Could not send task: ' + ((err && err.message) || err));
             } finally {
                 state.sending = false;
-                sendBtn.disabled = false;
+                actionBtn.disabled = false;
             }
         });
 
@@ -740,6 +793,321 @@
         backdrop.addEventListener('click', e => {
             if (e.target === backdrop) closeSheet();
         });
+    }
+
+    const voiceState = {
+        recording: false,
+        busy: false,
+        recorder: null,
+        stream: null,
+        chunks: [],
+        mimeType: 'audio/webm',
+        startedAt: 0,
+        timerId: null,
+        shouldSend: false
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+        const el = document.getElementById('ats-mc-toast');
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 3600);
+    }
+
+    function setAiStatus(text) {
+        const bar = document.getElementById('ats-mc-ai-status');
+        const label = document.getElementById('ats-mc-ai-status-text');
+        if (!bar) return;
+        if (text) {
+            if (label) label.textContent = text;
+            bar.classList.add('show');
+        } else {
+            bar.classList.remove('show');
+        }
+    }
+
+    function resetComposerOptions() {
+        const optTray = document.getElementById('ats-mc-options-tray');
+        const optToggle = document.getElementById('ats-mc-opt-toggle');
+        if (document.getElementById('ats-mc-opt-due')) document.getElementById('ats-mc-opt-due').value = '';
+        if (document.getElementById('ats-mc-opt-assignee')) document.getElementById('ats-mc-opt-assignee').value = '';
+        if (state.optionsOpen) {
+            state.optionsOpen = false;
+            if (optTray) optTray.classList.remove('open');
+            if (optToggle) optToggle.classList.remove('active');
+        }
+    }
+
+    function afterTaskSaved() {
+        if (state.roomFilter === 'done') {
+            state.roomFilter = 'pending';
+            document.querySelectorAll('.ats-mc-room-tab').forEach(t => {
+                t.classList.toggle('active', t.getAttribute('data-rfilter') === 'pending');
+            });
+        }
+        setTimeout(() => {
+            renderRoom(true);
+            scrollMessagesToBottom();
+        }, 80);
+    }
+
+    async function saveTaskToChat(chat, b, item) {
+        if (chat.kind === 'tasks_for_all') {
+            return b.addTaskForAll({
+                description: item.description,
+                assigneeHandle: item.assignee || '',
+                dueDate: item.dueDate || ''
+            });
+        }
+        if (chat.kind === 'personal_tasks') {
+            return b.addPersonalTask({
+                description: item.description,
+                category: item.category || 'General',
+                priority: item.priority || 'normal',
+                dueDate: item.dueDate || '',
+                notes: item.notes || ''
+            });
+        }
+        if (chat.kind === 'project') {
+            return b.addProjectTask({
+                projectId: chat.projectId,
+                description: item.description,
+                assigneeEmail: item.assignee || '',
+                dueDate: item.dueDate || ''
+            });
+        }
+        if (chat.kind === 'personal_project') {
+            return b.addPersonalProjectTask({
+                projectId: chat.projectId,
+                description: item.description,
+                dueDate: item.dueDate || ''
+            });
+        }
+        return false;
+    }
+
+    function pickSupportedAudioMime() {
+        if (typeof MediaRecorder === 'undefined') return '';
+        const candidates = [
+            'audio/webm;codecs=opus',
+            'audio/webm',
+            'audio/mp4',
+            'audio/ogg;codecs=opus',
+            'audio/ogg'
+        ];
+        for (const m of candidates) {
+            try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (e) { /* ignore */ }
+        }
+        return '';
+    }
+
+    function formatRecTime(sec) {
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return m + ':' + (s < 10 ? '0' : '') + s;
+    }
+
+    function cleanupVoiceStream() {
+        if (voiceState.timerId) {
+            clearInterval(voiceState.timerId);
+            voiceState.timerId = null;
+        }
+        if (voiceState.stream) {
+            try { voiceState.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* ignore */ }
+            voiceState.stream = null;
+        }
+        voiceState.recording = false;
+        voiceState.recorder = null;
+        const wrap = document.getElementById('ats-mc-composer');
+        if (wrap) wrap.classList.remove('recording');
+    }
+
+    async function startVoiceRecording() {
+        if (voiceState.recording || voiceState.busy) return;
+        const chat = getActiveChat();
+        if (!chat) return;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+            showToast('Live mic not supported here — tap ＋ to upload an audio file.');
+            return;
+        }
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const mime = pickSupportedAudioMime();
+            const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+
+            voiceState.stream = stream;
+            voiceState.recorder = recorder;
+            voiceState.chunks = [];
+            voiceState.mimeType = mime || recorder.mimeType || 'audio/webm';
+            voiceState.recording = true;
+            voiceState.shouldSend = false;
+            voiceState.startedAt = Date.now();
+
+            const wrap = document.getElementById('ats-mc-composer');
+            const timerEl = document.getElementById('ats-mc-rec-timer');
+            if (timerEl) timerEl.textContent = '0:00';
+            if (wrap) wrap.classList.add('recording');
+
+            recorder.ondataavailable = ev => {
+                if (ev.data && ev.data.size > 0) voiceState.chunks.push(ev.data);
+            };
+            recorder.onstop = async () => {
+                const sendIt = voiceState.shouldSend;
+                const chunks = voiceState.chunks.slice();
+                const recMime = (voiceState.mimeType || 'audio/webm').split(';')[0];
+                const durationMs = Date.now() - voiceState.startedAt;
+                cleanupVoiceStream();
+                if (!sendIt) {
+                    showToast('Voice recording cancelled');
+                    return;
+                }
+                if (!chunks.length || durationMs < 350) {
+                    showToast('Recording too short — hold or speak a little longer.');
+                    return;
+                }
+                const blob = new Blob(chunks, { type: recMime });
+                await processAudioBlob(blob, recMime);
+            };
+
+            recorder.start(250);
+            voiceState.timerId = setInterval(() => {
+                const sec = Math.floor((Date.now() - voiceState.startedAt) / 1000);
+                if (timerEl) timerEl.textContent = formatRecTime(sec);
+                if (sec >= 180) stopVoiceRecording(true);
+            }, 300);
+        } catch (err) {
+            cleanupVoiceStream();
+            const msg = (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError'))
+                ? 'Microphone permission denied — allow mic access or tap ＋ to upload audio.'
+                : ('Could not start microphone: ' + ((err && err.message) || err));
+            alert(msg);
+        }
+    }
+
+    function stopVoiceRecording(shouldSend) {
+        if (!voiceState.recording || !voiceState.recorder) {
+            cleanupVoiceStream();
+            return;
+        }
+        voiceState.shouldSend = Boolean(shouldSend);
+        try {
+            if (voiceState.recorder.state !== 'inactive') voiceState.recorder.stop();
+            else cleanupVoiceStream();
+        } catch (e) {
+            cleanupVoiceStream();
+        }
+    }
+
+    function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                const res = String(reader.result || '');
+                const idx = res.indexOf(',');
+                resolve(idx >= 0 ? res.slice(idx + 1) : res);
+            };
+            reader.onerror = () => reject(new Error('Failed to read audio recording'));
+            reader.readAsDataURL(blob);
+        });
+    }
+
+    function resolveAssigneeFromHint(hint, chatKind, staffList) {
+        const needle = String(hint || '').trim().toLowerCase();
+        if (!needle || !Array.isArray(staffList)) return '';
+        const match = staffList.find(s => {
+            const n = String(s.name || '').toLowerCase();
+            const h = String(s.handle || '').toLowerCase();
+            const e = String(s.email || '').toLowerCase();
+            return n === needle || h === needle || e === needle || (n && n.includes(needle)) || (needle.length >= 3 && n && needle.includes(n));
+        });
+        if (!match) return '';
+        return chatKind === 'project'
+            ? (match.email || '')
+            : (match.handle || match.name || match.email || '');
+    }
+
+    async function processAudioBlob(blob, mimeType) {
+        const chat = getActiveChat();
+        const b = getBridge();
+        if (!chat || !b || typeof b.analyzeVoiceTask !== 'function') return;
+
+        const actionBtn = document.getElementById('ats-mc-send-btn');
+        voiceState.busy = true;
+        if (actionBtn) actionBtn.disabled = true;
+        setAiStatus('✨ AI is listening & summarizing your voice note…');
+
+        try {
+            const audioBase64 = await blobToBase64(blob);
+            const data = b.getState();
+            const staffList = Array.isArray(data.staffList) ? data.staffList : [];
+            const staffNames = staffList.map(s => s.name || s.handle || '').filter(Boolean);
+            const now = new Date();
+            const pad = n => (n < 10 ? '0' : '') + n;
+            const nowLocal = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+            const timezone = (Intl && Intl.DateTimeFormat && Intl.DateTimeFormat().resolvedOptions().timeZone) || 'Asia/Dubai';
+
+            const ai = await b.analyzeVoiceTask({
+                audioBase64,
+                mimeType: (mimeType || blob.type || 'audio/webm').split(';')[0],
+                sectionKind: chat.kind,
+                sectionTitle: chat.title,
+                staffNames,
+                timezone,
+                nowLocal
+            });
+
+            const taskTexts = (Array.isArray(ai && ai.tasks) && ai.tasks.length)
+                ? ai.tasks
+                : (ai && ai.summary ? [ai.summary] : []);
+            if (!taskTexts.length) {
+                throw new Error((ai && ai.error) || 'AI could not extract a task from the audio.');
+            }
+
+            setAiStatus('✨ Saving AI summary to ' + chat.title + '…');
+            const manualDue = (document.getElementById('ats-mc-opt-due') || {}).value || '';
+            const manualAssignee = (document.getElementById('ats-mc-opt-assignee') || {}).value || '';
+            const catVal = (document.getElementById('ats-mc-opt-cat') || {}).value || 'General';
+            const manualPrio = (document.getElementById('ats-mc-opt-prio') || {}).value || 'normal';
+
+            const finalDue = manualDue || (ai.dueDate || '');
+            const finalAssignee = manualAssignee || resolveAssigneeFromHint(ai.assigneeHint, chat.kind, staffList);
+            const finalPrio = (manualPrio !== 'normal') ? manualPrio : (ai.priority || 'normal');
+            const extraNotes = ai.notes || '';
+
+            let addedCount = 0;
+            for (let i = 0; i < taskTexts.length; i++) {
+                const desc = String(taskTexts[i] || '').trim();
+                if (!desc) continue;
+                const ok = await saveTaskToChat(chat, b, {
+                    description: desc,
+                    assignee: finalAssignee,
+                    dueDate: finalDue,
+                    category: catVal,
+                    priority: finalPrio,
+                    notes: i === 0 ? extraNotes : ''
+                });
+                if (ok !== false) addedCount++;
+            }
+
+            if (addedCount > 0) {
+                resetComposerOptions();
+                afterTaskSaved();
+                showToast(
+                    addedCount === 1
+                        ? ('✨ AI summary added to ' + chat.title)
+                        : ('✨ ' + addedCount + ' AI tasks added to ' + chat.title)
+                );
+            }
+        } catch (err) {
+            alert('Voice task error: ' + ((err && err.message) || err));
+        } finally {
+            voiceState.busy = false;
+            setAiStatus('');
+            if (actionBtn) actionBtn.disabled = false;
+        }
     }
 
     function autoGrowTextarea(el) {
@@ -814,6 +1182,7 @@
     }
 
     function closeChat(popHistory) {
+        if (voiceState.recording) stopVoiceRecording(false);
         state.activeChatId = null;
         const app = document.getElementById('ats-mobile-app');
         if (app) app.classList.remove('in-room');
@@ -1078,8 +1447,7 @@
 
         const returnFab = document.getElementById('ats-return-chat-fab');
         if (returnFab) {
-            const showReturn = isAppLoggedIn() && !active && (isMobileViewport() || state.forceMode === 'classic');
-            returnFab.classList.toggle('show', showReturn);
+            returnFab.classList.remove('show');
         }
 
         if (active) {
