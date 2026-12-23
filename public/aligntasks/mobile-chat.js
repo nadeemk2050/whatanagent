@@ -1029,6 +1029,47 @@
             : (match.handle || match.name || match.email || '');
     }
 
+    // Re-encode browser recordings (webm/opus, ogg, mp4) as 16 kHz mono WAV so Qwen3-ASR-Flash
+    // accepts them reliably on every phone/browser without falling back to Gemini.
+    async function blobToWav16kMono(blob) {
+        try {
+            const arr = await blob.arrayBuffer();
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return null;
+            const tmp = new AC();
+            const decoded = await tmp.decodeAudioData(arr.slice(0));
+            try { tmp.close(); } catch (e0) { /* ignore */ }
+            const targetRate = 16000;
+            const dur = Math.min(decoded.duration || 0, 240);
+            const frames = Math.max(1, Math.floor(dur * targetRate));
+            const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+            if (!OAC) return null;
+            const off = new OAC(1, frames, targetRate);
+            const src = off.createBufferSource();
+            src.buffer = decoded;
+            src.connect(off.destination);
+            src.start(0);
+            const rendered = await off.startRendering();
+            const pcm = rendered.getChannelData(0);
+            const out = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+            const wstr = (o, s) => { for (let i = 0; i < s.length; i++) out.setUint8(o + i, s.charCodeAt(i)); };
+            wstr(0, 'RIFF'); out.setUint32(4, 36 + pcm.length * 2, true); wstr(8, 'WAVE'); wstr(12, 'fmt ');
+            out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
+            out.setUint32(24, targetRate, true); out.setUint32(28, targetRate * 2, true);
+            out.setUint16(32, 2, true); out.setUint16(34, 16, true);
+            wstr(36, 'data'); out.setUint32(40, pcm.length * 2, true);
+            let o = 44;
+            for (let i = 0; i < pcm.length; i++, o += 2) {
+                const s = Math.max(-1, Math.min(1, pcm[i]));
+                out.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+            }
+            return new Blob([out.buffer], { type: 'audio/wav' });
+        } catch (e) {
+            console.warn('[AlignTasks Voice] WAV conversion skipped:', e && e.message);
+            return null;
+        }
+    }
+
     async function processAudioBlob(blob, mimeType) {
         const chat = getActiveChat();
         const b = getBridge();
@@ -1037,10 +1078,18 @@
         const actionBtn = document.getElementById('ats-mc-send-btn');
         voiceState.busy = true;
         if (actionBtn) actionBtn.disabled = true;
-        setAiStatus('✨ AI is listening & summarizing your voice note…');
+        setAiStatus('⚙️ Preparing audio…');
 
         try {
-            const audioBase64 = await blobToBase64(blob);
+            const wavBlob = await blobToWav16kMono(blob);
+            const sendBlob = wavBlob || blob;
+            const sendMime = (wavBlob ? 'audio/wav' : (mimeType || blob.type || 'audio/webm')).split(';')[0];
+            if (sendBlob.size > 12 * 1024 * 1024) {
+                throw new Error('Recording is too large — please keep it under 3 minutes.');
+            }
+
+            setAiStatus('✨ AI is listening & summarizing your voice note…');
+            const audioBase64 = await blobToBase64(sendBlob);
             const data = b.getState();
             const staffList = Array.isArray(data.staffList) ? data.staffList : [];
             const staffNames = staffList.map(s => s.name || s.handle || '').filter(Boolean);
@@ -1051,7 +1100,7 @@
 
             const ai = await b.analyzeVoiceTask({
                 audioBase64,
-                mimeType: (mimeType || blob.type || 'audio/webm').split(';')[0],
+                mimeType: sendMime,
                 sectionKind: chat.kind,
                 sectionTitle: chat.title,
                 staffNames,
