@@ -543,6 +543,50 @@ const PROCESS_SEED = {
       'core-web-vitals': { status: 'todo', note: 'Baseline measured, mobile LCP still to be captured', at: 0 },
       'plugin-audit':   { status: 'todo', note: 'Audit plugins and remove anything not used on the front end', at: 0 }
     }
+  },
+  'aitoolsgent.com': {
+    name: 'AIToolsGen',
+    url: 'https://aitoolsgent.com',
+    siteType: 'tools',
+    facts: {
+      stack: 'WordPress 6.9.12 · Astra · Rank Math SEO · Site Kit · LiteSpeed Cache',
+      host: 'Hostinger (hcdn edge cache, PHP 8.3.38)',
+      sitemap: '17 URLs (14 pages, 2 posts, 1 category) · /sitemap_index.xml',
+      ga4: 'Google Site Kit tag GT-5MC65B9W detected on homepage',
+      notes: 'Tools website (no e-commerce, no marketplace): Free PDF and Image Tools — Compress, Convert, Merge and Edit online.'
+    },
+    steps: {
+      'index-follow':       { status: 'done', note: 'Verified live: index, follow, max-snippet:-1, max-video-preview:-1, max-image-preview:large', at: 1798030200000 },
+      'robots-txt':         { status: 'done', note: 'Clean: Disallow /wp-admin/, Allow admin-ajax.php, Sitemap: https://aitoolsgent.com/sitemap_index.xml', at: 1798030200000 },
+      'canonicals':         { status: 'done', note: 'Canonical tag verified on homepage: https://aitoolsgent.com/', at: 1798030200000 },
+      'www-redirect':       { status: 'done', note: 'Verified 301: https://www.aitoolsgent.com/ → https://aitoolsgent.com/', at: 1798030200000 },
+      'llms-txt':           { status: 'done', note: 'Served at /llms.txt (6,252 bytes)', at: 1798030200000 },
+      'homepage-copy':      { status: 'done', note: 'H1 "Free PDF Editor and Image Tools" · Title "Free PDF Editor & Image Tools | Compress & Convert"', at: 1798030200000 },
+      'schema':             { status: 'doing', note: 'Rank Math JSON-LD live (Organization, WebSite, SearchAction, WebPage, Article). Add SoftwareApplication/FAQPage schema for tool pages.', at: 1798030200000 },
+      'ga4':                { status: 'doing', note: 'Site Kit tag GT-5MC65B9W active — confirm GA4 Measurement ID (G-...) & Property ID in Workspace.', at: 1798030200000 },
+      'gsc-property':       { status: 'todo', note: 'Verify domain property sc-domain:aitoolsgent.com in Search Console and save access in Workspace.', at: 0 },
+      'sitemap-google':     { status: 'todo', note: 'Submit https://aitoolsgent.com/sitemap_index.xml to Google Search Console and verify Success.', at: 0 },
+      'bing-property':      { status: 'todo', note: 'Verify aitoolsgent.com in Bing Webmaster Tools.', at: 0 },
+      'sitemap-bing':       { status: 'todo', note: 'Submit sitemap_index.xml to Bing Webmaster Tools.', at: 0 },
+      'indexnow':           { status: 'todo', note: 'Publish IndexNow key at site root and verify 200/202.', at: 0 },
+      'internal-links':     { status: 'todo', note: 'Cross-link PDF & image tool pages from homepage hub and related tool footers.', at: 0 },
+      'ga4-gsc':            { status: 'todo', note: 'Link GA4 property to Google Search Console.', at: 0 },
+      'core-web-vitals':    { status: 'todo', note: 'Run PageSpeed mobile audit and capture LCP/CLS baseline.', at: 0 },
+      'image-optimisation': { status: 'todo', note: 'Audit tool page icons/screenshots and serve WebP/AVIF.', at: 0 },
+      'caching-cdn':        { status: 'todo', note: 'Confirm LiteSpeed + Hostinger hcdn cache HIT on tool pages.', at: 0 },
+      'plugin-audit':       { status: 'todo', note: 'Review Snippets, Mega Menu, and Hostinger plugins — remove unused.', at: 0 },
+      'mobile-ux':          { status: 'todo', note: 'Check upload/convert tool UI and tap targets on mobile.', at: 0 },
+      'https-mixed':        { status: 'todo', note: 'Verify zero mixed content warnings across all 14 tool pages.', at: 0 },
+      'material-meta':      { status: 'todo', note: 'Ensure unique SEO title, H1 and meta description on every tool page.', at: 0 },
+      'faq-schema':         { status: 'todo', note: 'Add FAQ block + FAQPage schema on top PDF & image tool pages.', at: 0 },
+      'alt-text':           { status: 'todo', note: 'Add descriptive alt text to all images and thumbnails.', at: 0 },
+      'contact-page':       { status: 'todo', note: 'Verify Contact / About / Support page is linked from nav and footer.', at: 0 },
+      'legal-pages':        { status: 'todo', note: 'Verify Privacy Policy, Terms of Use & file-handling disclaimer.', at: 0 },
+      'lead-form':          { status: 'todo', note: 'Add feedback / tool request form with spam protection.', at: 0 },
+      'merchant-center':    { status: 'na', note: 'Not applicable — tools website (no e-commerce or marketplace).', at: 1798030200000 },
+      'scrap-market':       { status: 'na', note: 'Not applicable — tools website (no marketplace).', at: 1798030200000 },
+      'whatsapp-cta':       { status: 'na', note: 'Optional — self-serve online tools site.', at: 1798030200000 }
+    }
   }
 };
 
@@ -565,6 +609,7 @@ function mergeProcess(stored) {
       key,
       name: mine.name || seed.name || key,
       url: mine.url || seed.url || ('https://' + key),
+      siteType: mine.siteType || seed.siteType || '',
       facts: { ...(seed.facts || {}), ...(mine.facts || {}) },
       steps,
       summary: { done, total: PROCESS_STEPS.length }
@@ -1125,6 +1170,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
           key,
           url: sstr(s.url || ('https://' + key), 300),
           name: sstr(m.name || key, 120),
+          siteType: sstr(m.siteType || s.siteType || (key === 'aitoolsgent.com' ? 'tools' : ''), 30),
           cmsPlatform: sstr(s.cmsPlatform || 'wordpress', 30),
           cmsAdminUrl: sstr(s.cmsAdminUrl, 300),
           cmsUsername: sstr(s.cmsUsername, 120),
@@ -3221,6 +3267,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       }
       if (b.cmsPassword) patch.cmsPassword = sstr(b.cmsPassword, 500);
       if (b.ftpPassword) patch.ftpPassword = sstr(b.ftpPassword, 500);
+      if (b.siteType !== undefined && b.siteType !== null) patch.siteType = sstr(b.siteType, 30).trim().toLowerCase();
       if (isFirst || b.isDefault) patch.isDefault = true;
 
       await setDoc(doc(db, 'appData', SEO), { sites: { [key]: patch }, updatedAt: Date.now() }, { merge: true });
@@ -3230,6 +3277,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       sites[key] = {
         ...prev,
         name: sstr(b.name || prev.name || key, 120),
+        siteType: sstr(b.siteType !== undefined && b.siteType !== null ? b.siteType : (prev.siteType || ''), 30).trim().toLowerCase(),
         notes: sstr(b.notes != null ? b.notes : prev.notes, 600),
         approvedBy: sstr(b.approvedBy != null ? b.approvedBy : prev.approvedBy, 120),
         approvals: { ...(prev.approvals || {}), ...(b.approvals || {}) },
@@ -3264,6 +3312,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       if (!prevSeo.url) patch.url = sstr(b.url || ('https://' + key), 300);
 
       const plainFields = [
+        'siteType',
         'cmsPlatform', 'cmsAdminUrl', 'cmsUsername', 'sitemapUrl',
         'ftpHost', 'ftpPort', 'ftpUser',
         'hostingPanelUrl', 'hostingPanelUser',
@@ -3322,6 +3371,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
 
       sites[key] = {
         ...prevMeta,
+        ...(b.siteType !== undefined && b.siteType !== null ? { siteType: sstr(b.siteType, 30).trim().toLowerCase() } : {}),
         approvedBy: b.approvedBy !== undefined ? sstr(b.approvedBy, 120).trim() : (prevMeta.approvedBy || ''),
         approvals: nextAp,
         updatedAt: Date.now()

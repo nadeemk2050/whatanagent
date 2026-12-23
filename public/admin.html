@@ -3663,6 +3663,7 @@
                                 <div class="ws-field"><label>Workshop name for this site</label><input id="wsName" class="ws-input" placeholder="e.g. Al Shaab Al Waseem"></div>
                                 <div class="ws-field"><label>Website address</label><input id="wsUrl2" class="ws-input"></div>
                                 <div class="ws-field"><label>Platform</label><select id="wsPlatform" class="ws-select"><option value="wordpress">WordPress</option><option value="shopify">Shopify</option><option value="wix">Wix</option><option value="custom">Custom / HTML</option><option value="other">Other</option></select></div>
+                                <div class="ws-field"><label>Website type</label><select id="wsSiteKind" class="ws-select"><option value="standard">Standard / Business</option><option value="ecommerce">E-commerce</option><option value="marketplace">Marketplace</option><option value="tools">Tools website</option></select></div>
                                 <div class="ws-field"><label>Admin / login address</label><input id="wsAdminUrl" class="ws-input" placeholder="https://example.com/wp-admin"></div>
                                 <div class="ws-field"><label>Username</label><input id="wsUser" class="ws-input" autocomplete="off" placeholder="workshop account, not your personal one"></div>
                                 <div class="ws-field"><label>App password / API key</label><input id="wsPass" class="ws-input" type="password" autocomplete="new-password" placeholder="revocable key only"></div>
@@ -14551,6 +14552,7 @@
                 '<td><button class="ws-site-open" onclick="wshopSiteMenu(\'' + esc(s.key) + '\')" title="Open this website">' +
                     '<span class="ws-site-name">' + esc(s.name || s.key) + '</span>' +
                     '<span class="ws-site-url">' + esc(s.url) + '</span>' +
+                    '<span style="display:block;margin-top:4px;">' + ecomBadge(s, true) + '</span>' +
                 '</button></td>' +
                 '<td>' + healthCell(s.health) + '</td>' +
                 '<td>' + (pages ? pages : '<span class="ws-hint">—</span>') + '</td>' +
@@ -14574,6 +14576,7 @@
                 '<td><button class="ws-site-open" onclick="wshopSiteMenu(\'' + esc(k) + '\')" title="Open this website">' +
                     '<span class="ws-site-name">' + esc(p.name || k) + '</span>' +
                     '<span class="ws-site-url">' + esc(p.url || k) + '</span>' +
+                    '<span style="display:block;margin-top:4px;">' + ecomBadge({ key: k, siteType: p.siteType || '' }, true) + '</span>' +
                 '</button></td>' +
                 '<td><span class="ws-pill warn">tracked only</span></td>' +
                 '<td><span class="ws-hint">\u2014</span></td>' +
@@ -14726,6 +14729,7 @@
                 body: {
                     url: url,
                     name: val('wsName') || url.replace(/^https?:\/\//, '').replace(/\/.*$/, ''),
+                    siteType: val('wsSiteKind') || 'standard',
                     cmsPlatform: val('wsPlatform') || 'wordpress',
                     cmsAdminUrl: val('wsAdminUrl'),
                     cmsUsername: val('wsUser'),
@@ -14758,6 +14762,7 @@
 
     function reset() {
         WS.scan = null; WS.checks = {};
+        if ($('wsSiteKind')) $('wsSiteKind').value = 'standard';
         ['wsUrl', 'wsName', 'wsUrl2', 'wsAdminUrl', 'wsUser', 'wsPass', 'wsSitemap', 'wsApprovedBy', 'wsNotes'].forEach(function (id) {
             var el = $(id); if (el) el.value = '';
         });
@@ -15080,7 +15085,7 @@
         var s = ((WS.data && WS.data.sites) || []).filter(function (x) { return x.key === key; })[0];
         if (s) return s;
         var p = WS.data && WS.data.process && WS.data.process[key];
-        if (p) return { key: key, name: p.name || key, url: p.url || ('https://' + key), trackedOnly: true, approvals: {}, engineers: [], pages: null };
+        if (p) return { key: key, name: p.name || key, url: p.url || ('https://' + key), siteType: p.siteType || '', trackedOnly: true, approvals: {}, engineers: [], pages: null };
         return null;
     }
 
@@ -15184,16 +15189,30 @@
     // The agent is the shopifybrandsai app, now running on this VPS at /ecommerce.
     // It is admin-guarded, so the page reuses the ADMIN_TOKEN already saved in this browser.
     var ECOM_SITES = ['brandspoint.ae', 'www.brandspoint.ae', 'brandspointai.com', 'brandloversofficialpk.com', 'www.brandloversofficialpk.com'];
+    var TOOLS_SITES = ['aitoolsgent.com', 'www.aitoolsgent.com'];
+
+    function siteKind(s) {
+        if (!s) return 'standard';
+        var explicit = String(s.siteType || s.type || s.kind || '').toLowerCase().trim();
+        if (explicit === 'tools' || explicit === 'marketplace' || explicit === 'ecommerce' || explicit === 'standard') return explicit;
+        if (TOOLS_SITES.indexOf(String(s.key || '').toLowerCase()) >= 0) return 'tools';
+        return ecomType(s) ? 'ecommerce' : 'standard';
+    }
+
+    function isToolsSite(s) { return siteKind(s) === 'tools'; }
 
     // A website counts as e-commerce when the workshop scan found a shop platform
     // (Shopify, WooCommerce…), when its record says so, or when it is one of the
     // shops wired by hand today. Future shops are therefore covered automatically.
     function ecomType(s) {
         if (!s) return '';
+        var explicit = String(s.siteType || s.type || s.kind || '').toLowerCase().trim();
+        if (explicit === 'tools' || explicit === 'marketplace') return '';
+        if (TOOLS_SITES.indexOf(String(s.key || '').toLowerCase()) >= 0) return '';
         var stack = (s.scan && s.scan.stack) || {};
         if (stack.ecommerce) return String(stack.ecommerce);
         if (typeof s.ecommerce === 'string' && s.ecommerce) return s.ecommerce;
-        if (s.ecommerce || s.isEcommerce || s.type === 'ecommerce' || s.kind === 'ecommerce') return 'E-commerce';
+        if (s.ecommerce || s.isEcommerce || s.type === 'ecommerce' || s.kind === 'ecommerce' || explicit === 'ecommerce') return 'E-commerce';
         return ECOM_SITES.indexOf(String(s.key || '').toLowerCase()) >= 0 ? 'E-commerce' : '';
     }
 
@@ -15207,11 +15226,20 @@
     }
 
     function ecomBadge(s, small) {
+        var kind = siteKind(s);
         var type = ecomType(s);
-        var label = type ? (type === 'E-commerce' ? '🛒 E-commerce website' : '🛒 E-commerce · ' + type) : '📋 Not e-commerce';
-        var skin = type
-            ? 'background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;'
-            : 'background:#f1f5f9;color:#475569;border:1px solid #e2e8f0;';
+        var label = '📋 Not e-commerce';
+        var skin = 'background:#f1f5f9;color:#475569;border:1px solid #e2e8f0;';
+        if (kind === 'tools') {
+            label = '🛠️ Tools website';
+            skin = 'background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;';
+        } else if (kind === 'marketplace') {
+            label = '🏪 Marketplace';
+            skin = 'background:#fef3c7;color:#92400e;border:1px solid #fcd34d;';
+        } else if (type) {
+            label = type === 'E-commerce' ? '🛒 E-commerce website' : '🛒 E-commerce · ' + type;
+            skin = 'background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;';
+        }
         return '<span class="ws-pill" style="display:inline-block;padding:' + (small ? '3px 10px' : '5px 12px')
             + ';border-radius:999px;font-size:' + (small ? '11px' : '12px') + ';font-weight:700;' + skin + '">' + label + '</span>';
     }
@@ -15221,6 +15249,11 @@
         var agentName = String(s.agentName || '').trim() || 'E-commerce AI';
         var head = '<div class="ws-card"><h3 class="ws-h3">🤖 ' + esc(agentName) + '</h3>' +
             '<p class="ws-muted">The full store agent for <b>' + esc(s.name || s.key) + '</b> (products, customers, abandoned checkouts, SEO, Google Ads, Merchant Center, Facebook and Instagram) now runs on this server at <code>/ecommerce</code>. No Render hop, no cold start.</p>';
+        if (isToolsSite(s)) {
+            return '<div class="ws-card"><h3 class="ws-h3">🛠️ Tools Website — No E-commerce or Marketplace</h3>' +
+                '<p class="ws-muted"><b>' + esc(s.name || s.key) + '</b> is registered as a <b>tools website</b> (no online store, no checkout, and no marketplace).</p>' +
+                '<div class="ws-note" style="margin-top:12px;">Use <b>Processes &amp; Statuses</b>, <b>Google Index</b>, <b>Google Ads</b>, <b>Website handbook</b>, <b>Workspace</b> (credentials &amp; .env), and <b>GBP</b> like other websites.</div></div>';
+        }
         if (!isEcom) {
             return head +
                 '<div class="ws-note" style="margin-top:12px;">\ud83d\udca1 No e-commerce agent is attached to <b>' + esc(s.key) + '</b>. This tab is wired to <b>brandspoint.ae</b> and <b>brandloversofficialpk.com</b>.</div></div>';
@@ -15294,7 +15327,10 @@
         var head = '<div class="ws-card"><h3 class="ws-h3">📦 ' + esc(appName) + ' — Online Trading Accounts</h3>' +
             '<p class="ws-muted">Stock, purchase invoices, sales vouchers, product ledgers, statistics and Excel/PDF reports for <b>' + esc(s.name || s.key) + '</b>. ' +
             'One workspace per website, saved on this server instead of Firebase, so reads and writes stay local and fast. ' + ecomBadge(s, true) + '</p>';
-        if (!isShop) {
+        if (isToolsSite(s)) {
+            head += '<div class="ws-note" style="margin-top:12px;">🛠️ <b>' + esc(s.key) + '</b> is a <b>tools website</b> (no e-commerce or marketplace). ' +
+                'You can still use this workspace if you ever want to track expenses or assets for the site.</div>';
+        } else if (!isShop) {
             head += '<div class="ws-note" style="margin-top:12px;">\ud83d\udca1 <b>' + esc(s.key) + '</b> is not an e-commerce site yet. ' +
                 'You can still keep a stock list here, and it becomes the accounts file for the shop the day this site starts selling.</div>';
         }
@@ -15928,6 +15964,7 @@
                 method: 'POST',
                 body: {
                     key: key,
+                    siteType: val('wsCredSiteType'),
                     cmsPlatform: val('wsCredPlatform'),
                     cmsAdminUrl: val('wsCredAdminUrl'),
                     cmsUsername: val('wsCredUsername'),
@@ -15975,6 +16012,7 @@
         var hostBits = [s.host && s.host.provider, s.host && s.host.server, s.host && s.host.cdn].filter(Boolean).join(' \u00b7 ');
         var rows = [
             ['Website', s.url],
+            ['Type', siteKind(s) === 'tools' ? 'Tools website' : siteKind(s) === 'marketplace' ? 'Marketplace' : siteKind(s) === 'ecommerce' ? 'E-commerce' : 'Standard / Business'],
             ['Platform', s.cmsPlatform || 'not set'],
             ['Admin address', s.cmsAdminUrl || 'not set'],
             ['Username', s.cmsUsername || 'not set'],
@@ -16010,6 +16048,9 @@
                     '<button type="button" class="ws-btn" onclick="wshopCloseCreds()">Close</button>' +
                 '</div>' +
                 '<div class="ws-cred-sec"><h4>CMS / WordPress</h4><div class="ws-cred-grid">' +
+                    '<div class="ws-cred-field"><label for="wsCredSiteType">Website type</label><select id="wsCredSiteType">' +
+                        [['standard', 'Standard / Business'], ['ecommerce', 'E-commerce'], ['marketplace', 'Marketplace'], ['tools', 'Tools website']].map(function (p) { return '<option value="' + p[0] + '"' + (siteKind(s) === p[0] ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') +
+                    '</select></div>' +
                     '<div class="ws-cred-field"><label for="wsCredPlatform">Platform</label><select id="wsCredPlatform">' +
                         ['wordpress', 'shopify', 'custom'].map(function (p) { return '<option value="' + p + '"' + ((s.cmsPlatform || 'wordpress') === p ? ' selected' : '') + '>' + p + '</option>'; }).join('') +
                     '</select></div>' +
