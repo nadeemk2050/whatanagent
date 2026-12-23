@@ -36,7 +36,8 @@ import { registerAlignVesselRoutes } from './alignVessel.mjs';
 import { registerAlignContainerRoutes } from './alignContainer.mjs';
 import { doc as fsDoc, getDoc as fsGetDoc } from 'firebase/firestore';
 import {
-  QWEN_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, resolveDeepSeek, deepseekFetchExtras, GEMINI_AUDIO_CHAIN
+  QWEN_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, OPENAI_BASE, LUNA_TEXT_MODEL,
+  resolveDeepSeek, deepseekFetchExtras, GEMINI_AUDIO_CHAIN
 } from './aiProviders.mjs';
 import { orderParts, cacheStats, cachedTokensFrom, stableFingerprint, logCacheShape } from './promptCache.mjs';
 import { recordAiCall } from './aiTracker.mjs';
@@ -1764,27 +1765,119 @@ export function registerAlignRoutes(app, mainDb = null) {
       const tz = sstr(b.timezone || 'Asia/Dubai', 60);
       const nowIso = sstr(b.nowLocal || new Date().toISOString(), 60);
 
-      // Step 1: Transcribe audio using the app's proven audio engine (Qwen3-ASR-Flash first, Gemini fallback)
-      let transcript = '';
-      try {
-        const { transcribeAudioBuffer } = await import('./waWebClient.js');
-        transcript = sstr(await transcribeAudioBuffer(audioBuffer, mimeType), 4000).trim();
-      } catch (e) {
-        console.warn('[ALIGN VOICE] transcribeAudioBuffer error:', (e && e.message) || e);
-      }
-
+      // Step 1: Resolve all configured server AI keys (env first, main appData/settings fallback)
       const st = await loadMainAiSettings();
+      const openaiKey = String(process.env.OPENAI_API_KEY || st.OPENAI_API_KEY || '').trim();
+      const openaiBase = String(process.env.OPENAI_BASE_URL || st.OPENAI_BASE_URL || OPENAI_BASE).replace(/\/+$/, '');
       const qwenKey = String(process.env.QWEN_API_KEY || process.env.DASHSCOPE_API_KEY || st.QWEN_API_KEY || st.DASHSCOPE_API_KEY || '').trim();
       const qwenBase = String(process.env.QWEN_BASE_URL || st.QWEN_BASE_URL || DASHSCOPE_COMPAT_BASE).replace(/\/+$/, '');
       const ds = resolveDeepSeek(st);
       const geminiKey = String(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || st.GEMINI_API_KEY || st.geminiApiKey || '').trim();
+
+      const asrErrors = [];
+      let transcript = sstr(b.transcript || '', 4000).trim();
+
+      // Step 1a: OpenAI Audio Transcription (gpt-4o-mini-transcribe -> whisper-1) — accepts wav/webm/mp4/ogg/m4a/mp3 natively
+      if (!transcript && openaiKey) {
+        const extMap = {
+          'audio/wav': 'wav', 'audio/webm': 'webm', 'audio/mp4': 'm4a',
+          'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/aac': 'aac', 'audio/flac': 'flac'
+        };
+        const ext = extMap[mimeType] || 'wav';
+        for (const asrModel of ['gpt-4o-mini-transcribe', 'whisper-1']) {
+          const t0 = Date.now();
+          try {
+            const fd = new FormData();
+            fd.append('file', new Blob([audioBuffer], { type: mimeType }), 'voice.' + ext);
+            fd.append('model', asrModel);
+            fd.append('prompt', 'Speaker may use Urdu, Roman Urdu, Hindi, English, or Arabic. Write Urdu/Hindi in Roman Urdu or English, never Devanagari script.');
+            const r = await fetch(openaiBase + '/audio/transcriptions', {
+              method: 'POST',
+              headers: { Authorization: 'Bearer ' + openaiKey },
+              body: fd,
+              signal: AbortSignal.timeout(40000)
+            });
+            const j = await r.json().catch(() => ({}));
+            const txt = String((j && j.text) || '').trim();
+            recordAiCall({
+              provider: 'openai',
+              model: asrModel,
+              area: 'AlignTasks Voice ASR',
+              status: (r.ok && txt) ? 'success' : 'failed',
+              error: r.ok ? (txt ? undefined : 'empty transcript') : ((j && j.error && j.error.message) || ('HTTP ' + r.status)),
+              tokensIn: Number(j?.usage?.input_tokens) || 0,
+              tokensOut: Number(j?.usage?.output_tokens) || 0,
+              cachedTokens: 0,
+              prompt: `[voice-asr:${sectionKind}] ${mimeType} (${audioBuffer.length}B)`,
+              response: txt,
+              durationMs: Date.now() - t0
+            });
+            if (r.ok && txt) {
+              transcript = sstr(txt, 4000).trim();
+              break;
+            }
+            asrErrors.push(`OpenAI ${asrModel}: ${(j && j.error && j.error.message) || ('HTTP ' + r.status)}`);
+          } catch (e) {
+            asrErrors.push(`OpenAI ${asrModel}: ${(e && e.message) || e}`);
+          }
+        }
+      }
+
+      // Step 1b: Qwen3-ASR-Flash (DashScope) directly with exact error capture
+      if (!transcript && qwenKey) {
+        const t0 = Date.now();
+        try {
+          const cut = qwenBase.indexOf('/compatible-mode');
+          const nativeBase = (cut > 0 ? qwenBase.slice(0, cut) : qwenBase).replace(/\/+$/, '') + '/api/v1';
+          const asrModel = String(process.env.QWEN_ASR_MODEL || st.QWEN_ASR_MODEL || 'qwen3-asr-flash').trim();
+          const dataUri = 'data:' + mimeType + ';base64,' + rawAudio;
+          const r = await fetch(nativeBase + '/services/aigc/multimodal-generation/generation', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + qwenKey, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: asrModel,
+              input: {
+                messages: [
+                  { role: 'user', content: [{ audio: dataUri }] }
+                ]
+              }
+            }),
+            signal: AbortSignal.timeout(40000)
+          });
+          const raw = await r.text();
+          let j = {};
+          try { j = JSON.parse(raw); } catch (_) { /* ignore */ }
+          const c = j?.output?.choices?.[0]?.message?.content;
+          const txt = (Array.isArray(c) ? c.map(x => x.text || '').join(' ') : String(c || '')).trim();
+          recordAiCall({
+            provider: 'qwen',
+            model: asrModel,
+            area: 'AlignTasks Voice ASR',
+            status: (r.ok && txt) ? 'success' : 'failed',
+            error: r.ok ? (txt ? undefined : 'empty transcript') : (j?.message || j?.code || ('HTTP ' + r.status)),
+            tokensIn: Number(j?.usage?.input_tokens) || 0,
+            tokensOut: Number(j?.usage?.output_tokens) || 0,
+            cachedTokens: 0,
+            prompt: `[voice-asr:${sectionKind}] ${mimeType} (${audioBuffer.length}B)`,
+            response: txt,
+            durationMs: Date.now() - t0
+          });
+          if (r.ok && txt) {
+            transcript = sstr(txt, 4000).trim();
+          } else {
+            asrErrors.push(`Qwen ASR: ${j?.message || j?.code || ('HTTP ' + r.status)}`);
+          }
+        } catch (e) {
+          asrErrors.push(`Qwen ASR: ${(e && e.message) || e}`);
+        }
+      }
 
       const semiBlock = [
         `Target section: ${sectionTitle} (${sectionKind})`,
         staffNames.length ? `Team members: ${staffNames.join(', ')}` : ''
       ].filter(Boolean).join('\n');
 
-      // Step 2: If we have a transcript, summarize with Qwen -> DeepSeek -> Gemini (prefix-cache ordered)
+      // Step 2: Summarize transcript -> structured task JSON (OpenAI Luna -> Qwen -> DeepSeek -> direct transcript)
       if (transcript) {
         const volatileBlock = `Current local date/time (${tz}): ${nowIso}\nVoice transcript:\n${transcript}`;
         const promptParts = { stable: [VOICE_TASK_STABLE_RULES], semi: [semiBlock], volatile: [volatileBlock] };
@@ -1796,7 +1889,49 @@ export function registerAlignRoutes(app, mainDb = null) {
           logCacheShape('align-voice-task', cacheStats(promptParts), fp);
         }
 
-        // 2a) Qwen (cheapest capable text engine)
+        // 2a) OpenAI direct (LUNA_TEXT_MODEL — cheapest & verified live; uses max_completion_tokens, omits temperature)
+        if (openaiKey) {
+          const t0 = Date.now();
+          try {
+            const r = await fetch(openaiBase + '/chat/completions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + openaiKey },
+              body: JSON.stringify({
+                model: LUNA_TEXT_MODEL,
+                max_completion_tokens: 600,
+                response_format: { type: 'json_object' },
+                messages: [
+                  { role: 'system', content: systemPrompt },
+                  { role: 'user', content: volatileBlock }
+                ]
+              }),
+              signal: AbortSignal.timeout(30000)
+            });
+            const j = await r.json().catch(() => ({}));
+            const rawText = String(j?.choices?.[0]?.message?.content || '').trim();
+            recordAiCall({
+              provider: 'openai',
+              model: LUNA_TEXT_MODEL,
+              area: 'AlignTasks Voice Task',
+              status: r.ok ? 'success' : 'failed',
+              error: r.ok ? undefined : (j?.error?.message || ('HTTP ' + r.status)),
+              tokensIn: Number(j?.usage?.prompt_tokens) || 0,
+              tokensOut: Number(j?.usage?.completion_tokens) || 0,
+              cachedTokens: cachedTokensFrom(j),
+              prompt: `[voice-task:${sectionKind}] ${transcript.slice(0, 200)}`,
+              response: rawText,
+              durationMs: Date.now() - t0
+            });
+            if (r.ok && rawText) {
+              const out = parseVoiceTaskJson(rawText, transcript);
+              if (out) return res.json({ ok: true, model: LUNA_TEXT_MODEL, transcript, ...out });
+            }
+          } catch (e) {
+            console.warn('[ALIGN VOICE] OpenAI summarize error:', (e && e.message) || e);
+          }
+        }
+
+        // 2b) Qwen fallback
         if (qwenKey) {
           const t0 = Date.now();
           try {
@@ -1840,7 +1975,7 @@ export function registerAlignRoutes(app, mainDb = null) {
           }
         }
 
-        // 2b) DeepSeek fallback
+        // 2c) DeepSeek fallback
         if (ds.key) {
           const t0 = Date.now();
           try {
@@ -1884,7 +2019,7 @@ export function registerAlignRoutes(app, mainDb = null) {
           }
         }
 
-        // 2c) Guaranteed fallback: never lose a working transcript even if text LLM is busy
+        // 2d) Guaranteed fallback: never lose a working transcript even if text LLM is busy
         return res.json({
           ok: true,
           model: 'asr-direct',
@@ -1898,8 +2033,7 @@ export function registerAlignRoutes(app, mainDb = null) {
         });
       }
 
-      // Step 3: If ASR returned empty, try direct Gemini multimodal audio-to-JSON if a Gemini key exists
-      let lastErr = 'Could not detect clear speech in the audio.';
+      // Step 3: Last-resort Gemini multimodal fallback (only when both OpenAI and Qwen ASR failed)
       if (geminiKey) {
         const volatileBlock = `Current local date/time (${tz}): ${nowIso}\nAnalyze the attached audio and return the JSON task summary.`;
         const promptParts = { stable: [VOICE_TASK_STABLE_RULES], semi: [semiBlock], volatile: [volatileBlock] };
@@ -1945,19 +2079,21 @@ export function registerAlignRoutes(app, mainDb = null) {
               durationMs: Date.now() - t0
             });
             if (!r.ok) {
-              lastErr = (j && j.error && j.error.message) || ('HTTP ' + r.status);
+              asrErrors.push(`Gemini ${model}: ${(j && j.error && j.error.message) || ('HTTP ' + r.status)}`);
               continue;
             }
             const out = parseVoiceTaskJson(rawText, '');
             if (out) return res.json({ ok: true, model, transcript: '', ...out });
           } catch (err) {
-            lastErr = (err && err.message) || String(err);
+            asrErrors.push(`Gemini ${model}: ${(err && err.message) || err}`);
           }
         }
       }
 
-      // Never return 502/503 here — AlignTasks client treats 502/503 as "server restarting"
-      return bad(res, 'Could not analyze the voice note: ' + lastErr, 422);
+      const detail = asrErrors.length
+        ? asrErrors.slice(0, 3).join(' | ')
+        : 'No speech AI key is configured (set OPENAI_API_KEY or QWEN_API_KEY).';
+      return bad(res, 'Could not analyze the voice note — ' + detail, 422);
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message || 'Voice analysis failed' });
     }
