@@ -40,57 +40,185 @@
 		});
 	}
 
-	// Horizontal latest-ads slider. Buttons advance one visible page; touch
-	// devices can swipe the same track directly.
+	// Helper: click-and-drag horizontal scroll for any strip/slider track.
+	function attachDragScroll(track, opts) {
+		opts = opts || {};
+		var dragging = false;
+		var pointerDown = false;
+		var startX = 0;
+		var startScroll = 0;
+		var moved = false;
+		var suppressClickUntil = 0;
+		var longPressTimer = 0;
+
+		track.classList.add('is-draggable');
+
+		track.addEventListener('dragstart', function (event) {
+			event.preventDefault();
+		});
+
+		track.addEventListener('click', function (event) {
+			if (Date.now() < suppressClickUntil) {
+				event.preventDefault();
+				event.stopPropagation();
+			}
+		}, true);
+
+		track.addEventListener('pointerdown', function (event) {
+			if (event.button && event.button !== 0) {
+				return;
+			}
+			// Do not hijack clicks on the floating pull arrows themselves.
+			if (event.target.closest('.owg-drag-arrow')) {
+				return;
+			}
+			pointerDown = true;
+			dragging = false;
+			moved = false;
+			startX = event.clientX;
+			startScroll = track.scrollLeft;
+
+			if (typeof opts.onPressStart === 'function') {
+				opts.onPressStart();
+			}
+
+			window.clearTimeout(longPressTimer);
+			longPressTimer = window.setTimeout(function () {
+				if (pointerDown && typeof opts.onLongPress === 'function') {
+					opts.onLongPress();
+				}
+			}, 260);
+		});
+
+		window.addEventListener('pointermove', function (event) {
+			if (!pointerDown) {
+				return;
+			}
+			var dx = event.clientX - startX;
+			if (!dragging && Math.abs(dx) > 6) {
+				dragging = true;
+				moved = true;
+				track.classList.add('is-dragging');
+				if (typeof opts.onDragStart === 'function') {
+					opts.onDragStart();
+				}
+			}
+			if (dragging) {
+				track.scrollLeft = startScroll - dx;
+			}
+		});
+
+		function endPointer() {
+			if (!pointerDown) {
+				return;
+			}
+			pointerDown = false;
+			window.clearTimeout(longPressTimer);
+			if (dragging || moved) {
+				suppressClickUntil = Date.now() + 260;
+			}
+			dragging = false;
+			track.classList.remove('is-dragging');
+			if (typeof opts.onPressEnd === 'function') {
+				opts.onPressEnd(moved);
+			}
+		}
+
+		window.addEventListener('pointerup', endPointer);
+		window.addEventListener('pointercancel', endPointer);
+	}
+
+	// Horizontal listing sliders:
+	// - "Latest listings" gently auto-scrolls right-to-left (data-auto-scroll="slow").
+	// - Every slider can be clicked and dragged left/right.
+	// - Long-press (or pulling) shows dynamic left/right arrows to confirm pull mode.
 	var sliders = document.querySelectorAll('[data-slider]');
 	Array.prototype.forEach.call(sliders, function (slider) {
 		var track = slider.querySelector('.ad-slider-track');
-		var prev = slider.querySelector('[data-slide-prev]');
-		var next = slider.querySelector('[data-slide-next]');
-		if (!track || !prev || !next) {
+		if (!track) {
 			return;
 		}
 
 		var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 		var behavior = reduceMotion ? 'auto' : 'smooth';
 
-		function pageStep() {
+		// Inject dynamic floating arrows (hidden at rest, shown on long-press / pull).
+		var prev = slider.querySelector('.owg-drag-arrow.is-prev');
+		var next = slider.querySelector('.owg-drag-arrow.is-next');
+		if (!prev) {
+			prev = document.createElement('button');
+			prev.type = 'button';
+			prev.className = 'owg-drag-arrow is-prev';
+			prev.setAttribute('aria-label', 'Scroll left');
+			prev.textContent = '←';
+			slider.appendChild(prev);
+		}
+		if (!next) {
+			next = document.createElement('button');
+			next.type = 'button';
+			next.className = 'owg-drag-arrow is-next';
+			next.setAttribute('aria-label', 'Scroll right');
+			next.textContent = '→';
+			slider.appendChild(next);
+		}
+
+		var hideArrowsTimer = 0;
+		function updateArrowState() {
+			var maxScroll = track.scrollWidth - track.clientWidth;
+			var canScroll = maxScroll > 2;
+			prev.disabled = !canScroll || track.scrollLeft <= 2;
+			next.disabled = !canScroll || track.scrollLeft >= maxScroll - 2;
+			slider.classList.toggle('can-scroll', canScroll);
+		}
+		function showPullArrows() {
+			window.clearTimeout(hideArrowsTimer);
+			updateArrowState();
+			if (slider.classList.contains('can-scroll')) {
+				slider.classList.add('is-pull-active');
+			}
+		}
+		function scheduleHideArrows(delayMs) {
+			window.clearTimeout(hideArrowsTimer);
+			hideArrowsTimer = window.setTimeout(function () {
+				slider.classList.remove('is-pull-active');
+			}, delayMs || 1800);
+		}
+
+		function cardStep() {
 			var card = track.querySelector('.ad-slide');
 			if (!card) {
-				return track.clientWidth;
+				return Math.max(240, track.clientWidth * 0.75);
 			}
 			var styles = window.getComputedStyle(track);
 			var gap = parseFloat(styles.columnGap || styles.gap || '0') || 0;
 			var cardWidth = card.getBoundingClientRect().width;
 			if (!cardWidth) {
-				return track.clientWidth;
+				return Math.max(240, track.clientWidth * 0.75);
 			}
-			var visible = Math.max(1, Math.round(track.clientWidth / (cardWidth + gap)));
-			return (cardWidth + gap) * visible;
+			var visible = Math.max(1, Math.floor(track.clientWidth / (cardWidth + gap)));
+			return (cardWidth + gap) * Math.max(1, visible > 2 ? 2 : 1);
 		}
 
 		var autoSlow = slider.getAttribute('data-auto-scroll') === 'slow' && !reduceMotion;
 		var pausedUntil = 0;
 		var hovering = false;
 		var touching = false;
+		var pulling = false;
 
 		if (autoSlow) {
 			track.style.scrollSnapType = 'none';
-			var maxInit = track.scrollWidth - track.clientWidth;
-			if (maxInit > 4) {
-				track.scrollLeft = maxInit;
-			}
+			track.scrollLeft = 0;
 			var lastTs = 0;
-			var speedPxPerSec = 22; // very slow left-to-right glide
+			var speedPxPerSec = 18; // very slow right-to-left continuous glide
 
 			function tick(ts) {
-				if (lastTs && !hovering && !touching && ts > pausedUntil) {
+				if (lastTs && !hovering && !touching && !pulling && ts > pausedUntil) {
 					var dt = Math.min(0.05, (ts - lastTs) / 1000);
 					var maxScroll = track.scrollWidth - track.clientWidth;
-					if (maxScroll > 4) {
-						track.scrollLeft -= speedPxPerSec * dt;
-						if (track.scrollLeft <= 1) {
-							track.scrollLeft = maxScroll;
+					if (maxScroll > 2) {
+						track.scrollLeft += speedPxPerSec * dt;
+						if (track.scrollLeft >= maxScroll - 1) {
+							track.scrollLeft = 0;
 						}
 					}
 				}
@@ -103,22 +231,62 @@
 			slider.addEventListener('mouseleave', function () { hovering = false; });
 			slider.addEventListener('focusin', function () { hovering = true; });
 			slider.addEventListener('focusout', function () { hovering = false; });
-			track.addEventListener('touchstart', function () { touching = true; }, { passive: true });
-			track.addEventListener('touchend', function () {
-				touching = false;
-				pausedUntil = performance.now() + 3000;
-			}, { passive: true });
 		}
 
-		prev.addEventListener('click', function () {
-			pausedUntil = performance.now() + 3500;
-			track.scrollBy({ left: -pageStep(), behavior: behavior });
+		track.addEventListener('scroll', updateArrowState, { passive: true });
+		window.addEventListener('resize', updateArrowState);
+		updateArrowState();
+
+		attachDragScroll(track, {
+			onPressStart: function () {
+				touching = true;
+				track.style.scrollSnapType = 'none';
+			},
+			onLongPress: function () {
+				pulling = true;
+				showPullArrows();
+			},
+			onDragStart: function () {
+				pulling = true;
+				showPullArrows();
+			},
+			onPressEnd: function (didMove) {
+				touching = false;
+				pulling = false;
+				if (!autoSlow) {
+					track.style.scrollSnapType = '';
+				}
+				if (didMove) {
+					pausedUntil = performance.now() + 2800;
+					scheduleHideArrows(1800);
+				} else if (slider.classList.contains('is-pull-active')) {
+					pausedUntil = performance.now() + 2200;
+					scheduleHideArrows(2000);
+				}
+			}
 		});
-		next.addEventListener('click', function () {
-			pausedUntil = performance.now() + 3500;
-			track.scrollBy({ left: pageStep(), behavior: behavior });
+
+		prev.addEventListener('click', function (event) {
+			event.stopPropagation();
+			pausedUntil = performance.now() + 3000;
+			showPullArrows();
+			track.scrollBy({ left: -cardStep(), behavior: behavior });
+			scheduleHideArrows(2200);
+		});
+		next.addEventListener('click', function (event) {
+			event.stopPropagation();
+			pausedUntil = performance.now() + 3000;
+			showPullArrows();
+			track.scrollBy({ left: cardStep(), behavior: behavior });
+			scheduleHideArrows(2200);
 		});
 	});
+
+	// Also allow click-and-drag scrolling on the quick category pills bar.
+	var pillsBar = document.querySelector('.cat-pills-bar');
+	if (pillsBar) {
+		attachDragScroll(pillsBar);
+	}
 
 	// Top-bar category dropdown navigation.
 	var catNav = document.querySelector('[data-category-nav]');

@@ -69,9 +69,10 @@ get_header();
 ?>
 
 <?php
-$render_slider = static function ( WP_Query $query ) {
+$render_slider = static function ( WP_Query $query, bool $auto_scroll = false ) {
+	$auto_attr = $auto_scroll ? ' data-auto-scroll="slow"' : '';
 	?>
-	<div class="ad-slider" data-slider data-auto-scroll="slow">
+	<div class="ad-slider" data-slider<?php echo $auto_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static attribute. ?>>
 		<div class="ad-slider-track">
 			<?php
 			while ( $query->have_posts() ) :
@@ -111,7 +112,7 @@ $render_slider = static function ( WP_Query $query ) {
 					<p><?php echo esc_html( sprintf( _n( '%s live ad — free direct WhatsApp contact.', '%s live ads — free direct WhatsApp contact.', $live_count, 'ohhwowgo' ), number_format_i18n( $live_count ) ) ); ?></p>
 				</div>
 			</div>
-			<?php $render_slider( $latest ); ?>
+			<?php $render_slider( $latest, true ); ?>
 			<?php owg_json_ld( owg_ld_itemlist( $latest, __( 'Newest listings', 'ohhwowgo' ) ) ); ?>
 		<?php else : ?>
 			<div class="empty">
@@ -144,7 +145,7 @@ foreach ( $active_categories as $slug => $category ) :
 					<span class="cat-count-chip"><?php echo esc_html( sprintf( _n( '%s ad', '%s ads', $cat_count, 'ohhwowgo' ), number_format_i18n( $cat_count ) ) ); ?></span>
 				</div>
 			</div>
-			<?php $render_slider( $cat_query ); ?>
+			<?php $render_slider( $cat_query, false ); ?>
 		</div>
 	</section>
 <?php endforeach; ?>

@@ -999,8 +999,43 @@ body.admin-bar .seller-card { top: 112px; }
 	-webkit-overflow-scrolling: touch;
 }
 .ad-slider-track::-webkit-scrollbar { display: none; }
+.is-draggable { cursor: grab; }
+.is-draggable.is-dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.is-draggable.is-dragging a { pointer-events: none; }
 .ad-slide { scroll-snap-align: start; min-width: 0; }
 .ad-slider-controls { display: none; }
+.owg-drag-arrow {
+	position: absolute;
+	top: 50%;
+	transform: translateY(-50%) scale(0.92);
+	z-index: 6;
+	width: 38px;
+	height: 38px;
+	border-radius: 50%;
+	border: 1px solid var(--line-strong);
+	background: rgba(255, 255, 255, 0.96);
+	color: var(--ink);
+	display: grid;
+	place-items: center;
+	font-size: 1.05rem;
+	line-height: 1;
+	box-shadow: 0 6px 18px rgba(17, 24, 39, 0.16);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.18s ease, transform 0.18s ease, background 0.12s ease;
+}
+.owg-drag-arrow.is-prev { left: 8px; }
+.owg-drag-arrow.is-next { right: 8px; }
+.ad-slider.is-pull-active .owg-drag-arrow {
+	opacity: 1;
+	pointer-events: auto;
+	transform: translateY(-50%) scale(1);
+}
+.ad-slider.is-pull-active .owg-drag-arrow:disabled {
+	opacity: 0.35;
+	pointer-events: none;
+}
+.owg-drag-arrow:hover { background: #fff; border-color: var(--brand); color: var(--brand); }
 .ad-slider-btn {
 	width: 38px;
 	height: 38px;
