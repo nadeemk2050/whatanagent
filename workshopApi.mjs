@@ -37,7 +37,7 @@ import { attachAgentsDb, listAgents, getAgent, createAgent } from './agentsStore
 import { runSerpAudit } from './serpAudit.mjs';
 import { saveNames as saveAppNames, saveMany as saveManyAppNames } from './appNames.mjs';
 import { orderParts, cacheStats, cachedTokensFrom, logCacheShape, stableFingerprint } from './promptCache.mjs';
-import { QWEN_TEXT_MODEL, DASHSCOPE_COMPAT_BASE, resolveDeepSeek, deepseekFetchExtras } from './aiProviders.mjs';
+import { QWEN_TEXT_MODEL, GEMINI_TEXT_CHAIN, DASHSCOPE_COMPAT_BASE, resolveDeepSeek, deepseekFetchExtras } from './aiProviders.mjs';
 import { recordAiCall } from './aiTracker.mjs';
 import { parseDubizzleHtml } from './motorsPropertyApi.mjs';
 
@@ -3721,11 +3721,20 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
   });
 
   function buildPostPayload(b, defaults = {}) {
+    const blockedSet = new Set(
+      (Array.isArray(b.blocked_photos) ? b.blocked_photos : [])
+        .map(u => String(u || '').trim())
+        .filter(Boolean)
+    );
     const photosRaw = Array.isArray(b.photos)
       ? b.photos
       : typeof b.photos === 'string'
         ? b.photos.split(/[\s,|]+/)
         : [];
+    const filteredPhotos = photosRaw.filter(u => {
+      const s = String(u || '').trim();
+      return s && !blockedSet.has(s);
+    });
     return {
       market:       sstr(b.market || defaults.market, 20),
       category:     sstr(b.category || defaults.category, 40),
@@ -3747,7 +3756,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       verified:     !!(b.verified === true || b.verified === '1' || b.verified === 'true' || b.verified === 'yes'),
       expires_days: Math.max(1, Math.min(365, Number(b.expires_days || defaults.expires_days) || 30)),
       source:       sstr(b.source || defaults.source, 30) || 'workshop',
-      photos:       photosRaw.slice(0, 4).map(x => sstr(x, 500)).filter(Boolean),
+      photos:       filteredPhotos.slice(0, 4).map(x => sstr(x, 500)).filter(Boolean),
     };
   }
 
@@ -3867,7 +3876,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         byBase.set(base, url);
       }
     }
-    return Array.from(byBase.values()).slice(0, 4);
+    return Array.from(byBase.values()).slice(0, 25);
   }
 
   function buildDubizzleDescription(item, type) {
@@ -3937,9 +3946,10 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         return bad(res, 'No listings found in that HTML file. Save the Dubizzle search/listing page as complete HTML and try again.');
       }
 
-      const rows = items.slice(0, 100).map((it) => {
+      const rows = items.slice(0, 300).map((it) => {
         const isRent = detectedType === 'property' && /rent/i.test(String(it.purpose || ''));
         const isNew = /\bbrand new\b|\b0\s*km\b|\bzero\s*km\b/i.test(String(it.title || ''));
+        const allPhotos = dedupeDubizzlePhotos(it.images);
         return {
           title: sstr(it.title, 120),
           market: 'uae',
@@ -3954,7 +3964,10 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
           whatsapp: sstr(it.whatsapp || it.phone || defaultWhatsapp, 40),
           link: '',
           description: buildDubizzleDescription(it, detectedType),
-          photos: dedupeDubizzlePhotos(it.images),
+          all_photos: allPhotos,
+          photos: allPhotos.slice(0, 4),
+          blocked_photos: [],
+          watermark_flags: {},
         };
       });
 
@@ -3975,6 +3988,241 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     }
   });
 
+  const OWG_DESC_SYSTEM_RULES = [
+    'You write clear, trustworthy, SEO-friendly classified ad descriptions for a UAE and Oman marketplace.',
+    'Rules:',
+    '- Preserve every real fact, spec, year, mileage, price, location, and condition from the input. Do not invent specs.',
+    '- Do NOT mention AI, Dubizzle, Bayut, PropertyFinder, OpenSooq, OLX, or any other website or source platform.',
+    '- Do NOT include phone numbers or WhatsApp links in the description text.',
+    '- Start with a punchy 1-2 sentence overview, followed by concise bullet points for key specifications, and finish with a short viewing/contact call-to-action.',
+    '- Keep it under 1,200 characters. Return ONLY the final description text (no quotes, no preamble, no markdown fences).',
+  ].join('\n');
+
+  const WATERMARK_SYSTEM_RULES = [
+    'You are an image watermark detector for a classifieds marketplace.',
+    'Inspect the photo carefully and decide if it contains a third-party website/marketplace/platform watermark or overlaid branding logo/URL/phone banner (for example: dubizzle, bayut, propertyfinder, opensooq, olx, cars24, kavak, yallamotor, shutterstock, getty, or a semi-transparent logo/text/phone stamp overlaid across the photo).',
+    'Do NOT flag normal physical objects in the scene such as car badges, showroom wall signs behind the vehicle, license plates, or road signs.',
+    'Respond ONLY with strict JSON in this exact shape:',
+    '{"watermarked":true,"confidence":"high","brand":"short name or empty","reason":"short reason under 15 words"}',
+  ].join('\n');
+
+  let owgDescShapeLogged = false;
+  let owgWatermarkShapeLogged = false;
+
+  app.post(api + '/posts/optimize-description', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const title = sstr(b.title, 160);
+      const description = sstr(b.description, 5000);
+      if (!title && !description) return bad(res, 'Provide a title or description to optimize.');
+
+      const qwenKey = String(process.env.QWEN_API_KEY || process.env.DASHSCOPE_API_KEY || '').trim();
+      const qwenBase = String(process.env.QWEN_BASE_URL || DASHSCOPE_COMPAT_BASE).replace(/\/+$/, '');
+      let provider = 'qwen';
+      let model = QWEN_TEXT_MODEL;
+      let baseUrl = qwenBase;
+      let apiKey = qwenKey;
+      if (!apiKey) {
+        const ds = resolveDeepSeek({});
+        if (ds && ds.key) {
+          provider = ds.provider || 'deepseek';
+          model = ds.model;
+          baseUrl = ds.base;
+          apiKey = ds.key;
+        }
+      }
+      if (!apiKey) {
+        return res.status(503).json({ ok: false, error: 'No AI text key configured on the server (set QWEN_API_KEY or DEEPSEEK_API_KEY).' });
+      }
+
+      const stable = [OWG_DESC_SYSTEM_RULES];
+      const semi = [
+        `Category: ${sstr(b.category, 40) || 'general'}`,
+        `Market: ${sstr(b.market, 20) || 'uae'}`,
+      ];
+      const volatile = [
+        [
+          `Title: ${title}`,
+          b.price ? `Price: ${sstr(b.price, 30)} ${sstr(b.market, 20) === 'oman' ? 'OMR' : 'AED'}` : '',
+          b.city ? `City: ${sstr(b.city, 60)}` : '',
+          b.area ? `Area: ${sstr(b.area, 60)}` : '',
+          b.condition ? `Condition: ${sstr(b.condition, 20)}` : '',
+          b.name ? `Seller: ${sstr(b.name, 60)}` : '',
+          '',
+          `Original description:\n${description || '(none)'}`,
+        ].filter(Boolean).join('\n'),
+      ];
+
+      const systemPrompt = orderParts({ stable, semi: [], volatile: [] });
+      const userPrompt = orderParts({ stable: [], semi, volatile });
+
+      if (!owgDescShapeLogged) {
+        logCacheShape('workshop-optimize-description', cacheStats({ stable, semi, volatile }), stableFingerprint(stable));
+        owgDescShapeLogged = true;
+      }
+
+      const aiRes = await axios.post(`${baseUrl}/chat/completions`, {
+        model,
+        max_tokens: 450,
+        temperature: 0.4,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        ...(provider !== 'qwen' ? deepseekFetchExtras(baseUrl) : {}),
+      }, {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 35000,
+      });
+
+      const data = aiRes.data || {};
+      const usage = data.usage || {};
+      const optimized = String((((data.choices || [])[0] || {}).message || {}).content || '').trim();
+      const cached = cachedTokensFrom(data);
+
+      recordAiCall({
+        provider,
+        model,
+        area: 'Workshop Optimize Description',
+        tokensIn: Number(usage.prompt_tokens) || 0,
+        tokensOut: Number(usage.completion_tokens) || 0,
+        cachedTokens: cached,
+        prompt: userPrompt,
+        response: optimized,
+        status: 'success',
+      });
+
+      if (!optimized) return bad(res, 'AI returned an empty description. Please try again.');
+      res.json({ ok: true, description: sstr(optimized, 5000), model });
+    } catch (e) {
+      console.error('[WORKSHOP] optimize description failed:', e.message);
+      bad(res, 'Optimize failed: ' + (e.response?.data?.error?.message || e.message));
+    }
+  });
+
+  async function resolveWorkshopGeminiKey() {
+    const env = String(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
+    if (env) return env;
+    try {
+      const snap = await getDoc(doc(db, 'appData', 'settings'));
+      if (snap.exists()) {
+        const d = snap.data() || {};
+        return String(d.GEMINI_API_KEY || d.geminiApiKey || '').trim();
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  async function checkSingleImageWatermark(url, geminiKey) {
+    const safeUrl = sstr(url, 600);
+    if (!/^https?:\/\//i.test(safeUrl)) {
+      return { url: safeUrl, watermarked: false, confidence: 'low', brand: '', reason: 'Invalid URL', error: 'Invalid URL' };
+    }
+    let imgBuf;
+    let mime = 'image/jpeg';
+    try {
+      const imgRes = await axios.get(safeUrl, {
+        responseType: 'arraybuffer',
+        timeout: 12000,
+        maxContentLength: 8 * 1024 * 1024,
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; WhatAnAgent/1.0)' },
+      });
+      imgBuf = Buffer.from(imgRes.data);
+      const ct = String(imgRes.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (/^image\/(jpeg|jpg|png|webp)$/.test(ct)) mime = ct === 'image/jpg' ? 'image/jpeg' : ct;
+    } catch (err) {
+      return { url: safeUrl, watermarked: false, confidence: 'low', brand: '', reason: 'Could not download image', error: err.message };
+    }
+
+    const base64 = imgBuf.toString('base64');
+    const stable = [WATERMARK_SYSTEM_RULES];
+    const promptText = orderParts({ stable, semi: [], volatile: [] });
+    if (!owgWatermarkShapeLogged) {
+      logCacheShape('workshop-watermark-check', cacheStats({ stable, semi: [], volatile: [] }), stableFingerprint(stable));
+      owgWatermarkShapeLogged = true;
+    }
+
+    let lastErr = '';
+    for (const model of GEMINI_TEXT_CHAIN) {
+      try {
+        const resp = await axios.post(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            contents: [{
+              parts: [
+                { text: promptText },
+                { inline_data: { mime_type: mime, data: base64 } },
+              ],
+            }],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: 160,
+            },
+          },
+          { timeout: 25000 }
+        );
+        const data = resp.data || {};
+        const usage = data.usageMetadata || {};
+        const rawText = String(((((data.candidates || [])[0] || {}).content || {}).parts || []).map(p => p.text || '').join('')).trim();
+        recordAiCall({
+          provider: 'gemini',
+          model,
+          area: 'Workshop Watermark Check',
+          tokensIn: Number(usage.promptTokenCount) || 0,
+          tokensOut: Number(usage.candidatesTokenCount) || 0,
+          cachedTokens: Number(usage.cachedContentTokenCount) || 0,
+          prompt: safeUrl,
+          response: rawText,
+          status: 'success',
+        });
+
+        const match = rawText.match(/\{[\s\S]*\}/);
+        if (match) {
+          const parsed = JSON.parse(match[0]);
+          return {
+            url: safeUrl,
+            watermarked: !!parsed.watermarked,
+            confidence: sstr(parsed.confidence, 12) || 'medium',
+            brand: sstr(parsed.brand, 60),
+            reason: sstr(parsed.reason, 120),
+          };
+        }
+        return { url: safeUrl, watermarked: false, confidence: 'low', brand: '', reason: 'Unparsed response' };
+      } catch (err) {
+        lastErr = err.response?.data?.error?.message || err.message;
+      }
+    }
+    return { url: safeUrl, watermarked: false, confidence: 'low', brand: '', reason: 'Vision check failed', error: lastErr };
+  }
+
+  app.post(api + '/posts/check-watermarks', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const urls = Array.isArray(b.urls)
+        ? Array.from(new Set(b.urls.map(u => sstr(u, 600)).filter(u => /^https?:\/\//i.test(u)))).slice(0, 12)
+        : [];
+      if (!urls.length) return bad(res, 'No image URLs provided.');
+      const geminiKey = await resolveWorkshopGeminiKey();
+      if (!geminiKey) {
+        return res.status(503).json({ ok: false, error: 'GEMINI_API_KEY is not configured on the server for watermark detection.' });
+      }
+      const results = [];
+      for (let i = 0; i < urls.length; i += 4) {
+        const chunk = urls.slice(i, i + 4);
+        const chunkRes = await Promise.all(chunk.map(u => checkSingleImageWatermark(u, geminiKey)));
+        results.push(...chunkRes);
+      }
+      const flagged = results.filter(r => r.watermarked).length;
+      res.json({ ok: true, checked: results.length, flagged, results });
+    } catch (e) {
+      console.error('[WORKSHOP] watermark check failed:', e.message);
+      bad(res, 'Watermark check failed: ' + e.message);
+    }
+  });
+
   app.post(api + '/posts/bulk', async (req, res) => {
     try {
       const b = req.body || {};
@@ -3987,7 +4235,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       }
       const rows = Array.isArray(b.rows) ? b.rows : [];
       if (!rows.length) return bad(res, 'No rows provided for bulk import.');
-      if (rows.length > 100) return bad(res, 'Import up to 100 postings per batch.');
+      if (rows.length > 300) return bad(res, 'Import up to 300 postings per batch.');
 
       const defaults = {
         status: b.defaults && b.defaults.status === 'draft' ? 'draft' : 'publish',

@@ -3880,13 +3880,13 @@
                                 <div id="wsMpPane-bulk" style="display:none;">
                                     <div style="margin-bottom:12px;">
                                         <h3 class="ws-h3">📦 Import Bulk Postings</h3>
-                                        <p class="ws-hint" style="margin:6px 0 0; max-width:760px;">Upload a CSV, JSON, or saved <b>Dubizzle HTML</b> file (up to 100 ads per batch) or paste rows below. Photo URLs (up to 4 separated by <code>|</code>) are automatically downloaded and attached to each listing.</p>
+                                        <p class="ws-hint" style="margin:6px 0 0; max-width:760px;">Upload a CSV, JSON, or one or more saved <b>Dubizzle HTML</b> files (up to <b>300</b> ads per batch) or paste rows below. All fetched images appear as clickable thumbnails so you can select up to 4 clean photos per ad, edit WhatsApp numbers inline, optimize descriptions with AI, and block watermarked images.</p>
                                     </div>
 
                                     <div class="ws-row" style="gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
                                         <div class="ws-field">
-                                            <label>Upload CSV, JSON, or HTML file</label>
-                                            <input type="file" id="wsBulkFile" accept=".csv,.json,.html,.htm,text/csv,application/json,text/html" class="ws-input" style="padding:7px 10px;" onchange="wshopBulkFileChanged(this)">
+                                            <label>Upload CSV, JSON, or HTML file(s)</label>
+                                            <input type="file" id="wsBulkFile" accept=".csv,.json,.html,.htm,text/csv,application/json,text/html" multiple class="ws-input" style="padding:7px 10px;" onchange="wshopBulkFileChanged(this)">
                                         </div>
                                         <div class="ws-field">
                                             <label>Default status</label>
@@ -3922,9 +3922,9 @@
                                                 <input id="wsBulkDbzName" class="ws-input" placeholder="e.g. Dealer / Owner" style="min-width:160px;">
                                             </div>
                                             <button type="button" class="ws-btn dark" id="wsBulkDbzBtn" onclick="wshopBulkPickDubizzle()">📥 Fetch from Dubizzle HTML</button>
-                                            <input type="file" id="wsBulkDbzFile" accept=".html,.htm,text/html" style="display:none;" onchange="wshopBulkDubizzleChanged(this)">
+                                            <input type="file" id="wsBulkDbzFile" accept=".html,.htm,text/html" multiple style="display:none;" onchange="wshopBulkDubizzleChanged(this)">
                                         </div>
-                                        <div class="ws-hint" style="margin-top:6px;">Open a Dubizzle search or listing page in Chrome, press <b>Ctrl+S</b> (Webpage, HTML Only or Complete), then upload it here to extract title, price, city/area, specs, seller name, and up to 4 photos per ad.</div>
+                                        <div class="ws-hint" style="margin-top:6px;">Open Dubizzle search or listing page(s) in Chrome, press <b>Ctrl+S</b> (Webpage, HTML Only or Complete), then select <b>one or multiple HTML files</b> (page 1, page 2, etc.) to merge up to <b>300</b> ads with all photos.</div>
                                     </div>
 
                                     <div class="ws-field">
@@ -3943,6 +3943,7 @@
                                         <div class="ws-row" style="justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
                                             <h4 style="margin:0; font-size:13px; color:#0f172a;">Preview (<span id="wsBulkCount">0</span> rows · <span id="wsBulkSelCount" style="color:#0f766e;">0 selected</span>)</h4>
                                             <div class="ws-row" style="gap:6px; flex-wrap:wrap;">
+                                                <button type="button" class="ws-btn sm" id="wsBulkWmBtn" onclick="wshopBulkCheckWatermarksSelected()">🛡 Check watermarks (selected)</button>
                                                 <button type="button" class="ws-btn sm" onclick="wshopBulkSelectAll(true)">☑ Select all</button>
                                                 <button type="button" class="ws-btn sm" onclick="wshopBulkSelectAll(false)">☐ Deselect all</button>
                                             </div>
@@ -14980,35 +14981,292 @@
         if (f) { f.value = ''; f.click(); }
     }
 
-    async function bulkParseDubizzleHtml(html, filename) {
+    function bulkRowPhotosAll(r) {
+        if (Array.isArray(r.all_photos) && r.all_photos.length) return r.all_photos;
+        if (Array.isArray(r.photos)) return r.photos;
+        if (r.photos) return String(r.photos).split(/[\s,|]+/).filter(Boolean);
+        return [];
+    }
+
+    function bulkRowSelectedPhotos(r) {
+        var blocked = {};
+        (Array.isArray(r.blocked_photos) ? r.blocked_photos : []).forEach(function (u) { blocked[u] = true; });
+        var sel = Array.isArray(r.photos)
+            ? r.photos
+            : (r.photos ? String(r.photos).split(/[\s,|]+/).filter(Boolean) : []);
+        return sel.filter(function (u) { return u && !blocked[u]; });
+    }
+
+    function bulkRowKey(r) {
+        return String(r.title || '').toLowerCase().trim().slice(0, 60) + '|' + String(r.price || '') + '|' + String(r.city || '');
+    }
+
+    function bulkRenderRowThumbs(idx) {
+        var r = (WS.bulkRows || [])[idx];
+        if (!r) return '';
+        var all = bulkRowPhotosAll(r);
+        if (!all.length) return '<span class="ws-hint">—</span>';
+        var selectedSet = {};
+        bulkRowSelectedPhotos(r).forEach(function (u) { selectedSet[u] = true; });
+        var blockedSet = {};
+        (Array.isArray(r.blocked_photos) ? r.blocked_photos : []).forEach(function (u) { blockedSet[u] = true; });
+        var flags = r.watermark_flags || {};
+        var blockedCount = 0;
+        var html = '<div style="display:flex;gap:4px;flex-wrap:wrap;max-width:290px;align-items:center;">';
+        all.forEach(function (url, pIdx) {
+            var isBlocked = !!blockedSet[url];
+            var isSel = !isBlocked && !!selectedSet[url];
+            var flag = flags[url];
+            if (isBlocked) blockedCount++;
+            var border = isBlocked ? '2px solid #dc2626' : (isSel ? '2px solid #0f766e' : '1px solid #cbd5e1');
+            var opacity = isBlocked ? '0.45' : (isSel ? '1' : '0.55');
+            var tip = isBlocked
+                ? ('BLOCKED WATERMARK' + (flag && flag.brand ? ': ' + flag.brand : '') + (flag && flag.reason ? ' — ' + flag.reason : ''))
+                : (isSel ? 'Selected (click to remove)' : 'Click to select (max 4)');
+            html += '<div onclick="wshopBulkTogglePhoto(' + idx + ',' + pIdx + ')" title="' + esc(tip) + '" ' +
+                'style="position:relative;width:44px;height:44px;border-radius:6px;overflow:hidden;border:' + border + ';opacity:' + opacity + ';cursor:' + (isBlocked ? 'not-allowed' : 'pointer') + ';flex-shrink:0;background:#f1f5f9;">' +
+                '<img src="' + esc(url) + '" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;">' +
+                (isBlocked
+                    ? '<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(185,28,28,0.55);color:#fff;font-size:15px;font-weight:900;">🚫</span>'
+                    : (isSel ? '<span style="position:absolute;top:1px;right:1px;background:#0f766e;color:#fff;font-size:9px;font-weight:900;border-radius:4px;padding:0 3px;line-height:13px;">✓</span>' : '')) +
+                '</div>';
+        });
+        html += '</div>';
+        var selCount = bulkRowSelectedPhotos(r).length;
+        html += '<div style="display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;">' +
+            '<span style="font-size:11px;font-weight:700;color:#0f766e;">' + selCount + '/4 selected</span>' +
+            '<span style="font-size:11px;color:#64748b;">(' + all.length + ' found)</span>' +
+            '<button type="button" class="ws-btn sm" style="padding:2px 6px;font-size:10.5px;" onclick="wshopBulkCheckRowWatermarks(' + idx + ',this)" title="Scan this listing\'s images for third-party watermarks">🛡 Check</button>' +
+            (blockedCount ? '<span style="font-size:10.5px;font-weight:700;color:#b91c1c;">🚫 ' + blockedCount + ' blocked</span>' : '') +
+            '</div>';
+        return html;
+    }
+
+    function bulkTogglePhoto(rowIdx, photoIdx) {
+        var r = (WS.bulkRows || [])[rowIdx];
+        if (!r) return;
+        var all = bulkRowPhotosAll(r);
+        var url = all[photoIdx];
+        if (!url) return;
+        var blocked = Array.isArray(r.blocked_photos) ? r.blocked_photos : [];
+        if (blocked.indexOf(url) !== -1) {
+            var flag = (r.watermark_flags || {})[url] || {};
+            alert('🚫 This image is prohibited from upload because a third-party watermark was detected' +
+                (flag.brand ? ' (' + flag.brand + ')' : '') +
+                (flag.reason ? ': ' + flag.reason : '.'));
+            return;
+        }
+        r.all_photos = all.slice();
+        var current = bulkRowSelectedPhotos(r);
+        var pos = current.indexOf(url);
+        if (pos !== -1) {
+            current.splice(pos, 1);
+        } else {
+            if (current.length >= 4) {
+                var msg = $('wsBulkMsg');
+                if (msg) {
+                    msg.style.color = '#b45309';
+                    msg.textContent = 'Maximum 4 photos can be selected per listing. Deselect one photo first.';
+                }
+                return;
+            }
+            current.push(url);
+        }
+        r.photos = current;
+        var cell = document.getElementById('wsBulkThumbs-' + rowIdx);
+        if (cell) cell.innerHTML = bulkRenderRowThumbs(rowIdx);
+    }
+
+    function bulkUpdateWhatsapp(rowIdx, value) {
+        var r = (WS.bulkRows || [])[rowIdx];
+        if (!r) return;
+        r.whatsapp = String(value || '').trim();
+    }
+
+    function bulkEditDesc(rowIdx) {
+        var r = (WS.bulkRows || [])[rowIdx];
+        if (!r) return;
+        var updated = prompt('Edit description for "' + (r.title || 'Listing') + '":', r.description || '');
+        if (updated !== null) {
+            r.description = updated;
+            var el = document.getElementById('wsBulkDescPreview-' + rowIdx);
+            if (el) el.textContent = String(updated || '').replace(/\s+/g, ' ').slice(0, 110) + (updated.length > 110 ? '…' : '');
+        }
+    }
+
+    async function bulkOptimizeRow(rowIdx, btn) {
+        var r = (WS.bulkRows || [])[rowIdx];
+        if (!r) return;
+        var msg = $('wsBulkMsg');
+        var origText = btn ? btn.textContent : '';
+        if (btn) { btn.disabled = true; btn.textContent = '✨ Optimizing…'; }
+        try {
+            var d = await api('/posts/optimize-description', {
+                method: 'POST',
+                body: {
+                    title: r.title || '',
+                    description: r.description || '',
+                    category: r.category || '',
+                    market: r.market || 'uae',
+                    city: r.city || '',
+                    area: r.area || '',
+                    price: r.price || '',
+                    condition: r.condition || '',
+                    name: r.name || ''
+                }
+            });
+            r.description = d.description || r.description;
+            var el = document.getElementById('wsBulkDescPreview-' + rowIdx);
+            if (el) el.textContent = String(r.description || '').replace(/\s+/g, ' ').slice(0, 110) + (String(r.description || '').length > 110 ? '…' : '');
+            if (btn) { btn.textContent = '✓ Optimized'; btn.style.color = '#0f766e'; btn.style.borderColor = '#0f766e'; }
+            if (msg) { msg.style.color = '#0f766e'; msg.textContent = 'AI optimized description for row #' + (rowIdx + 1) + '.'; }
+        } catch (e) {
+            if (btn) { btn.textContent = origText || '✨ AI Desc'; }
+            if (msg) { msg.style.color = '#b91c1c'; msg.textContent = 'Row #' + (rowIdx + 1) + ': ' + e.message; }
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    async function bulkScanUrlsWatermarks(rowIdx, urls) {
+        var r = (WS.bulkRows || [])[rowIdx];
+        if (!r || !urls.length) return { checked: 0, flagged: 0 };
+        r.blocked_photos = Array.isArray(r.blocked_photos) ? r.blocked_photos : [];
+        r.watermark_flags = r.watermark_flags || {};
+        r.all_photos = bulkRowPhotosAll(r).slice();
+        var checked = 0;
+        var flagged = 0;
+        for (var i = 0; i < urls.length; i += 12) {
+            var chunk = urls.slice(i, i + 12);
+            var d = await api('/posts/check-watermarks', {
+                method: 'POST',
+                body: { urls: chunk }
+            });
+            (d.results || []).forEach(function (res) {
+                checked++;
+                r.watermark_flags[res.url] = res;
+                if (res.watermarked) {
+                    flagged++;
+                    if (r.blocked_photos.indexOf(res.url) === -1) r.blocked_photos.push(res.url);
+                }
+            });
+        }
+        // Automatically deselect any watermarked image
+        r.photos = bulkRowSelectedPhotos(r).filter(function (u) { return r.blocked_photos.indexOf(u) === -1; });
+        var cell = document.getElementById('wsBulkThumbs-' + rowIdx);
+        if (cell) cell.innerHTML = bulkRenderRowThumbs(rowIdx);
+        return { checked: checked, flagged: flagged };
+    }
+
+    async function bulkCheckRowWatermarks(rowIdx, btn) {
+        var r = (WS.bulkRows || [])[rowIdx];
+        if (!r) return;
+        var urls = bulkRowSelectedPhotos(r);
+        if (!urls.length) urls = bulkRowPhotosAll(r).slice(0, 6);
+        if (!urls.length) return;
+        var msg = $('wsBulkMsg');
+        var orig = btn ? btn.textContent : '';
+        if (btn) { btn.disabled = true; btn.textContent = '⏳…'; }
+        try {
+            var res = await bulkScanUrlsWatermarks(rowIdx, urls);
+            if (msg) {
+                msg.style.color = res.flagged ? '#b91c1c' : '#0f766e';
+                msg.textContent = 'Row #' + (rowIdx + 1) + ': checked ' + res.checked + ' image(s), ' +
+                    (res.flagged ? ('🚫 ' + res.flagged + ' watermarked & blocked!') : 'all clean ✓');
+            }
+        } catch (e) {
+            if (msg) { msg.style.color = '#b91c1c'; msg.textContent = 'Watermark check error: ' + e.message; }
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = orig || '🛡 Check'; }
+        }
+    }
+
+    async function bulkCheckWatermarksSelected() {
+        var rows = WS.bulkRows || [];
+        var selected = WS.bulkSelected || {};
+        var indices = [];
+        for (var i = 0; i < rows.length; i++) {
+            if (selected[i]) indices.push(i);
+        }
+        var msg = $('wsBulkMsg');
+        var btn = $('wsBulkWmBtn');
+        if (!indices.length) {
+            if (msg) { msg.style.color = '#b91c1c'; msg.textContent = 'Select at least 1 row to check watermarks.'; }
+            return;
+        }
+        if (btn) { btn.disabled = true; btn.textContent = '🛡 Checking…'; }
+        var totalChecked = 0;
+        var totalFlagged = 0;
+        try {
+            for (var k = 0; k < indices.length; k++) {
+                var idx = indices[k];
+                var r = rows[idx];
+                var urls = bulkRowSelectedPhotos(r);
+                if (!urls.length) continue;
+                if (msg) { msg.style.color = ''; msg.textContent = 'Checking watermarks for row ' + (k + 1) + ' of ' + indices.length + '…'; }
+                var res = await bulkScanUrlsWatermarks(idx, urls);
+                totalChecked += res.checked;
+                totalFlagged += res.flagged;
+            }
+            if (msg) {
+                msg.style.color = totalFlagged ? '#b91c1c' : '#0f766e';
+                msg.textContent = 'Watermark scan complete: checked ' + totalChecked + ' selected photo(s), ' +
+                    (totalFlagged ? ('🚫 ' + totalFlagged + ' watermarked image(s) blocked & deselected.') : 'no watermarks detected ✓');
+            }
+        } catch (e) {
+            if (msg) { msg.style.color = '#b91c1c'; msg.textContent = 'Watermark scan stopped: ' + e.message; }
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '🛡 Check watermarks (selected)'; }
+        }
+    }
+
+    async function bulkParseDubizzleFiles(fileEntries) {
         var msg = $('wsBulkMsg');
         var btn = $('wsBulkDbzBtn');
         var importBtn = $('wsBulkImportBtn');
         msg.style.color = '';
-        msg.textContent = 'Parsing Dubizzle HTML' + (filename ? ' (' + filename + ')' : '') + '…';
         if (btn) { btn.disabled = true; btn.textContent = 'Parsing HTML…'; }
         if (importBtn) importBtn.disabled = true;
         try {
-            var d = await api('/posts/parse-dubizzle-html', {
-                method: 'POST',
-                body: {
-                    html: html,
-                    type: val('wsBulkDbzType') || 'auto',
-                    default_whatsapp: val('wsBulkDbzWa') || '',
-                    default_name: val('wsBulkDbzName') || ''
-                }
-            });
-            var rows = Array.isArray(d.rows) ? d.rows : [];
-            if (!rows.length) {
-                throw new Error('No listings found in that Dubizzle HTML file.');
+            var merged = [];
+            var seen = {};
+            var totalFound = 0;
+            var detectedLabel = '';
+            for (var fIdx = 0; fIdx < fileEntries.length; fIdx++) {
+                var entry = fileEntries[fIdx];
+                msg.textContent = 'Parsing Dubizzle HTML ' + (fIdx + 1) + ' of ' + fileEntries.length +
+                    (entry.name ? ' (' + entry.name + ')' : '') + '…';
+                var d = await api('/posts/parse-dubizzle-html', {
+                    method: 'POST',
+                    body: {
+                        html: entry.html,
+                        type: val('wsBulkDbzType') || 'auto',
+                        default_whatsapp: val('wsBulkDbzWa') || '',
+                        default_name: val('wsBulkDbzName') || ''
+                    }
+                });
+                detectedLabel = d.type === 'property' ? 'Property' : 'Motors';
+                totalFound += Number(d.total_found || (d.rows || []).length);
+                (d.rows || []).forEach(function (r) {
+                    var k = bulkRowKey(r);
+                    if (!seen[k]) {
+                        seen[k] = true;
+                        merged.push(r);
+                    }
+                });
             }
-            $('wsBulkText').value = JSON.stringify(rows, null, 2);
+            if (!merged.length) {
+                throw new Error('No listings found in the provided Dubizzle HTML file(s).');
+            }
+            if (merged.length > 300) merged = merged.slice(0, 300);
+            $('wsBulkText').value = JSON.stringify(merged, null, 2);
             bulkPreview();
-            var label = d.type === 'property' ? 'Property' : 'Motors';
+            var withPhotos = merged.filter(function (r) { return bulkRowPhotosAll(r).length > 0; }).length;
+            var withPhone = merged.filter(function (r) { return !!(r.whatsapp && String(r.whatsapp).trim()); }).length;
             msg.style.color = '#0f766e';
-            msg.textContent = 'Fetched ' + rows.length + ' ' + label + ' listing(s) from Dubizzle HTML' +
-                (d.total_found > rows.length ? ' (first 100 of ' + d.total_found + ')' : '') +
-                ' — ' + (d.with_photos || 0) + ' with photos, ' + (d.with_phone || 0) + ' with WhatsApp. Review below then click Import bulk postings.';
+            msg.textContent = 'Fetched ' + merged.length + ' ' + (detectedLabel || '') + ' listing(s) from ' + fileEntries.length + ' HTML file(s)' +
+                (totalFound > merged.length ? ' (deduped/capped from ' + totalFound + ', max 300)' : '') +
+                ' — ' + withPhotos + ' with photos, ' + withPhone + ' with WhatsApp. Edit WhatsApp inline, pick photos, optimize with AI, or check watermarks below.';
         } catch (e) {
             msg.style.color = '#b91c1c';
             msg.textContent = e.message;
@@ -15017,30 +15275,47 @@
         }
     }
 
+    function bulkParseDubizzleHtml(html, filename) {
+        return bulkParseDubizzleFiles([{ html: html, name: filename || '' }]);
+    }
+
+    function readFilesAsText(fileList) {
+        var files = Array.prototype.slice.call(fileList || []);
+        return Promise.all(files.map(function (file) {
+            return new Promise(function (resolve, reject) {
+                var reader = new FileReader();
+                reader.onload = function () { resolve({ name: file.name, html: String(reader.result || '') }); };
+                reader.onerror = function () { reject(new Error('Could not read ' + file.name)); };
+                reader.readAsText(file);
+            });
+        }));
+    }
+
     function bulkDubizzleChanged(input) {
-        var file = input && input.files && input.files[0];
-        if (!file) return;
-        var reader = new FileReader();
-        reader.onload = function () {
-            bulkParseDubizzleHtml(String(reader.result || ''), file.name);
-        };
-        reader.readAsText(file);
+        var files = input && input.files;
+        if (!files || !files.length) return;
+        readFilesAsText(files).then(function (entries) {
+            bulkParseDubizzleFiles(entries);
+        }).catch(function (e) {
+            $('wsBulkMsg').style.color = '#b91c1c';
+            $('wsBulkMsg').textContent = e.message;
+        });
     }
 
     function bulkFileChanged(input) {
-        var file = input && input.files && input.files[0];
-        if (!file) return;
-        var reader = new FileReader();
-        reader.onload = function () {
-            var content = String(reader.result || '');
-            if (bulkIsHtml(content, file.name)) {
-                bulkParseDubizzleHtml(content, file.name);
+        var files = input && input.files;
+        if (!files || !files.length) return;
+        readFilesAsText(files).then(function (entries) {
+            if (entries.every(function (en) { return bulkIsHtml(en.html, en.name); })) {
+                bulkParseDubizzleFiles(entries);
             } else {
-                $('wsBulkText').value = content;
+                $('wsBulkText').value = entries[0].html;
                 bulkPreview();
             }
-        };
-        reader.readAsText(file);
+        }).catch(function (e) {
+            $('wsBulkMsg').style.color = '#b91c1c';
+            $('wsBulkMsg').textContent = e.message;
+        });
     }
 
     function bulkSyncSelection() {
@@ -15135,30 +15410,50 @@
             bulkSyncSelection();
             return;
         }
-        if (rows.length > 100) {
-            msg.textContent = 'Showing first 100 rows (max 100 per batch).';
-            rows = rows.slice(0, 100);
+        if (rows.length > 300) {
+            msg.textContent = 'Showing first 300 rows (max 300 per batch).';
+            rows = rows.slice(0, 300);
         }
+        rows.forEach(function (r) {
+            var all = bulkRowPhotosAll(r);
+            if (!Array.isArray(r.all_photos)) r.all_photos = all.slice();
+            if (!Array.isArray(r.blocked_photos)) r.blocked_photos = [];
+            if (!r.watermark_flags || typeof r.watermark_flags !== 'object') r.watermark_flags = {};
+            if (!Array.isArray(r.photos)) r.photos = all.slice(0, 4);
+        });
         WS.bulkRows = rows;
         var sel = {};
         for (var i = 0; i < rows.length; i++) sel[i] = true;
         WS.bulkSelected = sel;
         countEl.textContent = String(rows.length);
         var h = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr>' +
-            '<th style="width:38px;text-align:center;"><input type="checkbox" id="wsBulkSelectAll" checked onchange="wshopBulkSelectAll(this.checked)" title="Select / deselect all" style="width:16px;height:16px;cursor:pointer;"></th>' +
-            '<th>#</th><th>Title</th><th>Market / City</th><th>Category</th><th>Price</th><th>Owner</th><th>WhatsApp</th><th>Photos</th></tr></thead><tbody>';
+            '<th style="width:36px;text-align:center;"><input type="checkbox" id="wsBulkSelectAll" checked onchange="wshopBulkSelectAll(this.checked)" title="Select / deselect all" style="width:16px;height:16px;cursor:pointer;"></th>' +
+            '<th style="width:32px;">#</th>' +
+            '<th style="min-width:210px;">Title &amp; Description</th>' +
+            '<th style="min-width:105px;">Market / City</th>' +
+            '<th style="min-width:75px;">Price</th>' +
+            '<th style="min-width:130px;">Owner</th>' +
+            '<th style="min-width:155px;">WhatsApp (editable)</th>' +
+            '<th style="min-width:260px;">Photos (click to select max 4)</th>' +
+            '</tr></thead><tbody>';
         rows.forEach(function (r, idx) {
-            var photoCount = Array.isArray(r.photos) ? r.photos.length : (r.photos ? String(r.photos).split(/[\s,|]+/).filter(Boolean).length : 0);
-            h += '<tr style="cursor:pointer;" onclick="if(event.target.tagName!==\'INPUT\'&&!event.target.closest(\'a\')&&!event.target.closest(\'button\')){var c=this.querySelector(\'.ws-bulk-row-chk\');if(c)wshopBulkToggleRow(' + idx + ',!c.checked);}">' +
-                '<td style="text-align:center;"><input type="checkbox" class="ws-bulk-row-chk" data-idx="' + idx + '" checked onchange="wshopBulkToggleRow(' + idx + ',this.checked)" style="width:16px;height:16px;cursor:pointer;"></td>' +
-                '<td>' + (idx + 1) + '</td>' +
-                '<td><b>' + esc(r.title || '⚠ missing') + '</b></td>' +
-                '<td>' + esc((r.market || '—') + (r.city ? ' · ' + r.city : '')) + '</td>' +
-                '<td>' + esc(r.category || '—') + '</td>' +
-                '<td>' + esc(r.price || '—') + '</td>' +
-                '<td>' + esc(r.name || r.seller || r.owner || '—') + '</td>' +
-                '<td>' + esc(r.whatsapp || '—') + '</td>' +
-                '<td>' + esc(String(photoCount)) + '</td>' +
+            var shortDesc = String(r.description || '').replace(/\s+/g, ' ').slice(0, 110) + (String(r.description || '').length > 110 ? '…' : '');
+            h += '<tr style="cursor:pointer;vertical-align:top;" onclick="if(event.target.tagName!==\'INPUT\'&&!event.target.closest(\'a\')&&!event.target.closest(\'button\')&&!event.target.closest(\'.ws-bulk-thumbs-cell\')){var c=this.querySelector(\'.ws-bulk-row-chk\');if(c)wshopBulkToggleRow(' + idx + ',!c.checked);}">' +
+                '<td style="text-align:center;padding-top:10px;"><input type="checkbox" class="ws-bulk-row-chk" data-idx="' + idx + '" checked onchange="wshopBulkToggleRow(' + idx + ',this.checked)" style="width:16px;height:16px;cursor:pointer;"></td>' +
+                '<td style="padding-top:10px;">' + (idx + 1) + '</td>' +
+                '<td>' +
+                    '<div style="font-weight:700;color:#0f172a;line-height:1.3;">' + esc(r.title || '⚠ missing') + '</div>' +
+                    '<div id="wsBulkDescPreview-' + idx + '" style="font-size:11px;color:#64748b;margin-top:3px;line-height:1.3;">' + esc(shortDesc || 'No description yet') + '</div>' +
+                    '<div style="display:flex;gap:5px;margin-top:5px;flex-wrap:wrap;">' +
+                        '<button type="button" class="ws-btn sm" style="padding:2px 7px;font-size:10.5px;" onclick="wshopBulkOptimizeRow(' + idx + ',this)">✨ Optimize with AI</button>' +
+                        '<button type="button" class="ws-btn sm" style="padding:2px 7px;font-size:10.5px;" onclick="wshopBulkEditDesc(' + idx + ')">✎ Edit</button>' +
+                    '</div>' +
+                '</td>' +
+                '<td>' + esc((r.market || '—') + (r.city ? ' · ' + r.city : '')) + '<br><span style="font-size:11px;color:#64748b;">' + esc(r.category || '—') + '</span></td>' +
+                '<td><b>' + esc(r.price || '—') + '</b></td>' +
+                '<td style="font-size:12px;">' + esc(r.name || r.seller || r.owner || '—') + '</td>' +
+                '<td><input type="text" class="ws-input ws-bulk-wa-input" data-idx="' + idx + '" value="' + esc(r.whatsapp || '') + '" placeholder="+97150…" oninput="wshopBulkUpdateWa(' + idx + ',this.value)" onchange="wshopBulkUpdateWa(' + idx + ',this.value)" onclick="event.stopPropagation();" style="width:142px;padding:6px 8px;font-size:12px;font-family:inherit;"></td>' +
+                '<td class="ws-bulk-thumbs-cell" id="wsBulkThumbs-' + idx + '" onclick="event.stopPropagation();">' + bulkRenderRowThumbs(idx) + '</td>' +
                 '</tr>';
         });
         h += '</tbody></table></div>';
@@ -19001,6 +19296,12 @@
     window.wshopBulkImport = bulkImport;
     window.wshopBulkSelectAll = bulkSelectAll;
     window.wshopBulkToggleRow = bulkToggleRow;
+    window.wshopBulkTogglePhoto = bulkTogglePhoto;
+    window.wshopBulkUpdateWa = bulkUpdateWhatsapp;
+    window.wshopBulkEditDesc = bulkEditDesc;
+    window.wshopBulkOptimizeRow = bulkOptimizeRow;
+    window.wshopBulkCheckRowWatermarks = bulkCheckRowWatermarks;
+    window.wshopBulkCheckWatermarksSelected = bulkCheckWatermarksSelected;
     window.wshopBulkClear = bulkClear;
     window.wshopLoad = function () { return load(false); };
     window.wshopInspect = inspect;
