@@ -1,0 +1,96 @@
+name: Brand Lovers — update logo everywhere
+
+# Replaces the old Brand Lovers logo with the new enhanced BL logo across the live
+# Shopify theme:
+# - Header logo (assets/brand-lovers-logo.png + snippets/brandlovers-fast-header.liquid)
+# - OG / social / schema logo (assets/logo.png + snippets/brandlovers-seo-schema.liquid)
+# - Browser favicon (assets/favicon.png)
+# - Apple touch / mobile home icon (assets/icon-for-mobile.png)
+# - Any remaining hardcoded Brand_Lovers_logo URLs in theme .liquid files.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Push the updated logo assets and snippets to the LIVE theme'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: brandlovers-update-logo
+  cancel-in-progress: false
+
+jobs:
+  update-logo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHOPIFY_FLAG_STORE: brandloversofficial.myshopify.com
+      SHOPIFY_CLI_THEME_TOKEN: ${{ secrets.SHOPIFY_THEME_TOKEN }}
+    steps:
+      - name: Check the theme token is configured
+        run: |
+          if [ -z "$SHOPIFY_CLI_THEME_TOKEN" ]; then
+            echo "::error::SHOPIFY_THEME_TOKEN is not set."
+            exit 1
+          fi
+          case "$SHOPIFY_CLI_THEME_TOKEN" in
+            shptka_*) echo "theme token present" ;;
+            *) echo "::error::SHOPIFY_CLI_THEME_TOKEN does not start with shptka_"; exit 1 ;;
+          esac
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Shopify CLI
+        run: npm install --global @shopify/cli@latest
+
+      - name: Pull the live theme
+        run: |
+          mkdir -p theme
+          shopify theme pull --store "$SHOPIFY_FLAG_STORE" --path theme --live --force
+
+      - name: Update logo assets and theme references
+        id: patch
+        run: |
+          node scripts/brandlovers-update-logo.mjs theme | tee patch.log
+          CHANGED=$(sed -n 's/^CHANGED_FILES=//p' patch.log | tail -n 1)
+          echo "changed=$CHANGED" >> "$GITHUB_OUTPUT"
+
+      - name: Push changes to the LIVE theme
+        if: ${{ inputs.apply && steps.patch.outputs.changed != '' }}
+        run: |
+          echo "Pushing: ${{ steps.patch.outputs.changed }}"
+          ONLY_ARGS=""
+          IFS=',' read -ra FILES <<< "${{ steps.patch.outputs.changed }}"
+          for f in "${FILES[@]}"; do
+            ONLY_ARGS="$ONLY_ARGS --only $f"
+          done
+          shopify theme push \
+            --store "$SHOPIFY_FLAG_STORE" \
+            --path theme \
+            --live \
+            --allow-live \
+            $ONLY_ARGS \
+            --force
+
+      - name: Verify the live page serves the new logo
+        if: ${{ inputs.apply }}
+        run: |
+          for i in $(seq 1 12); do
+            HTML=$(curl -s -L 'https://brandloversofficialpk.com/' || true)
+            if echo "$HTML" | grep -q 'brand-lovers-logo\.png'; then
+              echo 'OK: new brand-lovers-logo.png is live on brandloversofficialpk.com!'
+              exit 0
+            fi
+            echo "attempt $i: waiting for Shopify CDN cache..."
+            sleep 8
+          done
+          echo '::error::Live verification timed out.'
+          exit 1
