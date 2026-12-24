@@ -199,7 +199,21 @@
 			return (cardWidth + gap) * Math.max(1, visible > 2 ? 2 : 1);
 		}
 
-		var autoSlow = slider.getAttribute('data-auto-scroll') === 'slow' && !reduceMotion;
+		function singleCardStep() {
+			var card = track.querySelector('.ad-slide');
+			if (!card) {
+				return Math.max(220, Math.round(track.clientWidth * 0.5));
+			}
+			var styles = window.getComputedStyle(track);
+			var gap = parseFloat(styles.columnGap || styles.gap || '0') || 0;
+			var cardWidth = card.getBoundingClientRect().width;
+			if (!cardWidth) {
+				return Math.max(220, Math.round(track.clientWidth * 0.5));
+			}
+			return Math.round(cardWidth + gap);
+		}
+
+		var autoSlow = slider.getAttribute('data-auto-scroll') === 'slow';
 		var pausedUntil = 0;
 		var hovering = false;
 		var touching = false;
@@ -208,24 +222,25 @@
 		if (autoSlow) {
 			track.style.scrollSnapType = 'none';
 			track.scrollLeft = 0;
-			var lastTs = 0;
-			var speedPxPerSec = 18; // very slow right-to-left continuous glide
 
-			function tick(ts) {
-				if (lastTs && !hovering && !touching && !pulling && ts > pausedUntil) {
-					var dt = Math.min(0.05, (ts - lastTs) / 1000);
-					var maxScroll = track.scrollWidth - track.clientWidth;
-					if (maxScroll > 2) {
-						track.scrollLeft += speedPxPerSec * dt;
-						if (track.scrollLeft >= maxScroll - 1) {
-							track.scrollLeft = 0;
-						}
-					}
+			// Advance one card right-to-left roughly every 3 seconds (immune to
+			// subpixel scrollLeft rounding bugs in desktop browsers).
+			window.setInterval(function () {
+				if (document.hidden || hovering || touching || pulling || performance.now() < pausedUntil) {
+					return;
 				}
-				lastTs = ts;
-				window.requestAnimationFrame(tick);
-			}
-			window.requestAnimationFrame(tick);
+				var maxScroll = track.scrollWidth - track.clientWidth;
+				if (maxScroll <= 2) {
+					return;
+				}
+				if (track.scrollLeft >= maxScroll - 4) {
+					track.scrollTo({ left: 0, behavior: behavior });
+				} else {
+					var step = singleCardStep();
+					var nextLeft = Math.min(maxScroll, track.scrollLeft + step);
+					track.scrollTo({ left: nextLeft, behavior: behavior });
+				}
+			}, 3000);
 
 			slider.addEventListener('mouseenter', function () { hovering = true; });
 			slider.addEventListener('mouseleave', function () { hovering = false; });
