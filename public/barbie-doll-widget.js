@@ -399,14 +399,29 @@
       '<input type="tel" name="whatsapp" placeholder="WhatsApp Number (e.g. 03001234567) *" required />',
       '<input type="text" name="name" placeholder="Name (optional)" />',
       '<input type="email" name="email" placeholder="Email (optional)" />',
-      '<label class="bd-consent"><input type="checkbox" name="allowWhatsappPromo" /><span>' + waLabel + '</span></label>',
-      '<label class="bd-consent"><input type="checkbox" name="allowEmailPromo" /><span>' + emLabel + '</span></label>',
+      '<label class="bd-consent"><input type="checkbox" name="allowWhatsappPromo" checked /><span>' + waLabel + '</span></label>',
+      '<label class="bd-consent"><input type="checkbox" name="allowEmailPromo" checked /><span>' + emLabel + '</span></label>',
       '<div class="bd-signup-err"></div>',
       '<button type="submit" class="bd-signup-submit">' + btnText + '</button>'
     ].join('');
 
     var errEl = card.querySelector('.bd-signup-err');
     var submitBtn = card.querySelector('.bd-signup-submit');
+    var waCb = card.elements.allowWhatsappPromo;
+    var emCb = card.elements.allowEmailPromo;
+    var bothUncheckedAlert = isUr
+      ? 'آپ ہمارے خاص کسٹمرز کے لیے بہت اچھی پرسنل آفرز مس کرنے جا رہے ہیں۔'
+      : isRom
+        ? 'Aap hamare special customers ke liye bohat achi personal offers miss karne ja rahe hain!'
+        : 'You are going to miss very good personal offers from us to our special customers!';
+
+    function handlePromoToggle() {
+      if (!waCb.checked && !emCb.checked) {
+        window.alert(bothUncheckedAlert);
+      }
+    }
+    waCb.addEventListener('change', handlePromoToggle);
+    emCb.addEventListener('change', handlePromoToggle);
 
     card.addEventListener('submit', function (e) {
       e.preventDefault();
