@@ -77,10 +77,11 @@ const POLICIES = [
     body: `<p>We want you to be happy with your Brand Lovers PK order. Please read this Refund Policy before returning an item.</p>
 <h2>Returns and exchanges</h2>
 <ul>
-<li>Contact us on WhatsApp within 7 days of delivery if your item arrives damaged, is the wrong item, or is expired.</li>
+<li>Contact us on WhatsApp within <strong>7 days of delivery</strong> if your item arrives damaged, is the wrong item, or is expired.</li>
+<li>For <strong>change-of-mind</strong> returns, contact us on WhatsApp within <strong>24 hours of delivery</strong>.</li>
 <li>Share your order number and clear photos of the item and packaging so we can verify the issue quickly.</li>
 <li>To be eligible for a return or exchange, the product must be unused, unopened and in its original packaging with all seals intact.</li>
-<li>For hygiene and safety reasons, opened or used cosmetics, skincare and fragrance products cannot be returned unless they are faulty or damaged.</li>
+<li>For hygiene and safety reasons, opened or used cosmetics, skincare and fragrance products cannot be returned unless they are faulty, damaged, wrong or expired.</li>
 </ul>
 <h2>Refunds</h2>
 <ul>
@@ -97,15 +98,18 @@ const POLICIES = [
   {
     type: 'SHIPPING_POLICY',
     body: `<p>This Shipping Policy applies to orders placed on brandloversofficialpk.com.</p>
+<p><strong>COD available in Karachi only · Delivery in Karachi within 2 days · Outside Karachi: advance payment by bank transfer, JazzCash or EasyPaisa, delivery in 2–3 working days · Shipping Rs 299 nationwide.</strong></p>
+<p>Orders outside Karachi are dispatched after advance payment is confirmed on WhatsApp +92 315 2504604.</p>
 <h2>Shipping charges</h2>
 <ul>
 <li>Flat shipping charge of Rs. 299 per order anywhere in Pakistan, regardless of the number of items.</li>
-<li>Cash on delivery (COD) is available in Karachi. For orders outside Karachi, our team confirms payment and delivery options on WhatsApp.</li>
+<li>Cash on Delivery (COD) is available in <strong>Karachi only</strong>.</li>
+<li>Outside Karachi: advance payment by <strong>bank transfer, JazzCash, or EasyPaisa</strong>.</li>
 </ul>
 <h2>Dispatch and delivery</h2>
 <ul>
-<li>Orders are usually dispatched within 1–2 business days after confirmation.</li>
-<li>Standard delivery within Pakistan normally takes 2–5 business days after dispatch. Remote areas and public holidays may take longer.</li>
+<li><strong>Inside Karachi:</strong> maximum 2 days delivery (Cash on Delivery available).</li>
+<li><strong>Outside Karachi:</strong> usually 2–3 working days delivery after advance payment is confirmed on WhatsApp +92 315 2504604. Remote areas and public holidays may take longer.</li>
 <li>Once dispatched, we share tracking details on WhatsApp where available.</li>
 </ul>
 <h2>Delivery address and failed deliveries</h2>
@@ -114,7 +118,7 @@ const POLICIES = [
 <li>If a courier cannot reach you or the parcel is refused, it will be returned to us. We may contact you to arrange re-shipment at an additional shipping charge.</li>
 </ul>
 <h2>Damage or missing items</h2>
-<p>If your parcel arrives damaged or any item is missing, contact us on WhatsApp within 48 hours of delivery with photos of the outer packaging and contents so we can resolve it quickly.</p>
+<p>If your parcel arrives damaged, wrong, or expired, contact us on WhatsApp within 7 days of delivery with your order number and clear photos so we can resolve it quickly.</p>
 <p>${CONTACT}</p>`
   },
   {

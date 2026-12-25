@@ -3,9 +3,9 @@
   Rendered after <body> on every template. It deliberately hides the old theme header.
 {% endcomment %}
 {% assign bl_announcement_enabled = true %}
-{% assign bl_announcement_badge = 'FLASH DEAL' %}
-{% assign bl_announcement_text = 'CASH ON DELIVERY IN KARACHI · RS 299 SHIPPING ALL OVER PAKISTAN' %}
-{% assign bl_announcement_link = '/collections/all' %}
+{% assign bl_announcement_badge = 'SHIPPING INFO' %}
+{% assign bl_announcement_text = 'COD available in Karachi only · Delivery in Karachi within 2 days · Outside Karachi: advance payment by bank transfer, JazzCash or EasyPaisa, delivery in 2–3 working days · Shipping Rs 299 nationwide' %}
+{% assign bl_announcement_link = '/policies/shipping-policy' %}
 {% assign bl_shipping_flat = 299 %}
 {% assign bl_accent_primary = '#EC4899' %}
 {% assign bl_accent_hover = '#DB2777' %}
@@ -783,8 +783,8 @@
 <div class="bl-fast-global-header" role="banner">
   <!-- BL_ANNOUNCEMENT_START -->
   <div class="bl-fast-announcement-global">
-    <span class="bl-fast-badge">FLASH DEAL</span>
-    <a href="/collections/all">CASH ON DELIVERY IN KARACHI · RS 299 SHIPPING ALL OVER PAKISTAN</a>
+    <span class="bl-fast-badge">SHIPPING INFO</span>
+    <a href="/policies/shipping-policy">COD available in Karachi only · Delivery in Karachi within 2 days · Outside Karachi: advance payment by bank transfer, JazzCash or EasyPaisa, delivery in 2–3 working days · Shipping Rs 299 nationwide</a>
   </div>
   <!-- BL_ANNOUNCEMENT_END -->
   <div class="bl-fast-header-main">
@@ -887,10 +887,11 @@
   <div class="bl-fast-bag-items" data-bl-bag-items></div>
   <div class="bl-fast-bag-foot">
     <div><strong>Subtotal</strong><strong data-bl-bag-subtotal>Rs.0</strong></div>
-    <div><strong>Shipping</strong><strong data-bl-bag-shipping>Rs. 299</strong></div>
+    <div><strong>Shipping</strong><strong data-bl-bag-shipping>Rs.0</strong></div>
     <div class="bl-fast-bag-total"><strong>Total</strong><strong data-bl-bag-total>Rs.0</strong></div>
+    <p style="margin:6px 0 8px;font-size:11.5px;line-height:1.4;color:#374151;background:#fff7fa;border:1px solid #fbcfe8;border-radius:8px;padding:7px 9px;">Karachi: Cash on Delivery, delivery within 2 days. Outside Karachi: advance payment by bank transfer, JazzCash or EasyPaisa, delivery in 2–3 working days. Shipping Rs 299. Questions? WhatsApp +92 315 2504604</p>
     <a href="/checkout">Proceed to Checkout</a>
-    <small data-bl-bag-shipnote>Flat Rs. 299 shipping per order · taxes calculated at checkout</small>
+    <small data-bl-bag-shipnote>Flat Rs. 299 shipping per order nationwide · shown before checkout</small>
   </div>
 </aside>
 
@@ -926,10 +927,10 @@
   .bl-social-instagram { background: radial-gradient(circle at 30% 107%, #fdf497 0%, #fdf497 5%, #fd5949 45%, #d6249f 60%, #285AEB 90%); color: #fff; text-decoration: none; }
   .bl-social-instagram svg { width: 26px; height: 26px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; }
   @media (max-width: 767px) {
-    .bl-social-float { right: 12px; bottom: 14px; gap: 8px; }
-    .bl-social-float a { width: 46px; height: 46px; }
-    .bl-social-float svg { width: 24px; height: 24px; }
-    .bl-social-facebook svg { width: 22px; height: 22px; }
+    .bl-social-float { right: 10px; bottom: 78px; gap: 7px; }
+    .bl-social-float a { width: 42px; height: 42px; }
+    .bl-social-float svg { width: 22px; height: 22px; }
+    .bl-social-facebook svg { width: 20px; height: 20px; }
   }
 </style>
 {% if bl_social_instagram_url == blank and settings.social_instagram_link != blank %}
