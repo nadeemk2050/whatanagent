@@ -67,6 +67,7 @@ export async function pushProduct(product, changes = {}, options = {}) {
 
   const body = { productId: String(product.websiteProductId), variantId };
   if (changes.name !== undefined && changes.name !== null && changes.name !== "") body.title = changes.name;
+  if (changes.status !== undefined && changes.status !== null && changes.status !== "") body.status = String(changes.status).toLowerCase();
   if (changes.price !== undefined && changes.price !== null && changes.price !== "") body.price = Number(changes.price).toFixed(2);
   if (changes.stock !== undefined && changes.stock !== null) body.quantity = Number(changes.stock);
   if (Object.keys(body).length <= 2) return { status: "skipped" };
@@ -77,7 +78,7 @@ export async function pushProduct(product, changes = {}, options = {}) {
 
 /**
  * Reads each local product after the write and pushes it to the website.
- * `fields` chooses what to send: stock, name, price.
+ * `fields` chooses what to send: stock, name, price, status.
  * `deps.readProduct` / `deps.cacheVariant` exist for tests only.
  */
 export async function pushLocalProducts({ appId, scope, productIds = [], fields = ["stock"], deps = {} }) {
@@ -100,6 +101,7 @@ export async function pushLocalProducts({ appId, scope, productIds = [], fields 
       if (fields.includes("stock")) changes.stock = product.stock;
       if (fields.includes("name")) changes.name = product.name;
       if (fields.includes("price")) changes.price = product.price;
+      if (fields.includes("status") && product.status) changes.status = product.status;
 
       const outcome = await pushProduct(product, changes, { appId, scope, deps });
       if (outcome.status === "updated") results.updated.push(outcome.name);

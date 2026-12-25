@@ -11,7 +11,7 @@ import { MAX_PRODUCT_IMAGES, prepareProductImages, productImagesOf, preparedImag
 import { findProductNameMatches } from "../../connectivity/productDuplicates";
 import { findDuplicatePairs } from "../../connectivity/inventorySync";
 import { matchesSearch } from "../../utils/searchMatch";
-import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt, FaImage, FaCopy, FaBan } from "react-icons/fa";
+import { FaBoxOpen, FaPlus, FaSearch, FaTimes, FaEdit, FaTrash, FaArrowLeft, FaCube, FaCloudUploadAlt, FaImage, FaCopy, FaBan, FaCheckSquare } from "react-icons/fa";
 
 /** Optional multi-image picker shared by the add forms and the edit dialog. */
 function ProductImagesField({ images, onPick, onRemove, disabled = false, busy = false }) {
@@ -85,6 +85,17 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
     const [editRemovedImages, setEditRemovedImages] = useState([]);
     const [editNewImages, setEditNewImages] = useState([]);
     const [imageBusy, setImageBusy] = useState(false);
+    // Bulk edit mode: dynamic checkboxes + multi-product update dialog.
+    const [bulkMode, setBulkMode] = useState(false);
+    const [bulkSelectedIds, setBulkSelectedIds] = useState(() => new Set());
+    const [bulkModalOpen, setBulkModalOpen] = useState(false);
+    const [bulkName, setBulkName] = useState("");
+    const [bulkFind, setBulkFind] = useState("");
+    const [bulkReplace, setBulkReplace] = useState("");
+    const [bulkStatus, setBulkStatus] = useState("");
+    const [bulkPrice, setBulkPrice] = useState("");
+    const [bulkImages, setBulkImages] = useState([]);
+    const [bulkProgress, setBulkProgress] = useState(null);
     // `optimizing` drives the blocking progress panel shown while a new product's
     // fields are written and published. It is null whenever no add is running.
     const [optimizing, setOptimizing] = useState(null);
@@ -537,6 +548,203 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         }, null, true, "abcd");
     }
 
+    function toggleBulkMode() {
+        if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
+        setBulkMode((prev) => {
+            if (prev) {
+                setBulkSelectedIds(new Set());
+                setBulkModalOpen(false);
+                setBulkImages([]);
+            }
+            return !prev;
+        });
+    }
+
+    function toggleBulkSelect(productId) {
+        setBulkSelectedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(productId)) next.delete(productId);
+            else next.add(productId);
+            return next;
+        });
+    }
+
+    function selectAllFilteredBulk() {
+        setBulkSelectedIds((prev) => {
+            const next = new Set(prev);
+            for (const p of filteredProducts) next.add(p.id);
+            return next;
+        });
+    }
+
+    function clearBulkSelection() {
+        setBulkSelectedIds(new Set());
+    }
+
+    const bulkSelectedProducts = useMemo(() => {
+        if (!bulkSelectedIds.size) return [];
+        return (products || []).filter((p) => bulkSelectedIds.has(p.id));
+    }, [products, bulkSelectedIds]);
+
+    function openBulkEditModal() {
+        if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
+        if (bulkSelectedProducts.length === 0) {
+            return showMessageBox("No Products Selected", "Select one or more products using the checkboxes first.");
+        }
+        const single = bulkSelectedProducts.length === 1 ? bulkSelectedProducts[0] : null;
+        setBulkName(single ? (single.name || "") : "");
+        setBulkFind("");
+        setBulkReplace("");
+        setBulkStatus(single ? (single.status || "") : "");
+        setBulkPrice(single && single.price !== undefined && single.price !== null ? String(single.price) : "");
+        setBulkImages([]);
+        setBulkProgress(null);
+        setBulkModalOpen(true);
+    }
+
+    function closeBulkEditModal() {
+        if (bulkProgress) return;
+        setBulkModalOpen(false);
+        setBulkImages([]);
+    }
+
+    function handleBulkImagePick(event) {
+        const files = event.target.files;
+        event.target.value = "";
+        pickImages(files, bulkImages.length, (prepared) => setBulkImages((cur) => [...cur, ...prepared]));
+    }
+
+    function removeBulkImage(index) {
+        setBulkImages((cur) => cur.filter((_, i) => i !== index));
+    }
+
+    async function applyBulkEdit() {
+        if (!bulkSelectedProducts.length) return;
+        const isSingle = bulkSelectedProducts.length === 1;
+        const trimmedName = bulkName.trim();
+        const findText = bulkFind;
+        const replaceText = bulkReplace;
+        const rawPrice = bulkPrice.trim();
+        const parsedPrice = rawPrice === "" ? undefined : Number(rawPrice);
+        if (parsedPrice !== undefined && (!Number.isFinite(parsedPrice) || parsedPrice < 0)) {
+            return showMessageBox("Input Error", "Enter a valid non-negative price.");
+        }
+        const nextStatus = bulkStatus === "active" || bulkStatus === "draft" || bulkStatus === "archived" ? bulkStatus : undefined;
+        const hasNameChange = isSingle
+            ? (trimmedName !== "" && trimmedName !== (bulkSelectedProducts[0].name || ""))
+            : (findText.length > 0);
+        const hasImages = bulkImages.length > 0;
+        if (!hasNameChange && nextStatus === undefined && parsedPrice === undefined && !hasImages) {
+            return showMessageBox("Nothing to Update", "Change at least one field (name, status, price, or add images) before applying.");
+        }
+        if (isSingle && !trimmedName) {
+            return showMessageBox("Input Error", "Product name cannot be empty.");
+        }
+
+        const total = bulkSelectedProducts.length;
+        let updated = 0;
+        let failed = 0;
+        const errors = [];
+        setImageBusy(true);
+        setBulkProgress({ current: 0, total, label: "Starting bulk update…" });
+
+        try {
+            for (let i = 0; i < total; i++) {
+                const product = bulkSelectedProducts[i];
+                setBulkProgress({ current: i + 1, total, label: `Updating ${product.name}…` });
+                try {
+                    const patch = {};
+                    const syncFields = [];
+                    let finalName = product.name || "";
+
+                    if (isSingle && hasNameChange) {
+                        finalName = trimmedName;
+                        patch.name = finalName;
+                        syncFields.push("name");
+                    } else if (!isSingle && findText.length > 0 && finalName.includes(findText)) {
+                        const replaced = finalName.split(findText).join(replaceText).trim();
+                        if (replaced && replaced !== finalName) {
+                            finalName = replaced;
+                            patch.name = finalName;
+                            syncFields.push("name");
+                        }
+                    }
+
+                    if (nextStatus !== undefined) {
+                        patch.status = nextStatus;
+                        syncFields.push("status");
+                    }
+                    if (parsedPrice !== undefined) {
+                        patch.price = parsedPrice;
+                        syncFields.push("price");
+                    }
+
+                    if (hasImages) {
+                        const existing = productImagesOf(product);
+                        const room = Math.max(0, MAX_PRODUCT_IMAGES - existing.length);
+                        const toAdd = bulkImages.slice(0, room);
+                        if (toAdd.length > 0) {
+                            const payloads = toAdd.map((img) => preparedImagePayload(img, finalName)).filter(Boolean);
+                            let websiteImages = null;
+                            if (product.websiteProductId && payloads.length > 0) {
+                                const outcome = await syncWebsiteProductImages(product, { add: payloads, remove: [] });
+                                if (!outcome.skipped && outcome.read) {
+                                    websiteImages = outcome.images;
+                                }
+                            }
+                            const finalImages = websiteImages
+                                ? websiteImages.map((img) => img.src).filter(Boolean)
+                                : [
+                                    ...existing.map((img) => img.src),
+                                    ...toAdd.map((img) => img.preview),
+                                ];
+                            patch.image = finalImages[0] || "";
+                            patch.images = finalImages;
+                        }
+                    }
+
+                    if (Object.keys(patch).length > 0) {
+                        const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, product.id);
+                        await updateDoc(docRef, patch);
+                        const logFields = [...syncFields, ...(patch.images ? ["images"] : [])];
+                        await logProductActivity({
+                            appId,
+                            scope: targetScope,
+                            action: "updated",
+                            productId: product.id,
+                            productName: finalName,
+                            stock: product.stock,
+                            fields: logFields,
+                            by: actorName,
+                        });
+                        if (syncFields.length > 0) {
+                            await pushLocalProducts({
+                                appId,
+                                scope: targetScope,
+                                productIds: [product.id],
+                                fields: syncFields,
+                            });
+                        }
+                    }
+                    updated++;
+                } catch (err) {
+                    failed++;
+                    errors.push(`${product.name}: ${err.message}`);
+                }
+            }
+
+            setBulkProgress(null);
+            setBulkModalOpen(false);
+            setBulkImages([]);
+            setBulkSelectedIds(new Set());
+            const summary = `Updated ${updated} of ${total} product${total === 1 ? "" : "s"}.${failed ? ` ${failed} failed (${errors[0]}).` : ""}`;
+            showMessageBox(failed ? "Bulk Edit Finished with Errors" : "Bulk Edit Complete", summary);
+        } finally {
+            setBulkProgress(null);
+            setImageBusy(false);
+        }
+    }
+
     /* ── Compact "add product" dialog used when opened from a purchase/sales voucher ── */
     if (isOverlay) {
         return (
@@ -738,7 +946,49 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                 Show zero stock products only
                                 <span className="mp-filter-count">{zeroStockCount}</span>
                             </button>
+                            <button
+                                type="button"
+                                className={`mp-filter-btn mp-bulk-toggle${bulkMode ? " active" : ""}`}
+                                aria-pressed={bulkMode}
+                                onClick={toggleBulkMode}
+                                title="Select one or more products to bulk edit name, status, price, or add images"
+                            >
+                                <FaCheckSquare size={12} />
+                                {bulkMode ? "Exit Bulk Edit" : "Bulk Edit"}
+                                {bulkMode && bulkSelectedIds.size > 0 && (
+                                    <span className="mp-filter-count">{bulkSelectedIds.size}</span>
+                                )}
+                            </button>
                         </div>
+
+                        {bulkMode && (
+                            <div className="mp-bulk-bar" role="region" aria-label="Bulk edit controls">
+                                <div className="mp-bulk-bar-left">
+                                    <strong>{bulkSelectedIds.size}</strong> selected
+                                    <button type="button" className="mp-bulk-link" onClick={selectAllFilteredBulk}>
+                                        Select all shown ({filteredProducts.length})
+                                    </button>
+                                    {bulkSelectedIds.size > 0 && (
+                                        <button type="button" className="mp-bulk-link" onClick={clearBulkSelection}>
+                                            Clear
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="mp-bulk-bar-right">
+                                    <button
+                                        type="button"
+                                        className="mp-btn-primary mp-bulk-apply"
+                                        onClick={openBulkEditModal}
+                                        disabled={bulkSelectedIds.size === 0}
+                                    >
+                                        <FaEdit size={12} /> Edit Selected ({bulkSelectedIds.size})
+                                    </button>
+                                    <button type="button" className="mp-btn-muted mp-bulk-done" onClick={toggleBulkMode}>
+                                        Done
+                                    </button>
+                                </div>
+                            </div>
+                        )}
 
                         <div className="mp-list">
                             {filteredProducts.length === 0 ? (
@@ -761,8 +1011,27 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                 filteredProducts.map(product => {
                                     const thumb = productImagesOf(product)[0]?.src || "";
                                     const duplicateOf = duplicateMatches.get(product.id) || [];
+                                    const isSelected = bulkSelectedIds.has(product.id);
+                                    const statusVal = String(product.status || "").toLowerCase();
                                     return (
-                                        <div className="mp-row" key={product.id}>
+                                        <div
+                                            className={`mp-row${bulkMode ? " is-bulk" : ""}${isSelected ? " is-selected" : ""}`}
+                                            key={product.id}
+                                            onClick={bulkMode ? () => toggleBulkSelect(product.id) : undefined}
+                                        >
+                                            {bulkMode && (
+                                                <label
+                                                    className="mp-row-check"
+                                                    onClick={(e) => e.stopPropagation()}
+                                                    aria-label={`Select ${product.name}`}
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={isSelected}
+                                                        onChange={() => toggleBulkSelect(product.id)}
+                                                    />
+                                                </label>
+                                            )}
                                             <div className="mp-row-thumb">
                                                 {thumb ? <img src={thumb} alt="" loading="lazy" /> : <FaImage size={14} />}
                                             </div>
@@ -771,6 +1040,15 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                                 <div className="mp-row-meta">
                                                     <span className="mp-chip mp-chip-id">ID {product.id}</span>
                                                     <span className="mp-chip">Stock {Number(product.stock) || 0}</span>
+                                                    {product.price !== undefined && product.price !== null && product.price !== "" && (
+                                                        <span className="mp-chip">AED {Number(product.price).toFixed(2)}</span>
+                                                    )}
+                                                    {statusVal === "draft" && (
+                                                        <span className="mp-chip mp-chip-draft">Draft</span>
+                                                    )}
+                                                    {statusVal === "archived" && (
+                                                        <span className="mp-chip mp-chip-archived">Archived</span>
+                                                    )}
                                                     {product.websiteProductId && (
                                                         <span className="mp-chip mp-chip-live">On website</span>
                                                     )}
@@ -891,6 +1169,143 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                             </button>
                             <button type="button" className="mp-btn-primary" onClick={saveProductEdit} disabled={imageBusy}>
                                 {imageBusy ? "Saving…" : "Save Changes"}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {/* Bulk Edit dialog */}
+            {bulkModalOpen && (
+                <div className="mp-edit-overlay" onClick={(e) => e.stopPropagation()}>
+                    <div className="mp-edit-card mp-bulk-card" onClick={(e) => e.stopPropagation()}>
+                        <div className="mp-edit-head">
+                            <div className="mp-card-head">
+                                <span className="mp-card-icon"><FaCheckSquare /></span>
+                                <div>
+                                    <h3>
+                                        Bulk Edit ({bulkSelectedProducts.length} product{bulkSelectedProducts.length === 1 ? "" : "s"})
+                                    </h3>
+                                    <p>
+                                        {bulkSelectedProducts.length === 1
+                                            ? bulkSelectedProducts[0].name
+                                            : "Leave any field blank to keep each product's current value. Changes sync to the website too."}
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                className="mp-icon-btn mp-close"
+                                onClick={closeBulkEditModal}
+                                disabled={!!bulkProgress}
+                                aria-label="Close"
+                                title="Close"
+                            >
+                                <FaTimes size={14} />
+                            </button>
+                        </div>
+
+                        {bulkSelectedProducts.length === 1 ? (
+                            <label className="mp-field">
+                                <span>Product Name</span>
+                                <input
+                                    className="mp-input"
+                                    value={bulkName}
+                                    onChange={(e) => setBulkName(e.target.value)}
+                                    disabled={!!bulkProgress}
+                                    placeholder="Product name"
+                                />
+                            </label>
+                        ) : (
+                            <div className="mp-bulk-grid2">
+                                <label className="mp-field">
+                                    <span>Find in Name <em>optional</em></span>
+                                    <input
+                                        className="mp-input"
+                                        value={bulkFind}
+                                        onChange={(e) => setBulkFind(e.target.value)}
+                                        disabled={!!bulkProgress}
+                                        placeholder="e.g. Old Brand"
+                                    />
+                                </label>
+                                <label className="mp-field">
+                                    <span>Replace with <em>optional</em></span>
+                                    <input
+                                        className="mp-input"
+                                        value={bulkReplace}
+                                        onChange={(e) => setBulkReplace(e.target.value)}
+                                        disabled={!!bulkProgress}
+                                        placeholder="e.g. New Brand"
+                                    />
+                                </label>
+                            </div>
+                        )}
+
+                        <div className="mp-bulk-grid2">
+                            <label className="mp-field">
+                                <span>Status</span>
+                                <select
+                                    className="mp-input"
+                                    value={bulkStatus}
+                                    onChange={(e) => setBulkStatus(e.target.value)}
+                                    disabled={!!bulkProgress}
+                                >
+                                    <option value="">Keep current</option>
+                                    <option value="active">Active (Live on website)</option>
+                                    <option value="draft">Draft (Hidden)</option>
+                                    <option value="archived">Archived</option>
+                                </select>
+                            </label>
+
+                            <label className="mp-field">
+                                <span>Price (AED)</span>
+                                <input
+                                    className="mp-input"
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={bulkPrice}
+                                    onChange={(e) => setBulkPrice(e.target.value)}
+                                    disabled={!!bulkProgress}
+                                    placeholder="Leave empty to keep current"
+                                />
+                            </label>
+                        </div>
+
+                        <ProductImagesField
+                            images={bulkImages.map((image, index) => ({
+                                key: `bulk-${index}`,
+                                preview: image.preview,
+                                name: image.name,
+                            }))}
+                            onPick={handleBulkImagePick}
+                            onRemove={removeBulkImage}
+                            disabled={!!bulkProgress}
+                            busy={imageBusy}
+                        />
+
+                        {bulkProgress && (
+                            <div className="mp-bulk-progress" role="status" aria-live="polite">
+                                <div className="mp-progress">
+                                    <div
+                                        className="mp-progress-fill"
+                                        style={{ width: `${Math.max(4, Math.round((bulkProgress.current / Math.max(1, bulkProgress.total)) * 100))}%` }}
+                                    />
+                                </div>
+                                <div className="mp-progress-meta">
+                                    <span>{bulkProgress.label}</span>
+                                    <strong>{bulkProgress.current} / {bulkProgress.total}</strong>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="mp-edit-actions">
+                            <button type="button" className="mp-btn-muted" onClick={closeBulkEditModal} disabled={!!bulkProgress}>
+                                Cancel
+                            </button>
+                            <button type="button" className="mp-btn-primary" onClick={applyBulkEdit} disabled={imageBusy || !!bulkProgress}>
+                                {bulkProgress
+                                    ? `Updating ${bulkProgress.current}/${bulkProgress.total}…`
+                                    : `Apply to ${bulkSelectedProducts.length} product${bulkSelectedProducts.length === 1 ? "" : "s"}`}
                             </button>
                         </div>
                     </div>

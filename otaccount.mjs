@@ -1295,20 +1295,29 @@ export function registerOtAccountRoutes(app) {
         return res.status(400).json({ ok: false, error: 'productId and variantId are required.' });
       }
       const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const rawStatus = typeof body.status === 'string' ? body.status.trim().toLowerCase() : '';
+      const validStatus = (rawStatus === 'active' || rawStatus === 'draft' || rawStatus === 'archived') ? rawStatus : '';
       const hasQuantity = body.quantity !== undefined && body.quantity !== null && body.quantity !== '';
       const hasPrice = body.price !== undefined && body.price !== null && body.price !== '';
       const hasCompare = body.compareAtPrice !== undefined && body.compareAtPrice !== null && body.compareAtPrice !== '';
-      if (!title && !hasQuantity && !hasPrice && !hasCompare) {
-        return res.status(400).json({ ok: false, error: 'Send a title, a quantity, a price or a compare-at price.' });
+      if (rawStatus && !validStatus) {
+        return res.status(400).json({ ok: false, error: 'Status must be active, draft or archived.' });
+      }
+      if (!title && !validStatus && !hasQuantity && !hasPrice && !hasCompare) {
+        return res.status(400).json({ ok: false, error: 'Send a title, a status, a quantity, a price or a compare-at price.' });
       }
       if (hasQuantity && (!Number.isInteger(Number(body.quantity)) || Number(body.quantity) < 0)) {
         return res.status(400).json({ ok: false, error: 'Quantity must be a non-negative whole number.' });
       }
 
       const applied = [];
-      if (title) {
-        await ecommerceCall(`/store/products/${encodeURIComponent(productId)}`, { site: ctx.site, method: 'PUT', body: { title } });
-        applied.push('title');
+      if (title || validStatus) {
+        const prodPatch = {};
+        if (title) prodPatch.title = title;
+        if (validStatus) prodPatch.status = validStatus;
+        await ecommerceCall(`/store/products/${encodeURIComponent(productId)}`, { site: ctx.site, method: 'PUT', body: prodPatch });
+        if (title) applied.push('title');
+        if (validStatus) applied.push('status');
       }
       if (hasPrice || hasCompare) {
         const variant = {};
