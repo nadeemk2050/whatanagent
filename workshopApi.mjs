@@ -3735,13 +3735,17 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       const s = String(u || '').trim();
       return s && !blockedSet.has(s);
     });
+    const rawName = sstr(b.name || b.seller || b.owner || defaults.name, 60);
+    const safeName = rawName.length >= 2 ? rawName : 'OhhWowGo Seller';
+    const rawDesc = sstr(b.description, 5000);
+    const safeDesc = rawDesc.length >= 20 ? rawDesc : (rawDesc ? rawDesc + ' — Contact on WhatsApp for details.' : 'Available now. Contact on WhatsApp for full details and viewing.');
     return {
       market:       sstr(b.market || defaults.market, 20),
       category:     sstr(b.category || defaults.category, 40),
       type:         sstr(b.type || defaults.type, 20),
       city:         sstr(b.city || defaults.city, 60),
-      title:        sstr(b.title, 120),
-      description:  sstr(b.description, 5000),
+      title:        sstr(b.title, 100),
+      description:  safeDesc,
       price:        sstr(b.price, 30),
       price_unit:   sstr(b.price_unit || defaults.price_unit, 10) || 'total',
       price_from:   !!(b.price_from === true || b.price_from === '1' || b.price_from === 'true' || b.price_from === 'yes'),
@@ -3749,7 +3753,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       area:         sstr(b.area, 60),
       condition:    sstr(b.condition || defaults.condition, 20),
       link:         sstr(b.link, 300),
-      name:         sstr(b.name || b.seller || b.owner, 60),
+      name:         safeName,
       whatsapp:     sstr(b.whatsapp, 40),
       status:       (b.status || defaults.status) === 'draft' ? 'draft' : 'publish',
       featured:     !!(b.featured === true || b.featured === '1' || b.featured === 'true' || b.featured === 'yes'),
