@@ -85,16 +85,11 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
     const [editRemovedImages, setEditRemovedImages] = useState([]);
     const [editNewImages, setEditNewImages] = useState([]);
     const [imageBusy, setImageBusy] = useState(false);
-    // Bulk edit mode: dynamic checkboxes + multi-product update dialog.
+    // Bulk edit mode: dynamic checkboxes + inline row edit drafts.
     const [bulkMode, setBulkMode] = useState(false);
     const [bulkSelectedIds, setBulkSelectedIds] = useState(() => new Set());
-    const [bulkModalOpen, setBulkModalOpen] = useState(false);
-    const [bulkName, setBulkName] = useState("");
-    const [bulkFind, setBulkFind] = useState("");
-    const [bulkReplace, setBulkReplace] = useState("");
-    const [bulkStatus, setBulkStatus] = useState("");
-    const [bulkPrice, setBulkPrice] = useState("");
-    const [bulkImages, setBulkImages] = useState([]);
+    const [bulkDrafts, setBulkDrafts] = useState({});
+    const [bulkSavingId, setBulkSavingId] = useState(null);
     const [bulkProgress, setBulkProgress] = useState(null);
     // `optimizing` drives the blocking progress panel shown while a new product's
     // fields are written and published. It is null whenever no add is running.
@@ -553,23 +548,44 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         }, null, true, "abcd");
     }
 
+    function createBulkDraft(product) {
+        return {
+            name: product.name || "",
+            status: String(product.status || "active").toLowerCase(),
+            price: product.price === undefined || product.price === null ? "" : String(product.price),
+            newImages: [],
+        };
+    }
+
     function toggleBulkMode() {
         if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
         setBulkMode((prev) => {
             if (prev) {
                 setBulkSelectedIds(new Set());
-                setBulkModalOpen(false);
-                setBulkImages([]);
+                setBulkDrafts({});
+                setBulkProgress(null);
             }
             return !prev;
         });
     }
 
     function toggleBulkSelect(productId) {
+        const product = (products || []).find((p) => p.id === productId);
         setBulkSelectedIds((prev) => {
             const next = new Set(prev);
-            if (next.has(productId)) next.delete(productId);
-            else next.add(productId);
+            if (next.has(productId)) {
+                next.delete(productId);
+                setBulkDrafts((d) => {
+                    const copy = { ...d };
+                    delete copy[productId];
+                    return copy;
+                });
+            } else {
+                next.add(productId);
+                if (product) {
+                    setBulkDrafts((d) => (d[productId] ? d : { ...d, [productId]: createBulkDraft(product) }));
+                }
+            }
             return next;
         });
     }
@@ -580,168 +596,210 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
             for (const p of filteredProducts) next.add(p.id);
             return next;
         });
+        setBulkDrafts((prev) => {
+            const next = { ...prev };
+            for (const p of filteredProducts) {
+                if (!next[p.id]) next[p.id] = createBulkDraft(p);
+            }
+            return next;
+        });
     }
 
     function clearBulkSelection() {
         setBulkSelectedIds(new Set());
+        setBulkDrafts({});
     }
 
-    function openBulkEditModal() {
-        if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
-        if (bulkSelectedProducts.length === 0) {
-            return showMessageBox("No Products Selected", "Select one or more products using the checkboxes first.");
-        }
-        const single = bulkSelectedProducts.length === 1 ? bulkSelectedProducts[0] : null;
-        setBulkName(single ? (single.name || "") : "");
-        setBulkFind("");
-        setBulkReplace("");
-        setBulkStatus(single ? (single.status || "") : "");
-        setBulkPrice(single && single.price !== undefined && single.price !== null ? String(single.price) : "");
-        setBulkImages([]);
-        setBulkProgress(null);
-        setBulkModalOpen(true);
+    function updateBulkDraft(productId, patch) {
+        const product = (products || []).find((p) => p.id === productId);
+        setBulkDrafts((prev) => ({
+            ...prev,
+            [productId]: {
+                ...(prev[productId] || (product ? createBulkDraft(product) : { name: "", status: "active", price: "", newImages: [] })),
+                ...patch,
+            },
+        }));
     }
 
-    function closeBulkEditModal() {
-        if (bulkProgress) return;
-        setBulkModalOpen(false);
-        setBulkImages([]);
-    }
-
-    function handleBulkImagePick(event) {
+    function handleBulkRowImagePick(product, event) {
         const files = event.target.files;
         event.target.value = "";
-        pickImages(files, bulkImages.length, (prepared) => setBulkImages((cur) => [...cur, ...prepared]));
+        const existingCount = productImagesOf(product).length;
+        const currentNew = (bulkDrafts[product.id]?.newImages || []).length;
+        pickImages(files, existingCount + currentNew, (prepared) => {
+            setBulkDrafts((prev) => {
+                const cur = prev[product.id] || createBulkDraft(product);
+                return {
+                    ...prev,
+                    [product.id]: { ...cur, newImages: [...(cur.newImages || []), ...prepared] },
+                };
+            });
+        });
     }
 
-    function removeBulkImage(index) {
-        setBulkImages((cur) => cur.filter((_, i) => i !== index));
+    function removeBulkRowImage(productId, index) {
+        setBulkDrafts((prev) => {
+            const cur = prev[productId];
+            if (!cur) return prev;
+            return {
+                ...prev,
+                [productId]: {
+                    ...cur,
+                    newImages: (cur.newImages || []).filter((_, i) => i !== index),
+                },
+            };
+        });
     }
 
-    async function applyBulkEdit() {
-        if (!bulkSelectedProducts.length) return;
-        const isSingle = bulkSelectedProducts.length === 1;
-        const trimmedName = bulkName.trim();
-        const findText = bulkFind;
-        const replaceText = bulkReplace;
-        const rawPrice = bulkPrice.trim();
+    async function saveOneBulkRow(product, draft) {
+        const trimmedName = String(draft.name ?? product.name ?? "").trim();
+        if (!trimmedName) throw new Error("Product name cannot be empty.");
+        const rawPrice = String(draft.price ?? "").trim();
         const parsedPrice = rawPrice === "" ? undefined : Number(rawPrice);
         if (parsedPrice !== undefined && (!Number.isFinite(parsedPrice) || parsedPrice < 0)) {
-            return showMessageBox("Input Error", "Enter a valid non-negative price.");
+            throw new Error("Enter a valid non-negative price.");
         }
-        const nextStatus = bulkStatus === "active" || bulkStatus === "draft" || bulkStatus === "archived" ? bulkStatus : undefined;
-        const hasNameChange = isSingle
-            ? (trimmedName !== "" && trimmedName !== (bulkSelectedProducts[0].name || ""))
-            : (findText.length > 0);
-        const hasImages = bulkImages.length > 0;
-        if (!hasNameChange && nextStatus === undefined && parsedPrice === undefined && !hasImages) {
-            return showMessageBox("Nothing to Update", "Change at least one field (name, status, price, or add images) before applying.");
+        const origStatus = String(product.status || "active").toLowerCase();
+        const nextStatus = (draft.status === "active" || draft.status === "draft" || draft.status === "archived") ? draft.status : origStatus;
+        const origPriceNum = (product.price === undefined || product.price === null || product.price === "") ? undefined : Number(product.price);
+        const newImagesList = Array.isArray(draft.newImages) ? draft.newImages : [];
+
+        const patch = {};
+        const syncFields = [];
+        if (trimmedName !== (product.name || "")) {
+            patch.name = trimmedName;
+            syncFields.push("name");
         }
-        if (isSingle && !trimmedName) {
-            return showMessageBox("Input Error", "Product name cannot be empty.");
+        if (nextStatus !== origStatus) {
+            patch.status = nextStatus;
+            syncFields.push("status");
+        }
+        if (parsedPrice !== undefined && parsedPrice !== origPriceNum) {
+            patch.price = parsedPrice;
+            syncFields.push("price");
+        }
+        if (newImagesList.length > 0) {
+            const existing = productImagesOf(product);
+            const room = Math.max(0, MAX_PRODUCT_IMAGES - existing.length);
+            const toAdd = newImagesList.slice(0, room);
+            if (toAdd.length > 0) {
+                const payloads = toAdd.map((img) => preparedImagePayload(img, trimmedName)).filter(Boolean);
+                let websiteImages = null;
+                if (product.websiteProductId && payloads.length > 0) {
+                    const outcome = await syncWebsiteProductImages(product, { add: payloads, remove: [] });
+                    if (!outcome.skipped && outcome.read) {
+                        websiteImages = outcome.images;
+                    }
+                }
+                const finalImages = websiteImages
+                    ? websiteImages.map((img) => img.src).filter(Boolean)
+                    : [
+                        ...existing.map((img) => img.src),
+                        ...toAdd.map((img) => img.preview),
+                    ];
+                patch.image = finalImages[0] || "";
+                patch.images = finalImages;
+            }
         }
 
+        if (Object.keys(patch).length === 0) {
+            return { changed: false };
+        }
+
+        const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, product.id);
+        await updateDoc(docRef, patch);
+        const logFields = [...syncFields, ...(patch.images ? ["images"] : [])];
+        await logProductActivity({
+            appId,
+            scope: targetScope,
+            action: "updated",
+            productId: product.id,
+            productName: trimmedName,
+            stock: product.stock,
+            fields: logFields,
+            by: actorName,
+        });
+        if (syncFields.length > 0) {
+            await pushLocalProducts({
+                appId,
+                scope: targetScope,
+                productIds: [product.id],
+                fields: syncFields,
+            });
+        }
+        return { changed: true };
+    }
+
+    async function saveSingleBulkRow(product) {
+        const draft = bulkDrafts[product.id] || createBulkDraft(product);
+        setBulkSavingId(product.id);
+        try {
+            const res = await saveOneBulkRow(product, draft);
+            if (!res.changed) {
+                showMessageBox("No Changes", `No changes were made to "${product.name}".`);
+                return;
+            }
+            setBulkSelectedIds((prev) => {
+                const next = new Set(prev);
+                next.delete(product.id);
+                return next;
+            });
+            setBulkDrafts((prev) => {
+                const copy = { ...prev };
+                delete copy[product.id];
+                return copy;
+            });
+            showMessageBox("Saved", `"${draft.name.trim() || product.name}" updated and synced.`);
+        } catch (err) {
+            showMessageBox("Error", err.message);
+        } finally {
+            setBulkSavingId(null);
+        }
+    }
+
+    async function saveAllBulkRows() {
+        if (!bulkSelectedProducts.length) return;
         const total = bulkSelectedProducts.length;
         let updated = 0;
+        let skipped = 0;
         let failed = 0;
         const errors = [];
-        setImageBusy(true);
-        setBulkProgress({ current: 0, total, label: "Starting bulk update…" });
+        setBulkProgress({ current: 0, total, label: "Starting bulk save…" });
 
         try {
             for (let i = 0; i < total; i++) {
                 const product = bulkSelectedProducts[i];
-                setBulkProgress({ current: i + 1, total, label: `Updating ${product.name}…` });
+                const draft = bulkDrafts[product.id] || createBulkDraft(product);
+                setBulkProgress({ current: i + 1, total, label: `Saving ${product.name}…` });
                 try {
-                    const patch = {};
-                    const syncFields = [];
-                    let finalName = product.name || "";
-
-                    if (isSingle && hasNameChange) {
-                        finalName = trimmedName;
-                        patch.name = finalName;
-                        syncFields.push("name");
-                    } else if (!isSingle && findText.length > 0 && finalName.includes(findText)) {
-                        const replaced = finalName.split(findText).join(replaceText).trim();
-                        if (replaced && replaced !== finalName) {
-                            finalName = replaced;
-                            patch.name = finalName;
-                            syncFields.push("name");
-                        }
-                    }
-
-                    if (nextStatus !== undefined) {
-                        patch.status = nextStatus;
-                        syncFields.push("status");
-                    }
-                    if (parsedPrice !== undefined) {
-                        patch.price = parsedPrice;
-                        syncFields.push("price");
-                    }
-
-                    if (hasImages) {
-                        const existing = productImagesOf(product);
-                        const room = Math.max(0, MAX_PRODUCT_IMAGES - existing.length);
-                        const toAdd = bulkImages.slice(0, room);
-                        if (toAdd.length > 0) {
-                            const payloads = toAdd.map((img) => preparedImagePayload(img, finalName)).filter(Boolean);
-                            let websiteImages = null;
-                            if (product.websiteProductId && payloads.length > 0) {
-                                const outcome = await syncWebsiteProductImages(product, { add: payloads, remove: [] });
-                                if (!outcome.skipped && outcome.read) {
-                                    websiteImages = outcome.images;
-                                }
-                            }
-                            const finalImages = websiteImages
-                                ? websiteImages.map((img) => img.src).filter(Boolean)
-                                : [
-                                    ...existing.map((img) => img.src),
-                                    ...toAdd.map((img) => img.preview),
-                                ];
-                            patch.image = finalImages[0] || "";
-                            patch.images = finalImages;
-                        }
-                    }
-
-                    if (Object.keys(patch).length > 0) {
-                        const docRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, product.id);
-                        await updateDoc(docRef, patch);
-                        const logFields = [...syncFields, ...(patch.images ? ["images"] : [])];
-                        await logProductActivity({
-                            appId,
-                            scope: targetScope,
-                            action: "updated",
-                            productId: product.id,
-                            productName: finalName,
-                            stock: product.stock,
-                            fields: logFields,
-                            by: actorName,
+                    const res = await saveOneBulkRow(product, draft);
+                    if (res.changed) {
+                        updated++;
+                        setBulkSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            next.delete(product.id);
+                            return next;
                         });
-                        if (syncFields.length > 0) {
-                            await pushLocalProducts({
-                                appId,
-                                scope: targetScope,
-                                productIds: [product.id],
-                                fields: syncFields,
-                            });
-                        }
+                        setBulkDrafts((prev) => {
+                            const copy = { ...prev };
+                            delete copy[product.id];
+                            return copy;
+                        });
+                    } else {
+                        skipped++;
                     }
-                    updated++;
                 } catch (err) {
                     failed++;
                     errors.push(`${product.name}: ${err.message}`);
                 }
             }
-
             setBulkProgress(null);
-            setBulkModalOpen(false);
-            setBulkImages([]);
-            setBulkSelectedIds(new Set());
-            const summary = `Updated ${updated} of ${total} product${total === 1 ? "" : "s"}.${failed ? ` ${failed} failed (${errors[0]}).` : ""}`;
-            showMessageBox(failed ? "Bulk Edit Finished with Errors" : "Bulk Edit Complete", summary);
+            const parts = [`${updated} updated`];
+            if (skipped) parts.push(`${skipped} unchanged`);
+            if (failed) parts.push(`${failed} failed (${errors[0]})`);
+            showMessageBox(failed ? "Bulk Save Finished with Errors" : "Bulk Save Complete", parts.join(", ") + ".");
         } finally {
             setBulkProgress(null);
-            setImageBusy(false);
         }
     }
 
@@ -965,25 +1023,33 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                             <div className="mp-bulk-bar" role="region" aria-label="Bulk edit controls">
                                 <div className="mp-bulk-bar-left">
                                     <strong>{bulkSelectedIds.size}</strong> selected
-                                    <button type="button" className="mp-bulk-link" onClick={selectAllFilteredBulk}>
+                                    <button type="button" className="mp-bulk-link" onClick={selectAllFilteredBulk} disabled={!!bulkProgress}>
                                         Select all shown ({filteredProducts.length})
                                     </button>
                                     {bulkSelectedIds.size > 0 && (
-                                        <button type="button" className="mp-bulk-link" onClick={clearBulkSelection}>
+                                        <button type="button" className="mp-bulk-link" onClick={clearBulkSelection} disabled={!!bulkProgress}>
                                             Clear
                                         </button>
+                                    )}
+                                    {bulkProgress && (
+                                        <span className="mp-bulk-status">
+                                            {bulkProgress.current}/{bulkProgress.total} · {bulkProgress.label}
+                                        </span>
                                     )}
                                 </div>
                                 <div className="mp-bulk-bar-right">
                                     <button
                                         type="button"
                                         className="mp-btn-primary mp-bulk-apply"
-                                        onClick={openBulkEditModal}
-                                        disabled={bulkSelectedIds.size === 0}
+                                        onClick={saveAllBulkRows}
+                                        disabled={bulkSelectedIds.size === 0 || !!bulkProgress || !!bulkSavingId}
                                     >
-                                        <FaEdit size={12} /> Edit Selected ({bulkSelectedIds.size})
+                                        <FaEdit size={12} />{" "}
+                                        {bulkProgress
+                                            ? `Saving ${bulkProgress.current}/${bulkProgress.total}…`
+                                            : `Save All Changes (${bulkSelectedIds.size})`}
                                     </button>
-                                    <button type="button" className="mp-btn-muted mp-bulk-done" onClick={toggleBulkMode}>
+                                    <button type="button" className="mp-btn-muted mp-bulk-done" onClick={toggleBulkMode} disabled={!!bulkProgress}>
                                         Done
                                     </button>
                                 </div>
@@ -1013,6 +1079,8 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                     const duplicateOf = duplicateMatches.get(product.id) || [];
                                     const isSelected = bulkSelectedIds.has(product.id);
                                     const statusVal = String(product.status || "").toLowerCase();
+                                    const draft = (bulkMode && isSelected) ? (bulkDrafts[product.id] || createBulkDraft(product)) : null;
+                                    const isRowSaving = bulkSavingId === product.id;
                                     return (
                                         <div
                                             className={`mp-row${bulkMode ? " is-bulk" : ""}${isSelected ? " is-selected" : ""}`}
@@ -1061,6 +1129,89 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                                                         </span>
                                                     )}
                                                 </div>
+
+                                                {bulkMode && isSelected && draft && (
+                                                    <div className="mp-inline-edit" onClick={(e) => e.stopPropagation()}>
+                                                        <div className="mp-inline-grid">
+                                                            <label className="mp-inline-field mp-inline-name">
+                                                                <span>Name</span>
+                                                                <input
+                                                                    type="text"
+                                                                    className="mp-input mp-inline-input"
+                                                                    value={draft.name}
+                                                                    onChange={(e) => updateBulkDraft(product.id, { name: e.target.value })}
+                                                                    disabled={isRowSaving || !!bulkProgress}
+                                                                    placeholder="Product name"
+                                                                />
+                                                            </label>
+                                                            <label className="mp-inline-field">
+                                                                <span>Status</span>
+                                                                <select
+                                                                    className="mp-input mp-inline-input"
+                                                                    value={draft.status}
+                                                                    onChange={(e) => updateBulkDraft(product.id, { status: e.target.value })}
+                                                                    disabled={isRowSaving || !!bulkProgress}
+                                                                >
+                                                                    <option value="active">Active</option>
+                                                                    <option value="draft">Draft</option>
+                                                                    <option value="archived">Archived</option>
+                                                                </select>
+                                                            </label>
+                                                            <label className="mp-inline-field">
+                                                                <span>Price (AED)</span>
+                                                                <input
+                                                                    type="number"
+                                                                    min="0"
+                                                                    step="0.01"
+                                                                    className="mp-input mp-inline-input"
+                                                                    value={draft.price}
+                                                                    onChange={(e) => updateBulkDraft(product.id, { price: e.target.value })}
+                                                                    disabled={isRowSaving || !!bulkProgress}
+                                                                    placeholder="0.00"
+                                                                />
+                                                            </label>
+                                                            <div className="mp-inline-actions">
+                                                                <label className={`mp-image-add mp-inline-img-btn${(isRowSaving || !!bulkProgress) ? " is-disabled" : ""}`}>
+                                                                    <FaImage size={12} /> {imageBusy ? "…" : "Add image"}
+                                                                    <input
+                                                                        type="file"
+                                                                        accept="image/*"
+                                                                        multiple
+                                                                        onChange={(e) => handleBulkRowImagePick(product, e)}
+                                                                        disabled={isRowSaving || !!bulkProgress || imageBusy}
+                                                                        style={{ display: "none" }}
+                                                                    />
+                                                                </label>
+                                                                <button
+                                                                    type="button"
+                                                                    className="mp-btn-primary mp-inline-save"
+                                                                    onClick={() => saveSingleBulkRow(product)}
+                                                                    disabled={isRowSaving || !!bulkProgress || imageBusy}
+                                                                >
+                                                                    {isRowSaving ? "Saving…" : "Save"}
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                        {(draft.newImages || []).length > 0 && (
+                                                            <div className="mp-inline-thumbs">
+                                                                {draft.newImages.map((img, idx) => (
+                                                                    <div className="mp-inline-thumb" key={`bimg-${product.id}-${idx}`}>
+                                                                        <img src={img.preview} alt="" />
+                                                                        <button
+                                                                            type="button"
+                                                                            className="mp-image-remove"
+                                                                            onClick={() => removeBulkRowImage(product.id, idx)}
+                                                                            title="Remove image"
+                                                                            aria-label="Remove image"
+                                                                        >
+                                                                            <FaTimes size={9} />
+                                                                        </button>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
                                             <div className="mp-row-actions">
                                                 {!product.websiteProductId && (
@@ -1169,143 +1320,6 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
                             </button>
                             <button type="button" className="mp-btn-primary" onClick={saveProductEdit} disabled={imageBusy}>
                                 {imageBusy ? "Saving…" : "Save Changes"}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-            {/* Bulk Edit dialog */}
-            {bulkModalOpen && (
-                <div className="mp-edit-overlay" onClick={(e) => e.stopPropagation()}>
-                    <div className="mp-edit-card mp-bulk-card" onClick={(e) => e.stopPropagation()}>
-                        <div className="mp-edit-head">
-                            <div className="mp-card-head">
-                                <span className="mp-card-icon"><FaCheckSquare /></span>
-                                <div>
-                                    <h3>
-                                        Bulk Edit ({bulkSelectedProducts.length} product{bulkSelectedProducts.length === 1 ? "" : "s"})
-                                    </h3>
-                                    <p>
-                                        {bulkSelectedProducts.length === 1
-                                            ? bulkSelectedProducts[0].name
-                                            : "Leave any field blank to keep each product's current value. Changes sync to the website too."}
-                                    </p>
-                                </div>
-                            </div>
-                            <button
-                                type="button"
-                                className="mp-icon-btn mp-close"
-                                onClick={closeBulkEditModal}
-                                disabled={!!bulkProgress}
-                                aria-label="Close"
-                                title="Close"
-                            >
-                                <FaTimes size={14} />
-                            </button>
-                        </div>
-
-                        {bulkSelectedProducts.length === 1 ? (
-                            <label className="mp-field">
-                                <span>Product Name</span>
-                                <input
-                                    className="mp-input"
-                                    value={bulkName}
-                                    onChange={(e) => setBulkName(e.target.value)}
-                                    disabled={!!bulkProgress}
-                                    placeholder="Product name"
-                                />
-                            </label>
-                        ) : (
-                            <div className="mp-bulk-grid2">
-                                <label className="mp-field">
-                                    <span>Find in Name <em>optional</em></span>
-                                    <input
-                                        className="mp-input"
-                                        value={bulkFind}
-                                        onChange={(e) => setBulkFind(e.target.value)}
-                                        disabled={!!bulkProgress}
-                                        placeholder="e.g. Old Brand"
-                                    />
-                                </label>
-                                <label className="mp-field">
-                                    <span>Replace with <em>optional</em></span>
-                                    <input
-                                        className="mp-input"
-                                        value={bulkReplace}
-                                        onChange={(e) => setBulkReplace(e.target.value)}
-                                        disabled={!!bulkProgress}
-                                        placeholder="e.g. New Brand"
-                                    />
-                                </label>
-                            </div>
-                        )}
-
-                        <div className="mp-bulk-grid2">
-                            <label className="mp-field">
-                                <span>Status</span>
-                                <select
-                                    className="mp-input"
-                                    value={bulkStatus}
-                                    onChange={(e) => setBulkStatus(e.target.value)}
-                                    disabled={!!bulkProgress}
-                                >
-                                    <option value="">Keep current</option>
-                                    <option value="active">Active (Live on website)</option>
-                                    <option value="draft">Draft (Hidden)</option>
-                                    <option value="archived">Archived</option>
-                                </select>
-                            </label>
-
-                            <label className="mp-field">
-                                <span>Price (AED)</span>
-                                <input
-                                    className="mp-input"
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    value={bulkPrice}
-                                    onChange={(e) => setBulkPrice(e.target.value)}
-                                    disabled={!!bulkProgress}
-                                    placeholder="Leave empty to keep current"
-                                />
-                            </label>
-                        </div>
-
-                        <ProductImagesField
-                            images={bulkImages.map((image, index) => ({
-                                key: `bulk-${index}`,
-                                preview: image.preview,
-                                name: image.name,
-                            }))}
-                            onPick={handleBulkImagePick}
-                            onRemove={removeBulkImage}
-                            disabled={!!bulkProgress}
-                            busy={imageBusy}
-                        />
-
-                        {bulkProgress && (
-                            <div className="mp-bulk-progress" role="status" aria-live="polite">
-                                <div className="mp-progress">
-                                    <div
-                                        className="mp-progress-fill"
-                                        style={{ width: `${Math.max(4, Math.round((bulkProgress.current / Math.max(1, bulkProgress.total)) * 100))}%` }}
-                                    />
-                                </div>
-                                <div className="mp-progress-meta">
-                                    <span>{bulkProgress.label}</span>
-                                    <strong>{bulkProgress.current} / {bulkProgress.total}</strong>
-                                </div>
-                            </div>
-                        )}
-
-                        <div className="mp-edit-actions">
-                            <button type="button" className="mp-btn-muted" onClick={closeBulkEditModal} disabled={!!bulkProgress}>
-                                Cancel
-                            </button>
-                            <button type="button" className="mp-btn-primary" onClick={applyBulkEdit} disabled={imageBusy || !!bulkProgress}>
-                                {bulkProgress
-                                    ? `Updating ${bulkProgress.current}/${bulkProgress.total}…`
-                                    : `Apply to ${bulkSelectedProducts.length} product${bulkSelectedProducts.length === 1 ? "" : "s"}`}
                             </button>
                         </div>
                     </div>
