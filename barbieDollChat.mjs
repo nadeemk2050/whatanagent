@@ -16,6 +16,7 @@
 import { orderParts, cacheStats, cachedTokensFrom, logCacheShape, stableFingerprint } from './promptCache.mjs';
 import { QWEN_TEXT_MODEL, DASHSCOPE_COMPAT_BASE } from './aiProviders.mjs';
 import { recordAiCall } from './aiTracker.mjs';
+import { transcribeAudioBuffer } from './waWebClient.js';
 
 const STORE_BASE = (process.env.STOREFRONT_SEARCH_BASE || 'https://brandloversofficialpk.com').replace(/\/+$/, '');
 const BARBIE_ENABLED = String(process.env.BARBIE_ENABLED ?? 'true').toLowerCase() !== 'false';
@@ -360,6 +361,79 @@ export function registerBarbieDollRoutes(app) {
   app.options('/api/barbie/health', (req, res) => {
     applyCors(req, res);
     res.sendStatus(204);
+  });
+
+  app.options('/api/barbie/voice', (req, res) => {
+    applyCors(req, res);
+    res.sendStatus(204);
+  });
+
+  app.post('/api/barbie/voice', async (req, res) => {
+    applyCors(req, res);
+    if (!BARBIE_ENABLED) {
+      return res.json({
+        transcript: '',
+        reply: fallbackReply('en', []),
+        products: [],
+        language: 'en',
+        fallback: true,
+        voice: true,
+      });
+    }
+
+    const rawLang = String(req.body?.language || 'en').toLowerCase();
+    const language = rawLang === 'ur' || rawLang === 'urdu' ? 'ur' : rawLang === 'roman_ur' || rawLang === 'roman' ? 'roman_ur' : 'en';
+    const audioBase64 = String(req.body?.audioBase64 || '').replace(/^data:[^;]+;base64,/, '');
+    const mimeType = String(req.body?.mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+    const history = Array.isArray(req.body?.history) ? req.body.history : [];
+
+    if (!audioBase64) {
+      return res.status(400).json({ error: 'audioBase64 is required' });
+    }
+    const buf = Buffer.from(audioBase64, 'base64');
+    if (!buf.length || buf.length > 10 * 1024 * 1024) {
+      return res.status(400).json({ error: 'audio must be between 1 byte and 10MB' });
+    }
+
+    let transcript = '';
+    try {
+      transcript = String((await transcribeAudioBuffer(buf, mimeType)) || '').trim();
+    } catch (e) {
+      console.warn('[BARBIE] voice transcription error:', e?.message || e);
+    }
+
+    if (!transcript) {
+      const msg =
+        language === 'ur'
+          ? 'محترم، آپ کی آواز واضح نہیں سنی جا سکی۔ براہ کرم دوبارہ بولیں یا لکھ کر پوچھیں۔'
+          : language === 'roman_ur'
+            ? 'Mohtaram, aap ki awaaz saaf nahi sunayi di. Meherbani farma kar dobara bolein ya type kar ke poochein.'
+            : 'Respected dear, I could not hear your voice clearly. Please try speaking again or type your question.';
+      return res.status(422).json({ ok: false, transcript: '', reply: msg, products: [], language, fallback: true, voice: true });
+    }
+
+    const catalog = await fetchCatalog().catch(() => []);
+    const matchedProducts = matchProducts(catalog, transcript, 4);
+    const messages = buildMessages({ language, matchedProducts, history, message: transcript });
+    const aiReply = await callQwen(messages);
+
+    res.json({
+      ok: true,
+      transcript,
+      reply: aiReply || fallbackReply(language, matchedProducts),
+      products: matchedProducts.map((p) => ({
+        id: p.id,
+        title: p.title,
+        price: p.price,
+        compareAtPrice: p.compareAtPrice,
+        image: p.image,
+        url: p.url,
+        available: p.available,
+      })),
+      language,
+      fallback: !aiReply,
+      voice: true,
+    });
   });
 
   app.get('/api/barbie/health', async (req, res) => {

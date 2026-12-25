@@ -75,6 +75,12 @@
     '.bd-input:focus{border-color:#e91e8c;}',
     '.bd-send{background:#e91e8c;color:#fff;border:none;border-radius:999px;padding:10px 16px;font-size:13.5px;font-weight:700;cursor:pointer;}',
     '.bd-send:disabled{opacity:.55;cursor:not-allowed;}',
+    '.bd-mic{flex:0 0 auto;width:40px;height:40px;border-radius:50%;border:1.5px solid #f48fb1;background:#fff0f6;color:#c2185b;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:18px;transition:all .15s ease;}',
+    '.bd-mic:hover{background:#fce4ec;border-color:#e91e8c;}',
+    '.bd-mic.recording{background:#e11d48;border-color:#e11d48;color:#fff;animation:bdPulse 1.1s infinite;}',
+    '@keyframes bdPulse{0%{box-shadow:0 0 0 0 rgba(225,29,72,.55);}70%{box-shadow:0 0 0 10px rgba(225,29,72,0);}100%{box-shadow:0 0 0 0 rgba(225,29,72,0);}}',
+    '.bd-voice-hint{padding:5px 14px;background:#ffe4ec;color:#9f1239;font-size:12px;font-weight:600;text-align:center;border-top:1px solid #fecdd3;display:none;}',
+    '.bd-voice-hint.show{display:block;}',
     '.bd-topbar{display:flex;justify-content:space-between;align-items:center;padding:6px 14px;background:#fce4ec;border-bottom:1px solid #f8bbd0;font-size:11.5px;color:#880e4f;}',
     '.bd-topbar button,.bd-topbar a{background:none;border:none;color:#c2185b;font-weight:700;cursor:pointer;text-decoration:none;font-size:11.5px;padding:0;}'
   ].join('');
@@ -103,7 +109,9 @@
     '    <a href="' + WHATSAPP_URL + '" target="_blank" rel="noopener">WhatsApp Support ↗</a>',
     '  </div>',
     '  <div class="bd-body" id="bd-body"></div>',
+    '  <div class="bd-voice-hint" id="bd-voice-hint"></div>',
     '  <form class="bd-footer" id="bd-form" style="display:none;">',
+    '    <button class="bd-mic" id="bd-mic" type="button" aria-label="Voice message" title="Tap to speak">🎤</button>',
     '    <input class="bd-input" id="bd-input" type="text" autocomplete="off" />',
     '    <button class="bd-send" id="bd-send" type="submit">Send</button>',
     '  </form>',
@@ -119,8 +127,150 @@
   var formEl = document.getElementById('bd-form');
   var inputEl = document.getElementById('bd-input');
   var sendBtn = document.getElementById('bd-send');
+  var micBtn = document.getElementById('bd-mic');
+  var voiceHintEl = document.getElementById('bd-voice-hint');
   var topbarEl = document.getElementById('bd-topbar');
   var changeLangBtn = document.getElementById('bd-change-lang');
+
+  var mediaRecorder = null;
+  var audioChunks = [];
+  var isRecording = false;
+  var activeStream = null;
+
+  function setVoiceHint(text) {
+    if (!text) {
+      voiceHintEl.classList.remove('show');
+      voiceHintEl.textContent = '';
+    } else {
+      voiceHintEl.textContent = text;
+      voiceHintEl.classList.add('show');
+    }
+  }
+
+  function stopStream() {
+    if (activeStream) {
+      activeStream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+      activeStream = null;
+    }
+  }
+
+  function pickMimeType() {
+    if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
+    var candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    for (var i = 0; i < candidates.length; i++) {
+      if (MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+    }
+    return '';
+  }
+
+  function sendVoiceBlob(blob, mimeType) {
+    if (!blob || !blob.size) return;
+    state.loading = true;
+    sendBtn.disabled = true;
+    micBtn.disabled = true;
+    var typing = appendMessage(
+      'bot',
+      state.lang === 'ur' ? 'آواز سن کر جواب تیار کر رہی ہوں...' : 'Listening & preparing reply...',
+      state.lang === 'ur'
+    );
+    var reader = new FileReader();
+    reader.onloadend = function () {
+      var dataUrl = String(reader.result || '');
+      var base64 = dataUrl.split(',')[1] || '';
+      var endpoint = (API_BASE ? API_BASE.replace(/\/+$/, '') : '') + '/api/barbie/voice';
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          language: state.lang,
+          audioBase64: base64,
+          mimeType: (mimeType || blob.type || 'audio/webm').split(';')[0],
+          history: state.history.slice(-6)
+        })
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          typing.remove();
+          if (data && data.transcript) {
+            appendMessage('user', '🎤 ' + data.transcript, state.lang === 'ur');
+            state.history.push({ role: 'user', content: data.transcript });
+          }
+          var reply = data && data.reply ? data.reply : 'Sorry, please try again.';
+          appendMessage('bot', reply, state.lang === 'ur');
+          state.history.push({ role: 'assistant', content: reply });
+          if (data && Array.isArray(data.products) && data.products.length) {
+            appendProducts(data.products);
+          }
+        })
+        .catch(function () {
+          typing.textContent = state.lang === 'ur'
+            ? 'معذرت، آواز ابھی نہیں بھیجی جا سکی۔ براہ کرم دوبارہ کوشش کریں۔'
+            : 'Sorry, could not process your voice message right now. Please try again.';
+        })
+        .finally(function () {
+          state.loading = false;
+          sendBtn.disabled = false;
+          micBtn.disabled = false;
+        });
+    };
+    reader.readAsDataURL(blob);
+  }
+
+  micBtn.addEventListener('click', function () {
+    if (state.loading || !state.lang) return;
+    if (isRecording && mediaRecorder) {
+      try { mediaRecorder.stop(); } catch (_) {}
+      isRecording = false;
+      micBtn.classList.remove('recording');
+      setVoiceHint('');
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      appendMessage(
+        'bot',
+        state.lang === 'ur'
+          ? 'آپ کا براؤزر وائس ریکارڈنگ کو سپورٹ نہیں کرتا۔ براہ کرم ٹائپ کر کے پوچھیں۔'
+          : 'Your browser does not support voice recording. Please type your message instead.',
+        state.lang === 'ur'
+      );
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true })
+      .then(function (stream) {
+        activeStream = stream;
+        audioChunks = [];
+        var chosenMime = pickMimeType();
+        mediaRecorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = function (ev) {
+          if (ev.data && ev.data.size > 0) audioChunks.push(ev.data);
+        };
+        mediaRecorder.onstop = function () {
+          var finalMime = mediaRecorder.mimeType || chosenMime || 'audio/webm';
+          var blob = new Blob(audioChunks, { type: finalMime });
+          stopStream();
+          sendVoiceBlob(blob, finalMime);
+        };
+        mediaRecorder.start();
+        isRecording = true;
+        micBtn.classList.add('recording');
+        setVoiceHint(
+          state.lang === 'ur'
+            ? '🔴 سن رہی ہوں... بھیجنے کے لیے مائیک دوبارہ دبائیں'
+            : state.lang === 'roman_ur'
+              ? '🔴 Sun rahi hoon... bhejne ke liye mic dobara dabayein'
+              : '🔴 Listening... tap mic again to send'
+        );
+      })
+      .catch(function () {
+        appendMessage(
+          'bot',
+          state.lang === 'ur'
+            ? 'مائیک کی اجازت نہیں ملی۔ براہ کرم براؤزر میں مائیکروفون کی اجازت دیں۔'
+            : 'Microphone permission was denied. Please allow mic access or type your message.',
+          state.lang === 'ur'
+        );
+      });
+  });
 
   function esc(str) {
     return String(str || '').replace(/[&<>"']/g, function (c) {
