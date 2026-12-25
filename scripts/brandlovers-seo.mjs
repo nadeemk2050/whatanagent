@@ -356,6 +356,8 @@ runTask(['alt'], 'scripts/brandlovers-alt-text.mjs', [], { APPLY: 'true' });
 runTask(['faq'], 'scripts/brandlovers-push-theme.mjs', ['--section']);
 runTask(['h1'], 'scripts/brandlovers-push-theme.mjs', ['--h1']);
 runTask(['header'], 'scripts/brandlovers-push-theme.mjs', ['--header-search']);
+runTask(['images'], 'scripts/brandlovers-fix-images.mjs');
+runTask(['images-apply'], 'scripts/brandlovers-fix-images.mjs', [], { APPLY: '1' });
 
 // ── optional repair ─────────────────────────────────────────────────────────
 if (!FIX) {
