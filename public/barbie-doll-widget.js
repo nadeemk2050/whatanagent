@@ -23,11 +23,33 @@
     roman_ur: 'Skin care, makeup ya hair care ke bare mein poochein...'
   };
 
+  var GUEST_LIMIT = 5;
+  var STORAGE_KEY = 'barbie_doll_customer_v1';
+
+  function loadCustomer() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      var parsed = raw ? JSON.parse(raw) : null;
+      return parsed && parsed.whatsapp ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveCustomer(customer) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(customer));
+    } catch (_) {}
+  }
+
   var state = {
     open: false,
     lang: null,
     history: [],
-    loading: false
+    loading: false,
+    guestReplies: 0,
+    customer: loadCustomer(),
+    signupShown: false
   };
 
   // Inject scoped CSS
@@ -81,6 +103,16 @@
     '@keyframes bdPulse{0%{box-shadow:0 0 0 0 rgba(225,29,72,.55);}70%{box-shadow:0 0 0 10px rgba(225,29,72,0);}100%{box-shadow:0 0 0 0 rgba(225,29,72,0);}}',
     '.bd-voice-hint{padding:5px 14px;background:#ffe4ec;color:#9f1239;font-size:12px;font-weight:600;text-align:center;border-top:1px solid #fecdd3;display:none;}',
     '.bd-voice-hint.show{display:block;}',
+    '.bd-signup-card{background:#fff;border:2px solid #f48fb1;border-radius:16px;padding:16px;box-shadow:0 6px 20px rgba(233,30,140,.12);display:flex;flex-direction:column;gap:10px;}',
+    '.bd-signup-card h5{margin:0;color:#880e4f;font-size:15px;font-weight:700;}',
+    '.bd-signup-card p{margin:0;color:#5a3a4a;font-size:12.5px;line-height:1.45;}',
+    '.bd-signup-card input[type="text"],.bd-signup-card input[type="tel"],.bd-signup-card input[type="email"]{width:100%;box-sizing:border-box;border:1.5px solid #f48fb1;border-radius:10px;padding:10px 12px;font-size:13.5px;outline:none;background:#fff9fc;color:#2b1620;}',
+    '.bd-signup-card input:focus{border-color:#e91e8c;}',
+    '.bd-consent{display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#4a2b3a;line-height:1.35;cursor:pointer;}',
+    '.bd-consent input{margin-top:2px;accent-color:#e91e8c;}',
+    '.bd-signup-submit{background:linear-gradient(135deg,#e91e8c,#c2185b);color:#fff;border:none;border-radius:10px;padding:11px;font-size:14px;font-weight:700;cursor:pointer;}',
+    '.bd-signup-submit:disabled{opacity:.6;cursor:not-allowed;}',
+    '.bd-signup-err{color:#be123c;font-size:12px;font-weight:600;display:none;}',
     '.bd-topbar{display:flex;justify-content:space-between;align-items:center;padding:6px 14px;background:#fce4ec;border-bottom:1px solid #f8bbd0;font-size:11.5px;color:#880e4f;}',
     '.bd-topbar button,.bd-topbar a{background:none;border:none;color:#c2185b;font-weight:700;cursor:pointer;text-decoration:none;font-size:11.5px;padding:0;}'
   ].join('');
@@ -201,6 +233,7 @@
           if (data && Array.isArray(data.products) && data.products.length) {
             appendProducts(data.products);
           }
+          recordBotReply();
         })
         .catch(function () {
           typing.textContent = state.lang === 'ur'
@@ -209,8 +242,10 @@
         })
         .finally(function () {
           state.loading = false;
-          sendBtn.disabled = false;
-          micBtn.disabled = false;
+          if (!isGuestLimitReached()) {
+            sendBtn.disabled = false;
+            micBtn.disabled = false;
+          }
         });
     };
     reader.readAsDataURL(blob);
@@ -218,6 +253,7 @@
 
   micBtn.addEventListener('click', function () {
     if (state.loading || !state.lang) return;
+    if (isGuestLimitReached()) { showSignupCard(); return; }
     if (isRecording && mediaRecorder) {
       try { mediaRecorder.stop(); } catch (_) {}
       isRecording = false;
@@ -303,14 +339,133 @@
   function selectLanguage(lang) {
     state.lang = lang;
     state.history = [];
+    state.guestReplies = 0;
+    state.signupShown = false;
     bodyEl.innerHTML = '';
     topbarEl.style.display = 'flex';
     formEl.style.display = 'flex';
+    inputEl.disabled = false;
+    sendBtn.disabled = false;
+    micBtn.disabled = false;
     inputEl.placeholder = PLACEHOLDERS[lang] || PLACEHOLDERS.en;
     inputEl.dir = lang === 'ur' ? 'rtl' : 'ltr';
     appendMessage('bot', GREETINGS[lang] || GREETINGS.en, lang === 'ur');
     state.history.push({ role: 'assistant', content: GREETINGS[lang] || GREETINGS.en });
     inputEl.focus();
+  }
+
+  function isGuestLimitReached() {
+    return !state.customer && state.guestReplies >= GUEST_LIMIT;
+  }
+
+  function recordBotReply() {
+    if (!state.customer) {
+      state.guestReplies += 1;
+      if (state.guestReplies >= GUEST_LIMIT && !state.signupShown) {
+        showSignupCard();
+      }
+    }
+  }
+
+  function showSignupCard() {
+    if (state.signupShown || state.customer) return;
+    state.signupShown = true;
+    inputEl.disabled = true;
+    sendBtn.disabled = true;
+    micBtn.disabled = true;
+
+    var isUr = state.lang === 'ur';
+    var isRom = state.lang === 'roman_ur';
+    var title = isUr
+      ? 'مزید بات چیت جاری رکھنے کے لیے سائن اپ کریں'
+      : isRom
+        ? 'Mazeed chat jari rakhne ke liye Sign Up karein'
+        : 'Sign up to continue unlimited chatting';
+    var desc = isUr
+      ? 'آپ نے 5 مفت جوابات استعمال کر لیے ہیں۔ لامحدود چیٹنگ کے لیے اپنا واٹس ایپ نمبر درج کریں۔ پروموشنز کی اجازت اختیاری ہے۔'
+      : isRom
+        ? 'Aap ne 5 free answers istemal kar liye hain. Unlimited chatting ke liye apna WhatsApp number darj karein. Promotions ki ijazat optional hai.'
+        : 'You have used your 5 free answers for this session. Enter your WhatsApp number to unlock unlimited chat sessions. Promotional messages are completely optional.';
+    var waLabel = isUr ? 'واٹس ایپ پر پروموشنز بھیجنے کی اجازت دیں (اختیاری)' : isRom ? 'WhatsApp par promotions bhejne ki ijazat dein (optional)' : 'Allow us to send promotions on WhatsApp (optional)';
+    var emLabel = isUr ? 'ای میل پر پروموشنز بھیجنے کی اجازت دیں (اختیاری)' : isRom ? 'Email par promotions bhejne ki ijazat dein (optional)' : 'Allow us to send promotions on Email (optional)';
+    var btnText = isUr ? 'سائن اپ کریں اور چیٹ جاری رکھیں' : isRom ? 'Sign Up karein aur Chat jari rakhein' : 'Sign Up & Continue Chat';
+
+    var card = document.createElement('form');
+    card.className = 'bd-signup-card';
+    if (isUr) card.dir = 'rtl';
+    card.innerHTML = [
+      '<h5>' + title + '</h5>',
+      '<p>' + desc + '</p>',
+      '<input type="tel" name="whatsapp" placeholder="WhatsApp Number (e.g. 03001234567) *" required />',
+      '<input type="text" name="name" placeholder="Name (optional)" />',
+      '<input type="email" name="email" placeholder="Email (optional)" />',
+      '<label class="bd-consent"><input type="checkbox" name="allowWhatsappPromo" /><span>' + waLabel + '</span></label>',
+      '<label class="bd-consent"><input type="checkbox" name="allowEmailPromo" /><span>' + emLabel + '</span></label>',
+      '<div class="bd-signup-err"></div>',
+      '<button type="submit" class="bd-signup-submit">' + btnText + '</button>'
+    ].join('');
+
+    var errEl = card.querySelector('.bd-signup-err');
+    var submitBtn = card.querySelector('.bd-signup-submit');
+
+    card.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var wa = card.elements.whatsapp.value.trim();
+      var digits = wa.replace(/\D/g, '');
+      if (digits.length < 7) {
+        errEl.textContent = isUr ? 'براہ کرم درست واٹس ایپ نمبر درج کریں۔' : 'Please enter a valid WhatsApp number.';
+        errEl.style.display = 'block';
+        return;
+      }
+      errEl.style.display = 'none';
+      submitBtn.disabled = true;
+      var endpoint = (API_BASE ? API_BASE.replace(/\/+$/, '') : '') + '/api/barbie/signup';
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          whatsapp: wa,
+          name: card.elements.name.value.trim(),
+          email: card.elements.email.value.trim(),
+          allowWhatsappPromo: !!card.elements.allowWhatsappPromo.checked,
+          allowEmailPromo: !!card.elements.allowEmailPromo.checked,
+          language: state.lang
+        })
+      })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          if (!res.ok || !res.data || !res.data.ok) {
+            errEl.textContent = (res.data && res.data.error) || 'Could not save sign up. Please try again.';
+            errEl.style.display = 'block';
+            submitBtn.disabled = false;
+            return;
+          }
+          state.customer = res.data.customer;
+          saveCustomer(state.customer);
+          card.remove();
+          inputEl.disabled = false;
+          sendBtn.disabled = false;
+          micBtn.disabled = false;
+          appendMessage(
+            'bot',
+            isUr
+              ? 'شکریہ محترم! آپ سائن ان ہو چکے ہیں، اب آپ لامحدود سوالات پوچھ سکتے ہیں۔'
+              : isRom
+                ? 'Shukriya mohtaram! Aap sign in ho chuke hain, ab aap unlimited sawalat pooch sakte hain.'
+                : 'Thank you! You are now signed in and can enjoy unlimited chat sessions with Barbie Doll.',
+            isUr
+          );
+          inputEl.focus();
+        })
+        .catch(function () {
+          errEl.textContent = 'Connection error. Please try again.';
+          errEl.style.display = 'block';
+          submitBtn.disabled = false;
+        });
+    });
+
+    bodyEl.appendChild(card);
+    bodyEl.scrollTop = bodyEl.scrollHeight;
   }
 
   function appendMessage(role, text, isRtl) {
@@ -364,6 +519,7 @@
     e.preventDefault();
     var text = inputEl.value.trim();
     if (!text || state.loading || !state.lang) return;
+    if (isGuestLimitReached()) { showSignupCard(); return; }
     inputEl.value = '';
     appendMessage('user', text, state.lang === 'ur');
     state.history.push({ role: 'user', content: text });
@@ -391,6 +547,7 @@
         if (data && Array.isArray(data.products) && data.products.length) {
           appendProducts(data.products);
         }
+        recordBotReply();
       })
       .catch(function () {
         typing.textContent = state.lang === 'ur'
@@ -399,8 +556,10 @@
       })
       .finally(function () {
         state.loading = false;
-        sendBtn.disabled = false;
-        inputEl.focus();
+        if (!isGuestLimitReached()) {
+          sendBtn.disabled = false;
+          inputEl.focus();
+        }
       });
   });
 })();

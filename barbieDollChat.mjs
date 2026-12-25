@@ -13,10 +13,40 @@
 //   - Daily cost cap & graceful fallback so the shop never breaks
 // ============================================================================
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { orderParts, cacheStats, cachedTokensFrom, logCacheShape, stableFingerprint } from './promptCache.mjs';
 import { QWEN_TEXT_MODEL, DASHSCOPE_COMPAT_BASE } from './aiProviders.mjs';
 import { recordAiCall } from './aiTracker.mjs';
 import { transcribeAudioBuffer } from './waWebClient.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const LEADS_DIR = path.join(__dirname, 'data', 'barbie-doll');
+const LEADS_FILE = path.join(LEADS_DIR, 'leads.json');
+
+function loadLeads() {
+  try {
+    if (!fs.existsSync(LEADS_FILE)) return [];
+    const parsed = JSON.parse(fs.readFileSync(LEADS_FILE, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLeads(leads) {
+  try {
+    fs.mkdirSync(LEADS_DIR, { recursive: true });
+    fs.writeFileSync(LEADS_FILE, JSON.stringify(leads, null, 2), 'utf8');
+  } catch (e) {
+    console.warn('[BARBIE] failed to save leads:', e?.message || e);
+  }
+}
+
+function normalisePhone(raw) {
+  return String(raw || '').replace(/[^\d+]/g, '').trim();
+}
 
 const STORE_BASE = (process.env.STOREFRONT_SEARCH_BASE || 'https://brandloversofficialpk.com').replace(/\/+$/, '');
 const BARBIE_ENABLED = String(process.env.BARBIE_ENABLED ?? 'true').toLowerCase() !== 'false';
@@ -361,6 +391,76 @@ export function registerBarbieDollRoutes(app) {
   app.options('/api/barbie/health', (req, res) => {
     applyCors(req, res);
     res.sendStatus(204);
+  });
+
+  app.options('/api/barbie/signup', (req, res) => {
+    applyCors(req, res);
+    res.sendStatus(204);
+  });
+
+  app.post('/api/barbie/signup', (req, res) => {
+    applyCors(req, res);
+    const whatsapp = normalisePhone(req.body?.whatsapp);
+    const digits = whatsapp.replace(/\D/g, '');
+    if (digits.length < 7 || digits.length > 16) {
+      return res.status(400).json({ ok: false, error: 'Please enter a valid WhatsApp number.' });
+    }
+    const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 120);
+    const name = String(req.body?.name || '').trim().slice(0, 80);
+    const allowWhatsappPromo = req.body?.allowWhatsappPromo === true;
+    const allowEmailPromo = req.body?.allowEmailPromo === true;
+    const rawLang = String(req.body?.language || 'en').toLowerCase();
+    const language = rawLang === 'ur' || rawLang === 'urdu' ? 'ur' : rawLang === 'roman_ur' || rawLang === 'roman' ? 'roman_ur' : 'en';
+
+    const leads = loadLeads();
+    const now = new Date().toISOString();
+    const existing = leads.find((l) => l.whatsapp.replace(/\D/g, '') === digits);
+    let record;
+    if (existing) {
+      existing.email = email || existing.email || '';
+      existing.name = name || existing.name || '';
+      existing.allowWhatsappPromo = allowWhatsappPromo;
+      existing.allowEmailPromo = allowEmailPromo;
+      existing.language = language;
+      existing.updatedAt = now;
+      record = existing;
+    } else {
+      record = {
+        id: `bd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        whatsapp,
+        email,
+        name,
+        allowWhatsappPromo,
+        allowEmailPromo,
+        language,
+        source: 'barbie-doll-widget',
+        createdAt: now,
+        updatedAt: now,
+      };
+      leads.push(record);
+    }
+    saveLeads(leads);
+    res.json({
+      ok: true,
+      customer: {
+        id: record.id,
+        whatsapp: record.whatsapp,
+        email: record.email,
+        name: record.name,
+        allowWhatsappPromo: record.allowWhatsappPromo,
+        allowEmailPromo: record.allowEmailPromo,
+      },
+    });
+  });
+
+  app.get('/api/barbie/leads', (req, res) => {
+    applyCors(req, res);
+    const token = process.env.BARBIE_ADMIN_TOKEN || process.env.ADMIN_TOKEN || '';
+    if (token && req.headers['x-admin-token'] !== token && req.query?.token !== token) {
+      return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    }
+    const leads = loadLeads();
+    res.json({ ok: true, count: leads.length, leads });
   });
 
   app.options('/api/barbie/voice', (req, res) => {

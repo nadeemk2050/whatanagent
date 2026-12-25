@@ -12,7 +12,7 @@ if (!fs.existsSync(filePath)) {
 const original = fs.readFileSync(filePath, 'utf8');
 const snippet = [
   '  <!-- Barbie Doll AI Support Widget -->',
-  '  <script src="https://whatanagent-a1e59.web.app/barbie-doll-widget.js?v=3" data-api="https://whatanagent.duckdns.org" data-avatar="https://whatanagent-a1e59.web.app/barbie-doll-avatar.jpg" data-whatsapp="https://wa.me/923152504604" defer></script>',
+  '  <script src="https://whatanagent-a1e59.web.app/barbie-doll-widget.js?v=4" data-api="https://whatanagent.duckdns.org" data-avatar="https://whatanagent-a1e59.web.app/barbie-doll-avatar.jpg" data-whatsapp="https://wa.me/923152504604" defer></script>',
   '',
 ].join('\n');
 
