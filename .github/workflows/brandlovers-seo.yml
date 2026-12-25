@@ -33,6 +33,10 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install sharp (for images task)
+        if: contains(github.event.inputs.fix, 'images')
+        run: npm install --no-save sharp
+
       - name: Run SEO audit / repair
         env:
           BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
