@@ -9,7 +9,7 @@
   var scriptEl = document.currentScript || document.querySelector('script[src*="barbie-doll-widget.js"]');
   var API_BASE = (scriptEl && scriptEl.getAttribute('data-api')) || window.BARBIE_API_BASE || '';
   var AVATAR_URL = (scriptEl && scriptEl.getAttribute('data-avatar')) || window.BARBIE_AVATAR_URL || '/barbie-doll-avatar.jpg';
-  var WHATSAPP_URL = (scriptEl && scriptEl.getAttribute('data-whatsapp')) || 'https://wa.me/923000000000';
+  var WHATSAPP_URL = (scriptEl && scriptEl.getAttribute('data-whatsapp')) || 'https://wa.me/923152504604';
 
   var GREETINGS = {
     en: 'Respected dear, we are at your service. Please tell us what you want from our best beauty products shop.',
@@ -34,7 +34,8 @@
   var style = document.createElement('style');
   style.textContent = [
     '#barbie-doll-root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;z-index:2147483000;}',
-    '#barbie-doll-fab{position:fixed;right:18px;bottom:92px;z-index:2147483000;display:flex;align-items:center;gap:10px;background:linear-gradient(135deg,#e91e8c 0%,#ff5ca8 60%,#c2185b 100%);color:#fff;border:2px solid #fff;border-radius:999px;padding:6px 14px 6px 6px;box-shadow:0 10px 28px rgba(233,30,140,.42);cursor:pointer;transition:transform .2s ease,box-shadow .2s ease;}',
+    '#barbie-doll-fab{position:fixed;right:18px;bottom:158px;z-index:2147483000;display:flex;align-items:center;gap:10px;background:linear-gradient(135deg,#e91e8c 0%,#ff5ca8 60%,#c2185b 100%);color:#fff;border:2px solid #fff;border-radius:999px;padding:6px 14px 6px 6px;box-shadow:0 10px 28px rgba(233,30,140,.42);cursor:pointer;transition:transform .2s ease,box-shadow .2s ease;}',
+    '@media(max-width:767px){#barbie-doll-fab{right:10px;bottom:176px;padding:4px 10px 4px 4px;gap:7px;}#barbie-doll-fab img{width:38px;height:38px;}#barbie-doll-fab span{font-size:12px;}#barbie-doll-fab small{font-size:9.5px;}}',
     '#barbie-doll-fab:hover{transform:translateY(-2px) scale(1.02);box-shadow:0 14px 34px rgba(233,30,140,.52);}',
     '#barbie-doll-fab img{width:44px;height:44px;border-radius:50%;object-fit:cover;border:2px solid rgba(255,255,255,.9);background:#ffd6e7;}',
     '#barbie-doll-fab span{font-weight:700;font-size:13px;letter-spacing:.3px;line-height:1.15;text-align:left;}',
