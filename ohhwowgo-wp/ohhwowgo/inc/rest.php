@@ -547,7 +547,7 @@ function owg_rest_attach_photos( int $post_id, $photos, string $title ): array {
 	require_once ABSPATH . 'wp-admin/includes/image.php';
 
 	$gallery = array();
-	foreach ( array_slice( $photos, 0, 4 ) as $photo ) {
+	foreach ( array_slice( $photos, 0, 5 ) as $photo ) {
 		$attachment_id = 0;
 		$downloaded    = false;
 		if ( is_numeric( $photo ) ) {
@@ -570,13 +570,16 @@ function owg_rest_attach_photos( int $post_id, $photos, string $title ): array {
 		}
 		if ( $downloaded ) {
 			$path      = get_attached_file( $attachment_id );
-			$mime      = (string) get_post_mime_type( $attachment_id );
+			$orig_mime = (string) get_post_mime_type( $attachment_id );
+			$mime      = $orig_mime;
 			$optimized = $path ? owg_optimize_image_file( $path, $mime ) : false;
 			$renamed   = $path ? owg_rename_uploaded_photo( $path, $title, count( $stored ) + 1, $post_id ) : '';
 			if ( $renamed && $renamed !== $path ) {
-				update_attached_file( $attachment_id, $renamed );
-				$path = $renamed;
+				$path      = $renamed;
 				$optimized = true;
+			}
+			if ( $path ) {
+				update_attached_file( $attachment_id, $path );
 			}
 			if ( $path && $optimized ) {
 				$metadata = wp_generate_attachment_metadata( $attachment_id, $path );
@@ -584,8 +587,9 @@ function owg_rest_attach_photos( int $post_id, $photos, string $title ): array {
 			}
 			wp_update_post(
 				array(
-					'ID'         => $attachment_id,
-					'post_title' => owg_photo_seo_subject( $post_id, $title ),
+					'ID'             => $attachment_id,
+					'post_mime_type' => $mime ?: $orig_mime,
+					'post_title'     => owg_photo_seo_subject( $post_id, $title ),
 				)
 			);
 		}
@@ -652,8 +656,9 @@ function owg_rest_admin_media( WP_REST_Request $request ) {
 		return new WP_Error( 'owg_media', (string) ( $uploaded['error'] ?? 'Upload failed.' ), array( 'status' => 500 ) );
 	}
 
-	owg_optimize_image_file( (string) $uploaded['file'], $mime );
-	$uploaded['file'] = owg_rename_uploaded_photo( (string) $uploaded['file'], $title, 1 );
+	$opt_file = (string) $uploaded['file'];
+	owg_optimize_image_file( $opt_file, $mime );
+	$uploaded['file'] = owg_rename_uploaded_photo( $opt_file, $title, 1 );
 
 	$attach_id = wp_insert_attachment(
 		array(

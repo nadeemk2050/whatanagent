@@ -11,10 +11,11 @@
 
 defined( 'ABSPATH' ) || exit;
 
-const OWG_MAX_PHOTOS   = 4;
+const OWG_MAX_PHOTOS   = 5;
 const OWG_MAX_PHOTO_MB = 8;
 const OWG_LISTING_DAYS = 30;
-const OWG_PHOTO_MAX_DIMENSION = 2560;
+const OWG_PHOTO_MAX_DIMENSION = 1400;
+const OWG_PHOTO_QUALITY       = 80;
 
 add_action( 'admin_post_nopriv_owg_submit_listing', 'owg_handle_submit_listing' );
 add_action( 'admin_post_owg_submit_listing', 'owg_handle_submit_listing' );
@@ -41,7 +42,7 @@ function owg_form_errors(): array {
 		'unit'        => __( 'Choose a valid price period.', 'ohhwowgo' ),
 		'name'        => __( 'Add your name so buyers know who they are dealing with.', 'ohhwowgo' ),
 		'whatsapp'    => __( 'Enter a WhatsApp number with the country code, for example +971 50 123 4567.', 'ohhwowgo' ),
-		'photos'      => __( 'Use up to 4 JPG, PNG or WebP photos, each under 6 MB.', 'ohhwowgo' ),
+		'photos'      => __( 'Use up to 5 JPG, PNG or WebP photos, each under 8 MB.', 'ohhwowgo' ),
 		'agree'       => __( 'Please confirm the ad follows the posting rules.', 'ohhwowgo' ),
 		'area'        => __( 'Keep the area or neighbourhood under 60 characters.', 'ohhwowgo' ),
 		'upload'      => __( 'The ad was saved but a photo could not be uploaded. You can add photos from the listing page later.', 'ohhwowgo' ),
@@ -366,20 +367,20 @@ function owg_create_listing( array $data ) {
 }
 
 /**
- * Keep the uploaded image close to its original quality. Nothing is squeezed to
- * a byte target: the image is only resized when it is very large or when the
- * file would exceed the upload ceiling.
+ * Optimize an uploaded or sideloaded image to WebP (1400px max, quality 80).
+ * Falls back to JPEG q80 when the server image editor lacks WebP support.
+ *
+ * Updates $file and $mime in place when the file extension/format changes.
  *
  * @param string $file Absolute path to the image.
  * @param string $mime Image mime type.
  * @return bool
  */
-function owg_optimize_image_file( string $file, string $mime ): bool {
+function owg_optimize_image_file( string &$file, string &$mime ): bool {
 	if ( ! $file || ! is_file( $file ) ) {
 		return false;
 	}
 	$limit = OWG_MAX_PHOTO_MB * 1024 * 1024;
-	$size  = (int) @filesize( $file );
 	if ( ! function_exists( 'wp_get_image_editor' ) ) {
 		return false;
 	}
@@ -391,21 +392,31 @@ function owg_optimize_image_file( string $file, string $mime ): bool {
 
 	$dim = $editor->get_size();
 	$max = max( (int) ( $dim['width'] ?? 0 ), (int) ( $dim['height'] ?? 0 ) );
-	if ( $max <= OWG_PHOTO_MAX_DIMENSION && $size <= $limit ) {
+
+	$supports_webp = wp_image_editor_supports( array( 'mime_type' => 'image/webp' ) );
+	$target_mime   = $supports_webp ? 'image/webp' : 'image/jpeg';
+	$target_ext    = $supports_webp ? 'webp' : 'jpg';
+	$quality       = OWG_PHOTO_QUALITY;
+
+	// If already in the target format, within 1400px, and under 350 KB, skip re-encoding.
+	$size = (int) @filesize( $file );
+	if ( $mime === $target_mime && $max <= OWG_PHOTO_MAX_DIMENSION && $size > 0 && $size <= 350 * 1024 ) {
 		return true;
 	}
 
-	$mime = in_array( $mime, array( 'image/jpeg', 'image/webp', 'image/png' ), true ) ? $mime : 'image/jpeg';
-	$ext  = 'image/webp' === $mime ? 'webp' : ( 'image/png' === $mime ? 'png' : 'jpg' );
 	if ( $max > OWG_PHOTO_MAX_DIMENSION ) {
 		$editor->resize( OWG_PHOTO_MAX_DIMENSION, OWG_PHOTO_MAX_DIMENSION, false );
 	}
 
-	$quality = 92;
+	$info        = pathinfo( $file );
+	$dir         = isset( $info['dirname'] ) ? (string) $info['dirname'] : '';
+	$base_name   = isset( $info['filename'] ) ? (string) $info['filename'] : 'photo';
+	$target_file = ( $dir ? $dir . DIRECTORY_SEPARATOR : '' ) . $base_name . '.' . $target_ext;
+
 	for ( $attempt = 0; $attempt < 6; $attempt++ ) {
 		$editor->set_quality( $quality );
-		$tmp   = $file . '.owg-' . $attempt . '.' . $ext;
-		$saved = $editor->save( $tmp, $mime );
+		$tmp   = $target_file . '.owg-' . $attempt . '.' . $target_ext;
+		$saved = $editor->save( $tmp, $target_mime );
 		if ( is_wp_error( $saved ) || empty( $saved['path'] ) ) {
 			@unlink( $tmp );
 			return false;
@@ -413,10 +424,18 @@ function owg_optimize_image_file( string $file, string $mime ): bool {
 		$out   = (string) $saved['path'];
 		$bytes = (int) @filesize( $out );
 		if ( $bytes > 0 && $bytes <= $limit ) {
-			$ok = @rename( $out, $file );
+			$old_file = $file;
+			$ok       = @rename( $out, $target_file );
 			if ( ! $ok ) {
-				$ok = @copy( $out, $file );
+				$ok = @copy( $out, $target_file );
 				@unlink( $out );
+			}
+			if ( $ok ) {
+				if ( $old_file !== $target_file && is_file( $old_file ) ) {
+					@unlink( $old_file );
+				}
+				$file = $target_file;
+				$mime = $target_mime;
 			}
 			return (bool) $ok;
 		}
@@ -429,7 +448,7 @@ function owg_optimize_image_file( string $file, string $mime ): bool {
 			return false;
 		}
 		$editor->resize( $w, $h, false );
-		$quality = 90;
+		$quality = max( 70, $quality - 5 );
 	}
 
 	return false;
@@ -714,13 +733,14 @@ function owg_store_photos( int $post_id, string $title ): int {
 			continue;
 		}
 
-		// Keep the original quality. This only resizes a genuinely huge image
-		// or re-encodes when the file would exceed the upload ceiling.
-		owg_optimize_image_file( (string) $uploaded['file'], (string) $checked['type'] );
-		$uploaded['file'] = owg_rename_uploaded_photo( (string) $uploaded['file'], $title, $stored + 1, $post_id );
+		// Convert to WebP (1400px max, quality 80) with JPEG fallback.
+		$opt_file = (string) $uploaded['file'];
+		$opt_mime = (string) $checked['type'];
+		owg_optimize_image_file( $opt_file, $opt_mime );
+		$uploaded['file'] = owg_rename_uploaded_photo( $opt_file, $title, $stored + 1, $post_id );
 
 		$attachment = array(
-			'post_mime_type' => (string) $checked['type'],
+			'post_mime_type' => $opt_mime,
 			'post_title'     => owg_photo_seo_subject( $post_id, $title ),
 			'post_content'   => '',
 			'post_status'    => 'inherit',

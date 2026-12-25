@@ -91,7 +91,7 @@ function owg_enqueue_assets(): void {
 					'aiError'  => __( 'The optimiser is busy. You can still write the ad yourself.', 'ohhwowgo' ),
 					'aiDone'   => __( 'Draft ready — check every detail before posting.', 'ohhwowgo' ),
 					'aiTemplate'=> __( 'Starter draft. Add your own details before posting.', 'ohhwowgo' ),
-					'photoMax' => __( 'Up to 4 photos.', 'ohhwowgo' ),
+					'photoMax' => __( 'Up to 5 photos.', 'ohhwowgo' ),
 					'photoBig' => __( 'Each photo must be under 6 MB.', 'ohhwowgo' ),
 				),
 			)

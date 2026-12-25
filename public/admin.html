@@ -3849,7 +3849,7 @@
                                                         <button type="button" class="ws-btn" onclick="wshopPostCamera()">📷 Take photo</button>
                                                         <button type="button" class="ws-btn" onclick="wshopPostGallery()">🖼 Choose from gallery</button>
                                                         <span class="ws-hint" id="wsPostPhotoStatus" role="status" aria-live="polite"></span>
-                                                        <span class="ws-hint" id="wsPostPhotoCount" style="margin-left:auto;">0 / 4</span>
+                                                        <span class="ws-hint" id="wsPostPhotoCount" style="margin-left:auto;">0 / 5</span>
                                                     </div>
                                                     <input type="file" id="wsPostPhotos" accept="image/*" multiple style="display:none;">
                                                     <div id="wsPostPhotoPreview" class="ws-photo-grid"></div>
@@ -3880,7 +3880,7 @@
                                 <div id="wsMpPane-bulk" style="display:none;">
                                     <div style="margin-bottom:12px;">
                                         <h3 class="ws-h3">📦 Import Bulk Postings</h3>
-                                        <p class="ws-hint" style="margin:6px 0 0; max-width:760px;">Upload a CSV, JSON, or one or more saved <b>Dubizzle HTML</b> files (up to <b>300</b> ads per batch) or paste rows below. All fetched images appear as clickable thumbnails so you can select up to 4 clean photos per ad, edit WhatsApp numbers inline, optimize descriptions with AI, and block watermarked images.</p>
+                                        <p class="ws-hint" style="margin:6px 0 0; max-width:760px;">Upload a CSV, JSON, or one or more saved <b>Dubizzle HTML</b> files (up to <b>300</b> ads per batch) or paste rows below. All fetched images appear as clickable thumbnails so you can select up to 5 clean photos per ad, edit WhatsApp numbers inline, optimize descriptions with AI, and block watermarked images.</p>
                                     </div>
 
                                     <div class="ws-row" style="gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
@@ -14242,7 +14242,7 @@
             box.appendChild(card);
         });
         var count = $('wsPostPhotoCount');
-        if (count) count.textContent = (WS.postPhotos || []).length + ' / 4';
+        if (count) count.textContent = (WS.postPhotos || []).length + ' / 5';
     }
 
     function postPhotoUpdate() {
@@ -14346,7 +14346,7 @@
         var source = await wsLoadImage(file);
         var width = source.width || source.naturalWidth;
         var height = source.height || source.naturalHeight;
-        var maxDimension = 1920;
+        var maxDimension = 1400;
         var scale = Math.min(1, maxDimension / Math.max(width, height));
         var w = Math.max(1, Math.round(width * scale));
         var h = Math.max(1, Math.round(height * scale));
@@ -14359,15 +14359,10 @@
         context.imageSmoothingQuality = 'high';
         context.drawImage(source, 0, 0, w, h);
 
-        var limit = 7.5 * 1024 * 1024;
-        var blob = await wsCanvasBlob(canvas, 'image/png', 1);
-        if (!blob || blob.size > limit) {
-            var webp = await wsCanvasBlob(canvas, 'image/webp', 0.92);
-            if (webp && (!blob || webp.size < blob.size)) blob = webp;
-        }
-        if (!blob || blob.size > limit) {
-            var jpeg = await wsCanvasBlob(canvas, 'image/jpeg', 0.92);
-            if (jpeg && (!blob || jpeg.size < blob.size)) blob = jpeg;
+        // Convert to WebP (1400px, quality 80) for 3x-5x storage savings; fall back to JPEG q80.
+        var blob = await wsCanvasBlob(canvas, 'image/webp', 0.80);
+        if (!blob || blob.type !== 'image/webp') {
+            blob = await wsCanvasBlob(canvas, 'image/jpeg', 0.80);
         }
 
         if (source.close) source.close();
@@ -14415,11 +14410,11 @@
         });
         if (!incoming.length) { postPhotoSetStatus('Please choose an image file.', 'error'); return; }
         WS.postPhotos = WS.postPhotos || [];
-        var room = 4 - WS.postPhotos.length;
-        if (room <= 0) { postPhotoSetStatus('You already have 4 photos.', 'error'); return; }
+        var room = 5 - WS.postPhotos.length;
+        if (room <= 0) { postPhotoSetStatus('You already have 5 photos.', 'error'); return; }
         if (incoming.length > room) {
             incoming = incoming.slice(0, room);
-            postPhotoSetStatus('Only 4 photos can be added.', 'error');
+            postPhotoSetStatus('Only 5 photos can be added.', 'error');
         }
         incoming.forEach(function (file) {
             var item = { uid: ++WS.postPhotoUid, id: 0, file: null, size: 0, url: URL.createObjectURL(file), status: 'optimizing' };
@@ -15022,7 +15017,7 @@
             var opacity = isBlocked ? '0.45' : (isSel ? '1' : '0.55');
             var tip = isBlocked
                 ? ('BLOCKED WATERMARK' + (flag && flag.brand ? ': ' + flag.brand : '') + (flag && flag.reason ? ' — ' + flag.reason : ''))
-                : (isSel ? 'Selected (click to remove)' : 'Click to select (max 4)');
+                : (isSel ? 'Selected (click to remove)' : 'Click to select (max 5)');
             html += '<div onclick="wshopBulkTogglePhoto(' + idx + ',' + pIdx + ')" title="' + esc(tip) + '" ' +
                 'style="position:relative;width:44px;height:44px;border-radius:6px;overflow:hidden;border:' + border + ';opacity:' + opacity + ';cursor:' + (isBlocked ? 'not-allowed' : 'pointer') + ';flex-shrink:0;background:#f1f5f9;">' +
                 '<img src="' + esc(url) + '" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;">' +
@@ -15034,7 +15029,7 @@
         html += '</div>';
         var selCount = bulkRowSelectedPhotos(r).length;
         html += '<div style="display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;">' +
-            '<span style="font-size:11px;font-weight:700;color:#0f766e;">' + selCount + '/4 selected</span>' +
+            '<span style="font-size:11px;font-weight:700;color:#0f766e;">' + selCount + '/5 selected</span>' +
             '<span style="font-size:11px;color:#64748b;">(' + all.length + ' found)</span>' +
             '<button type="button" class="ws-btn sm" style="padding:2px 6px;font-size:10.5px;" onclick="wshopBulkCheckRowWatermarks(' + idx + ',this)" title="Scan this listing\'s images for third-party watermarks">🛡 Check</button>' +
             (blockedCount ? '<span style="font-size:10.5px;font-weight:700;color:#b91c1c;">🚫 ' + blockedCount + ' blocked</span>' : '') +
@@ -15062,11 +15057,11 @@
         if (pos !== -1) {
             current.splice(pos, 1);
         } else {
-            if (current.length >= 4) {
+            if (current.length >= 5) {
                 var msg = $('wsBulkMsg');
                 if (msg) {
                     msg.style.color = '#b45309';
-                    msg.textContent = 'Maximum 4 photos can be selected per listing. Deselect one photo first.';
+                    msg.textContent = 'Maximum 5 photos can be selected per listing. Deselect one photo first.';
                 }
                 return;
             }
@@ -15419,7 +15414,7 @@
             if (!Array.isArray(r.all_photos)) r.all_photos = all.slice();
             if (!Array.isArray(r.blocked_photos)) r.blocked_photos = [];
             if (!r.watermark_flags || typeof r.watermark_flags !== 'object') r.watermark_flags = {};
-            if (!Array.isArray(r.photos)) r.photos = all.slice(0, 4);
+            if (!Array.isArray(r.photos)) r.photos = all.slice(0, 5);
         });
         WS.bulkRows = rows;
         var sel = {};
@@ -15434,7 +15429,7 @@
             '<th style="min-width:75px;">Price</th>' +
             '<th style="min-width:130px;">Owner</th>' +
             '<th style="min-width:155px;">WhatsApp (editable)</th>' +
-            '<th style="min-width:260px;">Photos (click to select max 4)</th>' +
+            '<th style="min-width:260px;">Photos (click to select max 5)</th>' +
             '</tr></thead><tbody>';
         rows.forEach(function (r, idx) {
             var shortDesc = String(r.description || '').replace(/\s+/g, ' ').slice(0, 110) + (String(r.description || '').length > 110 ? '…' : '');
@@ -15547,7 +15542,7 @@
             $('wsPostMsg').textContent = 'Please wait — photos are still being optimised/uploaded.';
             return;
         }
-        var photos = (WS.postPhotos || []).filter(function (p) { return p.status === 'ready' && p.id; }).map(function (p) { return p.id; }).slice(0, 4);
+        var photos = (WS.postPhotos || []).filter(function (p) { return p.status === 'ready' && p.id; }).map(function (p) { return p.id; }).slice(0, 5);
         var body = {
             key: key,
             title: val('wsPostTitle'),

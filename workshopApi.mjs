@@ -3708,7 +3708,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         verified:    !!b.verified,
         expires_days: Math.max(1, Math.min(365, Number(b.expires_days) || 30)),
         source:      'workshop',
-        photos:      Array.isArray(b.photos) ? b.photos.slice(0, 4).map(x => sstr(x, 500)).filter(Boolean) : [],
+        photos:      Array.isArray(b.photos) ? b.photos.slice(0, 5).map(x => sstr(x, 500)).filter(Boolean) : [],
       };
       const r = await wpCall(site, key, 'post', '/owg/v1/admin-listing', payload);
       if (r.status >= 200 && r.status < 300) return res.json(r.data);
@@ -3756,7 +3756,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       verified:     !!(b.verified === true || b.verified === '1' || b.verified === 'true' || b.verified === 'yes'),
       expires_days: Math.max(1, Math.min(365, Number(b.expires_days || defaults.expires_days) || 30)),
       source:       sstr(b.source || defaults.source, 30) || 'workshop',
-      photos:       filteredPhotos.slice(0, 4).map(x => sstr(x, 500)).filter(Boolean),
+      photos:       filteredPhotos.slice(0, 5).map(x => sstr(x, 500)).filter(Boolean),
     };
   }
 
@@ -3965,7 +3965,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
           link: '',
           description: buildDubizzleDescription(it, detectedType),
           all_photos: allPhotos,
-          photos: allPhotos.slice(0, 4),
+          photos: allPhotos.slice(0, 5),
           blocked_photos: [],
           watermark_flags: {},
         };

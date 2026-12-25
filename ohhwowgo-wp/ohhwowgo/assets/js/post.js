@@ -55,7 +55,7 @@
 	});
 	setCityOptions();
 
-	var MAX_PHOTOS = 4;
+	var MAX_PHOTOS = 5;
 	var photoFiles = [];
 	var photoUid = 0;
 	var cameraBtn = document.getElementById('owg-camera-btn');
@@ -205,12 +205,12 @@
 		}
 		var room = MAX_PHOTOS - photoFiles.length;
 		if (room <= 0) {
-			setPhotoStatus('You already have 4 photos.', 'error');
+			setPhotoStatus('You already have 5 photos.', 'error');
 			return;
 		}
 		if (incoming.length > room) {
 			incoming = incoming.slice(0, room);
-			setPhotoStatus('Only 4 photos can be added.', 'error');
+			setPhotoStatus('Only 5 photos can be added.', 'error');
 		}
 
 		incoming.forEach(function (file) {
@@ -277,7 +277,7 @@
 		var source = await loadImageFile(file);
 		var width = source.width || source.naturalWidth;
 		var height = source.height || source.naturalHeight;
-		var maxDimension = 1920;
+		var maxDimension = 1400;
 		var scale = Math.min(1, maxDimension / Math.max(width, height));
 		var targetWidth = Math.max(1, Math.round(width * scale));
 		var targetHeight = Math.max(1, Math.round(height * scale));
@@ -290,21 +290,10 @@
 		context.imageSmoothingQuality = 'high';
 		context.drawImage(source, 0, 0, targetWidth, targetHeight);
 
-		// Lossless PNG first. Only a very large PNG falls back to high-quality
-		// WebP/JPEG so the upload stays under the server ceiling.
-		var limit = 7.5 * 1024 * 1024;
-		var blob = await canvasToBlob(canvas, 'image/png', 1);
-		if (!blob || blob.size > limit) {
-			var webp = await canvasToBlob(canvas, 'image/webp', 0.92);
-			if (webp && (!blob || webp.size < blob.size)) {
-				blob = webp;
-			}
-		}
-		if (!blob || blob.size > limit) {
-			var jpeg = await canvasToBlob(canvas, 'image/jpeg', 0.92);
-			if (jpeg && (!blob || jpeg.size < blob.size)) {
-				blob = jpeg;
-			}
+		// Convert to WebP (1400px, quality 80) for fast loading and 3x-5x storage savings.
+		var blob = await canvasToBlob(canvas, 'image/webp', 0.80);
+		if (!blob || blob.type !== 'image/webp') {
+			blob = await canvasToBlob(canvas, 'image/jpeg', 0.80);
 		}
 
 		if (source.close) { source.close(); }
