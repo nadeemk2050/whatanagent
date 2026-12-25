@@ -312,4 +312,89 @@
 			}
 		});
 	}
+
+	// Single-listing photo gallery: dynamic left/right arrows, thumbnails, swipe & keyboard.
+	var galleries = document.querySelectorAll('[data-gallery]');
+	Array.prototype.forEach.call(galleries, function (gallery) {
+		var mainImg = gallery.querySelector('[data-gallery-main]');
+		var thumbs = Array.prototype.slice.call(gallery.querySelectorAll('[data-gallery-thumb]'));
+		var prevBtn = gallery.querySelector('[data-gallery-prev]');
+		var nextBtn = gallery.querySelector('[data-gallery-next]');
+		var counter = gallery.querySelector('[data-gallery-counter]');
+		if (!mainImg || thumbs.length < 2) {
+			return;
+		}
+		var index = 0;
+
+		function showSlide(nextIdx) {
+			index = (nextIdx + thumbs.length) % thumbs.length;
+			var thumb = thumbs[index];
+			var src = thumb.getAttribute('data-src') || thumb.getAttribute('href') || '';
+			var alt = thumb.getAttribute('data-alt') || mainImg.alt || '';
+			if (src) {
+				mainImg.removeAttribute('srcset');
+				mainImg.removeAttribute('sizes');
+				mainImg.src = src;
+			}
+			mainImg.alt = alt;
+			thumbs.forEach(function (el, i) {
+				el.classList.toggle('is-active', i === index);
+			});
+			if (counter) {
+				counter.textContent = (index + 1) + ' / ' + thumbs.length;
+			}
+		}
+
+		if (prevBtn) {
+			prevBtn.addEventListener('click', function (e) {
+				e.preventDefault();
+				e.stopPropagation();
+				showSlide(index - 1);
+			});
+		}
+		if (nextBtn) {
+			nextBtn.addEventListener('click', function (e) {
+				e.preventDefault();
+				e.stopPropagation();
+				showSlide(index + 1);
+			});
+		}
+		thumbs.forEach(function (thumb, i) {
+			thumb.addEventListener('click', function (e) {
+				e.preventDefault();
+				showSlide(i);
+			});
+		});
+
+		// Touch swipe support on the main image stage.
+		var stage = gallery.querySelector('.gallery-stage') || mainImg;
+		var touchX = 0;
+		stage.addEventListener('touchstart', function (e) {
+			if (e.touches && e.touches.length === 1) {
+				touchX = e.touches[0].clientX;
+			}
+		}, { passive: true });
+		stage.addEventListener('touchend', function (e) {
+			if (!touchX || !e.changedTouches || !e.changedTouches.length) {
+				return;
+			}
+			var dx = e.changedTouches[0].clientX - touchX;
+			touchX = 0;
+			if (Math.abs(dx) > 40) {
+				showSlide(dx < 0 ? index + 1 : index - 1);
+			}
+		}, { passive: true });
+
+		// Left/right arrow key support when focused inside the gallery or viewing the listing.
+		gallery.setAttribute('tabindex', '0');
+		gallery.addEventListener('keydown', function (e) {
+			if (e.key === 'ArrowLeft') {
+				e.preventDefault();
+				showSlide(index - 1);
+			} else if (e.key === 'ArrowRight') {
+				e.preventDefault();
+				showSlide(index + 1);
+			}
+		});
+	});
 })();

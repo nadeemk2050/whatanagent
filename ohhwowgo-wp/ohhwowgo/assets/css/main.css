@@ -504,11 +504,20 @@ select { min-width: 0; }
 	padding: 10px 0 30px;
 }
 .gallery { border-radius: 24px; overflow: hidden; border: 1px solid var(--line); background: #fff; }
+.gallery-stage { position: relative; overflow: hidden; background: #0f172a; }
 .gallery .card-art { aspect-ratio: 16 / 10; border-radius: 0; }
-.gallery-photo { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
+.gallery-photo { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; display: block; transition: opacity .18s ease; }
+.gallery-arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 42px; height: 42px; border-radius: 999px; border: 1px solid rgba(255,255,255,.55); background: rgba(15,23,42,.58); color: #fff; font-size: 1.15rem; line-height: 1; display: grid; place-items: center; cursor: pointer; z-index: 3; transition: background .15s ease, transform .15s ease, box-shadow .15s ease; backdrop-filter: blur(4px); }
+.gallery-arrow:hover { background: rgba(15,23,42,.82); transform: translateY(-50%) scale(1.06); box-shadow: 0 6px 18px rgba(0,0,0,.28); }
+.gallery-arrow:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.gallery-arrow.is-prev { left: 12px; }
+.gallery-arrow.is-next { right: 12px; }
+.gallery-counter { position: absolute; right: 12px; bottom: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(15,23,42,.66); color: #fff; font-size: 0.76rem; font-weight: 600; letter-spacing: .02em; z-index: 3; backdrop-filter: blur(4px); pointer-events: none; }
 .thumbs { display: flex; gap: 8px; padding: 10px; flex-wrap: wrap; }
-.thumbs img { width: 76px; height: 60px; object-fit: cover; border-radius: 10px; }
-.gallery-thumb { display: block; border-radius: 10px; overflow: hidden; }
+.thumbs img { width: 76px; height: 60px; object-fit: cover; border-radius: 10px; display: block; }
+.gallery-thumb { display: block; border-radius: 10px; overflow: hidden; border: 2px solid transparent; opacity: .78; transition: opacity .15s ease, border-color .15s ease, transform .15s ease; }
+.gallery-thumb:hover { opacity: 1; }
+.gallery-thumb.is-active { border-color: var(--brand); opacity: 1; transform: translateY(-1px); }
 .listing-title { font-size: clamp(1.25rem, 1.9vw, 1.6rem); font-weight: 700; line-height: 1.25; letter-spacing: -0.015em; margin: 12px 0 6px; }
 .detail-price { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.015em; color: var(--brand); margin: 0 0 6px; }
 .meta-line { color: var(--muted); font-size: 0.86rem; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }

@@ -3720,6 +3720,18 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     }
   });
 
+  function stripDubizzleRef(text) {
+    return String(text || '')
+      .replace(/^\s*(?:ref(?:erence)?|stock\s*ref|ad\s*ref|listing\s*ref)\s*(?:#|:|-|\.)?\s*[A-Za-z0-9/_-]+\s*$/gim, '')
+      .replace(/(?:\s*[-–—|,;/]?\s*)\b(?:ref(?:erence)?|stock\s*ref)\s*(?:#|:|\.)\s*[A-Za-z0-9/_-]+/gi, '')
+      .replace(/\s*\(\s*(?:ref(?:erence)?)\s*(?:#|:|\.)?\s*[A-Za-z0-9/_-]+\s*\)/gi, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/[ \t]+([,;|])/g, '$1')
+      .replace(/[ \t]*[-–—|,;]\s*$/gm, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
   function buildPostPayload(b, defaults = {}) {
     const blockedSet = new Set(
       (Array.isArray(b.blocked_photos) ? b.blocked_photos : [])
@@ -3737,14 +3749,15 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     });
     const rawName = sstr(b.name || b.seller || b.owner || defaults.name, 60);
     const safeName = rawName.length >= 2 ? rawName : 'OhhWowGo Seller';
-    const rawDesc = sstr(b.description, 5000);
+    const cleanTitle = sstr(stripDubizzleRef(b.title), 100);
+    const rawDesc = sstr(stripDubizzleRef(b.description), 5000);
     const safeDesc = rawDesc.length >= 20 ? rawDesc : (rawDesc ? rawDesc + ' — Contact on WhatsApp for details.' : 'Available now. Contact on WhatsApp for full details and viewing.');
     return {
       market:       sstr(b.market || defaults.market, 20),
       category:     sstr(b.category || defaults.category, 40),
       type:         sstr(b.type || defaults.type, 20),
       city:         sstr(b.city || defaults.city, 60),
-      title:        sstr(b.title, 100),
+      title:        cleanTitle,
       description:  safeDesc,
       price:        sstr(b.price, 30),
       price_unit:   sstr(b.price_unit || defaults.price_unit, 10) || 'total',
@@ -3888,7 +3901,8 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
       return sstr(item.description, 5000);
     }
     const lines = [];
-    if (item.title) lines.push(item.title);
+    const cleanedTitle = stripDubizzleRef(item.title);
+    if (cleanedTitle) lines.push(cleanedTitle);
     const details = [];
     if (type === 'motors') {
       if (item.make || item.model) details.push(`Vehicle: ${[item.make, item.model, item.trim].filter(Boolean).join(' ')}`);
@@ -3917,9 +3931,8 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
     }
     if (item.location) details.push(`Location: ${item.location}`);
     if (item.sellerName) details.push(`Seller: ${item.sellerName}`);
-    if (item.reference) details.push(`Ref: ${item.reference}`);
     if (details.length) lines.push('', ...details);
-    return sstr(lines.join('\n'), 5000);
+    return sstr(stripDubizzleRef(lines.join('\n')), 5000);
   }
 
   function detectDubizzleType(html, requestedType) {
@@ -3955,7 +3968,7 @@ export function registerWorkshopRoutes(app, db, opts = {}) {
         const isNew = /\bbrand new\b|\b0\s*km\b|\bzero\s*km\b/i.test(String(it.title || ''));
         const allPhotos = dedupeDubizzlePhotos(it.images);
         return {
-          title: sstr(it.title, 120),
+          title: sstr(stripDubizzleRef(it.title), 100),
           market: 'uae',
           category: detectedType === 'property' ? 'property' : 'motors',
           type: isRent ? 'rent' : 'sell',

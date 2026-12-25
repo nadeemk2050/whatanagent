@@ -71,24 +71,32 @@ get_header();
 
 		<div class="listing-page">
 			<article>
-				<div class="gallery">
-					<?php if ( $main_photo ) : ?>
-						<?php
-						$hero_alt = trim( (string) get_post_meta( $main_photo, '_wp_attachment_image_alt', true ) );
-						if ( '' === $hero_alt && function_exists( 'owg_photo_alt_text' ) ) {
-							$hero_alt = owg_photo_alt_text( $post_id, 1 );
-						}
-						if ( '' === $hero_alt ) {
-							$hero_alt = get_the_title();
-						}
-						echo wp_get_attachment_image( $main_photo, 'owg-hero', false, array( 'class' => 'gallery-photo', 'alt' => $hero_alt ) );
-						?>
-					<?php else : ?>
-						<div class="card-art" style="--a:<?php echo esc_attr( $art[0] ); ?>;--b:<?php echo esc_attr( $art[1] ); ?>" aria-hidden="true">
-							<span class="art-glow"></span>
-							<span class="art-icon" style="font-size:4rem"><?php echo esc_html( owg_category_icon( $category ) ); ?></span>
-						</div>
-					<?php endif; ?>
+				<div class="gallery" data-gallery>
+					<div class="gallery-stage">
+						<?php if ( $main_photo ) : ?>
+							<?php
+							$hero_alt = trim( (string) get_post_meta( $main_photo, '_wp_attachment_image_alt', true ) );
+							if ( '' === $hero_alt && function_exists( 'owg_photo_alt_text' ) ) {
+								$hero_alt = owg_photo_alt_text( $post_id, 1 );
+							}
+							if ( '' === $hero_alt ) {
+								$hero_alt = get_the_title();
+							}
+							echo wp_get_attachment_image( $main_photo, 'owg-hero', false, array( 'class' => 'gallery-photo', 'alt' => $hero_alt, 'data-gallery-main' => '1' ) );
+							?>
+						<?php else : ?>
+							<div class="card-art" style="--a:<?php echo esc_attr( $art[0] ); ?>;--b:<?php echo esc_attr( $art[1] ); ?>" aria-hidden="true">
+								<span class="art-glow"></span>
+								<span class="art-icon" style="font-size:4rem"><?php echo esc_html( owg_category_icon( $category ) ); ?></span>
+							</div>
+						<?php endif; ?>
+
+						<?php if ( count( $gallery ) > 1 ) : ?>
+							<button type="button" class="gallery-arrow is-prev" data-gallery-prev aria-label="<?php esc_attr_e( 'Previous photo', 'ohhwowgo' ); ?>">&#10094;</button>
+							<button type="button" class="gallery-arrow is-next" data-gallery-next aria-label="<?php esc_attr_e( 'Next photo', 'ohhwowgo' ); ?>">&#10095;</button>
+							<span class="gallery-counter" data-gallery-counter>1 / <?php echo (int) count( $gallery ); ?></span>
+						<?php endif; ?>
+					</div>
 
 					<?php if ( count( $gallery ) > 1 ) : ?>
 						<div class="thumbs">
@@ -101,8 +109,21 @@ get_header();
 								if ( '' === $thumb_alt ) {
 									$thumb_alt = get_the_title();
 								}
+								$hero_src = (string) wp_get_attachment_image_url( $attachment_id, 'owg-hero' );
+								$full_src = (string) wp_get_attachment_image_url( $attachment_id, 'full' );
+								if ( '' === $hero_src ) {
+									$hero_src = $full_src;
+								}
 								?>
-								<a class="gallery-thumb" href="<?php echo esc_url( (string) wp_get_attachment_image_url( $attachment_id, 'full' ) ); ?>" target="_blank" rel="noopener">
+								<a
+									class="gallery-thumb<?php echo 0 === $thumb_idx ? ' is-active' : ''; ?>"
+									href="<?php echo esc_url( $full_src ); ?>"
+									data-gallery-thumb
+									data-src="<?php echo esc_url( $hero_src ); ?>"
+									data-alt="<?php echo esc_attr( $thumb_alt ); ?>"
+									target="_blank"
+									rel="noopener"
+								>
 									<?php echo wp_get_attachment_image( $attachment_id, 'thumbnail', false, array( 'alt' => $thumb_alt ) ); ?>
 								</a>
 							<?php endforeach; ?>
