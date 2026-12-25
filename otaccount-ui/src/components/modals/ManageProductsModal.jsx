@@ -235,6 +235,11 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
         return stock;
     }, [products]);
 
+    const bulkSelectedProducts = useMemo(() => {
+        if (!bulkSelectedIds.size) return [];
+        return (products || []).filter((p) => bulkSelectedIds.has(p.id));
+    }, [products, bulkSelectedIds]);
+
     if (!isOpen) return null;
 
     // Blocking panel shown while a product's fields are optimised and published.
@@ -580,11 +585,6 @@ export default function ManageProductsModal({ isOpen, onClose, isOverlay = false
     function clearBulkSelection() {
         setBulkSelectedIds(new Set());
     }
-
-    const bulkSelectedProducts = useMemo(() => {
-        if (!bulkSelectedIds.size) return [];
-        return (products || []).filter((p) => bulkSelectedIds.has(p.id));
-    }, [products, bulkSelectedIds]);
 
     function openBulkEditModal() {
         if (!currentUser) return showMessageBox("Authentication Required", "Please log in.");
