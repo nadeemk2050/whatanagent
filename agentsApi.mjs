@@ -22,7 +22,7 @@ import { listTools, runTool, attachToolDb } from './toolRegistry.mjs';
 import { attachLearningDb, listChatCandidates, learnFromSource, learnFromAllSources, maybeAutoLearn, listLearningRuns } from './agentLearning.mjs';
 import { makeAdminGuard } from './adminGuard.mjs';
 import { getAiActivityLog } from './aiTracker.mjs';
-import { getWaWebKnowledgeBase } from './waWebClient.js';
+import { getWaWebKnowledgeBase, listPublicInfoItems, upsertPublicInfoItem, deletePublicInfoItem } from './waWebClient.js';
 import { generateCvDraft } from './cvMaker.mjs';
 
 const sstr = (v, n = 500) => String(v == null ? '' : v).slice(0, n);
@@ -327,6 +327,27 @@ export function registerAgentsRoutes(app, db) {
     } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
   });
 
+  // --------------------------------------------------- on-demand public info bank
+  app.get(api + '/public-info', async (req, res) => {
+    try { res.json({ ok: true, items: listPublicInfoItems() }); }
+    catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  });
+
+  app.post(api + '/public-info', async (req, res) => {
+    try {
+      const saved = await upsertPublicInfoItem(req.body || {});
+      res.json({ ok: true, item: saved, items: listPublicInfoItems() });
+    } catch (e) { res.status(400).json({ ok: false, error: e.message }); }
+  });
+
+  app.delete(api + '/public-info/:itemId', async (req, res) => {
+    try {
+      const r = await deletePublicInfoItem(req.params.itemId);
+      if (!r.ok) return res.status(404).json(r);
+      res.json({ ...r, items: listPublicInfoItems() });
+    } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  });
+
   // ---------------------------------------------------------------- one agent
   app.get(api + '/:id', async (req, res) => {
     try {
@@ -340,6 +361,7 @@ export function registerAgentsRoutes(app, db) {
         ok: true,
         agent: withProgress(agent),
         knowledge, examples, lessons, tests,
+        publicInfo: listPublicInfoItems(),
         testRuns: runs, promptVersions: prompts, toolLogs,
         previewPrompt: buildAgentSystemPrompt(agent, { knowledge, lessons, examples }, agent.useBusinessKb ? businessKbText() : '')
       });

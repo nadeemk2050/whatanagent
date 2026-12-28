@@ -1060,6 +1060,124 @@ async function toggleAutoLearn(on) {
 }
 
 /* ---------------- knowledge ---------------- */
+const PUB_CATS = [
+  ['location', '📍 Location / Maps Link'],
+  ['company', '🏢 Company Details & Address'],
+  ['shipper', '🚢 Shipper Details'],
+  ['consignee', '📦 Consignee Details'],
+  ['bank', '🏦 Bank / Payment Details'],
+  ['contact', '📞 Contact Person / Phone / Email'],
+  ['hours', '🕒 Working Hours / Pickup Rules'],
+  ['note', '📝 Special Note / Instruction']
+];
+function pubCatLabel(cat) {
+  const f = PUB_CATS.find(c => c[0] === cat);
+  return f ? f[1] : '📝 Note';
+}
+function renderPublicInfoSection(d) {
+  const list = Array.isArray(d.publicInfo) ? d.publicInfo : [];
+  const opts = PUB_CATS.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('');
+  const cards = list.map(p =>
+    '<div class="item" style="border-left:4px solid #0ea5e9;">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+      '<div class="t">' + esc(pubCatLabel(p.category)) + ' · ' + esc(p.title || 'Untitled') + '</div>' +
+      '<div style="display:flex;gap:6px;">' +
+        '<button class="btn btn-sm" onclick="editPublicInfo(\'' + esc(p.id) + '\')">✏️ Edit</button>' +
+        '<button class="btn btn-sm" onclick="copyPublicInfo(\'' + esc(p.id) + '\')">📋 Copy</button>' +
+        '<button class="btn btn-sm btn-danger" onclick="delPublicInfo(\'' + esc(p.id) + '\')">Delete</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="d" style="white-space:pre-wrap;margin-top:6px;">' + esc(String(p.content || '')) + '</div>' +
+    '<div class="x" style="margin-top:6px;">' +
+      (p.keywords ? 'Tags: <b>' + esc(p.keywords) + '</b> · ' : '') +
+      (p.sharePolicy === 'always_allowed' ? 'Allowed when customer asks' : 'On demand (@123 / @123!)') +
+      ' · Updated ' + new Date(p.updatedAt || Date.now()).toLocaleString() +
+    '</div></div>'
+  ).join('');
+
+  return '<div class="sect" style="background:#f0f9ff;border-color:#bae6fd;">' +
+    '<h4>📤 On Demand Provide Info to Public (' + list.length + ')</h4>' +
+    '<div class="x" style="margin-bottom:10px;">Save exact <b>locations, Google Maps links, company addresses, shipper/consignee details, bank/TRN details, working hours, and special notes</b> here. Whenever any chat asks for them, type <b>@123! shipper details bhejo</b> (public) or <b>@123 draft: send warehouse location</b> (draft) — Assistant Zaheer will fetch and share them verbatim. Live-synced instantly with WhatsApp.</div>' +
+    '<input type="hidden" id="pubId" value="">' +
+    '<div class="row2">' +
+      '<div><label class="f">Category</label><select class="f" id="pubCat">' + opts + '</select></div>' +
+      '<div><label class="f">Title / Short Name</label><input class="f" id="pubTitle" placeholder="e.g. Dubai Warehouse / Shipper ABC LLC"></div>' +
+    '</div>' +
+    '<div class="row2" style="margin-top:8px;">' +
+      '<div><label class="f">Search Tags / Aliases (optional)</label><input class="f" id="pubKeywords" placeholder="e.g. warehouse, map, dubai, pickup"></div>' +
+      '<div><label class="f">Sharing Rule</label><select class="f" id="pubPolicy"><option value="on_demand">On demand only (@123 / @123!)</option><option value="always_allowed">Can share if customer asks directly</option></select></div>' +
+    '</div>' +
+    '<label class="f" style="margin-top:8px;">Exact Details (address, map link, TRN, phone, shipper/consignee info, notes)</label>' +
+    '<textarea class="f" id="pubContent" style="min-height:110px;" placeholder="Paste exact address, Google Maps URL, company name, TRN, license, phone, email, shipper/consignee details…"></textarea>' +
+    '<div style="display:flex;gap:8px;margin-top:8px;">' +
+      '<button class="btn btn-primary" onclick="savePublicInfo()">💾 Save Info</button>' +
+      '<button class="btn" id="pubCancelBtn" style="display:none;" onclick="resetPublicInfoForm()">Cancel Edit</button>' +
+    '</div>' +
+    '<div style="margin-top:12px;">' + (cards || '<div class="x">No saved public info yet. Add your first location, company address, shipper, or consignee above.</div>') + '</div>' +
+  '</div>';
+}
+
+function resetPublicInfoForm() {
+  if (!$('pubId')) return;
+  $('pubId').value = '';
+  $('pubCat').value = 'location';
+  $('pubTitle').value = '';
+  $('pubKeywords').value = '';
+  $('pubPolicy').value = 'on_demand';
+  $('pubContent').value = '';
+  if ($('pubCancelBtn')) $('pubCancelBtn').style.display = 'none';
+}
+
+function editPublicInfo(itemId) {
+  const item = (S.current.publicInfo || []).find(x => x.id === itemId);
+  if (!item) return;
+  $('pubId').value = item.id;
+  $('pubCat').value = item.category || 'note';
+  $('pubTitle').value = item.title || '';
+  $('pubKeywords').value = item.keywords || '';
+  $('pubPolicy').value = item.sharePolicy || 'on_demand';
+  $('pubContent').value = item.content || '';
+  if ($('pubCancelBtn')) $('pubCancelBtn').style.display = 'inline-flex';
+  $('pubTitle').focus();
+}
+
+async function copyPublicInfo(itemId) {
+  const item = (S.current.publicInfo || []).find(x => x.id === itemId);
+  if (!item) return;
+  try {
+    await navigator.clipboard.writeText(item.content || '');
+    toast('📋 Copied "' + (item.title || 'item') + '"');
+  } catch (e) { toast('Could not copy'); }
+}
+
+async function savePublicInfo() {
+  const body = {
+    id: $('pubId').value.trim(),
+    category: $('pubCat').value,
+    title: $('pubTitle').value.trim(),
+    keywords: $('pubKeywords').value.trim(),
+    sharePolicy: $('pubPolicy').value,
+    content: $('pubContent').value.trim()
+  };
+  if (!body.title || !body.content) return toast('⚠️ Enter both Title and Exact Details');
+  try {
+    const r = await api('/api/agents/public-info', { method: 'POST', body: JSON.stringify(body) });
+    S.current.publicInfo = r.items || [];
+    toast('✅ Saved to On-Demand Public Info');
+    await openDetail(S.current.agent.id, 'knowledge');
+  } catch (e) { toast('❌ ' + e.message); }
+}
+
+async function delPublicInfo(itemId) {
+  if (!confirm('Delete this saved public info item?')) return;
+  try {
+    const r = await api('/api/agents/public-info/' + encodeURIComponent(itemId), { method: 'DELETE' });
+    S.current.publicInfo = r.items || [];
+    toast('🗑️ Deleted');
+    await openDetail(S.current.agent.id, 'knowledge');
+  } catch (e) { toast('❌ ' + e.message); }
+}
+
 function tabKnowledge(d) {
   const items = (d.knowledge || []).map(k =>
     '<div class="item"><div class="t">' + esc(k.title || 'Item') + '</div><div class="d">' + nl2br(String(k.text || '').slice(0, 600)) + (String(k.text || '').length > 600 ? '…' : '') + '</div>' +
@@ -1070,7 +1188,7 @@ function tabKnowledge(d) {
       '<div class="x">This staff member is linked to the live business knowledge base used by the WhatsApp bot — instructions, business background, FAQs and product catalogue. Edit it in <b>Admin dashboard → WhatsApp Web → 🎩 Mr. Zaheer Ahmed Knowledge Base</b>. Nothing is duplicated here.</div></div>'
     : '';
 
-  return kbNote + '<div class="sect"><h4>Add knowledge</h4>' +
+  return kbNote + renderPublicInfoSection(d) + '<div class="sect"><h4>Add knowledge</h4>' +
     '<label class="f">Title</label><input class="f" id="kTitle" placeholder="e.g. Price list 2026">' +
     '<label class="f">Text</label><textarea class="f" id="kText" style="min-height:110px;" placeholder="Paste facts, policies, FAQs…"></textarea>' +
     '<label class="f">Source (optional)</label><input class="f" id="kSource" placeholder="e.g. company policy doc">' +
