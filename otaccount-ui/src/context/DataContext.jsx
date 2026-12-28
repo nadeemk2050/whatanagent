@@ -1,7 +1,12 @@
-import { createContext, useContext, useEffect, useState } from "react";
-import { collection, onSnapshot, doc, getDoc } from "firebase/firestore";
+import { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { collection, onSnapshot } from "firebase/firestore";
 import { db } from "../firebase";
 import { useAuth } from "./AuthContext";
+import {
+    getPendingOutbox,
+    flushVoucherOutbox,
+    onOutboxChange,
+} from "../connectivity/voucherOutbox";
 
 const DataContext = createContext();
 
@@ -15,6 +20,8 @@ export function DataProvider({ children }) {
     const [purchaseInvoices, setPurchaseInvoices] = useState([]);
     const [salesVouchers, setSalesVouchers] = useState([]);
     const [salesOrders, setSalesOrders] = useState([]);
+    const [pendingVouchers, setPendingVouchers] = useState([]);
+    const [outboxSyncing, setOutboxSyncing] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
 
@@ -22,6 +29,69 @@ export function DataProvider({ children }) {
 
     // Determine target company/owner UID
     const targetUserId = userProfile?.ownerId || currentUser?.uid;
+
+    const refreshPendingOutbox = useCallback(() => {
+        if (!targetUserId) {
+            setPendingVouchers([]);
+            return;
+        }
+        setPendingVouchers(getPendingOutbox(targetUserId));
+    }, [targetUserId]);
+
+    const syncPendingVouchersNow = useCallback(async (options = {}) => {
+        if (!targetUserId || !currentUser) return { synced: 0, failed: 0, offline: false, results: [] };
+        setOutboxSyncing(true);
+        try {
+            const res = await flushVoucherOutbox(targetUserId, options);
+            setPendingVouchers(getPendingOutbox(targetUserId));
+            return res;
+        } finally {
+            setOutboxSyncing(false);
+        }
+    }, [targetUserId, currentUser]);
+
+    // Watch local device voucher outbox and automatically stream pending vouchers to the cloud.
+    useEffect(() => {
+        if (!currentUser || !targetUserId) {
+            setPendingVouchers([]);
+            return undefined;
+        }
+
+        refreshPendingOutbox();
+        const unsubscribeOutbox = onOutboxChange(refreshPendingOutbox);
+
+        // Try flushing immediately when the app loads or user logs in.
+        if (getPendingOutbox(targetUserId).length > 0) {
+            syncPendingVouchersNow().catch(() => {});
+        }
+
+        const handleOnline = () => {
+            if (getPendingOutbox(targetUserId).length > 0) {
+                syncPendingVouchersNow().catch(() => {});
+            }
+        };
+        const handleVisibility = () => {
+            if (!document.hidden && getPendingOutbox(targetUserId).length > 0) {
+                syncPendingVouchersNow().catch(() => {});
+            }
+        };
+
+        window.addEventListener("online", handleOnline);
+        document.addEventListener("visibilitychange", handleVisibility);
+
+        const retryTimer = setInterval(() => {
+            if (!document.hidden && navigator.onLine !== false && getPendingOutbox(targetUserId).length > 0) {
+                syncPendingVouchersNow().catch(() => {});
+            }
+        }, 15000);
+
+        return () => {
+            unsubscribeOutbox();
+            window.removeEventListener("online", handleOnline);
+            document.removeEventListener("visibilitychange", handleVisibility);
+            clearInterval(retryTimer);
+        };
+    }, [currentUser?.uid, targetUserId, refreshPendingOutbox, syncPendingVouchersNow]);
 
     useEffect(() => {
         let unsubscribeProducts = () => { };
@@ -92,6 +162,10 @@ export function DataProvider({ children }) {
         purchaseInvoices,
         salesVouchers,
         salesOrders,
+        pendingVouchers,
+        outboxSyncing,
+        syncPendingVouchersNow,
+        refreshPendingOutbox,
         loading,
         error,
         currentUserId: currentUser?.uid,

@@ -283,7 +283,21 @@ export default function App() {
       <StatisticsModal isOpen={activeModal === 'statistics'} onClose={handleCloseModal} />
       <ManageTeamModal isOpen={activeModal === 'manage-team'} onClose={handleCloseModal} />
       <RolePowersModal isOpen={activeModal === 'role-powers'} onClose={handleCloseModal} />
-      <LogHistoryModal isOpen={activeModal === 'log-history'} onClose={handleCloseModal} />
+      <LogHistoryModal
+        isOpen={activeModal === 'log-history'}
+        onClose={handleCloseModal}
+        onViewTransaction={(transaction, type) => {
+          if (type === 'Purchase') {
+            setSelectedInvoice(transaction);
+            setReturnModal('log-history');
+            setActiveModal('view-purchase');
+          } else if (type === 'Sale') {
+            setSelectedInvoice(transaction);
+            setReturnModal('log-history');
+            setActiveModal('view-sales');
+          }
+        }}
+      />
       <ConnectivitySettingsModal isOpen={activeModal === 'connectivity-settings'} onClose={handleCloseModal} />
 
       {/* ... Register Modals ... */}

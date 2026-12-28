@@ -43,7 +43,7 @@ export default function Header({
 }) {
     const { currentUser, userProfile, logout } = useAuth();
     const { showMessageBox } = useMessageBox();
-    const { dataScopeId } = useData();
+    const { dataScopeId, pendingVouchers = [], outboxSyncing, syncPendingVouchersNow } = useData();
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [isSortDropdownOpen, setIsSortDropdownOpen] = useState(false);
     const dropdownRef = useRef(null);
@@ -519,6 +519,32 @@ export default function Header({
             </div>
 
             <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                {pendingVouchers.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (syncPendingVouchersNow) syncPendingVouchersNow();
+                            if (onOpenLogHistory) onOpenLogHistory();
+                        }}
+                        title="Vouchers saved safely on this device waiting to sync to the cloud. Click to retry sync & open Log History."
+                        style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '5px 10px',
+                            borderRadius: '999px',
+                            border: pendingVouchers.some(v => v.status === 'error') ? '1px solid #fca5a5' : '1px solid #fcd34d',
+                            backgroundColor: pendingVouchers.some(v => v.status === 'error') ? '#fef2f2' : '#fffbeb',
+                            color: pendingVouchers.some(v => v.status === 'error') ? '#b91c1c' : '#92400e',
+                            fontSize: '0.74rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                        }}
+                    >
+                        <span>{outboxSyncing ? 'Syncing' : 'On Device'}: {pendingVouchers.length}</span>
+                    </button>
+                )}
                 {showSearch && activeView === 'inventory' && (
                     <>
                         {/* Inventory Search Input */}

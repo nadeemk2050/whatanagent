@@ -2,15 +2,16 @@ import { useState, useRef } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
-import { collection, doc, runTransaction, updateDoc } from "firebase/firestore";
+import { doc, updateDoc } from "firebase/firestore";
 import { FaTrash, FaPlus, FaSave, FaCamera, FaUpload } from "react-icons/fa";
 import { db } from "../../firebase";
-import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
+import { syncNote } from "../../connectivity/syncToWebsite";
+import { enqueueVoucher, flushVoucherOutbox } from "../../connectivity/voucherOutbox";
 import { MAX_INVOICE_IMAGES, prepareInvoiceImage, uploadInvoiceImages } from "../../connectivity/invoiceImages";
 import SearchableSelect from "../SearchableSelect";
 
 export default function TransactionModal({ isOpen, onClose, type, onAddNewProduct }) {
-    const { products, appId, dataScopeId, ownerId } = useData();
+    const { products, appId, dataScopeId, ownerId, refreshPendingOutbox } = useData();
     const { currentUser, userProfile } = useAuth();
     const { showMessageBox } = useMessageBox();
 
@@ -118,69 +119,70 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
         }
 
         setLoading(true);
-        let savedInvoiceId = null;
+        const nowIso = new Date().toISOString();
 
+        // User name for audit log
+        const auditUserName = (userProfile?.name && userProfile.name.trim() !== "")
+            ? userProfile.name
+            : (currentUser.displayName || currentUser.email);
+
+        // Snapshot product details directly inside each line item so Log History
+        // always remembers the exact product name, SKU and price even if later deleted/edited.
+        const itemSnapshots = items.map(({ productId, quantity }) => {
+            const p = products.find(prod => prod.id === productId);
+            const qty = Number(quantity);
+            const unitPrice = p && p.price !== undefined && p.price !== null && p.price !== ""
+                ? Number(p.price)
+                : null;
+            return {
+                productId,
+                productName: p?.name || "",
+                sku: p?.sku || "",
+                quantity: qty,
+                ...(Number.isFinite(unitPrice) ? { rate: unitPrice } : {}),
+            };
+        });
+
+        const invoiceData = {
+            date,
+            [isPurchase ? 'refNo' : 'buyerName']: refOrBuyer.trim(),
+            narration,
+            items: itemSnapshots,
+            timestamp: nowIso,
+            savedOnDeviceAt: nowIso,
+            // Audit fields
+            createdBy: auditUserName,
+            lastEditedBy: auditUserName,
+            editCount: 0,
+            status: 'Created'
+        };
+
+        // Step 1: ALWAYS save to device localStorage outbox FIRST before any network call.
+        // If electricity or internet drops mid-save, the voucher is NOT wasted.
+        let outboxEntry = null;
         try {
-            await runTransaction(db, async (transaction) => {
-                // 1. Perform ALL Reads first
-                const productReads = [];
-                for (const item of items) {
-                    const productRef = doc(db, `artifacts/${appId}/users/${targetScope}/products`, item.productId);
-                    productReads.push({ ref: productRef, item });
-                }
-
-                const productDocs = await Promise.all(productReads.map(p => transaction.get(p.ref)));
-
-                // 2. Perform ALL Writes
-                productDocs.forEach((docSnap, index) => {
-                    if (!docSnap.exists()) {
-                        throw new Error(`Product ${productReads[index].item.productId} not found.`);
-                    }
-
-                    const currentStock = docSnap.data().stock || 0;
-                    const item = productReads[index].item;
-                    const newStock = isPurchase
-                        ? currentStock + Number(item.quantity)
-                        : currentStock - Number(item.quantity);
-
-                    if (newStock < 0) {
-                        throw new Error(`Stock would become negative for product ${item.productId}`);
-                    }
-
-                    transaction.update(productReads[index].ref, { stock: newStock });
-                });
-
-                // User name for audit log
-                const auditUserName = (userProfile?.name && userProfile.name.trim() !== "")
-                    ? userProfile.name
-                    : (currentUser.displayName || currentUser.email);
-
-                // Create invoice
-                const invoiceData = {
-                    date,
-                    [isPurchase ? 'refNo' : 'buyerName']: refOrBuyer,
-                    narration,
-                    items: items.map(({ productId, quantity }) => ({
-                        productId,
-                        quantity: Number(quantity),
-                    })),
-                    timestamp: new Date().toISOString(),
-                    // Audit fields
-                    createdBy: auditUserName,
-                    lastEditedBy: auditUserName,
-                    editCount: 0,
-                    status: 'Created'
-                };
-
-                const newInvoiceRef = doc(collection(db, `artifacts/${appId}/users/${targetScope}/${collectionName}`));
-                transaction.set(newInvoiceRef, invoiceData);
-                savedInvoiceId = newInvoiceRef.id;
+            outboxEntry = enqueueVoucher({
+                appId,
+                scope: targetScope,
+                type: isPurchase ? 'purchase' : 'sales',
+                collectionName,
+                voucherData: invoiceData,
             });
+            if (refreshPendingOutbox) refreshPendingOutbox();
+        } catch (storageError) {
+            setLoading(false);
+            return showMessageBox("Device Save Error", storageError.message);
+        }
 
-            // Slip photos are filed under the reference number: original on Drive,
-            // thumbnail on the VPS. A failure here never loses the voucher itself.
+        // Step 2: Stream this voucher to the cloud immediately.
+        try {
+            const flushRes = await flushVoucherOutbox(targetScope, { onlyId: outboxEntry.id });
+            if (refreshPendingOutbox) refreshPendingOutbox();
+            const outcome = flushRes.results?.[0];
+
+            // Slip photos are filed under the reference number only once the cloud voucher exists.
             let imageNote = "";
-            if (images.length && savedInvoiceId) {
+            if (outcome?.ok && images.length) {
                 try {
                     const uploaded = await uploadInvoiceImages({
                         kind: isPurchase ? 'purchase' : 'sales',
@@ -188,7 +190,7 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                         prepared: images,
                     });
                     await updateDoc(
-                        doc(db, `artifacts/${appId}/users/${targetScope}/${collectionName}`, savedInvoiceId),
+                        doc(db, `artifacts/${appId}/users/${targetScope}/${collectionName}`, outboxEntry.id),
                         { images: uploaded },
                     );
                     imageNote = ` ${uploaded.length} slip image(s) attached.`;
@@ -197,14 +199,22 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
                 }
             }
 
-            const sync = await pushLocalProducts({
-                appId,
-                scope: targetScope,
-                productIds: items.map(item => item.productId),
-                fields: ["stock"],
-            });
+            if (outcome?.ok) {
+                showMessageBox(
+                    "Saved & Synced",
+                    `${title} saved on device and synced to cloud!${syncNote(outcome.websiteSync)}${imageNote}`,
+                );
+            } else {
+                const reason = outcome?.offline
+                    ? "No connection right now."
+                    : (outcome?.error ? `Cloud sync pending: ${outcome.error}` : "Cloud sync pending.");
+                const imgWarn = images.length ? " (Slip images need an online connection to upload.)" : "";
+                showMessageBox(
+                    "Saved Safely on Device",
+                    `${title} is saved on this device and will auto-sync to the cloud when connection returns. Your voucher will NOT be lost.\n${reason}${imgWarn}`,
+                );
+            }
 
-            showMessageBox("Success", `${title} saved successfully!${syncNote(sync)}${imageNote}`);
             onClose();
             // Reset form
             setDate(new Date().toISOString().split('T')[0]);
@@ -213,7 +223,16 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
             setItems([{ productId: "", quantity: 1, key: Date.now() }]);
             setImages([]);
         } catch (error) {
-            showMessageBox("Error", "Failed to save transaction: " + error.message);
+            showMessageBox(
+                "Saved Safely on Device",
+                `${title} is safely queued on this device and will retry syncing automatically.\n(${error.message})`,
+            );
+            onClose();
+            setDate(new Date().toISOString().split('T')[0]);
+            setRefOrBuyer("");
+            setNarration("");
+            setItems([{ productId: "", quantity: 1, key: Date.now() }]);
+            setImages([]);
         } finally {
             setLoading(false);
         }
