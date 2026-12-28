@@ -7,7 +7,7 @@ import {
     FaHistory, FaSearch, FaTimes, FaSortAmountDown, FaSortAmountUp,
     FaFileExcel, FaArrowLeft, FaListUl, FaAlignLeft, FaFilter,
     FaSyncAlt, FaExternalLinkAlt, FaCloudUploadAlt, FaExclamationTriangle,
-    FaTrash,
+    FaTrash, FaSort, FaSortUp, FaSortDown,
 } from "react-icons/fa";
 import * as XLSX from "xlsx";
 import { matchesSearch } from "../../utils/searchMatch";
@@ -81,16 +81,18 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
     const [logs, setLogs] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState("");
+    const [sortBy, setSortBy] = useState("createdDate");
     const [sortOrder, setSortOrder] = useState("desc");
     const [isSearchOpen, setIsSearchOpen] = useState(true);
     const [detailed, setDetailed] = useState(false);
+    const [expandedKeys, setExpandedKeys] = useState(() => new Set());
+    const [collapsedKeys, setCollapsedKeys] = useState(() => new Set());
     const [showFilters, setShowFilters] = useState(false);
     const [typeFilter, setTypeFilter] = useState("all");
     const [statusFilter, setStatusFilter] = useState("all");
     const [byFilter, setByFilter] = useState("all");
     const [dateFrom, setDateFrom] = useState("");
     const [dateTo, setDateTo] = useState("");
-    const [selectedLog, setSelectedLog] = useState(null);
 
     const targetScope = dataScopeId || ownerId || currentUser?.uid;
 
@@ -399,14 +401,52 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
             return matchesSearch(searchTerm, searchFields);
         });
 
+        function getSortValue(log, key) {
+            switch (key) {
+                case "vchrDate":
+                    return log.vchrDateRaw ? new Date(log.vchrDateRaw).getTime() || 0 : 0;
+                case "createdDate":
+                    return log.createdRaw ? new Date(log.createdRaw).getTime() || 0 : (log.timestamp ? new Date(log.timestamp).getTime() || 0 : 0);
+                case "modifiedDate":
+                    return log.modifiedRaw ? new Date(log.modifiedRaw).getTime() || 0 : 0;
+                case "deletedDate":
+                    return log.deletedRaw ? new Date(log.deletedRaw).getTime() || 0 : 0;
+                case "type":
+                    return String(log.type || "").toLowerCase();
+                case "partyName":
+                    return String(log.partyName || "").toLowerCase();
+                case "refNo":
+                    return String(log.refNo || "").toLowerCase();
+                case "totalQty":
+                    return Number(log.totalQty) || 0;
+                case "status":
+                    return String(log.baseStatus || "").toLowerCase();
+                case "byUser":
+                    return String(log.byUser || "").toLowerCase();
+                default:
+                    return new Date(log.timestamp || log.date || 0).getTime() || 0;
+            }
+        }
+
         result.sort((a, b) => {
-            const dateA = new Date(a.timestamp || a.date || 0);
-            const dateB = new Date(b.timestamp || b.date || 0);
-            return sortOrder === "desc" ? dateB - dateA : dateA - dateB;
+            const va = getSortValue(a, sortBy);
+            const vb = getSortValue(b, sortBy);
+            let cmp = 0;
+            if (typeof va === "string" && typeof vb === "string") {
+                cmp = va.localeCompare(vb);
+            } else {
+                cmp = (va || 0) - (vb || 0);
+            }
+            if (cmp === 0) {
+                const ta = new Date(a.timestamp || a.date || 0).getTime() || 0;
+                const tb = new Date(b.timestamp || b.date || 0).getTime() || 0;
+                cmp = ta - tb;
+            }
+            return sortOrder === "desc" ? -cmp : cmp;
         });
 
         return result;
-    }, [enrichedLogs, searchTerm, sortOrder, typeFilter, statusFilter, byFilter, dateFrom, dateTo]);
+    }, [enrichedLogs, searchTerm, sortBy, sortOrder, typeFilter, statusFilter, byFilter, dateFrom, dateTo]);
 
     if (!isOpen) return null;
 
@@ -416,6 +456,44 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
         setByFilter("all");
         setDateFrom("");
         setDateTo("");
+    }
+
+    function handleHeaderSort(column) {
+        if (sortBy === column) {
+            setSortOrder(prev => (prev === "desc" ? "asc" : "desc"));
+        } else {
+            setSortBy(column);
+            setSortOrder(column === "partyName" || column === "refNo" || column === "type" || column === "byUser" || column === "status" ? "asc" : "desc");
+        }
+    }
+
+    function sortIcon(column) {
+        if (sortBy !== column) return <FaSort size={10} style={{ opacity: 0.35 }} />;
+        return sortOrder === "desc" ? <FaSortDown size={11} /> : <FaSortUp size={11} />;
+    }
+
+    function toggleDetailedMode() {
+        setDetailed(prev => !prev);
+        setExpandedKeys(new Set());
+        setCollapsedKeys(new Set());
+    }
+
+    function toggleRowExpanded(rowKey) {
+        if (detailed) {
+            setCollapsedKeys(prev => {
+                const next = new Set(prev);
+                if (next.has(rowKey)) next.delete(rowKey);
+                else next.add(rowKey);
+                return next;
+            });
+        } else {
+            setExpandedKeys(prev => {
+                const next = new Set(prev);
+                if (next.has(rowKey)) next.delete(rowKey);
+                else next.add(rowKey);
+                return next;
+            });
+        }
     }
 
     function handleExportExcel() {
@@ -521,7 +599,7 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                     <button
                         type="button"
                         className={`rpt-toggle-btn ${detailed ? "active" : ""}`}
-                        onClick={() => setDetailed(prev => !prev)}
+                        onClick={toggleDetailedMode}
                         title={detailed ? "Switch to compact view" : "View all transactions in detail"}
                         aria-pressed={detailed}
                     >
@@ -616,16 +694,86 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                     <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "1180px" }}>
                         <thead style={{ position: "sticky", top: 0, backgroundColor: "#f8f9fa", zIndex: 1 }}>
                             <tr style={{ color: "#555", fontSize: "0.82em", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Vchr Date</th>
-                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Created Date</th>
-                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Modified Date</th>
-                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Deleted Date</th>
-                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Voucher Type</th>
-                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee" }}>Customer / Supplier Name</th>
-                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Ref No.</th>
-                                <th style={{ padding: "14px 12px", textAlign: "right", borderBottom: "2px solid #eee" }}>Qtty</th>
-                                <th style={{ padding: "14px 12px", textAlign: "center", borderBottom: "2px solid #eee" }}>Status</th>
-                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>By Whom?</th>
+                                <th
+                                    className={`log-sort-th ${sortBy === "vchrDate" ? "active" : ""}`}
+                                    onClick={() => handleHeaderSort("vchrDate")}
+                                    style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}
+                                    title="Sort by voucher date"
+                                >
+                                    <span className="log-th-inner">Vchr Date {sortIcon("vchrDate")}</span>
+                                </th>
+                                <th
+                                    className={`log-sort-th ${sortBy === "createdDate" ? "active" : ""}`}
+                                    onClick={() => handleHeaderSort("createdDate")}
+                                    style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}
+                                    title="Sort by created date"
+                                >
+                                    <span className="log-th-inner">Created Date {sortIcon("createdDate")}</span>
+                                </th>
+                                <th
+                                    className={`log-sort-th ${sortBy === "modifiedDate" ? "active" : ""}`}
+                                    onClick={() => handleHeaderSort("modifiedDate")}
+                                    style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}
+                                    title="Sort by modified date"
+                                >
+                                    <span className="log-th-inner">Modified Date {sortIcon("modifiedDate")}</span>
+                                </th>
+                                <th
+                                    className={`log-sort-th ${sortBy === "deletedDate" ? "active" : ""}`}
+                                    onClick={() => handleHeaderSort("deletedDate")}
+                                    style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}
+                                    title="Sort by deleted date"
+                                >
+                                    <span className="log-th-inner">Deleted Date {sortIcon("deletedDate")}</span>
+                                </th>
+                                <th
+                                    className={`log-sort-th ${sortBy === "type" ? "active" : ""}`}
+                                    onClick={() => handleHeaderSort("type")}
+                                    style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}
+                                    title="Sort by voucher type"
+                                >
+                                    <span className="log-th-inner">Voucher Type {sortIcon("type")}</span>
+                                </th>
+                                <th
+                                    className={`log-sort-th ${sortBy === "partyName" ? "active" : ""}`}
+                                    onClick={() => handleHeaderSort("partyName")}
+                                    style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee" }}
+                                    title="Sort by customer/supplier name"
+                                >
+                                    <span className="log-th-inner">Customer / Supplier Name {sortIcon("partyName")}</span>
+                                </th>
+                                <th
+                                    className={`log-sort-th ${sortBy === "refNo" ? "active" : ""}`}
+                                    onClick={() => handleHeaderSort("refNo")}
+                                    style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}
+                                    title="Sort by reference number"
+                                >
+                                    <span className="log-th-inner">Ref No. {sortIcon("refNo")}</span>
+                                </th>
+                                <th
+                                    className={`log-sort-th ${sortBy === "totalQty" ? "active" : ""}`}
+                                    onClick={() => handleHeaderSort("totalQty")}
+                                    style={{ padding: "14px 12px", textAlign: "right", borderBottom: "2px solid #eee" }}
+                                    title="Sort by quantity"
+                                >
+                                    <span className="log-th-inner">Qtty {sortIcon("totalQty")}</span>
+                                </th>
+                                <th
+                                    className={`log-sort-th ${sortBy === "status" ? "active" : ""}`}
+                                    onClick={() => handleHeaderSort("status")}
+                                    style={{ padding: "14px 12px", textAlign: "center", borderBottom: "2px solid #eee" }}
+                                    title="Sort by status"
+                                >
+                                    <span className="log-th-inner">Status {sortIcon("status")}</span>
+                                </th>
+                                <th
+                                    className={`log-sort-th ${sortBy === "byUser" ? "active" : ""}`}
+                                    onClick={() => handleHeaderSort("byUser")}
+                                    style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}
+                                    title="Sort by who added/modified/deleted"
+                                >
+                                    <span className="log-th-inner">By Whom? {sortIcon("byUser")}</span>
+                                </th>
                             </tr>
                         </thead>
                         <tbody>
@@ -648,21 +796,23 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                     const isWarn = !isDeleted && (statusLabel === "Updated" || statusLabel === "Edited" || log.editCount > 0);
                                     const isPending = log.syncState === "pending";
                                     const isError = log.syncState === "error";
+                                    const rowKey = `${log.type}-${log.id}`;
+                                    const isRowExpanded = detailed ? !collapsedKeys.has(rowKey) : expandedKeys.has(rowKey);
 
                                     return (
-                                        <Fragment key={`${log.type}-${log.id}`}>
+                                        <Fragment key={rowKey}>
                                             <tr
-                                                className={`log-clickable-row ${isPending ? "log-row-pending" : ""} ${isError ? "log-row-error" : ""}`}
-                                                onClick={() => setSelectedLog(log)}
+                                                className={`log-clickable-row ${isPending ? "log-row-pending" : ""} ${isError ? "log-row-error" : ""} ${isRowExpanded && !detailed ? "log-row-expanded" : ""}`}
+                                                onClick={() => toggleRowExpanded(rowKey)}
                                                 tabIndex={0}
                                                 onKeyDown={e => {
                                                     if (e.key === "Enter" || e.key === " ") {
                                                         e.preventDefault();
-                                                        setSelectedLog(log);
+                                                        toggleRowExpanded(rowKey);
                                                     }
                                                 }}
-                                                title="Click to view full transaction details"
-                                                style={{ borderBottom: detailed ? "none" : "1px solid #eee", fontSize: "0.88em" }}
+                                                title={isRowExpanded ? "Click to condense details" : "Click to expand full details inline"}
+                                                style={{ borderBottom: isRowExpanded ? "none" : "1px solid #eee", fontSize: "0.88em" }}
                                             >
                                                 <td style={{ padding: "12px", whiteSpace: "nowrap" }}>
                                                     <div style={{ fontWeight: "bold", color: "#0f172a" }}>{log.vchrDateStr}</div>
@@ -694,7 +844,7 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                 </td>
                                                 <td style={{ padding: "12px", fontWeight: "500" }}>
                                                     <div>{log.partyName}</div>
-                                                    {!detailed && !typeIsProduct && log.resolvedItems.length > 0 && (
+                                                    {!isRowExpanded && !typeIsProduct && log.resolvedItems.length > 0 && (
                                                         <div className="log-item-hint">
                                                             {log.resolvedItems.length} item(s): {log.resolvedItems.slice(0, 2).map(it => it.resolvedName).join(", ")}
                                                             {log.resolvedItems.length > 2 ? ` +${log.resolvedItems.length - 2} more` : ""}
@@ -709,7 +859,7 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                 <td style={{ padding: "12px", color: "#555" }}>{log.refNo || "-"}</td>
                                                 <td style={{ padding: "12px", textAlign: "right", fontWeight: "bold" }}>
                                                     <div>{log.totalQty}</div>
-                                                    {!detailed && log.totalValue !== null && (
+                                                    {!isRowExpanded && log.totalValue !== null && (
                                                         <div style={{ fontSize: "0.75em", color: "#64748b", fontWeight: 500 }}>
                                                             {formatMoney(log.totalValue)}
                                                         </div>
@@ -745,10 +895,11 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                 </td>
                                             </tr>
 
-                                            {detailed && (
+                                            {isRowExpanded && (
                                                 <tr
                                                     className="ledger-detail-row log-detail-inline-row"
-                                                    onClick={() => setSelectedLog(log)}
+                                                    onClick={() => toggleRowExpanded(rowKey)}
+                                                    title="Click to condense details"
                                                 >
                                                     <td colSpan="10">
                                                         {!typeIsProduct && log.resolvedItems.length > 0 && (
@@ -756,16 +907,19 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                                 <table className="log-detail-mini-table">
                                                                     <thead>
                                                                         <tr>
+                                                                            <th>#</th>
                                                                             <th>Product</th>
                                                                             <th>SKU</th>
                                                                             <th style={{ textAlign: "right" }}>Qty</th>
                                                                             <th style={{ textAlign: "right" }}>Rate</th>
                                                                             <th style={{ textAlign: "right" }}>Amount</th>
+                                                                            <th style={{ textAlign: "right" }}>Stock Now</th>
                                                                         </tr>
                                                                     </thead>
                                                                     <tbody>
                                                                         {log.resolvedItems.map((it, idx) => (
                                                                             <tr key={`${log.id}-item-${idx}`}>
+                                                                                <td style={{ color: "#94a3b8" }}>{idx + 1}</td>
                                                                                 <td className="log-mini-name">{it.resolvedName}</td>
                                                                                 <td className="log-mini-sku">{it.resolvedSku || "—"}</td>
                                                                                 <td style={{ textAlign: "right", fontWeight: 700 }}>{it.qty}</td>
@@ -777,6 +931,9 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                                                 </td>
                                                                                 <td style={{ textAlign: "right", fontWeight: 600 }}>
                                                                                     {it.lineTotal !== null ? formatMoney(it.lineTotal) : "—"}
+                                                                                </td>
+                                                                                <td style={{ textAlign: "right", color: "#64748b" }}>
+                                                                                    {it.currentStock !== undefined ? it.currentStock : "—"}
                                                                                 </td>
                                                                             </tr>
                                                                         ))}
@@ -822,10 +979,12 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                                 <span className="ledger-detail-label">ID</span>
                                                                 <code>{log.id}</code>
                                                             </span>
-                                                            {log.editCount > 0 && (
+                                                            {(log.editCount > 0 || log.isDeletedVoucher) && (
                                                                 <span>
                                                                     <span className="ledger-detail-label">Audit</span>
-                                                                    Created by {log.createdBy || "Unknown"} · Edited {log.editCount}x (last by {log.lastEditedBy || "Unknown"})
+                                                                    Created by {log.createdBy || "Unknown"}
+                                                                    {log.editCount > 0 ? ` · Edited ${log.editCount}x (last by ${log.lastEditedBy || "Unknown"})` : ""}
+                                                                    {log.isDeletedVoucher ? ` · Deleted by ${log.deletedBy || "Unknown"}` : ""}
                                                                 </span>
                                                             )}
                                                             {log.syncError && (
@@ -840,6 +999,66 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                                 </span>
                                                             )}
                                                         </div>
+
+                                                        {Array.isArray(log.images) && log.images.length > 0 && (
+                                                            <div className="txn-thumbs" style={{ marginTop: 8 }} onClick={e => e.stopPropagation()}>
+                                                                {log.images.map((img, i) => (
+                                                                    <a
+                                                                        key={i}
+                                                                        href={img.driveUrl || invoiceImageSrc(img)}
+                                                                        target="_blank"
+                                                                        rel="noopener noreferrer"
+                                                                        className="txn-thumb"
+                                                                        title={`Slip ${i + 1}`}
+                                                                    >
+                                                                        <img src={invoiceImageSrc(img)} alt={`Slip ${i + 1}`} />
+                                                                    </a>
+                                                                ))}
+                                                            </div>
+                                                        )}
+
+                                                        <div className="log-detail-actions" onClick={e => e.stopPropagation()}>
+                                                            {log.isOutboxOnly && (
+                                                                <>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="log-inline-action-btn primary"
+                                                                        onClick={() => syncPendingVouchersNow && syncPendingVouchersNow({ onlyId: log.id })}
+                                                                        disabled={outboxSyncing}
+                                                                    >
+                                                                        <FaSyncAlt size={10} className={outboxSyncing ? "log-spin" : ""} />
+                                                                        {outboxSyncing ? "Syncing..." : "Sync Now"}
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="log-inline-action-btn danger"
+                                                                        onClick={() => {
+                                                                            if (!targetScope) return;
+                                                                            removeOutboxEntry(targetScope, log.id);
+                                                                            if (refreshPendingOutbox) refreshPendingOutbox();
+                                                                        }}
+                                                                    >
+                                                                        <FaTrash size={10} /> Remove Local
+                                                                    </button>
+                                                                </>
+                                                            )}
+                                                            {!log.isOutboxOnly && !log.isDeletedVoucher && !typeIsProduct && onViewTransaction && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="log-inline-action-btn primary"
+                                                                    onClick={() => onViewTransaction(log, log.type)}
+                                                                >
+                                                                    <FaExternalLinkAlt size={10} /> Open Voucher
+                                                                </button>
+                                                            )}
+                                                            <button
+                                                                type="button"
+                                                                className="log-inline-action-btn"
+                                                                onClick={() => toggleRowExpanded(rowKey)}
+                                                            >
+                                                                Condense
+                                                            </button>
+                                                        </div>
                                                     </td>
                                                 </tr>
                                             )}
@@ -849,264 +1068,6 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                             )}
                         </tbody>
                     </table>
-                </div>
-            </div>
-
-            {selectedLog && (
-                <TransactionDetailOverlay
-                    log={selectedLog}
-                    onClose={() => setSelectedLog(null)}
-                    onOpenVoucher={(log) => {
-                        setSelectedLog(null);
-                        if (onViewTransaction) onViewTransaction(log, log.type);
-                    }}
-                    onRetrySync={async (id) => {
-                        if (syncPendingVouchersNow) {
-                            await syncPendingVouchersNow({ onlyId: id });
-                            setSelectedLog(null);
-                        }
-                    }}
-                    onDiscardLocal={(id) => {
-                        if (!targetScope) return;
-                        removeOutboxEntry(targetScope, id);
-                        if (refreshPendingOutbox) refreshPendingOutbox();
-                        setSelectedLog(null);
-                    }}
-                    syncing={outboxSyncing}
-                />
-            )}
-        </div>
-    );
-}
-
-function TransactionDetailOverlay({ log, onClose, onOpenVoucher, onRetrySync, onDiscardLocal, syncing }) {
-    const isProduct = log.type === "Product";
-    const isPurchase = log.type === "Purchase";
-    const isPending = log.syncState === "pending";
-    const isError = log.syncState === "error";
-
-    return (
-        <div className="log-modal-backdrop" onClick={onClose}>
-            <div className="log-modal-card" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Transaction Details">
-                <div className="log-modal-head">
-                    <div style={{ minWidth: 0 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                            <span style={{
-                                padding: "3px 10px",
-                                borderRadius: "6px",
-                                fontSize: "0.75rem",
-                                fontWeight: 800,
-                                textTransform: "uppercase",
-                                backgroundColor: isPurchase ? "#e3f2fd" : isProduct ? "#f3e5f5" : "#e8f5e9",
-                                color: isPurchase ? "#1976d2" : isProduct ? "#6a1b9a" : "#2e7d32",
-                            }}>
-                                {log.type}
-                            </span>
-                            <span className="log-modal-status">{log.baseStatus}</span>
-                            {isPending && (
-                                <span className="log-sync-pill pending">
-                                    <FaCloudUploadAlt size={10} /> Saved on Device · Pending Sync
-                                </span>
-                            )}
-                            {isError && (
-                                <span className="log-sync-pill error">
-                                    <FaExclamationTriangle size={10} /> Sync Error
-                                </span>
-                            )}
-                        </div>
-                        <h3 className="log-modal-title">{log.partyName}</h3>
-                        <p className="log-modal-sub">
-                            Voucher Date: <strong>{log.vchrDateStr}</strong>
-                        </p>
-                    </div>
-                    <button type="button" className="rpt-icon-btn" onClick={onClose} aria-label="Close detail view" title="Close">
-                        <FaTimes size={15} />
-                    </button>
-                </div>
-
-                <div className="log-modal-body">
-                    <div className="log-meta-grid">
-                        <div className="log-meta-box">
-                            <span className="log-meta-label">Vchr Date</span>
-                            <span className="log-meta-value">{log.vchrDateStr}</span>
-                        </div>
-                        <div className="log-meta-box">
-                            <span className="log-meta-label">Vchr Created Date</span>
-                            <span className="log-meta-value">{log.createdRaw ? formatDateTimeDDMMYYYY(log.createdRaw) : "—"}</span>
-                        </div>
-                        <div className="log-meta-box">
-                            <span className="log-meta-label">Vchr Modified Date</span>
-                            <span className="log-meta-value" style={{ color: log.modifiedRaw ? "#b45309" : "#94a3b8" }}>
-                                {log.modifiedRaw ? formatDateTimeDDMMYYYY(log.modifiedRaw) : "—"}
-                            </span>
-                        </div>
-                        <div className="log-meta-box">
-                            <span className="log-meta-label">Vchr Deleted Date</span>
-                            <span className="log-meta-value" style={{ color: log.deletedRaw ? "#b91c1c" : "#94a3b8" }}>
-                                {log.deletedRaw ? formatDateTimeDDMMYYYY(log.deletedRaw) : "—"}
-                            </span>
-                        </div>
-                        <div className="log-meta-box">
-                            <span className="log-meta-label">{isPurchase ? "Reference No." : isProduct ? "Product ID" : "Buyer / Party"}</span>
-                            <span className="log-meta-value">{isPurchase ? (log.refNo || "-") : isProduct ? (log.productId || "-") : log.partyName}</span>
-                        </div>
-                        <div className="log-meta-box">
-                            <span className="log-meta-label">Total Quantity</span>
-                            <span className="log-meta-value">{log.totalQty}</span>
-                        </div>
-                        <div className="log-meta-box">
-                            <span className="log-meta-label">Created By</span>
-                            <span className="log-meta-value">{log.createdBy || log.by || "Unknown"}</span>
-                        </div>
-                        <div className="log-meta-box">
-                            <span className="log-meta-label">{log.isDeletedVoucher ? "Deleted By" : log.editCount > 0 ? `Last Edited By (${log.editCount}x)` : "Added / Updated By"}</span>
-                            <span className="log-meta-value">{log.byUser}</span>
-                        </div>
-                        <div className="log-meta-box">
-                            <span className="log-meta-label">Record ID</span>
-                            <span className="log-meta-value" style={{ fontFamily: "monospace", fontSize: "0.78rem" }}>{log.id}</span>
-                        </div>
-                        {log.totalValue !== null && (
-                            <div className="log-meta-box">
-                                <span className="log-meta-label">Total Value</span>
-                                <span className="log-meta-value">{formatMoney(log.totalValue)}</span>
-                            </div>
-                        )}
-                    </div>
-
-                    {log.syncError && (
-                        <div className="log-error-banner">
-                            <FaExclamationTriangle size={13} />
-                            <span>{log.syncError}</span>
-                        </div>
-                    )}
-
-                    {!isProduct ? (
-                        <div className="log-section">
-                            <h4 className="log-section-title">Products in this Voucher ({log.resolvedItems.length})</h4>
-                            {log.resolvedItems.length === 0 ? (
-                                <p className="log-empty-note">No product line items recorded on this voucher.</p>
-                            ) : (
-                                <div className="log-detail-items-wrap">
-                                    <table className="log-detail-mini-table">
-                                        <thead>
-                                            <tr>
-                                                <th>#</th>
-                                                <th>Product Name</th>
-                                                <th>SKU</th>
-                                                <th style={{ textAlign: "right" }}>Qty</th>
-                                                <th style={{ textAlign: "right" }}>Rate</th>
-                                                <th style={{ textAlign: "right" }}>Amount</th>
-                                                <th style={{ textAlign: "right" }}>Stock Now</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {log.resolvedItems.map((it, idx) => (
-                                                <tr key={`detail-${idx}`}>
-                                                    <td style={{ color: "#94a3b8" }}>{idx + 1}</td>
-                                                    <td className="log-mini-name">{it.resolvedName}</td>
-                                                    <td className="log-mini-sku">{it.resolvedSku || "—"}</td>
-                                                    <td style={{ textAlign: "right", fontWeight: 700 }}>{it.qty}</td>
-                                                    <td style={{ textAlign: "right" }}>
-                                                        {it.rate !== null ? formatMoney(it.rate) : "—"}
-                                                        {it.rateSource === "catalogue" && (
-                                                            <span className="log-rate-tag" title="Current catalogue price (no rate saved on voucher)">cat.</span>
-                                                        )}
-                                                    </td>
-                                                    <td style={{ textAlign: "right", fontWeight: 600 }}>
-                                                        {it.lineTotal !== null ? formatMoney(it.lineTotal) : "—"}
-                                                    </td>
-                                                    <td style={{ textAlign: "right", color: "#64748b" }}>
-                                                        {it.currentStock !== undefined ? it.currentStock : "—"}
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            )}
-                        </div>
-                    ) : (
-                        <div className="log-section">
-                            <h4 className="log-section-title">Product Activity Details</h4>
-                            <p style={{ margin: "0 0 8px", fontSize: "0.9rem", color: "#334155" }}>
-                                Action: <strong>{log.action || log.baseStatus}</strong> · Stock recorded: <strong>{log.totalQty}</strong>
-                            </p>
-                            {Array.isArray(log.fields) && log.fields.length > 0 && (
-                                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                    {log.fields.map((f, i) => (
-                                        <span key={i} className="ledger-detail-label" style={{ margin: 0 }}>{f}</span>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-                    )}
-
-                    {log.narration && (
-                        <div className="log-section">
-                            <h4 className="log-section-title">Narration / Notes</h4>
-                            <div className="log-narration-box">{log.narration}</div>
-                        </div>
-                    )}
-
-                    {Array.isArray(log.images) && log.images.length > 0 && (
-                        <div className="log-section">
-                            <h4 className="log-section-title">Attached Slip Images ({log.images.length})</h4>
-                            <div className="txn-thumbs">
-                                {log.images.map((img, i) => (
-                                    <a
-                                        key={i}
-                                        href={img.driveUrl || invoiceImageSrc(img)}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="txn-thumb"
-                                        title={`Slip ${i + 1}`}
-                                    >
-                                        <img src={invoiceImageSrc(img)} alt={`Slip ${i + 1}`} />
-                                    </a>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-                </div>
-
-                <div className="log-modal-foot">
-                    {log.isOutboxOnly && (
-                        <>
-                            <button
-                                type="button"
-                                className="btn btn-primary"
-                                onClick={() => onRetrySync(log.id)}
-                                disabled={syncing}
-                                style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-                            >
-                                <FaSyncAlt size={12} className={syncing ? "log-spin" : ""} />
-                                {syncing ? "Syncing..." : "Sync Now"}
-                            </button>
-                            <button
-                                type="button"
-                                className="btn btn-secondary"
-                                onClick={() => onDiscardLocal(log.id)}
-                                style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "#b91c1c" }}
-                                title="Remove this queued entry from local device storage"
-                            >
-                                <FaTrash size={12} /> Remove Local
-                            </button>
-                        </>
-                    )}
-                    {!log.isOutboxOnly && !log.isDeletedVoucher && !isProduct && (
-                        <button
-                            type="button"
-                            className="btn btn-primary"
-                            onClick={() => onOpenVoucher(log)}
-                            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-                        >
-                            <FaExternalLinkAlt size={12} /> Open Voucher
-                        </button>
-                    )}
-                    <button type="button" className="btn btn-secondary" onClick={onClose} style={{ marginLeft: "auto" }}>
-                        Close
-                    </button>
                 </div>
             </div>
         </div>
