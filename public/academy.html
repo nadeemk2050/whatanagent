@@ -1068,6 +1068,7 @@ const PUB_CATS = [
   ['notify_party', '🧾 Notify Party Details'],
   ['hs_product', '🏷️ Product Description & HS Code'],
   ['bl_checklist', '📋 BL Rules / Checklist'],
+  ['document', '📎 Document (PDF / Image)'],
   ['bank', '🏦 Bank / Payment Details'],
   ['contact', '📞 Contact Person / Phone / Email'],
   ['hours', '🕒 Working Hours / Pickup Rules'],
@@ -1091,6 +1092,11 @@ function renderPublicInfoSection(d) {
       '</div>' +
     '</div>' +
     '<div class="d" style="white-space:pre-wrap;margin-top:6px;">' + esc(String(p.content || '')) + '</div>' +
+    (p.fileName ? '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;">' +
+      '<span style="background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:999px;font-weight:700;">📎 ' + esc(p.fileName) + (p.fileSizeBytes ? ' · ' + Math.round(p.fileSizeBytes / 1024) + ' KB' : '') + '</span>' +
+      '<span style="background:#f1f5f9;color:#334155;padding:2px 8px;border-radius:999px;">' + (p.storage === 'gdrive+cache' ? '☁️ Drive + VPS Cache' : '💾 VPS Cache') + '</span>' +
+      (p.expiryDate ? '<span style="background:' + (new Date(p.expiryDate) < new Date() ? '#fee2e2;color:#b91c1c' : '#ecfdf5;color:#047857') + ';padding:2px 8px;border-radius:999px;font-weight:600;">Exp: ' + esc(p.expiryDate) + '</span>' : '') +
+    '</div>' : '') +
     '<div class="x" style="margin-top:6px;">' +
       (p.keywords ? 'Tags: <b>' + esc(p.keywords) + '</b> · ' : '') +
       (p.sharePolicy === 'always_allowed' ? 'Allowed when customer asks' : 'On demand (@123 / @123!)') +
@@ -1110,8 +1116,12 @@ function renderPublicInfoSection(d) {
       '<div><label class="f">Search Tags / Aliases (optional)</label><input class="f" id="pubKeywords" placeholder="e.g. warehouse, map, dubai, pickup"></div>' +
       '<div><label class="f">Sharing Rule</label><select class="f" id="pubPolicy"><option value="on_demand">On demand only (@123 / @123!)</option><option value="always_allowed">Can share if customer asks directly</option></select></div>' +
     '</div>' +
-    '<label class="f" style="margin-top:8px;">Exact Details (address, map link, TRN, phone, shipper/consignee info, notes)</label>' +
-    '<textarea class="f" id="pubContent" style="min-height:110px;" placeholder="Paste exact address, Google Maps URL, company name, TRN, license, phone, email, shipper/consignee details…"></textarea>' +
+    '<label class="f" style="margin-top:8px;">Exact Details / Caption (for PDF/image docs, optional caption sent with the file)</label>' +
+    '<textarea class="f" id="pubContent" style="min-height:95px;" placeholder="Paste exact address, Google Maps URL, company name, TRN, license, phone, email, shipper/consignee info… OR short caption for an uploaded PDF/image"></textarea>' +
+    '<div class="row2" style="margin-top:8px;">' +
+      '<div><label class="f">📎 Attach PDF / Image (Trade License, Passport, Emirates ID — max 10 MB, stored privately in Drive + VPS cache)</label><input class="f" id="pubFile" type="file" accept=".pdf,image/jpeg,image/png,image/webp"></div>' +
+      '<div><label class="f">Expiry Date (optional, e.g. License / EID / Passport)</label><input class="f" id="pubExpiry" type="date"></div>' +
+    '</div>' +
     '<div style="display:flex;gap:8px;margin-top:8px;">' +
       '<button class="btn btn-primary" onclick="savePublicInfo()">💾 Save Info</button>' +
       '<button class="btn" id="pubCancelBtn" style="display:none;" onclick="resetPublicInfoForm()">Cancel Edit</button>' +
@@ -1128,6 +1138,8 @@ function resetPublicInfoForm() {
   $('pubKeywords').value = '';
   $('pubPolicy').value = 'on_demand';
   $('pubContent').value = '';
+  if ($('pubExpiry')) $('pubExpiry').value = '';
+  if ($('pubFile')) $('pubFile').value = '';
   if ($('pubCancelBtn')) $('pubCancelBtn').style.display = 'none';
 }
 
@@ -1140,6 +1152,7 @@ function editPublicInfo(itemId) {
   $('pubKeywords').value = item.keywords || '';
   $('pubPolicy').value = item.sharePolicy || 'on_demand';
   $('pubContent').value = item.content || '';
+  if ($('pubExpiry')) $('pubExpiry').value = item.expiryDate || '';
   if ($('pubCancelBtn')) $('pubCancelBtn').style.display = 'inline-flex';
   $('pubTitle').focus();
 }
@@ -1160,13 +1173,29 @@ async function savePublicInfo() {
     title: $('pubTitle').value.trim(),
     keywords: $('pubKeywords').value.trim(),
     sharePolicy: $('pubPolicy').value,
+    expiryDate: $('pubExpiry') ? $('pubExpiry').value.trim() : '',
     content: $('pubContent').value.trim()
   };
-  if (!body.title || !body.content) return toast('⚠️ Enter both Title and Exact Details');
+  const fileEl = $('pubFile');
+  const file = fileEl && fileEl.files && fileEl.files[0];
+  if (!body.title) return toast('⚠️ Enter a Title');
+  if (!body.content && !file && !body.id) return toast('⚠️ Enter details or attach a PDF/image file');
   try {
+    if (file) {
+      if (file.size > 10 * 1024 * 1024) throw new Error('File too large (max 10 MB)');
+      body.fileBase64 = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+        fr.onerror = () => reject(new Error('Could not read the file.'));
+        fr.readAsDataURL(file);
+      });
+      body.fileName = file.name;
+      body.mimeType = file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'image/jpeg');
+    }
     const r = await api('/api/agents/public-info', { method: 'POST', body: JSON.stringify(body) });
     S.current.publicInfo = r.items || [];
-    toast('✅ Saved to On-Demand Public Info');
+    const st = r.item && r.item.storage === 'gdrive+cache' ? ' (☁️ Drive + VPS Cache)' : (r.item && r.item.fileName ? ' (💾 VPS Cache)' : '');
+    toast('✅ Saved to On-Demand Public Info' + st);
     await openDetail(S.current.agent.id, 'knowledge');
   } catch (e) { toast('❌ ' + e.message); }
 }

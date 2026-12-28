@@ -123,4 +123,14 @@ check('BL Audit mode has KB categories, media support, and ISO 6346 validator', 
   assert.ok(wa.includes('mediaData: summonMediaData'), 'Missing mediaData forwarding into runAssistantZaheerSummon');
 });
 
+check('On-demand private document bank supports Drive + VPS cache + WhatsApp media send', () => {
+  const academy = read('public/academy.html');
+  assert.ok(wa.includes("'document'"), 'Missing document category in waWebClient.js');
+  assert.ok(academy.includes("'document'"), 'Missing document category in academy.html');
+  assert.ok(wa.includes('export async function resolvePublicDocBuffer('), 'Missing resolvePublicDocBuffer');
+  assert.ok(wa.includes('export async function sendWaWebMedia('), 'Missing sendWaWebMedia');
+  assert.ok(wa.includes('export function matchPublicDocumentItem('), 'Missing matchPublicDocumentItem');
+  assert.ok(academy.includes('id="pubFile"'), 'Missing file upload input in academy.html');
+});
+
 console.log(`\nALL ${passed} CHECKS PASSED`);

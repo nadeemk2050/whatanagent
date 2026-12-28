@@ -6,6 +6,7 @@ import zlib from 'zlib';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
 import { doc, getDoc, setDoc, deleteDoc, collection, getDocs, addDoc, writeBatch, query, orderBy, limit, startAfter, where, onSnapshot } from 'firebase/firestore';
 import { brainPromptSectionForJid, getBrainForReply, getBrain, saveBrainDraft, escalateBrain, registerBrainAliasResolver, registerBrainPowersSaveHook, buildBrainPromptSection, isFamilyRelationship, isBusinessRelationship, maybeLearnVoice } from './contactBrain.mjs';
 import { goldBossAction, goldSnapshot, goldEventsSnapshot } from './goldAgent.mjs';
@@ -6810,6 +6811,38 @@ export async function runAssistantZaheerSummon(jid, rawText, { source = 'web', m
     return { ok: true, mode: 'stop', reply: stopMsg, jid: targetJid, delivered: source === 'phone' ? 'boss_self' : 'web_only' };
   }
 
+  // On-demand saved PDF/image sharing (owner-only @123 / @123! — NEVER auto-sent to customers)
+  const wantsSendDoc = /\b(send|share|bhejo|bhej|attach|give|forward)\b/i.test(parsed.question) && !mediaData;
+  if (wantsSendDoc && (parsed.mode === 'public' || parsed.mode === 'private')) {
+    const matchedDoc = matchPublicDocumentItem(parsed.question);
+    if (matchedDoc) {
+      const buf = await resolvePublicDocBuffer(matchedDoc);
+      if (buf && buf.length) {
+        const destJid = parsed.mode === 'public' ? targetJid : bossJid;
+        const caption = matchedDoc.content || matchedDoc.title || '';
+        if (parsed.mode === 'public' || source === 'phone') {
+          await sendWaWebMedia(destJid, buf, {
+            mediaType: matchedDoc.mediaType || (String(matchedDoc.mimeType || '').startsWith('image/') ? 'image' : 'document'),
+            mimetype: matchedDoc.mimeType || 'application/pdf',
+            fileName: matchedDoc.fileName || (matchedDoc.title + '.pdf'),
+            caption
+          });
+        }
+        const replyMsg = `Assistant Zaheer: ${parsed.mode === 'public' ? 'Sent' : 'Prepared private copy of'} "${matchedDoc.title}" (${matchedDoc.fileName || 'file'}).`;
+        console.log(`[WA-WEB @123] 📎 ${parsed.mode.toUpperCase()} document "${matchedDoc.title}" (${matchedDoc.storage || 'cache'}) -> ${destJid}`);
+        return {
+          ok: true,
+          mode: parsed.mode,
+          reply: replyMsg,
+          jid: targetJid,
+          delivered: parsed.mode === 'public' ? 'in_chat' : (source === 'phone' ? 'boss_self' : 'web_only'),
+          sentDocument: { id: matchedDoc.id, title: matchedDoc.title, fileName: matchedDoc.fileName, storage: matchedDoc.storage }
+        };
+      }
+      return { ok: false, error: `Document "${matchedDoc.title}" found in KB, but file is missing from VPS cache & Google Drive.` };
+    }
+  }
+
   let brainSection = '';
   try {
     brainSection = await brainPromptSectionForJid(targetJid);
@@ -7196,7 +7229,126 @@ let publicInfoBankUnsub = null;
 let retentionPruneTimer = null;
 let retentionPruneInFlight = false;
 
-const PUBLIC_INFO_CATEGORIES = ['location', 'company', 'shipper', 'consignee', 'notify_party', 'hs_product', 'bl_checklist', 'bank', 'contact', 'hours', 'note'];
+const PUBLIC_INFO_CATEGORIES = ['location', 'company', 'shipper', 'consignee', 'notify_party', 'hs_product', 'bl_checklist', 'document', 'bank', 'contact', 'hours', 'note'];
+const PUBLIC_DOCS_DIR = path.join(__dirname, 'data', 'public_docs');
+const MAX_PUBLIC_DOC_BYTES = 10 * 1024 * 1024; // 10 MB
+const _requireForGdrive = createRequire(import.meta.url);
+let _gdriveHelper = null;
+let _publicDocsDriveFolderId = '';
+
+function getGdriveHelper() {
+  if (_gdriveHelper !== null) return _gdriveHelper;
+  try {
+    _gdriveHelper = _requireForGdrive('./candlGdrive.cjs');
+  } catch (e) {
+    console.warn('[WA-PUBLIC-INFO] candlGdrive unavailable:', e.message);
+    _gdriveHelper = false;
+  }
+  return _gdriveHelper;
+}
+
+function publicDocExtFromMime(mime, fileName = '') {
+  const m = String(mime || '').toLowerCase();
+  if (m.includes('pdf') || /\.pdf$/i.test(fileName)) return '.pdf';
+  if (m.includes('png') || /\.png$/i.test(fileName)) return '.png';
+  if (m.includes('webp') || /\.webp$/i.test(fileName)) return '.webp';
+  return '.jpg';
+}
+
+function ensurePublicDocsDir() {
+  if (!fs.existsSync(PUBLIC_DOCS_DIR)) fs.mkdirSync(PUBLIC_DOCS_DIR, { recursive: true });
+}
+
+export async function resolvePublicDocBuffer(item) {
+  if (!item || !item.id) return null;
+  ensurePublicDocsDir();
+  const ext = publicDocExtFromMime(item.mimeType, item.fileName);
+  const localPath = path.join(PUBLIC_DOCS_DIR, item.localFileName || (item.id + ext));
+  // Fast path: VPS local cache (<50ms)
+  if (fs.existsSync(localPath)) {
+    try { return fs.readFileSync(localPath); } catch (e) {}
+  }
+  // Fallback: fetch from Google Drive and warm the VPS cache (~0.5-2s once)
+  if (item.driveFileId && !String(item.driveFileId).startsWith('file_')) {
+    const gdrive = getGdriveHelper();
+    if (gdrive && !gdrive.isMockMode()) {
+      try {
+        const ok = await gdrive.downloadFile(item.driveFileId, localPath);
+        if (ok && fs.existsSync(localPath)) {
+          console.log('[WA-PUBLIC-INFO] ☁️→💾 Warmed VPS cache from Google Drive:', item.title);
+          return fs.readFileSync(localPath);
+        }
+      } catch (e) {
+        console.warn('[WA-PUBLIC-INFO] Drive download failed:', e.message);
+      }
+    }
+  }
+  return null;
+}
+
+export function matchPublicDocumentItem(queryText) {
+  const q = String(queryText || '').toLowerCase();
+  const docs = publicInfoBank.filter(x => x && (x.category === 'document' || x.fileName || x.driveFileId || x.localFileName));
+  if (!docs.length) return null;
+  const qTokens = q.split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 2);
+  let best = null;
+  let bestScore = 0;
+  for (const d of docs) {
+    const hay = (String(d.title || '') + ' ' + String(d.keywords || '') + ' ' + String(d.fileName || '')).toLowerCase();
+    let score = 0;
+    if (d.title && q.includes(String(d.title).toLowerCase())) score += 10;
+    for (const t of qTokens) {
+      if (['send', 'share', 'bhejo', 'bhej', 'give', 'attach', 'file', 'pdf', 'image', 'photo', 'copy', 'please', 'pls', 'the', 'this', 'here'].includes(t)) continue;
+      if (hay.includes(t)) score += 2;
+    }
+    if (score > bestScore) { bestScore = score; best = d; }
+  }
+  return bestScore >= 2 ? best : null;
+}
+
+export async function sendWaWebMedia(to, buffer, { mediaType = 'document', mimetype = 'application/pdf', fileName = 'document.pdf', caption = '' } = {}) {
+  if (!sock || waWebState.status !== 'connected') {
+    throw new Error('WhatsApp Web is not connected right now.');
+  }
+  if (!buffer || !buffer.length) throw new Error('Empty media buffer');
+  const jid = String(to || '').includes('@')
+    ? String(to)
+    : String(to || '').replace(/\D/g, '') + '@s.whatsapp.net';
+
+  const payload = mediaType === 'image'
+    ? { image: buffer, mimetype: mimetype || 'image/jpeg', caption: caption || undefined }
+    : { document: buffer, mimetype: mimetype || 'application/pdf', fileName: fileName || 'document.pdf', caption: caption || undefined };
+
+  const result = await sock.sendMessage(jid, payload);
+  if (result?.key?.id) {
+    botSentMessageIds.add(result.key.id);
+    if (botSentMessageIds.size > 500) {
+      const firstId = botSentMessageIds.values().next().value;
+      botSentMessageIds.delete(firstId);
+    }
+  }
+  const timestamp = Date.now();
+  let chat = waWebState.chats.get(jid);
+  if (!chat) {
+    chat = { id: jid, name: resolveContactName(jid), phone: jid.split('@')[0], isGroup: jid.endsWith('@g.us'), unreadCount: 0, lastMessage: '', timestamp, messages: [] };
+    waWebState.chats.set(jid, chat);
+  }
+  const label = caption || (mediaType === 'image' ? '[Image]' : `[Document: ${fileName}]`);
+  chat.lastMessage = label;
+  chat.timestamp = timestamp;
+  chat.messages.push({
+    id: result?.key?.id || `out_media_${timestamp}`,
+    fromMe: true,
+    senderName: 'You',
+    text: label,
+    timestamp,
+    mediaType,
+    mediaInfo: { mimetype, fileName, caption }
+  });
+  pruneChatMessagesToRetention(chat);
+  scheduleHistorySaveToFirestore();
+  return { success: true, messageId: result?.key?.id };
+}
 
 async function restorePublicInfoBank(db) {
   if (!db) return;
@@ -7234,29 +7386,94 @@ async function persistPublicInfoBank() {
 export async function upsertPublicInfoItem(input = {}) {
   const title = String(input.title || '').trim().slice(0, 120);
   const content = String(input.content || '').trim().slice(0, 4000);
-  if (!title || !content) throw new Error('Title and content are required');
-  const rawCat = String(input.category || 'note').toLowerCase().trim();
-  const category = PUBLIC_INFO_CATEGORIES.includes(rawCat) ? rawCat : 'note';
+  const hasFile = !!input.fileBase64;
+  if (!title) throw new Error('Title is required');
+  if (!content && !hasFile) {
+    // Allow updating metadata on an existing doc item without re-uploading file
+    const existingCheck = input.id ? publicInfoBank.find(x => x && x.id === String(input.id).trim()) : null;
+    if (!existingCheck || !(existingCheck.localFileName || existingCheck.driveFileId)) {
+      throw new Error('Content or PDF/image file is required');
+    }
+  }
+  const rawCat = String(input.category || (hasFile ? 'document' : 'note')).toLowerCase().trim();
+  const category = PUBLIC_INFO_CATEGORIES.includes(rawCat) ? rawCat : (hasFile ? 'document' : 'note');
   const keywords = String(input.keywords || '').trim().slice(0, 300);
-  const sharePolicy = input.sharePolicy === 'always_allowed' ? 'always_allowed' : 'on_demand';
+  const expiryDate = String(input.expiryDate || '').trim().slice(0, 20);
+  // Sensitive documents default strictly to on_demand (owner-only @123 / @123!)
+  const sharePolicy = category === 'document'
+    ? 'on_demand'
+    : (input.sharePolicy === 'always_allowed' ? 'always_allowed' : 'on_demand');
   const now = Date.now();
   const existingId = String(input.id || '').trim();
   let saved;
-  if (existingId) {
-    const idx = publicInfoBank.findIndex(x => x && x.id === existingId);
-    if (idx >= 0) {
-      saved = { ...publicInfoBank[idx], title, category, keywords, content, sharePolicy, updatedAt: now };
-      publicInfoBank[idx] = saved;
+  const idx = existingId ? publicInfoBank.findIndex(x => x && x.id === existingId) : -1;
+  const itemId = idx >= 0
+    ? publicInfoBank[idx].id
+    : ('pub_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 6));
+
+  let fileMeta = {};
+  if (hasFile) {
+    const cleanB64 = String(input.fileBase64).replace(/^data:[^;]+;base64,/, '');
+    const buf = Buffer.from(cleanB64, 'base64');
+    if (!buf.length) throw new Error('Uploaded file is empty');
+    if (buf.length > MAX_PUBLIC_DOC_BYTES) throw new Error('File too large (max 10 MB)');
+    const origName = String(input.fileName || 'document.pdf').replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 120);
+    const mime = String(input.mimeType || '').toLowerCase() || (/\.pdf$/i.test(origName) ? 'application/pdf' : 'image/jpeg');
+    const isAllowed = mime === 'application/pdf' || mime.startsWith('image/') || /\.(pdf|jpe?g|png|webp)$/i.test(origName);
+    if (!isAllowed) throw new Error('Only PDF, JPG, PNG, and WebP files are allowed');
+
+    ensurePublicDocsDir();
+    const ext = publicDocExtFromMime(mime, origName);
+    const localFileName = itemId + ext;
+    const localPath = path.join(PUBLIC_DOCS_DIR, localFileName);
+    fs.writeFileSync(localPath, buf);
+
+    let driveFileId = idx >= 0 ? (publicInfoBank[idx].driveFileId || '') : '';
+    let storage = 'vps_cache';
+    try {
+      const gdrive = getGdriveHelper();
+      if (gdrive && !gdrive.isMockMode()) {
+        if (!_publicDocsDriveFolderId) {
+          const existingFolders = await gdrive.findFoldersByName('WhatanAgent Public Docs');
+          _publicDocsDriveFolderId = (existingFolders && existingFolders[0] && existingFolders[0].id)
+            ? existingFolders[0].id
+            : await gdrive.getOrCreateSubfolder('WhatanAgent Public Docs');
+        }
+        const up = await gdrive.uploadFile(localPath, origName, mime, _publicDocsDriveFolderId);
+        if (up && up.id && !String(up.id).startsWith('file_')) {
+          driveFileId = up.id;
+          storage = 'gdrive+cache';
+          console.log('[WA-PUBLIC-INFO] ☁️ Uploaded private copy to Google Drive:', origName, '(' + driveFileId + ')');
+        }
+      }
+    } catch (e) {
+      console.warn('[WA-PUBLIC-INFO] Drive backup skipped (kept in VPS cache):', e.message);
     }
+
+    fileMeta = {
+      fileName: origName,
+      mimeType: mime,
+      mediaType: mime.startsWith('image/') ? 'image' : 'document',
+      fileSizeBytes: buf.length,
+      localFileName,
+      driveFileId,
+      storage
+    };
   }
-  if (!saved) {
+
+  if (idx >= 0) {
+    saved = { ...publicInfoBank[idx], title, category, keywords, content, sharePolicy, expiryDate, ...fileMeta, updatedAt: now };
+    publicInfoBank[idx] = saved;
+  } else {
     saved = {
-      id: 'pub_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+      id: itemId,
       title,
       category,
       keywords,
       content,
       sharePolicy,
+      expiryDate,
+      ...fileMeta,
       createdAt: now,
       updatedAt: now
     };
@@ -7269,9 +7486,22 @@ export async function upsertPublicInfoItem(input = {}) {
 export async function deletePublicInfoItem(id) {
   const target = String(id || '').trim();
   if (!target) return { ok: false, error: 'Missing id' };
-  const before = publicInfoBank.length;
+  const found = publicInfoBank.find(x => x && x.id === target);
+  if (!found) return { ok: false, error: 'Item not found' };
+  // Best-effort cleanup of local VPS cache & Google Drive copy
+  if (found.localFileName) {
+    try {
+      const lp = path.join(PUBLIC_DOCS_DIR, found.localFileName);
+      if (fs.existsSync(lp)) fs.unlinkSync(lp);
+    } catch (e) {}
+  }
+  if (found.driveFileId && !String(found.driveFileId).startsWith('file_')) {
+    try {
+      const gdrive = getGdriveHelper();
+      if (gdrive && !gdrive.isMockMode()) await gdrive.deleteFileOrFolder(found.driveFileId);
+    } catch (e) {}
+  }
   publicInfoBank = publicInfoBank.filter(x => x && x.id !== target);
-  if (publicInfoBank.length === before) return { ok: false, error: 'Item not found' };
   await persistPublicInfoBank();
   return { ok: true, deleted: target };
 }
