@@ -6639,25 +6639,34 @@ async function runCustomerAutoReply(remoteJid, incomingText, opts = {}) {
 //   @123! <q>        -> public in-chat answer labelled "Assistant Zaheer: ..."
 //   @123 draft: <q>  -> draft reply only, never sent automatically
 //   @123 stop        -> cancel any queued burst / reset summon
-const SUMMON_REGEX = /^@123(?=$|[\s!:.,?])/i;
+const SUMMON_REGEX = /^@123(?![0-9])/i;
+
+function unwrapSummonText(s) {
+  let out = String(s || '').trim().replace(/^[\s:,\-–—]+/, '').trim();
+  if (out.startsWith('(') && out.endsWith(')') && out.length > 2) {
+    out = out.slice(1, -1).trim();
+  }
+  return out;
+}
 
 export function parseSummonCommand(rawText) {
   const s = String(rawText || '').trim();
   if (!SUMMON_REGEX.test(s)) return null;
-  const rest = s.slice(4); // after "@123"
-  if (rest.startsWith('!')) {
-    const q = rest.slice(1).trim();
-    return q ? { mode: 'public', question: q } : null;
+  let rest = s.slice(4); // after "@123"
+  let isPublic = false;
+  if (/^\s*!/.test(rest)) {
+    isPublic = true;
+    rest = rest.replace(/^\s*!/, '');
   }
-  const trimmed = rest.trim();
+  const trimmed = unwrapSummonText(rest);
   if (!trimmed) return null;
   if (/^stop\b/i.test(trimmed)) return { mode: 'stop', question: '' };
   const draftMatch = trimmed.match(/^draft\s*:\s*([\s\S]+)$/i);
   if (draftMatch) {
-    const q = draftMatch[1].trim();
+    const q = unwrapSummonText(draftMatch[1]);
     return q ? { mode: 'draft', question: q } : null;
   }
-  return { mode: 'private', question: trimmed };
+  return { mode: isPublic ? 'public' : 'private', question: trimmed };
 }
 
 function buildSummonPromptParts({ mode, question, jid, brainSection, transcriptText, isGroup }) {

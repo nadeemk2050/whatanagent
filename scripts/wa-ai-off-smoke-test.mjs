@@ -105,7 +105,7 @@ check('getWaWebChats and wa-web.html align on AI-Off fields', () => {
 check('@123 owner summon enforces strict regex, fromMe, loop guard & promptCache', () => {
   assert.ok(wa.includes('export function parseSummonCommand('), 'Missing parseSummonCommand');
   assert.ok(wa.includes('export async function runAssistantZaheerSummon('), 'Missing runAssistantZaheerSummon');
-  assert.ok(wa.includes('const SUMMON_REGEX = /^@123(?=$|[\\s!:.,?])/i;'), 'Missing strict @123 boundary regex');
+  assert.ok(wa.includes('const SUMMON_REGEX = /^@123(?![0-9])/i;'), 'Missing flexible @123 regex (blocks @1234)');
   assert.ok(wa.includes('orderParts({') && wa.includes('buildSummonPromptParts'), 'Summon prompt must use orderParts');
   assert.ok(wa.includes("runAssistantZaheerSummon(remoteJid, ownerText, { source: 'phone'"), 'Phone summon must run only inside fromMe block');
   assert.ok(idx.includes("app.post('/api/wa-web/summon'"), 'Missing /api/wa-web/summon endpoint');

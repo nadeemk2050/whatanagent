@@ -1023,8 +1023,8 @@
       //   @123 draft: <q> -> 100% hidden draft placed into composer for approval
       //   @123 stop       -> stops summon mode locally
       //   @123! <q>       -> posts "Assistant Zaheer: ..." publicly in the chat/group
-      if (/^@123(?=$|[\s!:.,?])/i.test(text)) {
-        const isPublic = /^@123!/i.test(text);
+      if (/^@123(?![0-9])/i.test(text)) {
+        const isPublic = /^@123\s*!/i.test(text);
         const div = document.createElement('div');
         div.className = 'wa-msg out';
         if (!isPublic) {
