@@ -944,7 +944,7 @@
       const item = allChats.find((x) => x.id === jid);
       if (item) {
         item.unreadCount = 0;
-        const paused = !!item.aiPaused;
+        const paused = typeof item.aiPaused === 'boolean' ? item.aiPaused : (!!item.aiStatus && item.aiStatus !== 'active');
         $('aiToggleBtn').textContent = paused ? '⏸ AI Off' : '🤖 AI On';
         $('aiToggleBtn').classList.toggle('paused', paused);
       }
@@ -1047,7 +1047,8 @@
       if (!currentJid) return;
       try {
         const item = allChats.find((x) => x.id === currentJid);
-        const nextPaused = !(item && item.aiPaused);
+        const curPaused = item ? (typeof item.aiPaused === 'boolean' ? item.aiPaused : (!!item.aiStatus && item.aiStatus !== 'active')) : false;
+        const nextPaused = !curPaused;
         const res = await fetch('/api/wa-web/contact/toggle-ai', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1055,8 +1056,12 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed');
-        const isPaused = typeof data.paused === 'boolean' ? data.paused : nextPaused;
-        if (item) item.aiPaused = isPaused;
+        const isPaused = typeof data.isPaused === 'boolean' ? data.isPaused : (typeof data.paused === 'boolean' ? data.paused : nextPaused);
+        if (item) {
+          item.aiPaused = isPaused;
+          item.aiStatus = data.status || (isPaused ? 'paused' : 'active');
+          item.aiSource = 'explicit';
+        }
         $('aiToggleBtn').textContent = isPaused ? '⏸ AI Off' : '🤖 AI On';
         $('aiToggleBtn').classList.toggle('paused', isPaused);
         toast(isPaused ? 'AI paused for this chat' : 'AI active for this chat');

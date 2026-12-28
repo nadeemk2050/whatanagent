@@ -933,6 +933,17 @@ app.post('/api/wa-web/contact/toggle-ai', async (req, res) => {
   }
 });
 
+app.post('/api/wa-web/retention/prune', async (req, res) => {
+  try {
+    const wa = await import('./waWebClient.js');
+    const result = await wa.pruneOldRawChatsEverywhere({ deleteFirestore: req.body?.deleteFirestore !== false });
+    res.json(result);
+  } catch (err) {
+    console.error('[API] Error pruning old WA chats:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // --- "Manage all contacts & groups": AI status, handler and data deletion per chat ---
 let managerBrainCache = { at: 0, map: null };
 async function managerHandlers(force) {

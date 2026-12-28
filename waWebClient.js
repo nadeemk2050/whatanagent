@@ -2485,6 +2485,11 @@ async function conditionalEngineTick() {
         }
         const attempt = (t.attempts || 0) + 1;
         const isRetry = (t.attempts || 0) > 0;
+        const aiGate = getContactAiState(toJid);
+        if (aiGate.source === 'explicit' && aiGate.status !== 'active') {
+          console.log('[COND TASK] ⏭️ Skipped automated send to ' + toJid + ' — AI is explicitly ' + aiGate.status.toUpperCase());
+          continue;
+        }
         let msg = isRetry ? ('⏰ Reminder: ' + t.message) : t.message;
         msg = await ensureNoDevanagari(msg);
         try {
@@ -2604,6 +2609,11 @@ async function condRunConfirmActions(entry, t, why) {
 }
 
 async function handleConditionalTaskReply(jid, text, mediaType) {
+  const aiGate = getContactAiState(jid);
+  if (aiGate.source === 'explicit' && aiGate.status !== 'active') {
+    console.log('[COND TASK] ⏭️ Skipped conditional reply for ' + jid + ' — AI is explicitly ' + aiGate.status.toUpperCase());
+    return false;
+  }
   const entry = conditionalTaskAwaitingFor(jid);
   if (!entry) return false;
   const t = entry.data || {};
@@ -2982,10 +2992,86 @@ Strictly adhere to the business knowledge, FAQs, and product catalog below.`,
 };
 
 const waWebAutoReplyCooldown = new Map(); // jid -> timestamp
+const processedAutoReplyMsgIds = new Set(); // fast in-memory deduplication (bounded 2000)
+const processedAutoReplyMap = new Map(); // msgId -> timestamp (persisted to Firestore)
+let processedSaveTimer = null;
+const WA_MAX_REPLY_AGE_MINUTES = Math.max(1, Math.min(parseInt(process.env.WA_MAX_REPLY_AGE_MINUTES, 10) || 5, 60));
+
+function msgTimestampMs(msg) {
+  const raw = msg && msg.messageTimestamp;
+  if (raw == null) return Date.now();
+  if (typeof raw === 'number') return raw > 1e12 ? raw : raw * 1000;
+  if (typeof raw === 'object' && typeof raw.toNumber === 'function') {
+    const n = raw.toNumber();
+    return n > 1e12 ? n : n * 1000;
+  }
+  if (typeof raw === 'object' && typeof raw.low === 'number') {
+    const n = raw.low >>> 0;
+    return n > 1e12 ? n : n * 1000;
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) ? (n > 1e12 ? n : n * 1000) : Date.now();
+}
+
+function scheduleProcessedRepliesSave() {
+  if (!globalDb || processedSaveTimer) return;
+  processedSaveTimer = setTimeout(async () => {
+    processedSaveTimer = null;
+    try {
+      const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      const entries = Array.from(processedAutoReplyMap.entries())
+        .filter(([, ts]) => ts >= cutoff)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 1500);
+      processedAutoReplyMap.clear();
+      const obj = {};
+      for (const [id, ts] of entries) {
+        processedAutoReplyMap.set(id, ts);
+        obj[id] = ts;
+      }
+      await setDoc(doc(globalDb, 'appData', 'waProcessedReplies'), { ids: obj, updatedAt: Date.now() });
+    } catch (e) {
+      console.warn('[WA-WEB AUTO-REPLY] Could not persist processed message IDs:', e.message);
+    }
+  }, 5000);
+}
+
+async function restoreProcessedAutoReplyIds(db) {
+  if (!db) return;
+  try {
+    const snap = await getDoc(doc(db, 'appData', 'waProcessedReplies'));
+    if (!snap.exists()) return;
+    const ids = (snap.data() && snap.data().ids) || {};
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    let count = 0;
+    for (const [id, ts] of Object.entries(ids)) {
+      const n = Number(ts) || 0;
+      if (id && n >= cutoff) {
+        processedAutoReplyMsgIds.add(id);
+        processedAutoReplyMap.set(id, n);
+        count++;
+      }
+    }
+    console.log('[WA-WEB AUTO-REPLY] Restored ' + count + ' processed message IDs (dedupe ready)');
+  } catch (e) {
+    console.warn('[WA-WEB AUTO-REPLY] Could not restore processed message IDs:', e.message);
+  }
+}
+
+function markAutoReplyMsgProcessed(msgId, ts = Date.now()) {
+  if (!msgId) return;
+  processedAutoReplyMsgIds.add(msgId);
+  processedAutoReplyMap.set(msgId, ts);
+  if (processedAutoReplyMsgIds.size > 2000) {
+    const firstId = processedAutoReplyMsgIds.values().next().value;
+    processedAutoReplyMsgIds.delete(firstId);
+  }
+  scheduleProcessedRepliesSave();
+}
 
 // Rapid follow-up messages sent during the cooldown window used to be dropped silently.
 // Buffer them and send ONE combined follow-up reply when the window ends, so no question is lost.
-const waBurstPending = new Map(); // jid -> { texts: [], timer }
+const waBurstPending = new Map(); // jid -> { texts: [], timer, firstTs }
 function scheduleBurstFlush(jid, delayMs) {
   const entry = waBurstPending.get(jid);
   if (!entry) return;
@@ -2993,6 +3079,22 @@ function scheduleBurstFlush(jid, delayMs) {
   entry.timer = setTimeout(async () => {
     const cur = waBurstPending.get(jid);
     if (!cur) return;
+    if (!(waWebKnowledgeBase && waWebKnowledgeBase.autoReplyEnabled)) {
+      waBurstPending.delete(jid);
+      return;
+    }
+    const aiState = getContactAiState(jid);
+    if (aiState.status !== 'active' && !(aiState.source === 'default' && conditionalTaskAwaitingFor(jid))) {
+      console.log('[WA-WEB AUTO-REPLY] ⏸️ Dropping queued burst for ' + jid + ' — AI is ' + aiState.status.toUpperCase() + ' (' + aiState.source + ')');
+      waBurstPending.delete(jid);
+      return;
+    }
+    const maxBurstAgeMs = Math.max(WA_MAX_REPLY_AGE_MINUTES * 60 * 1000, ((waWebKnowledgeBase.cooldownSeconds || 30) * 2000));
+    if (cur.firstTs && (Date.now() - cur.firstTs > maxBurstAgeMs)) {
+      console.log('[WA-WEB AUTO-REPLY] ⏭️ Dropping stale queued burst for ' + jid);
+      waBurstPending.delete(jid);
+      return;
+    }
     const cooldownMs = (waWebKnowledgeBase.cooldownSeconds || 30) * 1000;
     const elapsed = Date.now() - (waWebAutoReplyCooldown.get(jid) || 0);
     if (elapsed < cooldownMs) { scheduleBurstFlush(jid, cooldownMs - elapsed + 300); return; }
@@ -3000,12 +3102,12 @@ function scheduleBurstFlush(jid, delayMs) {
     const combined = cur.texts.filter(Boolean).join('\n').trim();
     if (!combined) return;
     waWebAutoReplyCooldown.set(jid, Date.now());
-    await runCustomerAutoReply(jid, combined, { rawText: combined });
+    await runCustomerAutoReply(jid, combined, { rawText: combined, msgTsMs: cur.firstTs || Date.now() });
   }, Math.max(200, delayMs));
 }
-function queueBurstMessage(jid, text) {
+function queueBurstMessage(jid, text, msgTsMs = Date.now()) {
   let entry = waBurstPending.get(jid);
-  if (!entry) { entry = { texts: [], timer: null }; waBurstPending.set(jid, entry); }
+  if (!entry) { entry = { texts: [], timer: null, firstTs: msgTsMs }; waBurstPending.set(jid, entry); }
   const t = String(text || '').trim();
   if (t) entry.texts.push(t);
   const cooldownMs = (waWebKnowledgeBase.cooldownSeconds || 30) * 1000;
@@ -3023,17 +3125,38 @@ function takePendingBurst(jid) {
 // Store raw messages temporarily for on-demand media downloads
 const rawMessagesMap = new Map(); // `${jid}_${msgId}` -> msg
 
-// How many messages per chat stay in memory (and are available for pagination/search).
-// This used to be hard-coded 200, which is why the dashboard "forgot" older messages and the
-// All-Time/5-year labels looked wrong. Raise it on the VPS with WA_CHAT_MESSAGE_CAP if needed.
-// The Firestore vault still trims each chat document to a safe byte budget (1MiB doc limit).
+// Raw chat retention: keep only the last N days of raw messages (default 7 days) so the app
+// stays light and fast. Permanent per-contact summaries/settings live separately in contactBrain
+// and appData/waAiContacts and are NEVER deleted by raw chat pruning.
+const WA_RAW_CHAT_RETENTION_DAYS = Math.max(
+  1,
+  Math.min(parseInt(process.env.WA_RAW_CHAT_RETENTION_DAYS, 10) || 7, 365)
+);
+const WA_RAW_CHAT_RETENTION_MS = WA_RAW_CHAT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+function rawChatCutoffMs() {
+  return Date.now() - WA_RAW_CHAT_RETENTION_MS;
+}
+
+function pruneChatMessagesToRetention(chat, cutoffMs = rawChatCutoffMs()) {
+  if (!chat || !Array.isArray(chat.messages)) return 0;
+  const before = chat.messages.length;
+  chat.messages = chat.messages.filter(m => m && Number(m.timestamp || 0) >= cutoffMs);
+  if (chat.messages.length > WA_CHAT_MESSAGE_CAP) {
+    chat.messages = chat.messages.slice(-WA_CHAT_MESSAGE_CAP);
+  }
+  chat._messagesCount = chat.messages.length;
+  return Math.max(0, before - chat.messages.length);
+}
+
+// How many messages per chat stay in memory within the retention window.
 const WA_CHAT_MESSAGE_CAP = Math.max(
-  200,
-  Math.min(parseInt(process.env.WA_CHAT_MESSAGE_CAP, 10) || 2000, 10000)
+  100,
+  Math.min(parseInt(process.env.WA_CHAT_MESSAGE_CAP, 10) || 500, 10000)
 );
 
 // The AI prompt gets only the RECENT tail of a chat, no matter how much history the dashboard
-// keeps. Sending all 2000 in-memory messages to the model per reply would be slow and expensive
+// keeps. Sending all in-memory messages to the model per reply would be slow and expensive
 // (and violates the prompt-cache / max-output cost rules).
 const WA_PROMPT_TRANSCRIPT_MESSAGES = Math.max(
   20,
@@ -3041,14 +3164,13 @@ const WA_PROMPT_TRANSCRIPT_MESSAGES = Math.max(
 );
 const WA_PROMPT_TRANSCRIPT_CHARS = 14000;
 
-// Live history sync window: only the last N days are replayed over the socket; older history
-// stays in the Firestore vault restored before connect. Set WA_HISTORY_SYNC_DAYS=0 to disable
-// the cap, and WA_SYNC_FULL_HISTORY=1 to request the full history sync again.
+// Live history sync window: only the last N days are replayed over the socket (default 7 days).
+// Set WA_HISTORY_SYNC_DAYS=0 to disable the cap, and WA_SYNC_FULL_HISTORY=1 to request full history.
 const WA_HISTORY_SYNC_DAYS = (() => {
   const raw = process.env.WA_HISTORY_SYNC_DAYS;
-  if (raw === undefined || raw === '') return 30;
+  if (raw === undefined || raw === '') return 7;
   const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? Math.min(3650, Math.round(n)) : 30;
+  return Number.isFinite(n) && n >= 0 ? Math.min(3650, Math.round(n)) : 7;
 })();
 const WA_SYNC_FULL_HISTORY = /^(1|true|yes|on)$/i.test(String(process.env.WA_SYNC_FULL_HISTORY || ''));
 
@@ -4117,9 +4239,8 @@ function upsertMessageToChat(msg, isHistorySync = false) {
       chat.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
     }
 
-    if (chat.messages.length > WA_CHAT_MESSAGE_CAP) {
-      chat.messages = chat.messages.slice(-WA_CHAT_MESSAGE_CAP);
-    }
+    // Drop raw messages older than retention window (default 7 days)
+    pruneChatMessagesToRetention(chat);
 
     // Unread only for a genuinely NEW incoming live message. Counting before the duplicate
     // check inflated badges whenever WhatsApp redelivered a message after a reconnect.
@@ -4442,7 +4563,7 @@ async function clearFirestoreSession(db) {
 //      their archived conversations can never be clobbered with an empty array.
 const FULL_VAULT_SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000;  // safety-net full sweep: every 12h (was 6h - halves re-upload traffic)
 const VAULT_BATCH_SIZE = 400;                             // Firestore hard limit: 500 writes/commit
-const RESTORE_RECENT_CHATS = 80;                          // boot: only newest N chats get messages
+const RESTORE_RECENT_CHATS = 40;                          // boot: only newest N chats get messages
 const VAULT_DOC_BUDGET_BYTES = 850 * 1024;                // Firestore hard limit is 1MiB per document
 
 let historySaveInFlight = false;
@@ -4453,7 +4574,10 @@ let vaultSavedSinceLog = 0;
 const chatVaultSignatures = new Map();   // chat jid -> signature of its last saved vault doc
 
 function buildChatVaultPayload(c) {
-  const mapped = (c.messages || []).map(m => ({
+  const cutoff = rawChatCutoffMs();
+  const mapped = (c.messages || [])
+    .filter(m => m && Number(m.timestamp || 0) >= cutoff)
+    .map(m => ({
     id: m.id,
     fromMe: m.fromMe,
     senderName: m.senderName || '',
@@ -4614,7 +4738,7 @@ async function hydrateChatFromVault(jid) {
       if (m && m.id && !known.has(m.id)) chat.messages.push(m);
     }
     chat.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-    if (chat.messages.length > WA_CHAT_MESSAGE_CAP) chat.messages = chat.messages.slice(-WA_CHAT_MESSAGE_CAP);
+    pruneChatMessagesToRetention(chat);
     chat._messagesLoaded = true;
     chat._messagesCount = chat.messages.length;
     console.log(`[WA-WEB VAULT] 📥 Hydrated ${chat.messages.length} archived messages for ${jid}`);
@@ -4913,8 +5037,10 @@ async function restoreHistoryFromFirestore(db) {
       if (shells.length) console.log(`[WA-WEB HISTORY] No chat index yet - seeded ${shells.length} chats from a capped scan (index builds automatically)`);
     }
 
+    const retentionCutoff = rawChatCutoffMs();
     for (const s of shells) {
       if (!s.id || waWebState.chats.has(s.id)) continue;
+      if (Number(s.timestamp || 0) < retentionCutoff) continue;
       waWebState.chats.set(s.id, {
         id: s.id,
         name: s.name || resolveContactName(s.id),
@@ -4935,6 +5061,9 @@ async function restoreHistoryFromFirestore(db) {
     recentSnap.forEach(docSnap => {
       const ch = docSnap.data() || {};
       if (!ch.id || !ch.messages || ch.messages.length === 0) return;
+      if (Number(ch.timestamp || 0) < retentionCutoff) return;
+      ch.messages = ch.messages.filter(m => m && Number(m.timestamp || 0) >= retentionCutoff);
+      if (!ch.messages.length) return;
       const existing = waWebState.chats.get(ch.id);
       if (existing && (existing.messages || []).length >= ch.messages.length) { existing._messagesLoaded = true; return; }
       if (existing && (existing.timestamp || 0) > (ch.timestamp || 0)) {
@@ -4960,12 +5089,9 @@ async function restoreHistoryFromFirestore(db) {
     });
     if (waWebState.chats.size) console.log(`[WA-WEB HISTORY] Restored ${waWebState.chats.size} chats (${recentLoaded} with recent messages) - index-based fast restore`);
 
-    // One-time background enrichment: if this index has never paged the FULL archive, schedule
-    // it (90s after boot so it never competes with the connect/history storm).
-    chatIndexComplete = metaSnap.exists() && metaSnap.data().complete === true;
-    if (!chatIndexComplete && globalDb) {
-      setTimeout(() => { enrichChatIndexFromArchive(db); }, 90000);
-    }
+    // Legacy full-archive enrichment disabled: raw chat retention is now 7 days
+    // and pruneOldRawChatsEverywhere() cleans old Firestore docs automatically.
+    chatIndexComplete = true;
 
     // Also load contact names from app contactBook
     const cbSnap = await getDoc(doc(db, "appData", "contacts"));
@@ -4995,9 +5121,11 @@ export async function initWaWeb(db = null) {
     await restoreHistoryFromFirestore(globalDb);
     await restoreKnowledgeBaseFromFirestore(globalDb);
     await restoreAiContactStatus(globalDb);
+    await restoreProcessedAutoReplyIds(globalDb);
     await restoreLidMapSeedFromFirestore(globalDb);
     await restoreContactsIndexFromFirestore(globalDb);
     await restoreBossWebAuth();
+    scheduleDailyRetentionPrune();
 
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     
@@ -5365,12 +5493,18 @@ export async function initWaWeb(db = null) {
                 // Auto-Pilot AI Bot check for incoming customer messages.
                 // The BOSS is always handled (see the isBossNumber gate inside) even when customer
                 // auto-reply is switched off — a switched-off bot must never lock the boss out.
+                // Only live 'notify' deliveries trigger auto-replies — history sync ('append') on
+                // reconnect must NEVER wake up and reply hours later to old messages.
+          if (m.type !== 'notify') return;
           m.messages.forEach(async (msg) => {
             try {
               const remoteJid = msg.key ? msg.key.remoteJid : null;
               if (!remoteJid || remoteJid === 'status@broadcast') return;
               // already answered as an AlignTasks staff reply (DONE / ON IT / SNOOZE)
               if (msg.key && msg.key.id && alignHandledMsgIds.has(msg.key.id)) return;
+              // Deduplicate message IDs so reconnect replays never double-reply (persisted to Firestore)
+              const msgId = msg.key && msg.key.id;
+              if (msgId && processedAutoReplyMsgIds.has(msgId)) return;
 
               const cleanRemotePhone = (remoteJid || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
               const ownPhone = sock?.user?.id ? sock.user.id.split('@')[0].split(':')[0].replace(/[^0-9]/g, '') : '971529244592';
@@ -5430,6 +5564,25 @@ export async function initWaWeb(db = null) {
                 try { await appendBossBrain('sys', 'UNPARSED TYPE from Boss', { rawKeys: Object.keys(msg.message || {}).join('|'), jid: remoteJid || '', fromMe: !!(msg.key && msg.key.fromMe) }); } catch (e) { /* ignore */ }
               }
 
+              // Stale-message guard: never reply to offline catch-up messages that are older than the limit.
+              const msgTsMs = msgTimestampMs(msg);
+              const maxAgeMs = isBossNumber ? (15 * 60 * 1000) : (WA_MAX_REPLY_AGE_MINUTES * 60 * 1000);
+              if (Date.now() - msgTsMs > maxAgeMs) {
+                console.log('[WA-WEB AUTO-REPLY] ⏭️ Skipping stale message (' + Math.round((Date.now() - msgTsMs) / 60000) + 'm old) from ' + remoteJid);
+                return;
+              }
+              // Manual-reply guard: check alias-merged messages (covers LID + phone copies).
+              if (!isBossNumber) {
+                const mergedForGuard = mergedWaChatMessages(remoteJid);
+                const latestOwnerReply = Array.isArray(mergedForGuard)
+                  ? mergedForGuard.slice(-20).find(x => x && x.fromMe && !botSentMessageIds.has(x.id) && Number(x.timestamp || 0) > msgTsMs + 1000)
+                  : null;
+                if (latestOwnerReply) {
+                  console.log('[WA-WEB AUTO-REPLY] ⏭️ Owner already replied manually after this message (' + remoteJid + ')');
+                  return;
+                }
+              }
+
               // 🔒 Customer auto-reply OFF: skip non-boss messages here, but ALWAYS let the BOSS
               // through — switching the bot off must never lock the boss out of voice/text orders.
               if (!isBossNumber && !(waWebKnowledgeBase && waWebKnowledgeBase.autoReplyEnabled)) return;
@@ -5456,12 +5609,13 @@ export async function initWaWeb(db = null) {
               const cooldownMs = (waWebKnowledgeBase.cooldownSeconds || 30) * 1000;
               if (!isBossNumber && (Date.now() - lastTime < cooldownMs) && !conditionalTaskAwaitingFor(remoteJid)) {
                 console.log('[WA-WEB AUTO-REPLY] ⏳ Coalescing follow-up during cooldown (' + remoteJid + '): ' + (text || ('[' + mediaType + ']')));
-                queueBurstMessage(remoteJid, text || (hasMedia ? '[' + mediaType + ']' : ''));
+                queueBurstMessage(remoteJid, text || (hasMedia ? '[' + mediaType + ']' : ''), msgTsMs);
                 return;
               }
 
               const pendingBurstTexts = isBossNumber ? [] : takePendingBurst(remoteJid);
               waWebAutoReplyCooldown.set(remoteJid, Date.now());
+              if (msgId) markAutoReplyMsgProcessed(msgId, msgTsMs);
 
               // Download media buffer if audio, image, or document
               // (two attempts - media sent while the server slept needs a re-upload right after reconnect)
@@ -5663,7 +5817,9 @@ export async function initWaWeb(db = null) {
                 runCustomerAutoReply(remoteJid, effectiveText, {
                   mediaData, mediaType,
                   senderName: isGroup ? (msg.pushName || '') : '',
-                  rawText: text || mediaType
+                  rawText: text || mediaType,
+                  msgTsMs,
+                  msgId
                 });
               }, 100);
             } catch (e) {
@@ -5952,7 +6108,8 @@ export function getWaWebChats() {
       timestamp: c.timestamp || 0,   // STABLE: never Date.now() (that made rows jump on every sync)
       unreadCount: unreadCount,
       aiStatus: st.status,
-      aiSource: st.source
+      aiSource: st.source,
+      aiPaused: st.status !== 'active'
     };
   });
 
@@ -6214,12 +6371,34 @@ export async function sendHumanizedReply(to, text, opts = {}) {
   const parts = splitWhatsAppMessages(text, { maxMessages: 3, maxLen: 320 });
   let last = null;
   for (let i = 0; i < parts.length; i++) {
+    if (opts.enforceAiActive) {
+      if (!(waWebKnowledgeBase && waWebKnowledgeBase.autoReplyEnabled)) {
+        console.log('[WA-WEB AUTO-REPLY] ⏸️ Aborted send mid-reply — global auto-reply turned OFF (' + jid + ')');
+        break;
+      }
+      const gateNow = getContactAiState(jid);
+      if (gateNow.status !== 'active' && !(gateNow.source === 'default' && conditionalTaskAwaitingFor(jid))) {
+        console.log('[WA-WEB AUTO-REPLY] ⏸️ Aborted send mid-reply — AI is ' + gateNow.status.toUpperCase() + ' (' + gateNow.source + ') for ' + jid);
+        break;
+      }
+    }
     try { if (sock && waWebState.status === 'connected') await sock.sendPresenceUpdate('composing', jid); } catch (e) { /* presence optional */ }
     // Fast pacing: enough of a typing beat to look natural, no multi-second waits.
     const wait = (i === 0 && opts.initialDelay)
       ? (1000 + Math.floor(Math.random() * 1500))
       : Math.min(450, Math.max(80, Math.round(String(parts[i] || '').length * 2)));
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    if (opts.enforceAiActive) {
+      if (!(waWebKnowledgeBase && waWebKnowledgeBase.autoReplyEnabled)) {
+        console.log('[WA-WEB AUTO-REPLY] ⏸️ Aborted send after typing delay — global auto-reply turned OFF (' + jid + ')');
+        break;
+      }
+      const gateAfter = getContactAiState(jid);
+      if (gateAfter.status !== 'active' && !(gateAfter.source === 'default' && conditionalTaskAwaitingFor(jid))) {
+        console.log('[WA-WEB AUTO-REPLY] ⏸️ Aborted send after typing delay — AI is ' + gateAfter.status.toUpperCase() + ' (' + gateAfter.source + ') for ' + jid);
+        break;
+      }
+    }
     last = await sendWaWebMessage(jid, parts[i]);
     try { if (sock && waWebState.status === 'connected') await sock.sendPresenceUpdate('paused', jid); } catch (e) { /* presence optional */ }
   }
@@ -6287,6 +6466,20 @@ async function runCustomerAutoReply(remoteJid, incomingText, opts = {}) {
   const incoming = String(incomingText || '').trim();
   const mediaType = opts.mediaType || 'message';
   try {
+    // Re-check global & per-contact AI-Off gate right before generating
+    if (!(waWebKnowledgeBase && waWebKnowledgeBase.autoReplyEnabled)) {
+      console.log('[WA-WEB AUTO-REPLY] ⏸️ Skipped before generate — global auto-reply is OFF (' + remoteJid + ')');
+      return;
+    }
+    const gateBeforeGen = getContactAiState(remoteJid);
+    if (gateBeforeGen.status !== 'active' && !(gateBeforeGen.source === 'default' && conditionalTaskAwaitingFor(remoteJid))) {
+      console.log('[WA-WEB AUTO-REPLY] ⏸️ Skipped before generate — AI is ' + gateBeforeGen.status.toUpperCase() + ' (' + gateBeforeGen.source + ') for ' + remoteJid);
+      return;
+    }
+    if (opts.msgTsMs && (Date.now() - Number(opts.msgTsMs) > WA_MAX_REPLY_AGE_MINUTES * 60 * 1000)) {
+      console.log('[WA-WEB AUTO-REPLY] ⏭️ Skipped stale reply before generate (' + Math.round((Date.now() - Number(opts.msgTsMs)) / 60000) + 'm old) for ' + remoteJid);
+      return;
+    }
     // 🧠 CONTACT BRAIN: per-contact control before anything is generated or sent
     let brain = null;
     try { brain = await getBrainForReply(remoteJid, resolveContactName(remoteJid)); } catch (e) { /* non-fatal */ }
@@ -6392,9 +6585,20 @@ async function runCustomerAutoReply(remoteJid, incomingText, opts = {}) {
       console.log('[WA-WEB BRAIN] 📥 Draft saved for approval (' + remoteJid + ') - nothing sent');
       return;
     }
+    // Re-check global & per-contact AI-Off gate right before sending (in case it changed during generation)
+    if (!(waWebKnowledgeBase && waWebKnowledgeBase.autoReplyEnabled)) {
+      console.log('[WA-WEB AUTO-REPLY] ⏸️ Cancelled before send — global auto-reply is OFF (' + remoteJid + ')');
+      return;
+    }
+    const gateBeforeSend = getContactAiState(remoteJid);
+    if (gateBeforeSend.status !== 'active' && !(gateBeforeSend.source === 'default' && conditionalTaskAwaitingFor(remoteJid))) {
+      console.log('[WA-WEB AUTO-REPLY] ⏸️ Cancelled before send — AI is ' + gateBeforeSend.status.toUpperCase() + ' (' + gateBeforeSend.source + ') for ' + remoteJid);
+      return;
+    }
+    if (opts.msgId) markAutoReplyMsgProcessed(opts.msgId, opts.msgTsMs || Date.now());
     // Fast human pacing: 1–3 short messages, brief typing indicator, minimal pause.
     // brain.humanDelay adds a short (~1–2.5 s) first pause.
-    await sendHumanizedReply(remoteJid, finalReply, { initialDelay: !!(brain && brain.humanDelay) });
+    await sendHumanizedReply(remoteJid, finalReply, { initialDelay: !!(brain && brain.humanDelay), enforceAiActive: true });
     console.log('[WA-WEB AUTO-REPLY] 🟢 Successfully Auto-replied to ' + remoteJid + ': ' + finalReply);
 
     // 🏢 Office bookkeeping for the staff member who actually answered.
@@ -6709,10 +6913,15 @@ const AI_STATUSES = ['active', 'paused', 'off'];
 let aiContactStore = { status: {}, defaultMode: 'smart' };
 const aiKey = (s) => String(s || '').replace(/[^0-9A-Za-z-]/g, '_');
 
+let aiContactStoreUnsub = null;
+let retentionPruneTimer = null;
+let retentionPruneInFlight = false;
+
 async function restoreAiContactStatus(db) {
   if (!db) return;
   try {
-    const snap = await getDoc(doc(db, 'appData', 'waAiContacts'));
+    const ref = doc(db, 'appData', 'waAiContacts');
+    const snap = await getDoc(ref);
     if (snap.exists()) {
       const d = snap.data() || {};
       aiContactStore = {
@@ -6721,9 +6930,84 @@ async function restoreAiContactStatus(db) {
       };
     }
     console.log('[WA-AI] 🎚️ Contact AI status loaded (' + Object.keys(aiContactStore.status).length + ' explicit, default mode: ' + aiContactStore.defaultMode + ')');
+    // Live-sync AI On/Off changes across servers/processes so another node can never keep stale memory
+    if (aiContactStoreUnsub) { try { aiContactStoreUnsub(); } catch (e) {} }
+    aiContactStoreUnsub = onSnapshot(ref, (liveSnap) => {
+      if (!liveSnap.exists()) return;
+      const d = liveSnap.data() || {};
+      aiContactStore = {
+        status: (d.status && typeof d.status === 'object') ? d.status : {},
+        defaultMode: d.defaultMode === 'all_active' ? 'all_active' : 'smart'
+      };
+      console.log('[WA-AI] 🔄 Live-synced contact AI status (' + Object.keys(aiContactStore.status).length + ' explicit, default mode: ' + aiContactStore.defaultMode + ')');
+    }, (err) => {
+      console.warn('[WA-AI] Live sync listener error:', err && err.message ? err.message : err);
+    });
   } catch (e) {
     console.warn('[WA-AI] could not load contact AI status:', e.message);
   }
+}
+
+export async function pruneOldRawChatsEverywhere({ deleteFirestore = true } = {}) {
+  if (retentionPruneInFlight) return { ok: false, skipped: 'already_running' };
+  retentionPruneInFlight = true;
+  const cutoff = rawChatCutoffMs();
+  let prunedChats = 0;
+  let removedChats = 0;
+  let removedMessages = 0;
+  let deletedDocs = 0;
+  try {
+    // 1. Prune in-memory chats (never touches contactBrain, waAiContacts, or orders)
+    for (const [jid, chat] of Array.from(waWebState.chats.entries())) {
+      const removed = pruneChatMessagesToRetention(chat, cutoff);
+      if (removed > 0) {
+        prunedChats++;
+        removedMessages += removed;
+      }
+      const ts = Number(chat.timestamp || 0);
+      if ((!chat.messages || chat.messages.length === 0) && ts > 0 && ts < cutoff) {
+        waWebState.chats.delete(jid);
+        chatVaultSignatures.delete(jid);
+        for (const k of Array.from(rawMessagesMap.keys())) {
+          if (k.startsWith(jid + '_')) rawMessagesMap.delete(k);
+        }
+        removedChats++;
+      }
+    }
+
+    // 2. Delete old raw chat docs from Firestore waWebChatHistory in calm batches
+    if (deleteFirestore && globalDb) {
+      while (true) {
+        const oldSnap = await getDocs(
+          query(collection(globalDb, 'waWebChatHistory'), where('timestamp', '<', cutoff), limit(300))
+        );
+        if (oldSnap.empty) break;
+        const batch = writeBatch(globalDb);
+        oldSnap.forEach(docSnap => batch.delete(docSnap.ref));
+        await batch.commit();
+        deletedDocs += oldSnap.size;
+        if (oldSnap.size < 300) break;
+      }
+      await saveChatIndexToFirestore(Array.from(waWebState.chats.values()).filter(c => c.id), true);
+    }
+
+    console.log(`[WA-WEB RETENTION] 🧹 ${WA_RAW_CHAT_RETENTION_DAYS}d prune done: ${removedMessages} old msg(s) trimmed across ${prunedChats} chat(s), ${removedChats} expired chat(s) dropped from RAM, ${deletedDocs} old Firestore doc(s) deleted`);
+    return { ok: true, retentionDays: WA_RAW_CHAT_RETENTION_DAYS, prunedChats, removedChats, removedMessages, deletedDocs };
+  } catch (e) {
+    console.warn('[WA-WEB RETENTION] Prune error:', e.message);
+    return { ok: false, error: e.message, retentionDays: WA_RAW_CHAT_RETENTION_DAYS, prunedChats, removedChats, removedMessages, deletedDocs };
+  } finally {
+    retentionPruneInFlight = false;
+  }
+}
+
+function scheduleDailyRetentionPrune() {
+  if (retentionPruneTimer) return;
+  // Run once shortly after boot, then every 24h
+  setTimeout(() => { pruneOldRawChatsEverywhere({ deleteFirestore: true }).catch(() => {}); }, 30 * 1000);
+  retentionPruneTimer = setInterval(() => {
+    pruneOldRawChatsEverywhere({ deleteFirestore: true }).catch(() => {});
+  }, 24 * 60 * 60 * 1000);
 }
 
 function aiKeysForJid(jid) {
