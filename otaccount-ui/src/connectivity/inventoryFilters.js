@@ -233,7 +233,8 @@ export function buildInteractiveHtml({
 } = {}) {
   const rows = exportRows(products, siteBase);
   const totalQty = rows.reduce((sum, row) => sum + (Number(row.stock) || 0), 0);
-  const generated = new Date().toLocaleString();
+  const now = new Date();
+  const generated = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()} ${now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`;
   const searchable = (row) => {
     const normal = normaliseSearchText(`${row.name} ${row.sku || ""}`);
     const compact = normal.replace(/\s+/g, "");

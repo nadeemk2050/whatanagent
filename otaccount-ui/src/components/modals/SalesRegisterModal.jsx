@@ -10,6 +10,7 @@ import RowActionSheet from "../ui/RowActionSheet";
 import ShareInvoiceModal from "./ShareInvoiceModal";
 import DateFilterModal from "./DateFilterModal";
 import { matchesSearch } from "../../utils/searchMatch";
+import { formatDateDDMMYYYY } from "../../utils/dateFormat";
 
 export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onViewVoucher }) {
     const { salesVouchers, products, appId, dataScopeId, ownerId } = useData();
@@ -455,7 +456,7 @@ function ViewRow({ v, isDetailedView, products, onViewVoucher, onLongPress }) {
                 onClick={activate}
                 title="Tap to view · long press for edit / delete"
             >
-                <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal' }}>{v.date}</td>
+                <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal' }}>{formatDateDDMMYYYY(v.date)}</td>
                 <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal' }}>{v.buyerName}</td>
                 <td style={{ padding: '12px 15px', textAlign: 'right', fontWeight: isDetailedView ? 'bold' : 'normal' }}>
                     {v.items ? v.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0) : 0}

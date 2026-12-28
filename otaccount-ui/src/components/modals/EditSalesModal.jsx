@@ -122,13 +122,22 @@ export default function EditSalesModal({ isOpen, onClose, voucherToEdit, onAddNe
                 // Update voucher
                 const voucherRef = doc(db, `artifacts/${appId}/users/${targetScope}/salesVouchers`, voucherToEdit.id);
                 const currentEditCount = (voucherToEdit.editCount || 0) + 1;
+                const nowIso = new Date().toISOString();
 
                 transaction.update(voucherRef, {
                     date,
                     buyerName,
                     narration,
-                    items: items.map(({ productId, quantity }) => ({ productId, quantity: Number(quantity) })),
-                    timestamp: new Date().toISOString(),
+                    items: items.map(item => ({
+                        productId: item.productId,
+                        quantity: Number(item.quantity),
+                        ...(item.productName ? { productName: item.productName } : {}),
+                        ...(item.sku ? { sku: item.sku } : {}),
+                        ...(item.rate !== undefined && item.rate !== null && item.rate !== "" ? { rate: Number(item.rate) } : {}),
+                    })),
+                    createdAt: voucherToEdit.createdAt || voucherToEdit.savedOnDeviceAt || voucherToEdit.timestamp || nowIso,
+                    modifiedAt: nowIso,
+                    timestamp: nowIso,
                     // Audit fields
                     lastEditedBy: auditUserName,
                     editCount: currentEditCount,

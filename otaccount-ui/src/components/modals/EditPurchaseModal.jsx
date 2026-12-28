@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useData } from "../../context/DataContext";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
-import { doc, runTransaction } from "firebase/firestore";
+import { collection, doc, runTransaction } from "firebase/firestore";
 import { FaTrash, FaPlus, FaSave, FaCalendarAlt, FaHashtag, FaEdit } from "react-icons/fa";
 import { db } from "../../firebase";
 import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
@@ -116,6 +116,7 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                 // Update invoice
                 const invoiceRef = doc(db, `artifacts/${appId}/users/${targetScope}/purchaseInvoices`, invoiceToEdit.id);
                 const currentEditCount = (invoiceToEdit.editCount || 0) + 1;
+                const nowIso = new Date().toISOString();
 
                 transaction.update(invoiceRef, {
                     items: items.map(item => ({
@@ -124,6 +125,9 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                         // Keep any historical sell price already stored on this line; never set a new one.
                         ...(item.sellPrice !== "" && item.sellPrice !== undefined && item.sellPrice !== null
                             ? { sellPrice: Number(item.sellPrice) } : {}),
+                        ...(item.productName ? { productName: item.productName } : {}),
+                        ...(item.sku ? { sku: item.sku } : {}),
+                        ...(item.rate !== undefined && item.rate !== null && item.rate !== "" ? { rate: Number(item.rate) } : {}),
                     })),
                     date,
                     refNo,
@@ -131,7 +135,9 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                     lastEditedBy: auditUserName,
                     editCount: currentEditCount,
                     status: currentEditCount === 1 ? 'Edited' : `${ordinalSuffix(currentEditCount)} Time Edited`,
-                    timestamp: new Date().toISOString()
+                    createdAt: invoiceToEdit.createdAt || invoiceToEdit.savedOnDeviceAt || invoiceToEdit.timestamp || nowIso,
+                    modifiedAt: nowIso,
+                    timestamp: nowIso
                 });
             });
 
@@ -169,6 +175,23 @@ export default function EditPurchaseModal({ isOpen, onClose, invoiceToEdit, onAd
                         }
                     }
                     const invoiceRef = doc(db, `artifacts/${appId}/users/${targetScope}/purchaseInvoices`, invoiceToEdit.id);
+                    const auditUserName = (userProfile?.name && userProfile.name.trim() !== "")
+                        ? userProfile.name
+                        : (currentUser.displayName || currentUser.email);
+                    const deletedAt = new Date().toISOString();
+                    const deleteLogRef = doc(collection(db, `artifacts/${appId}/users/${targetScope}/voucherLogs`));
+                    transaction.set(deleteLogRef, {
+                        ...invoiceToEdit,
+                        originalId: invoiceToEdit.id,
+                        type: 'Purchase',
+                        action: 'deleted',
+                        status: 'Deleted',
+                        createdAt: invoiceToEdit.createdAt || invoiceToEdit.savedOnDeviceAt || invoiceToEdit.timestamp || null,
+                        modifiedAt: invoiceToEdit.modifiedAt || (invoiceToEdit.editCount > 0 ? invoiceToEdit.timestamp : null),
+                        deletedAt,
+                        deletedBy: auditUserName,
+                        timestamp: deletedAt,
+                    });
                     transaction.delete(invoiceRef);
                 });
                 const sync = await pushLocalProducts({

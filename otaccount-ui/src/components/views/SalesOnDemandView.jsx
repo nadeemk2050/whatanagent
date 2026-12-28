@@ -4,6 +4,7 @@ import { FaCalendarAlt, FaCheckSquare, FaRegSquare, FaArrowLeft, FaPlus, FaBoxes
 import DateFilterModal from "../modals/DateFilterModal";
 import { db } from "../../firebase";
 import { doc, updateDoc } from "firebase/firestore";
+import { formatDateDDMMYYYY } from "../../utils/dateFormat";
 
 const getQuantities = (order) => {
     let total = 0;
@@ -316,7 +317,7 @@ export default function SalesOnDemandView({ isActive, onOpenSalesOrder, onEditOr
                                                     <FaRegSquare color="#ddd" size={18} />
                                                 )}
                                             </td>
-                                            <td style={{ padding: '12px' }}>{new Date(order.date).toLocaleDateString()}</td>
+                                            <td style={{ padding: '12px' }}>{formatDateDDMMYYYY(order.date)}</td>
                                             <td style={{ padding: '12px' }}>{soNo}</td>
                                             <td style={{ padding: '12px' }}>{order.customerDetails?.name || order.customerId || 'Unknown'}</td>
                                             <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold' }}>{total}</td>

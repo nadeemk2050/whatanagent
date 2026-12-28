@@ -5,6 +5,7 @@ import {
 } from "react-icons/fa";
 import RowActionSheet from "../ui/RowActionSheet";
 import { matchesSearch } from "../../utils/searchMatch";
+import { formatDateDDMMYYYY } from "../../utils/dateFormat";
 
 const rowQty = (inv) => (inv.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 
@@ -184,7 +185,7 @@ function InvoiceRow({ inv, onView, onLongPress }) {
             onClick={activate}
             title="Tap to view · long press for actions"
         >
-            <td style={{ whiteSpace: 'nowrap' }}>{inv.date}</td>
+            <td style={{ whiteSpace: 'nowrap' }}>{formatDateDDMMYYYY(inv.date)}</td>
             <td className={inv.type === 'Purchase' ? 'purchase-text' : 'sales-text'}>{inv.type}</td>
             <td>{inv.refOrBuyer}</td>
             <td>{rowQty(inv)}</td>

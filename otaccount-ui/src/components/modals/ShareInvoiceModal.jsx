@@ -5,6 +5,7 @@ import { FaTimes, FaImage, FaLock, FaFilePdf, FaShareAlt, FaCheck } from "react-
 import { usePermissions } from "../../context/PermissionsContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
 import { invoiceImageSrc } from "../../connectivity/invoiceImages";
+import { formatDateDDMMYYYY } from "../../utils/dateFormat";
 
 function blobToDataUrl(blob) {
     return new Promise((resolve, reject) => {
@@ -95,7 +96,7 @@ export default function ShareInvoiceModal({ open, onClose, invoice, kind = 'sale
         doc.setFontSize(16);
         doc.text(`${label} — ${party}`, 14, 18);
         doc.setFontSize(10);
-        doc.text(`Date: ${invoice.date || '-'}`, 14, 26);
+        doc.text(`Date: ${formatDateDDMMYYYY(invoice.date, '-')}`, 14, 26);
         if (invoice.narration) {
             doc.text(String(invoice.narration).slice(0, 110), 14, 32);
         }
@@ -179,7 +180,7 @@ export default function ShareInvoiceModal({ open, onClose, invoice, kind = 'sale
                 <div className="share-head">
                     <div>
                         <strong>Share {kind === 'purchase' ? 'purchase' : 'sales'} voucher</strong>
-                        <span>{kind === 'purchase' ? (invoice.refNo || '-') : (invoice.buyerName || '-')} · {invoice.date || ''}</span>
+                        <span>{kind === 'purchase' ? (invoice.refNo || '-') : (invoice.buyerName || '-')} · {formatDateDDMMYYYY(invoice.date, '')}</span>
                     </div>
                     <button type="button" className="rpt-icon-btn" style={{ width: 32, height: 32, borderRadius: 9, boxShadow: 'none' }} onClick={onClose} aria-label="Close">
                         <FaTimes size={12} />

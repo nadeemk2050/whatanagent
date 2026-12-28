@@ -3,6 +3,7 @@ import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "../../firebase";
 import { useAuth } from "../../context/AuthContext";
 import { useMessageBox } from "../../context/MessageBoxContext";
+import { formatDateTimeDDMMYYYY } from "../../utils/dateFormat";
 import {
     ROLES,
     CAPABILITY_GROUPS,
@@ -286,7 +287,7 @@ export default function RolePowersModal({ isOpen, onClose }) {
                         <div className="rp-footnote">
                             A capability is added here once and shows up for every role. Changing how a feature
                             works does not need an entry — only a new feature (or a special extra ability) does.
-                            {updatedAt ? ` Last saved: ${new Date(updatedAt).toLocaleString()}.` : ""}
+                            {updatedAt ? ` Last saved: ${formatDateTimeDDMMYYYY(updatedAt)}.` : ""}
                         </div>
                     </div>
                 </div>

@@ -6,6 +6,7 @@ import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import SearchableSelect from "../SearchableSelect";
 import { FaArrowLeft, FaFilePdf, FaFileExcel, FaTimes, FaListUl, FaAlignLeft } from "react-icons/fa";
+import { formatDateDDMMYYYY } from "../../utils/dateFormat";
 
 export default function ProductLedgerModal({ isOpen, onClose, initialProductId, onViewTransaction }) {
     const { products, purchaseInvoices, salesVouchers } = useData();
@@ -107,7 +108,7 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
             bal += entry.balanceChange;
             const purQty = entry.type === 'Purchase' ? entry.quantity : '';
             const saleQty = entry.type === 'Sale' ? entry.quantity : '';
-            return [entry.date, entry.refNo, purQty, saleQty, bal, entry.party, entry.narration];
+            return [formatDateDDMMYYYY(entry.date), entry.refNo, purQty, saleQty, bal, entry.party, entry.narration];
         });
 
         autoTable(doc, {
@@ -133,7 +134,7 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                 bal += entry.balanceChange;
                 const purQty = entry.type === 'Purchase' ? entry.quantity : '';
                 const saleQty = entry.type === 'Sale' ? entry.quantity : '';
-                return [entry.date, entry.refNo, purQty, saleQty, bal, entry.party, entry.narration];
+                return [formatDateDDMMYYYY(entry.date), entry.refNo, purQty, saleQty, bal, entry.party, entry.narration];
             })
         ];
 
@@ -243,7 +244,7 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                                                 style={{ borderBottom: detailed ? 'none' : '1px solid #eee', cursor: 'pointer' }}
                                                 title="Click to view details"
                                             >
-                                                <td style={{ padding: '10px' }}>{entry.date}</td>
+                                                <td style={{ padding: '10px' }}>{formatDateDDMMYYYY(entry.date)}</td>
                                                 <td style={{ padding: '10px' }}>{entry.refNo}</td>
                                                 <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#b45309' }}>{entry.type === 'Purchase' ? entry.quantity : '-'}</td>
                                                 <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#047857' }}>{entry.type === 'Sale' ? entry.quantity : '-'}</td>

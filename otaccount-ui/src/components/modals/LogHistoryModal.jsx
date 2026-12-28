@@ -11,13 +11,14 @@ import {
 } from "react-icons/fa";
 import * as XLSX from "xlsx";
 import { matchesSearch } from "../../utils/searchMatch";
+import {
+    formatDateDDMMYYYY,
+    formatTimeShort,
+    formatDateTimeDDMMYYYY,
+    toISODateKey,
+} from "../../utils/dateFormat";
 import { invoiceImageSrc } from "../../connectivity/invoiceImages";
 import { removeOutboxEntry } from "../../connectivity/voucherOutbox";
-
-function safeDate(val) {
-    const d = new Date(val);
-    return Number.isNaN(d.getTime()) ? null : d;
-}
 
 function formatMoney(val) {
     const n = Number(val);
@@ -107,14 +108,16 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
         const qPurchase = query(collection(db, `artifacts/${appId}/users/${targetScope}/purchaseInvoices`));
         const qSales = query(collection(db, `artifacts/${appId}/users/${targetScope}/salesVouchers`));
         const qProductLogs = query(collection(db, `artifacts/${appId}/users/${targetScope}/productLogs`));
+        const qVoucherLogs = query(collection(db, `artifacts/${appId}/users/${targetScope}/voucherLogs`));
 
         let purchaseLogs = [];
         let salesLogs = [];
         let productLogs = [];
+        let deletedVoucherLogs = [];
 
         function mergeAndSet() {
-            const all = [...purchaseLogs, ...salesLogs, ...productLogs];
-            all.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+            const all = [...purchaseLogs, ...salesLogs, ...deletedVoucherLogs, ...productLogs];
+            all.sort((a, b) => new Date(b.timestamp || b.date || 0) - new Date(a.timestamp || a.date || 0));
             setLogs(all);
             setLoading(false);
         }
@@ -157,8 +160,30 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
             setLoading(false);
         });
 
-        // Catalogue activity (created / changed / deleted / imported) is appended to
-        // productLogs by the product screens, so it appears inline with the vouchers.
+        // Deleted vouchers snapshot log
+        const unsubVoucherLogs = onSnapshot(qVoucherLogs, (snapshot) => {
+            deletedVoucherLogs = snapshot.docs.map(docSnap => {
+                const data = docSnap.data();
+                const isPurchase = String(data.type || "").toLowerCase() === "purchase";
+                return {
+                    id: docSnap.id,
+                    ...data,
+                    type: isPurchase ? "Purchase" : "Sale",
+                    partyName: isPurchase ? (data.refNo || "N/A") : (data.buyerName || "N/A"),
+                    refNo: data.refNo || "-",
+                    totalQty: (data.items || []).reduce((sum, i) => sum + (Number(i.quantity) || 0), 0),
+                    status: data.status || "Deleted",
+                    createdBy: data.deletedBy || data.lastEditedBy || data.createdBy || "Unknown",
+                    syncState: "synced",
+                    isDeletedVoucher: true,
+                };
+            });
+            mergeAndSet();
+        }, (err) => {
+            console.error("Log history voucher log listener error:", err);
+        });
+
+        // Catalogue activity (created / changed / deleted / imported)
         const unsubProductLogs = onSnapshot(qProductLogs, (snapshot) => {
             productLogs = snapshot.docs.map(docSnap => {
                 const data = docSnap.data();
@@ -191,12 +216,12 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
         return () => {
             unsubPurchase();
             unsubSales();
+            unsubVoucherLogs();
             unsubProductLogs();
         };
     }, [isOpen, currentUser, appId, targetScope]);
 
-    // Merge server logs with any device-local unsynced vouchers from the outbox
-    // (avoiding duplicates if a server copy has already arrived).
+    // Merge server logs with any device-local unsynced vouchers from the outbox.
     const enrichedLogs = useMemo(() => {
         const serverIds = new Set(logs.map(l => l.id));
         const pendingRows = (pendingVouchers || [])
@@ -225,18 +250,51 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
             const resolvedItems = rawItems.map(item => resolveLineItem(item, productMap));
             const totalValue = resolvedItems.reduce((sum, it) => sum + (it.lineTotal ?? 0), 0);
             const hasAnyPrice = resolvedItems.some(it => it.lineTotal !== null);
-            const byUser = log.editCount > 0 ? (log.lastEditedBy || log.createdBy || "Unknown") : (log.createdBy || log.by || "Unknown");
+            const byUser = log.isDeletedVoucher
+                ? (log.deletedBy || log.lastEditedBy || log.createdBy || "Unknown")
+                : (log.editCount > 0 ? (log.lastEditedBy || log.createdBy || "Unknown") : (log.createdBy || log.by || "Unknown"));
             const baseStatus = log.status || (log.editCount > 0 ? "Edited" : "Created");
-            const displayDate = safeDate(log.date);
-            const displayTime = safeDate(log.timestamp);
+
+            // Derive the 4 voucher date fields cleanly
+            const vchrDateRaw = log.date || null;
+            const createdRaw = log.createdAt
+                || log.savedOnDeviceAt
+                || (log.isProductLog && baseStatus === "Created" ? log.timestamp : null)
+                || (!log.isProductLog && !(log.editCount > 0) && !log.isDeletedVoucher ? log.timestamp : null);
+            const modifiedRaw = log.modifiedAt
+                || log.lastEditedAt
+                || (log.isProductLog && (baseStatus === "Updated" || baseStatus === "Imported") ? log.timestamp : null)
+                || (!log.isProductLog && log.editCount > 0 ? log.timestamp : null);
+            const deletedRaw = log.deletedAt
+                || (baseStatus === "Deleted" ? log.timestamp : null);
+
+            const vchrDateStr = formatDateDDMMYYYY(vchrDateRaw, "—");
+            const vchrCreatedDateStr = formatDateDDMMYYYY(createdRaw, "—");
+            const vchrCreatedTimeStr = formatTimeShort(createdRaw, "");
+            const vchrModifiedDateStr = formatDateDDMMYYYY(modifiedRaw, "—");
+            const vchrModifiedTimeStr = formatTimeShort(modifiedRaw, "");
+            const vchrDeletedDateStr = formatDateDDMMYYYY(deletedRaw, "—");
+            const vchrDeletedTimeStr = formatTimeShort(deletedRaw, "");
+
             return {
                 ...log,
                 resolvedItems,
                 totalValue: hasAnyPrice ? totalValue : null,
                 byUser,
                 baseStatus,
-                displayDateStr: displayDate ? displayDate.toLocaleDateString() : String(log.date || ""),
-                displayTimeStr: displayTime ? displayTime.toLocaleTimeString() : "",
+                vchrDateRaw,
+                createdRaw,
+                modifiedRaw,
+                deletedRaw,
+                vchrDateStr,
+                vchrCreatedDateStr,
+                vchrCreatedTimeStr,
+                vchrModifiedDateStr,
+                vchrModifiedTimeStr,
+                vchrDeletedDateStr,
+                vchrDeletedTimeStr,
+                displayDateStr: vchrDateStr,
+                displayTimeStr: formatTimeShort(log.timestamp, ""),
             };
         });
     }, [logs, pendingVouchers, productMap]);
@@ -247,6 +305,7 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
             if (log.byUser) users.add(log.byUser);
             if (log.createdBy) users.add(log.createdBy);
             if (log.lastEditedBy) users.add(log.lastEditedBy);
+            if (log.deletedBy) users.add(log.deletedBy);
         }
         return [...users].filter(Boolean).sort((a, b) => a.localeCompare(b));
     }, [enrichedLogs]);
@@ -274,12 +333,15 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                 }
             }
             if (byFilter !== "all") {
-                const matchUser = log.byUser === byFilter || log.createdBy === byFilter || log.lastEditedBy === byFilter;
+                const matchUser =
+                    log.byUser === byFilter ||
+                    log.createdBy === byFilter ||
+                    log.lastEditedBy === byFilter ||
+                    log.deletedBy === byFilter;
                 if (!matchUser) return false;
             }
             if (dateFrom || dateTo) {
-                const d = safeDate(log.date || log.timestamp);
-                const isoDay = d ? d.toISOString().slice(0, 10) : String(log.date || "").slice(0, 10);
+                const isoDay = toISODateKey(log.date || log.timestamp);
                 if (dateFrom && isoDay < dateFrom) return false;
                 if (dateTo && isoDay > dateTo) return false;
             }
@@ -291,9 +353,11 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                 log.buyerName,
                 log.refNo,
                 log.id,
+                log.originalId,
                 log.clientOutboxId,
                 log.createdBy,
                 log.lastEditedBy,
+                log.deletedBy,
                 log.by,
                 log.byUser,
                 log.narration,
@@ -304,13 +368,18 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                 log.syncState === "pending" ? "pending sync on device unsynced" : "",
                 log.syncState === "error" ? "sync error failed retry" : "",
                 log.date,
-                log.displayDateStr,
+                log.vchrDateStr,
+                log.vchrCreatedDateStr,
+                log.vchrCreatedTimeStr,
+                log.vchrModifiedDateStr,
+                log.vchrModifiedTimeStr,
+                log.vchrDeletedDateStr,
+                log.vchrDeletedTimeStr,
                 log.displayTimeStr,
                 log.totalQty,
                 log.totalValue !== null ? formatMoney(log.totalValue) : "",
                 log.totalValue !== null ? String(log.totalValue) : "",
                 Array.isArray(log.fields) ? log.fields : [],
-                // Search INSIDE every line item: product name, SKU, barcode, rate, price, qty, vendor, tags
                 ...log.resolvedItems.flatMap(it => [
                     it.resolvedName,
                     it.resolvedSku,
@@ -351,8 +420,10 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
 
     function handleExportExcel() {
         const dataForExport = filteredLogs.map(log => ({
-            Date: log.displayDateStr,
-            Time: log.displayTimeStr,
+            "Vchr Date": log.vchrDateStr,
+            "Vchr Created Date": log.createdRaw ? formatDateTimeDDMMYYYY(log.createdRaw) : "—",
+            "Vchr Modified Date": log.modifiedRaw ? formatDateTimeDDMMYYYY(log.modifiedRaw) : "—",
+            "Vchr Deleted Date": log.deletedRaw ? formatDateTimeDDMMYYYY(log.deletedRaw) : "—",
             "Voucher Type": log.type,
             "Customer/Supplier": log.partyName,
             "Ref No.": log.refNo || "-",
@@ -416,7 +487,7 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                             <FaSearch size={13} color="#94a3b8" />
                             <input
                                 type="text"
-                                placeholder="Search product, rate, buyer, ref, user..."
+                                placeholder="Search product, rate, DD/MM/YYYY, user..."
                                 value={searchTerm}
                                 onChange={e => setSearchTerm(e.target.value)}
                                 autoFocus
@@ -542,26 +613,29 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
 
             <div className="rpt-body">
                 <div className="rpt-scroll">
-                    <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "900px" }}>
+                    <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "1180px" }}>
                         <thead style={{ position: "sticky", top: 0, backgroundColor: "#f8f9fa", zIndex: 1 }}>
-                            <tr style={{ color: "#555", fontSize: "0.85em", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-                                <th style={{ padding: "15px", textAlign: "left", borderBottom: "2px solid #eee" }}>Date / Time</th>
-                                <th style={{ padding: "15px", textAlign: "left", borderBottom: "2px solid #eee" }}>Voucher Type</th>
-                                <th style={{ padding: "15px", textAlign: "left", borderBottom: "2px solid #eee" }}>Customer / Supplier Name</th>
-                                <th style={{ padding: "15px", textAlign: "left", borderBottom: "2px solid #eee" }}>Ref No.</th>
-                                <th style={{ padding: "15px", textAlign: "right", borderBottom: "2px solid #eee" }}>Qtty</th>
-                                <th style={{ padding: "15px", textAlign: "center", borderBottom: "2px solid #eee" }}>Status</th>
-                                <th style={{ padding: "15px", textAlign: "left", borderBottom: "2px solid #eee" }}>By Whom?</th>
+                            <tr style={{ color: "#555", fontSize: "0.82em", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Vchr Date</th>
+                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Created Date</th>
+                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Modified Date</th>
+                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Deleted Date</th>
+                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Voucher Type</th>
+                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee" }}>Customer / Supplier Name</th>
+                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>Ref No.</th>
+                                <th style={{ padding: "14px 12px", textAlign: "right", borderBottom: "2px solid #eee" }}>Qtty</th>
+                                <th style={{ padding: "14px 12px", textAlign: "center", borderBottom: "2px solid #eee" }}>Status</th>
+                                <th style={{ padding: "14px 12px", textAlign: "left", borderBottom: "2px solid #eee", whiteSpace: "nowrap" }}>By Whom?</th>
                             </tr>
                         </thead>
                         <tbody>
                             {loading ? (
                                 <tr>
-                                    <td colSpan="7" style={{ textAlign: "center", padding: "30px", color: "#888" }}>Loading history...</td>
+                                    <td colSpan="10" style={{ textAlign: "center", padding: "30px", color: "#888" }}>Loading history...</td>
                                 </tr>
                             ) : filteredLogs.length === 0 ? (
                                 <tr>
-                                    <td colSpan="7" style={{ textAlign: "center", padding: "30px", color: "#888" }}>
+                                    <td colSpan="10" style={{ textAlign: "center", padding: "30px", color: "#888" }}>
                                         No logs found{searchTerm.trim() ? ` for “${searchTerm.trim()}”` : ""}.
                                     </td>
                                 </tr>
@@ -588,13 +662,24 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                     }
                                                 }}
                                                 title="Click to view full transaction details"
-                                                style={{ borderBottom: detailed ? "none" : "1px solid #eee", fontSize: "0.9em" }}
+                                                style={{ borderBottom: detailed ? "none" : "1px solid #eee", fontSize: "0.88em" }}
                                             >
-                                                <td style={{ padding: "12px 15px" }}>
-                                                    <div style={{ fontWeight: "bold" }}>{log.displayDateStr}</div>
-                                                    <div style={{ fontSize: "0.85em", color: "#888" }}>{log.displayTimeStr}</div>
+                                                <td style={{ padding: "12px", whiteSpace: "nowrap" }}>
+                                                    <div style={{ fontWeight: "bold", color: "#0f172a" }}>{log.vchrDateStr}</div>
                                                 </td>
-                                                <td style={{ padding: "12px 15px" }}>
+                                                <td style={{ padding: "12px", whiteSpace: "nowrap" }}>
+                                                    <div style={{ fontWeight: log.createdRaw ? 600 : 400, color: log.createdRaw ? "#1e293b" : "#94a3b8" }}>{log.vchrCreatedDateStr}</div>
+                                                    {log.vchrCreatedTimeStr && <div style={{ fontSize: "0.8em", color: "#888" }}>{log.vchrCreatedTimeStr}</div>}
+                                                </td>
+                                                <td style={{ padding: "12px", whiteSpace: "nowrap" }}>
+                                                    <div style={{ fontWeight: log.modifiedRaw ? 600 : 400, color: log.modifiedRaw ? "#b45309" : "#94a3b8" }}>{log.vchrModifiedDateStr}</div>
+                                                    {log.vchrModifiedTimeStr && <div style={{ fontSize: "0.8em", color: "#888" }}>{log.vchrModifiedTimeStr}</div>}
+                                                </td>
+                                                <td style={{ padding: "12px", whiteSpace: "nowrap" }}>
+                                                    <div style={{ fontWeight: log.deletedRaw ? 600 : 400, color: log.deletedRaw ? "#b91c1c" : "#94a3b8" }}>{log.vchrDeletedDateStr}</div>
+                                                    {log.vchrDeletedTimeStr && <div style={{ fontSize: "0.8em", color: "#b91c1c" }}>{log.vchrDeletedTimeStr}</div>}
+                                                </td>
+                                                <td style={{ padding: "12px" }}>
                                                     <span style={{
                                                         padding: "4px 8px",
                                                         borderRadius: "4px",
@@ -602,11 +687,12 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                         color: typeIsPurchase ? "#1976d2" : typeIsProduct ? (isDeleted ? "#c62828" : "#6a1b9a") : "#2e7d32",
                                                         fontWeight: "bold",
                                                         fontSize: "0.85em",
+                                                        whiteSpace: "nowrap",
                                                     }}>
                                                         {log.type}
                                                     </span>
                                                 </td>
-                                                <td style={{ padding: "12px 15px", fontWeight: "500" }}>
+                                                <td style={{ padding: "12px", fontWeight: "500" }}>
                                                     <div>{log.partyName}</div>
                                                     {!detailed && !typeIsProduct && log.resolvedItems.length > 0 && (
                                                         <div className="log-item-hint">
@@ -620,8 +706,8 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                         </div>
                                                     )}
                                                 </td>
-                                                <td style={{ padding: "12px 15px", color: "#555" }}>{log.refNo || "-"}</td>
-                                                <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "bold" }}>
+                                                <td style={{ padding: "12px", color: "#555" }}>{log.refNo || "-"}</td>
+                                                <td style={{ padding: "12px", textAlign: "right", fontWeight: "bold" }}>
                                                     <div>{log.totalQty}</div>
                                                     {!detailed && log.totalValue !== null && (
                                                         <div style={{ fontSize: "0.75em", color: "#64748b", fontWeight: 500 }}>
@@ -629,7 +715,7 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                         </div>
                                                     )}
                                                 </td>
-                                                <td style={{ padding: "12px 15px", textAlign: "center" }}>
+                                                <td style={{ padding: "12px", textAlign: "center" }}>
                                                     <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
                                                         <span style={{
                                                             padding: "4px 10px",
@@ -654,7 +740,7 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                         )}
                                                     </div>
                                                 </td>
-                                                <td style={{ padding: "12px 15px", color: "#444" }}>
+                                                <td style={{ padding: "12px", color: "#444", whiteSpace: "nowrap" }}>
                                                     {log.byUser}
                                                 </td>
                                             </tr>
@@ -664,7 +750,7 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                     className="ledger-detail-row log-detail-inline-row"
                                                     onClick={() => setSelectedLog(log)}
                                                 >
-                                                    <td colSpan="7">
+                                                    <td colSpan="10">
                                                         {!typeIsProduct && log.resolvedItems.length > 0 && (
                                                             <div className="log-detail-items-wrap">
                                                                 <table className="log-detail-mini-table">
@@ -700,6 +786,26 @@ export default function LogHistoryModal({ isOpen, onClose, onViewTransaction }) 
                                                         )}
 
                                                         <div className="log-detail-meta-strip">
+                                                            <span>
+                                                                <span className="ledger-detail-label">Vchr Date</span>
+                                                                {log.vchrDateStr}
+                                                            </span>
+                                                            <span>
+                                                                <span className="ledger-detail-label">Created</span>
+                                                                {log.createdRaw ? formatDateTimeDDMMYYYY(log.createdRaw) : "—"}
+                                                            </span>
+                                                            {log.modifiedRaw && (
+                                                                <span>
+                                                                    <span className="ledger-detail-label">Modified</span>
+                                                                    {formatDateTimeDDMMYYYY(log.modifiedRaw)}
+                                                                </span>
+                                                            )}
+                                                            {log.deletedRaw && (
+                                                                <span style={{ color: "#b91c1c" }}>
+                                                                    <span className="ledger-detail-label" style={{ background: "#fee2e2", color: "#b91c1c" }}>Deleted</span>
+                                                                    {formatDateTimeDDMMYYYY(log.deletedRaw)}
+                                                                </span>
+                                                            )}
                                                             {log.narration && (
                                                                 <span>
                                                                     <span className="ledger-detail-label">Note</span>
@@ -810,7 +916,7 @@ function TransactionDetailOverlay({ log, onClose, onOpenVoucher, onRetrySync, on
                         </div>
                         <h3 className="log-modal-title">{log.partyName}</h3>
                         <p className="log-modal-sub">
-                            {log.displayDateStr} {log.displayTimeStr ? `· ${log.displayTimeStr}` : ""}
+                            Voucher Date: <strong>{log.vchrDateStr}</strong>
                         </p>
                     </div>
                     <button type="button" className="rpt-icon-btn" onClick={onClose} aria-label="Close detail view" title="Close">
@@ -820,6 +926,26 @@ function TransactionDetailOverlay({ log, onClose, onOpenVoucher, onRetrySync, on
 
                 <div className="log-modal-body">
                     <div className="log-meta-grid">
+                        <div className="log-meta-box">
+                            <span className="log-meta-label">Vchr Date</span>
+                            <span className="log-meta-value">{log.vchrDateStr}</span>
+                        </div>
+                        <div className="log-meta-box">
+                            <span className="log-meta-label">Vchr Created Date</span>
+                            <span className="log-meta-value">{log.createdRaw ? formatDateTimeDDMMYYYY(log.createdRaw) : "—"}</span>
+                        </div>
+                        <div className="log-meta-box">
+                            <span className="log-meta-label">Vchr Modified Date</span>
+                            <span className="log-meta-value" style={{ color: log.modifiedRaw ? "#b45309" : "#94a3b8" }}>
+                                {log.modifiedRaw ? formatDateTimeDDMMYYYY(log.modifiedRaw) : "—"}
+                            </span>
+                        </div>
+                        <div className="log-meta-box">
+                            <span className="log-meta-label">Vchr Deleted Date</span>
+                            <span className="log-meta-value" style={{ color: log.deletedRaw ? "#b91c1c" : "#94a3b8" }}>
+                                {log.deletedRaw ? formatDateTimeDDMMYYYY(log.deletedRaw) : "—"}
+                            </span>
+                        </div>
                         <div className="log-meta-box">
                             <span className="log-meta-label">{isPurchase ? "Reference No." : isProduct ? "Product ID" : "Buyer / Party"}</span>
                             <span className="log-meta-value">{isPurchase ? (log.refNo || "-") : isProduct ? (log.productId || "-") : log.partyName}</span>
@@ -833,7 +959,7 @@ function TransactionDetailOverlay({ log, onClose, onOpenVoucher, onRetrySync, on
                             <span className="log-meta-value">{log.createdBy || log.by || "Unknown"}</span>
                         </div>
                         <div className="log-meta-box">
-                            <span className="log-meta-label">{log.editCount > 0 ? `Last Edited By (${log.editCount}x)` : "Added / Updated By"}</span>
+                            <span className="log-meta-label">{log.isDeletedVoucher ? "Deleted By" : log.editCount > 0 ? `Last Edited By (${log.editCount}x)` : "Added / Updated By"}</span>
                             <span className="log-meta-value">{log.byUser}</span>
                         </div>
                         <div className="log-meta-box">
@@ -968,7 +1094,7 @@ function TransactionDetailOverlay({ log, onClose, onOpenVoucher, onRetrySync, on
                             </button>
                         </>
                     )}
-                    {!log.isOutboxOnly && !isProduct && (
+                    {!log.isOutboxOnly && !log.isDeletedVoucher && !isProduct && (
                         <button
                             type="button"
                             className="btn btn-primary"

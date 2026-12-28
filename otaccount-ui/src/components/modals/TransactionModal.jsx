@@ -149,6 +149,7 @@ export default function TransactionModal({ isOpen, onClose, type, onAddNewProduc
             narration,
             items: itemSnapshots,
             timestamp: nowIso,
+            createdAt: nowIso,
             savedOnDeviceAt: nowIso,
             // Audit fields
             createdBy: auditUserName,

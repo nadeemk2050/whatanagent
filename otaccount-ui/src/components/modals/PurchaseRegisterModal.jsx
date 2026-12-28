@@ -9,6 +9,7 @@ import { pushLocalProducts, syncNote } from "../../connectivity/syncToWebsite";
 import RowActionSheet from "../ui/RowActionSheet";
 import ShareInvoiceModal from "./ShareInvoiceModal";
 import { matchesSearch } from "../../utils/searchMatch";
+import { formatDateDDMMYYYY } from "../../utils/dateFormat";
 
 export default function PurchaseRegisterModal({ isOpen, onClose, onEditInvoice, onViewInvoice }) {
     const { purchaseInvoices, products, appId, dataScopeId, ownerId } = useData();
@@ -425,7 +426,7 @@ function ViewRow({ inv, isDetailedView, products, onViewInvoice, onLongPress }) 
                 onClick={activate}
                 title="Tap to view · long press for edit / delete"
             >
-                <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal' }}>{inv.date}</td>
+                <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal' }}>{formatDateDDMMYYYY(inv.date)}</td>
                 <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal' }}>{inv.refNo}</td>
                 <td style={{ padding: '12px 15px', textAlign: 'right', fontWeight: isDetailedView ? 'bold' : 'normal' }}>
                     {inv.items ? inv.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0) : 0}
