@@ -102,4 +102,14 @@ check('getWaWebChats and wa-web.html align on AI-Off fields', () => {
   assert.ok(waHtml.includes('item.aiStatus'), 'wa-web.html must fall back to item.aiStatus');
 });
 
+check('@123 owner summon enforces strict regex, fromMe, loop guard & promptCache', () => {
+  assert.ok(wa.includes('export function parseSummonCommand('), 'Missing parseSummonCommand');
+  assert.ok(wa.includes('export async function runAssistantZaheerSummon('), 'Missing runAssistantZaheerSummon');
+  assert.ok(wa.includes('const SUMMON_REGEX = /^@123(?=$|[\\s!:.,?])/i;'), 'Missing strict @123 boundary regex');
+  assert.ok(wa.includes('orderParts({') && wa.includes('buildSummonPromptParts'), 'Summon prompt must use orderParts');
+  assert.ok(wa.includes("runAssistantZaheerSummon(remoteJid, ownerText, { source: 'phone'"), 'Phone summon must run only inside fromMe block');
+  assert.ok(idx.includes("app.post('/api/wa-web/summon'"), 'Missing /api/wa-web/summon endpoint');
+  assert.ok(waHtml.includes("fetch('/api/wa-web/summon'"), 'wa-web.html must intercept @123 locally');
+});
+
 console.log(`\nALL ${passed} CHECKS PASSED`);

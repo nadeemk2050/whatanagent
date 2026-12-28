@@ -1016,8 +1016,68 @@
       btn.disabled = true;
       input.value = '';
 
-      // Optimistic bubble
       const box = $('messagesBox');
+
+      // 🔒 Intercept @123 summon locally BEFORE it ever touches WhatsApp:
+      //   @123 <q>        -> 100% hidden private AI answer (never sent to chat/group)
+      //   @123 draft: <q> -> 100% hidden draft placed into composer for approval
+      //   @123 stop       -> stops summon mode locally
+      //   @123! <q>       -> posts "Assistant Zaheer: ..." publicly in the chat/group
+      if (/^@123(?=$|[\s!:.,?])/i.test(text)) {
+        const isPublic = /^@123!/i.test(text);
+        const div = document.createElement('div');
+        div.className = 'wa-msg out';
+        if (!isPublic) {
+          div.style.background = '#2b2440';
+          div.style.border = '1px solid #6d5cae';
+        }
+        div.innerHTML =
+          '<div style="font-size:10px;opacity:0.85;margin-bottom:3px;font-weight:700;">' +
+          (isPublic ? '📢 @123 Public Summon' : '🔒 Private @123 · Only you see this') +
+          '</div><span>' + esc(text) + '</span>' +
+          '<span class="wa-msg-meta">' + esc(fmtTime(Date.now())) + ' <span class="ticks">⏳</span></span>';
+        box.appendChild(div);
+        box.scrollTop = box.scrollHeight;
+        try {
+          const res = await fetch('/api/wa-web/summon', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ jid: currentJid, text })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || 'Summon failed');
+          const ticks = div.querySelector('.ticks');
+          if (ticks) ticks.textContent = '✓';
+          if (data.mode === 'draft') {
+            input.value = data.reply || '';
+            toast('Draft ready in input box (not sent)');
+          } else if (data.mode === 'stop') {
+            toast('Assistant Zaheer stopped');
+          } else if (data.mode === 'private') {
+            const ans = document.createElement('div');
+            ans.className = 'wa-msg in';
+            ans.style.background = '#1e293b';
+            ans.style.border = '1px solid #475569';
+            ans.innerHTML =
+              '<div style="font-size:10px;color:#c4b5fd;margin-bottom:3px;font-weight:700;">🔒 Assistant Zaheer (Private · Hidden from chat)</div>' +
+              '<span style="white-space:pre-wrap;">' + esc(data.reply || '') + '</span>' +
+              '<span class="wa-msg-meta">' + esc(fmtTime(Date.now())) + '</span>';
+            box.appendChild(ans);
+            box.scrollTop = box.scrollHeight;
+          } else {
+            toast('Posted Assistant Zaheer reply');
+          }
+        } catch (e) {
+          toast('@123 failed: ' + e.message);
+          div.style.opacity = '0.5';
+        } finally {
+          btn.disabled = false;
+          input.focus();
+        }
+        return;
+      }
+
+      // Optimistic bubble
       const div = document.createElement('div');
       div.className = 'wa-msg out';
       div.innerHTML = '<span>' + esc(text) + '</span><span class="wa-msg-meta">' + esc(fmtTime(Date.now())) + ' <span class="ticks">✓</span></span>';

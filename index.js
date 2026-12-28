@@ -944,6 +944,20 @@ app.post('/api/wa-web/retention/prune', async (req, res) => {
   }
 });
 
+// Private owner-only @123 summon (never sends private questions/answers to WhatsApp)
+app.post('/api/wa-web/summon', async (req, res) => {
+  try {
+    const { jid, text } = req.body || {};
+    if (!jid || !text) return res.status(400).json({ error: 'Missing jid or text' });
+    const wa = await import('./waWebClient.js');
+    const result = await wa.runAssistantZaheerSummon(jid, text, { source: 'web' });
+    res.status(result.ok ? 200 : 400).json(result);
+  } catch (err) {
+    console.error('[API] Error running @123 summon:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // --- "Manage all contacts & groups": AI status, handler and data deletion per chat ---
 let managerBrainCache = { at: 0, map: null };
 async function managerHandlers(force) {
