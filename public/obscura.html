@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Obscura — Control Centre</title>
+<style>
+  :root{
+    --bg:#f4f7f9; --card:#fff; --border:#e3e8ee; --text:#111827; --muted:#6b7280;
+    --primary:#0f766e; --primary-soft:rgba(15,118,110,.09); --accent:#0284c7;
+    --green:#047857; --amber:#b45309; --red:#dc2626; --purple:#6d28d9;
+    --shadow:0 1px 3px rgba(16,24,40,.06),0 1px 2px rgba(16,24,40,.04);
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    font-size:14px; line-height:1.45;
+  }
+  a{color:var(--primary);text-decoration:none}
+  header.top{
+    position:sticky;top:0;z-index:40;background:rgba(255,255,255,.94);
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--border);
+  }
+  .top-inner{max-width:1440px;margin:0 auto;padding:12px 20px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .back{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid var(--border);border-radius:999px;background:#fff;color:var(--text);font-size:12px;font-weight:600;box-shadow:var(--shadow)}
+  .back:hover{background:#f8fafc}
+  h1{font-size:19px;margin:0}
+  .sub{font-size:12px;color:var(--muted)}
+  .spacer{flex:1}
+  .pill{font-size:10.5px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;padding:3px 9px;border-radius:999px;background:var(--primary-soft);color:var(--primary);white-space:nowrap}
+  .pill.gray{background:#f1f5f9;color:#475569}
+  .pill.amber{background:rgba(180,83,9,.12);color:var(--amber)}
+  .pill.red{background:rgba(220,38,38,.10);color:var(--red)}
+  .pill.green{background:rgba(4,120,87,.12);color:var(--green)}
+  .pill.blue{background:rgba(2,132,199,.12);color:var(--accent)}
+  main{max-width:1440px;margin:0 auto;padding:20px 20px 80px}
+
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+  .stat{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow)}
+  .stat .label{font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);letter-spacing:.4px}
+  .stat .val{font-size:22px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
+  .stat .hint{font-size:11.5px;color:var(--muted);margin-top:2px}
+
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  .tab{padding:8px 14px;border-radius:999px;border:1px solid var(--border);background:#fff;font-size:12.5px;font-weight:650;cursor:pointer}
+  .tab.active{background:var(--primary);border-color:var(--primary);color:#fff}
+
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+  .btn{
+    appearance:none;border:1px solid var(--border);background:#fff;color:var(--text);
+    font:inherit;font-size:12.5px;font-weight:650;padding:8px 13px;border-radius:10px;cursor:pointer;
+    display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
+  }
+  .btn:hover{background:#f8fafc;border-color:#cbd5e1}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+  .btn.primary:hover{filter:brightness(1.06)}
+  .btn.danger{background:#fef2f2;border-color:#fecaca;color:var(--red)}
+  .btn.ok{background:#ecfdf5;border-color:#a7f3d0;color:var(--green)}
+  .btn.sm{padding:5px 10px;font-size:11.5px;border-radius:8px}
+  .btn:disabled{opacity:.55;cursor:not-allowed}
+
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px;box-shadow:var(--shadow);margin-bottom:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+  .item-card{background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow);display:flex;flex-direction:column}
+  .item-media{height:210px;background:#f8fafc;display:grid;place-items:center;border-bottom:1px solid var(--border);position:relative;overflow:hidden}
+  .item-media img{width:100%;height:100%;object-fit:contain;background:#fff}
+  .item-media .badge{position:absolute;top:8px;left:8px}
+  .item-media .tier{position:absolute;top:8px;right:8px}
+  .item-body{padding:12px 14px;display:flex;flex-direction:column;gap:6px;flex:1}
+  .item-title{font-weight:700;font-size:13.5px;line-height:1.3}
+  .item-meta{font-size:11.5px;color:var(--muted)}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+  .item-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:8px;border-top:1px solid #f1f5f9}
+  .warn{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:8px;padding:6px 8px;font-size:11.5px}
+  .err{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:6px 8px;font-size:11.5px}
+
+  .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+  .field{display:flex;flex-direction:column;gap:4px}
+  .field label{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase}
+  .field input,.field select{border:1px solid var(--border);border-radius:9px;padding:8px 10px;font:inherit;font-size:13px;background:#fff}
+
+  .empty{padding:40px 20px;text-align:center;color:var(--muted)}
+  .toast{position:fixed;bottom:18px;right:18px;background:#111827;color:#fff;padding:10px 14px;border-radius:10px;font-size:12.5px;box-shadow:0 8px 24px rgba(0,0,0,.22);z-index:99;display:none}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <a class="back" href="/admin.html">← Admin</a>
+    <a class="back" href="/databases#/cosmetics">🗄️ Databases</a>
+    <div>
+      <h1>🕷️ Obscura Control Centre</h1>
+      <div class="sub">Shared low-RAM fetch engine for Cosmetics Images (Phase 1), Competitor Watch &amp; Vessel Tracking</div>
+    </div>
+    <div class="spacer"></div>
+    <span class="pill" id="engineBadge">Idle</span>
+    <span class="pill gray" id="cdpBadge">Tier 0 HTTP</span>
+  </div>
+</header>
+
+<main>
+  <section class="stats" id="statsBar">
+    <div class="stat"><div class="label">RAM Used / Cap</div><div class="val" id="stRam">—</div><div class="hint" id="stPeak">Peak: —</div></div>
+    <div class="stat"><div class="label">Active Sessions</div><div class="val" id="stActive">0 / 2</div><div class="hint">On-demand worker</div></div>
+    <div class="stat"><div class="label">Needed</div><div class="val" id="stNeeded">0</div><div class="hint">Waiting in queue</div></div>
+    <div class="stat"><div class="label">Pending Approval</div><div class="val" id="stPending">0</div><div class="hint">Review before live use</div></div>
+    <div class="stat"><div class="label">Approved</div><div class="val" id="stApproved">0</div><div class="hint">Ready for database</div></div>
+    <div class="stat"><div class="label">Dup Skipped / Manual</div><div class="val" id="stSkipFail">0 / 0</div><div class="hint">Zero retry loops</div></div>
+  </section>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="cosmetics" onclick="switchTab('cosmetics')">🧴 Cosmetics Images</button>
+    <button class="tab" data-tab="manual" onclick="switchTab('manual')">⚠️ Manual / Failed</button>
+    <button class="tab" data-tab="settings" onclick="switchTab('settings')">⚙️ Limits &amp; Engine</button>
+    <button class="tab" data-tab="roadmap" onclick="switchTab('roadmap')">🗺️ Phase 2 &amp; 3</button>
+  </div>
+
+  <!-- COSMETICS IMAGES -->
+  <section id="tab-cosmetics">
+    <div class="toolbar">
+      <button class="btn primary" id="btnRun" onclick="runQueue()">▶ Run Queue</button>
+      <button class="btn danger" id="btnStop" onclick="stopQueue()" style="display:none">■ Stop</button>
+      <button class="btn" onclick="seedMissing10()">＋ Seed 10 In-Stock Products</button>
+      <button class="btn" onclick="toggleAddForm()">＋ Add Custom Product</button>
+      <div class="spacer"></div>
+      <select id="statusFilter" class="btn" onchange="loadQueue()">
+        <option value="">All statuses</option>
+        <option value="needed">Needed</option>
+        <option value="pending_approval">Pending Approval</option>
+        <option value="approved">Approved</option>
+        <option value="duplicate_skipped">Duplicate Skipped</option>
+        <option value="needs_manual">Needs Manual</option>
+        <option value="rejected">Rejected</option>
+      </select>
+      <button class="btn" onclick="refreshAll()">⟳ Refresh</button>
+    </div>
+
+    <div class="card" id="addForm" style="display:none">
+      <h4 style="margin:0 0 10px;font-size:12px;text-transform:uppercase;color:var(--muted)">Add Product to Fetch Queue</h4>
+      <div class="form-grid">
+        <div class="field"><label>Brand</label><input id="inBrand" placeholder="CeraVe"></div>
+        <div class="field"><label>Product Name *</label><input id="inName" placeholder="Hydrating Facial Cleanser"></div>
+        <div class="field"><label>Size</label><input id="inSize" placeholder="355 ml"></div>
+        <div class="field"><label>Shade</label><input id="inShade" placeholder="Optional"></div>
+        <div class="field"><label>Barcode / SKU</label><input id="inBarcode" placeholder="Optional"></div>
+        <div class="field"><label>Source Page URL</label><input id="inUrl" placeholder="https://..."></div>
+      </div>
+      <div style="margin-top:12px;display:flex;gap:8px">
+        <button class="btn primary" onclick="addProduct()">Save to Queue</button>
+        <button class="btn" onclick="toggleAddForm()">Cancel</button>
+      </div>
+    </div>
+
+    <div id="queueGrid" class="grid"></div>
+  </section>
+
+  <!-- MANUAL / FAILED -->
+  <section id="tab-manual" style="display:none">
+    <div class="card">
+      <strong>Manual / Chrome Fallback Queue</strong>
+      <div class="sub" style="margin-top:4px">Pages blocked by anti-bot, CAPTCHA, timeout, or missing product image. No retry loops—paste a direct image URL to fetch and process it safely.</div>
+    </div>
+    <div id="manualGrid" class="grid"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings" style="display:none">
+    <div class="card">
+      <h3 style="margin:0 0 12px;font-size:15px">VPS Safety Limits</h3>
+      <div class="form-grid">
+        <div class="field"><label>Max Parallel Sessions (1–3)</label><input id="cfgConcurrent" type="number" min="1" max="3"></div>
+        <div class="field"><label>RAM Cap (MB)</label><input id="cfgRam" type="number" min="256" max="4096"></div>
+        <div class="field"><label>Request Timeout (ms)</label><input id="cfgTimeout" type="number" min="5000" max="60000"></div>
+        <div class="field"><label>Per-Domain Delay (ms)</label><input id="cfgDelay" type="number" min="0" max="15000"></div>
+        <div class="field"><label>Preferred Min Width (px)</label><input id="cfgMinW" type="number" min="400" max="2000"></div>
+        <div class="field"><label>Obscura CDP URL (optional)</label><input id="cfgCdp" placeholder="http://127.0.0.1:9222"></div>
+      </div>
+      <label style="display:inline-flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;cursor:pointer">
+        <input type="checkbox" id="cfgOrig"> Save untouched original file to Google Drive <code>originals/</code> subfolder
+      </label>
+      <div style="margin-top:14px">
+        <button class="btn primary" onclick="saveConfig()">Save Settings</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 8px;font-size:15px">Direct Search Websites (PK Cosmetics + Google API)</h3>
+      <div class="sub" style="margin-bottom:10px">Obscura searches these stores first (strict brand + size + shade scoring) and skips your own store as an image source. Set <code>SERPER_API_KEY</code> or <code>GOOGLE_CSE_KEY</code>+<code>GOOGLE_CSE_CX</code> in env for official Google Images API fallback.</div>
+      <div id="sitesList" class="sub">Loading…</div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 10px;font-size:15px">Recent Runs</h3>
+      <div id="historyBox" class="sub">Loading…</div>
+    </div>
+  </section>
+
+  <!-- ROADMAP -->
+  <section id="tab-roadmap" style="display:none">
+    <div class="grid">
+      <div class="card">
+        <span class="pill blue">Phase 2 · Planned</span>
+        <h3 style="margin:10px 0 6px">Competitor Top 50 Watch</h3>
+        <p class="sub">Reuses this same Obscura runner and RAM cap to watch competitor top 50 products: price drops, out-of-stock alerts, new arrivals, and Rs 0 / broken image checks on your own store. Fixed-rule diff only—AI runs only when a change is detected.</p>
+      </div>
+      <div class="card">
+        <span class="pill gray">Phase 3 · Planned</span>
+        <h3 style="margin:10px 0 6px">Vessel &amp; Container Tracking</h3>
+        <p class="sub">Checks shipping line / BL / container ETA pages on the same rate-limited queue and triggers WhatsApp/admin alerts only when ETA or status changes.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let pollTimer = null;
+let lastTab = 'cosmetics';
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(window._t);
+  window._t = setTimeout(() => { el.style.display = 'none'; }, 3200);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function switchTab(name) {
+  lastTab = name;
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+  ['cosmetics', 'manual', 'settings', 'roadmap'].forEach((id) => {
+    $('tab-' + id).style.display = id === name ? '' : 'none';
+  });
+  if (name === 'settings') loadHistory();
+  if (name === 'manual') loadManual();
+}
+
+function toggleAddForm() {
+  const f = $('addForm');
+  f.style.display = f.style.display === 'none' ? '' : 'none';
+}
+
+function pillClass(status) {
+  if (status === 'approved') return 'green';
+  if (status === 'pending_approval') return 'amber';
+  if (status === 'needs_manual' || status === 'rejected') return 'red';
+  if (status === 'fetching') return 'blue';
+  return 'gray';
+}
+
+function renderCard(item) {
+  const img = item.asset && item.asset.localThumbUrl
+    ? `<img src="${esc(item.asset.localThumbUrl)}" alt="${esc(item.name)}" loading="lazy">`
+    : `<div class="sub">${item.status === 'fetching' ? 'Fetching…' : 'No image yet'}</div>`;
+  const dims = item.asset ? `${item.asset.width}×${item.asset.height}px · ${item.asset.format.toUpperCase()} · ${Math.round(item.asset.bytes / 1024)} KB` : '';
+  const warnings = (item.asset && item.asset.warnings && item.asset.warnings.length)
+    ? `<div class="warn">⚠️ ${esc(item.asset.warnings.join(', '))}</div>` : '';
+  const dupNote = item.duplicateOf
+    ? `<div class="warn">🔁 Already exists: ${esc(item.duplicateOf.matchTitle || item.duplicateOf.reason)} (${esc(item.duplicateOf.reason)})</div>` : '';
+  const errNote = item.error ? `<div class="err">${esc(item.error)}</div>` : '';
+  const driveNote = item.asset && item.asset.drive
+    ? `<div class="item-meta">Drive: ${esc(item.asset.drive.status)}${item.asset.drive.webFileId ? ` (${esc(item.asset.drive.webFileId.slice(0,10))}…)` : ''}</div>` : '';
+  const srcLink = (item.asset && item.asset.sourcePageUrl)
+    ? `<a href="${esc(item.asset.sourcePageUrl)}" target="_blank" rel="noopener">${esc(item.asset.extractedFrom || 'Source page')} ↗</a>`
+    : (item.sourceUrl ? `<a href="${esc(item.sourceUrl)}" target="_blank" rel="noopener">Target page ↗</a>` : '');
+  const googleLink = item.googleSearchLink
+    ? `<a href="${esc(item.googleSearchLink)}" target="_blank" rel="noopener">Google Images ↗</a>` : '';
+
+  const actions = [];
+  if (item.status === 'pending_approval') {
+    actions.push(`<button class="btn sm ok" onclick="decide('${item.id}','approve','placeholder')">✓ Approve (Internal)</button>`);
+    actions.push(`<button class="btn sm ok" onclick="decide('${item.id}','approve','brand_kit')">✓ Brand/Cleared</button>`);
+    actions.push(`<button class="btn sm danger" onclick="decide('${item.id}','reject')">✕ Reject</button>`);
+  }
+  if (item.status === 'needs_manual') {
+    actions.push(`<button class="btn sm primary" onclick="promptReplaceUrl('${item.id}')">Paste Image URL</button>`);
+    actions.push(`<button class="btn sm" onclick="decide('${item.id}','reset')">Retry Once</button>`);
+  }
+  if (item.status === 'rejected' || item.status === 'duplicate_skipped') {
+    actions.push(`<button class="btn sm" onclick="decide('${item.id}','reset')">Re-queue</button>`);
+  }
+  actions.push(`<button class="btn sm" onclick="removeItem('${item.id}')">Delete</button>`);
+
+  return `
+    <div class="item-card">
+      <div class="item-media">
+        ${img}
+        <span class="pill badge ${pillClass(item.status)}">${esc(item.status.replace(/_/g, ' '))}</span>
+        ${item.tierUsed ? `<span class="pill gray tier">${esc(item.tierUsed)}</span>` : ''}
+      </div>
+      <div class="item-body">
+        <div class="item-title">${esc(item.name)}</div>
+        <div class="item-meta">${esc(item.brand || '—')}${item.size ? ' · ' + esc(item.size) : ''}${item.shade ? ' · ' + esc(item.shade) : ''}</div>
+        ${dims ? `<div class="item-meta">${esc(dims)}${item.durationMs ? ' · ' + item.durationMs + 'ms' : ''}</div>` : ''}
+        <div class="item-meta">Rights: <strong>${esc(item.source_kind || 'placeholder')}</strong> / ${esc(item.license_status || 'replace_before_launch')} ${srcLink ? '· ' + srcLink : ''} ${googleLink ? '· ' + googleLink : ''}</div>
+        ${item.asset && item.asset.matchedTitle ? `<div class="item-meta">Matched: <em>${esc(item.asset.matchedTitle)}</em></div>` : ''}
+        ${driveNote}
+        ${item.asset && item.asset.hash8 ? `<div class="item-meta mono">hash: ${esc(item.asset.hash8)} · dHash: ${esc(item.asset.dhash || '—')}</div>` : ''}
+        ${dupNote}
+        ${warnings}
+        ${errNote}
+        <div class="item-actions">${actions.join('')}</div>
+      </div>
+    </div>`;
+}
+
+async function loadStatus() {
+  const data = await api('/api/obscura/status');
+  const { engine, config, counts } = data;
+  $('stRam').textContent = `${engine.rssMb} / ${config.ramCapMb} MB`;
+  $('stPeak').textContent = `Peak: ${engine.peakRssMb} MB`;
+  $('stActive').textContent = `${engine.activeCount} / ${config.maxConcurrent}`;
+  $('stNeeded').textContent = counts.needed + counts.fetching;
+  $('stPending').textContent = counts.pending_approval;
+  $('stApproved').textContent = counts.approved;
+  $('stSkipFail').textContent = `${counts.duplicate_skipped} / ${counts.needs_manual}`;
+
+  const badge = $('engineBadge');
+  badge.textContent = engine.running ? 'Running' : 'Idle';
+  badge.className = 'pill ' + (engine.running ? 'amber' : 'green');
+
+  $('cdpBadge').textContent = engine.cdpConfigured ? 'Obscura CDP Ready' : 'Tier 0 HTTP Only';
+  $('cdpBadge').className = 'pill ' + (engine.cdpConfigured ? 'blue' : 'gray');
+
+  $('btnRun').style.display = engine.running ? 'none' : '';
+  $('btnStop').style.display = engine.running ? '' : 'none';
+
+  if (document.activeElement.tagName !== 'INPUT') {
+    $('cfgConcurrent').value = config.maxConcurrent;
+    $('cfgRam').value = config.ramCapMb;
+    $('cfgTimeout').value = config.timeoutMs;
+    $('cfgDelay').value = config.perDomainDelayMs;
+    $('cfgMinW').value = config.minWidthPx;
+    $('cfgCdp').value = config.obscuraCdpUrl || '';
+    $('cfgOrig').checked = Boolean(config.saveOriginalToDrive);
+  }
+  const sitesEl = $('sitesList');
+  if (sitesEl && Array.isArray(config.searchSites)) {
+    sitesEl.innerHTML = config.searchSites.map((s) =>
+      `<div style="padding:4px 0;border-bottom:1px solid #f1f5f9">
+        <strong>${esc(s.name)}</strong> · <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a>
+        <span class="pill gray" style="margin-left:6px">${esc(s.type)}</span>
+      </div>`
+    ).join('');
+  }
+
+  if (engine.running && !pollTimer) {
+    pollTimer = setInterval(refreshAll, 2000);
+  } else if (!engine.running && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+async function loadQueue() {
+  const status = $('statusFilter').value;
+  const qs = status ? `?module=cosmetics_image&status=${encodeURIComponent(status)}` : '?module=cosmetics_image';
+  const data = await api('/api/obscura/queue' + qs);
+  const grid = $('queueGrid');
+  if (!data.items.length) {
+    grid.innerHTML = `<div class="card empty" style="grid-column:1/-1">Queue is empty. Click <strong>"Seed 10 In-Stock Products"</strong> or add a custom product above.</div>`;
+    return;
+  }
+  grid.innerHTML = data.items.map(renderCard).join('');
+}
+
+async function loadManual() {
+  const data = await api('/api/obscura/queue?status=needs_manual');
+  const grid = $('manualGrid');
+  if (!data.items.length) {
+    grid.innerHTML = `<div class="card empty" style="grid-column:1/-1">No failed/manual items. Clean queue!</div>`;
+    return;
+  }
+  grid.innerHTML = data.items.map(renderCard).join('');
+}
+
+async function loadHistory() {
+  const data = await api('/api/obscura/history');
+  const box = $('historyBox');
+  if (!data.items.length) { box.textContent = 'No runs recorded yet.'; return; }
+  box.innerHTML = data.items.slice(0, 15).map((h) => `
+    <div style="padding:6px 0;border-bottom:1px solid #f1f5f9">
+      <strong>${esc(h.ts.slice(0,19).replace('T',' '))}</strong> ·
+      processed ${h.processed} (pending ${h.pendingApproval}, dup ${h.skipped}, manual ${h.failed}) ·
+      ${Math.round((h.durationMs || 0)/1000)}s · RAM ${h.rssMb} MB (peak ${h.peakRssMb} MB)
+      ${h.note ? `<div class="err" style="margin-top:4px">${esc(h.note)}</div>` : ''}
+    </div>`).join('');
+}
+
+async function refreshAll() {
+  await Promise.all([loadStatus(), loadQueue()]);
+  if (lastTab === 'manual') await loadManual();
+  if (lastTab === 'settings') await loadHistory();
+}
+
+async function seedMissing10() {
+  try {
+    const res = await api('/api/obscura/cosmetics/seed-missing', { method: 'POST', body: JSON.stringify({ limit: 10 }) });
+    toast(`Added ${res.added.length} products (${res.skippedExisting.length} already in queue)`);
+    await refreshAll();
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+async function addProduct() {
+  const body = {
+    module: 'cosmetics_image',
+    brand: $('inBrand').value.trim(),
+    name: $('inName').value.trim(),
+    size: $('inSize').value.trim(),
+    shade: $('inShade').value.trim(),
+    barcode: $('inBarcode').value.trim(),
+    sourceUrl: $('inUrl').value.trim(),
+  };
+  if (!body.name) return toast('Product name is required');
+  try {
+    await api('/api/obscura/queue', { method: 'POST', body: JSON.stringify(body) });
+    ['inBrand','inName','inSize','inShade','inBarcode','inUrl'].forEach((id) => $(id).value = '');
+    $('addForm').style.display = 'none';
+    toast('Product added to queue');
+    await refreshAll();
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+async function runQueue() {
+  try {
+    await api('/api/obscura/run', { method: 'POST', body: JSON.stringify({ module: 'cosmetics_image' }) });
+    toast('Obscura queue started');
+    await refreshAll();
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+async function stopQueue() {
+  try {
+    await api('/api/obscura/stop', { method: 'POST' });
+    toast('Stop requested');
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+async function decide(id, action, source_kind) {
+  try {
+    await api(`/api/obscura/queue/${encodeURIComponent(id)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ action, source_kind }),
+    });
+    toast(`Updated: ${action}`);
+    await refreshAll();
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+async function promptReplaceUrl(id) {
+  const url = prompt('Paste direct image URL (https://...):');
+  if (!url) return;
+  try {
+    await api(`/api/obscura/queue/${encodeURIComponent(id)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'replace_url', imageUrl: url.trim() }),
+    });
+    toast('Image URL saved — click Run Queue to download & process');
+    await refreshAll();
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+async function removeItem(id) {
+  if (!confirm('Remove this item from the Obscura queue?')) return;
+  try {
+    await api(`/api/obscura/queue/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await refreshAll();
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+async function saveConfig() {
+  try {
+    await api('/api/obscura/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        maxConcurrent: Number($('cfgConcurrent').value),
+        ramCapMb: Number($('cfgRam').value),
+        timeoutMs: Number($('cfgTimeout').value),
+        perDomainDelayMs: Number($('cfgDelay').value),
+        minWidthPx: Number($('cfgMinW').value),
+        obscuraCdpUrl: $('cfgCdp').value.trim(),
+        saveOriginalToDrive: $('cfgOrig').checked,
+      }),
+    });
+    toast('Settings saved');
+    await refreshAll();
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+refreshAll();
+</script>
+</body>
+</html>

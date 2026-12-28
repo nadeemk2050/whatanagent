@@ -248,6 +248,7 @@
       <div class="spacer" style="flex:1"></div>
       <button class="btn primary" onclick="openAddWebsite()">＋ Add website</button>
       <button class="btn" onclick="openSourceDatabases()" title="Every website fetched for the cosmetics section">🗂 Databases of websites</button>
+      <a class="btn" href="/obscura" id="btnObscuraLink" title="Open Obscura image fetch &amp; approval queue">🕷️ Fetch with Obscura <span id="obscuraPendingBadge" class="pill" style="display:none;margin-left:2px">0</span></a>
       <button class="btn" onclick="startSync()" id="btnSyncList">⟳ Sync</button>
       <button class="btn" onclick="startImageSync()" id="btnImagesList">⬇ Images</button>
       <button class="btn" id="btnAllSources" onclick="openSource('')" style="display:none">✕ All sources</button>
@@ -1188,6 +1189,11 @@ document.addEventListener('keydown', (e) => {
 // boot
 refreshStatus();
 route();
+fetch('/api/obscura/status').then(r => r.ok ? r.json() : null).then(d => {
+  const n = d && d.counts ? (d.counts.pending_approval || 0) : 0;
+  const el = $('obscuraPendingBadge');
+  if (el && n > 0) { el.textContent = n + ' pending'; el.style.display = 'inline-block'; }
+}).catch(() => {});
 </script>
 </body>
 </html>

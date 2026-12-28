@@ -62,6 +62,7 @@ try {
   console.warn('[ECOM] BrandsPoint agent unavailable:', e.message);
 }
 import { registerCatalogRoutes } from './cosmeticsCatalog.mjs';
+import { registerObscuraRoutes } from './obscuraService/index.mjs';
 // 📦 OTACCOUNT — inventory/accounts workspace per website, stored on this VPS
 import { registerOtAccountRoutes, sitePwaProfile } from './otaccount.mjs';
 import { registerAccProRoutes, attachAccProWebSocket } from './accpro.mjs';
@@ -272,6 +273,8 @@ registerBusinessRoutes(app, db);
 registerSeaBusinessSetupRoutes(app, db, { adminOk });
 // 🗄️ Databases for Websites — cosmetics catalog + reusable image links for all our sites
 registerCatalogRoutes(app);
+// 🕷️ Obscura — shared low-RAM fetch engine (Phase 1: Cosmetics Images queue & approval)
+registerObscuraRoutes(app);
 // 📦 OTACCOUNT — stock + accounts for every shop in the Workshop. Files live in
 // data/otaccount/<site>.json, so a read/write is a local disk hit, not a trip to Firebase.
 registerOtAccountRoutes(app);
@@ -454,6 +457,13 @@ const databasesPage = path.join(__dirname, 'public', 'databases.html');
 app.get(['/databases', '/databases/'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.sendFile(databasesPage);
+});
+
+// 🕷️ Obscura Control Centre — shared fetch engine UI
+const obscuraPage = path.join(__dirname, 'public', 'obscura.html');
+app.get(['/obscura', '/obscura/'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.sendFile(obscuraPage);
 });
 
 // 📬 NAD Mail — standalone Gmail-style PWA for @alshaabalwaseem.com mailboxes.
