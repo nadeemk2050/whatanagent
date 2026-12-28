@@ -2,19 +2,42 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../../context/DataContext";
 import {
     FaArrowLeft, FaArrowRight, FaAngleDoubleLeft, FaAngleDoubleRight, FaEdit, FaEye,
+    FaSort, FaSortUp, FaSortDown,
 } from "react-icons/fa";
 import RowActionSheet from "../ui/RowActionSheet";
 import { matchesSearch } from "../../utils/searchMatch";
-import { formatDateDDMMYYYY } from "../../utils/dateFormat";
+import { formatDateDDMMYYYY, formatTimeShort } from "../../utils/dateFormat";
 
 const rowQty = (inv) => (inv.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+const createdAtOf = (inv) => inv.createdAt || inv.savedOnDeviceAt || inv.timestamp || null;
+const dateMs = (val) => (val ? new Date(val).getTime() || 0 : 0);
 
 export default function InvoicesView({ isActive, searchTerm, sortOption, onEditInvoice, onViewInvoice }) {
     const { purchaseInvoices, salesVouchers, products } = useData();
 
     const [currentPage, setCurrentPage] = useState(1);
     const [actionItem, setActionItem] = useState(null);
+    const [headerSort, setHeaderSort] = useState({ key: null, direction: "desc" });
+    const [lastSortOption, setLastSortOption] = useState(sortOption);
     const itemsPerPage = 15;
+
+    if (sortOption !== lastSortOption) {
+        setLastSortOption(sortOption);
+        setHeaderSort({ key: null, direction: "desc" });
+    }
+
+    function handleHeaderSort(key) {
+        setHeaderSort(prev => ({
+            key,
+            direction: prev.key === key && prev.direction === "desc" ? "asc" : "desc",
+        }));
+        setCurrentPage(1);
+    }
+
+    function sortIcon(key) {
+        if (headerSort.key !== key) return <FaSort size={10} style={{ opacity: 0.35 }} />;
+        return headerSort.direction === "desc" ? <FaSortDown size={11} /> : <FaSortUp size={11} />;
+    }
 
     // Reset to the first page when the search or sort changes. Adjusting state
     // during render avoids an extra effect pass on every keystroke.
@@ -32,17 +55,40 @@ export default function InvoicesView({ isActive, searchTerm, sortOption, onEditI
         ];
 
         const productName = (id) => (products || []).find(p => p.id === id)?.name || "";
-        const filtered = all.filter(inv => matchesSearch(searchTerm, [
-            inv.date,
-            inv.type,
-            inv.refOrBuyer,
-            inv.narration,
-            ...(inv.items || []).flatMap(item => [item.productId, productName(item.productId)]),
-        ]));
+        const filtered = all.filter(inv => {
+            const cAt = createdAtOf(inv);
+            return matchesSearch(searchTerm, [
+                inv.date,
+                formatDateDDMMYYYY(inv.date, ""),
+                cAt ? formatDateDDMMYYYY(cAt, "") : "",
+                inv.type,
+                inv.refOrBuyer,
+                inv.narration,
+                ...(inv.items || []).flatMap(item => [item.productName, item.productId, productName(item.productId)]),
+            ]);
+        });
 
         filtered.sort((a, b) => {
-            if (sortOption === 'dateDesc') return new Date(b.timestamp) - new Date(a.timestamp);
-            if (sortOption === 'dateAsc') return new Date(a.timestamp) - new Date(b.timestamp);
+            if (headerSort.key) {
+                const dir = headerSort.direction === "asc" ? 1 : -1;
+                if (headerSort.key === "date") {
+                    return (dateMs(a.date || a.timestamp) - dateMs(b.date || b.timestamp)) * dir;
+                }
+                if (headerSort.key === "createdAt") {
+                    return (dateMs(createdAtOf(a)) - dateMs(createdAtOf(b))) * dir;
+                }
+                if (headerSort.key === "type") {
+                    return (a.type || "").localeCompare(b.type || "") * dir;
+                }
+                if (headerSort.key === "refOrBuyer") {
+                    return (a.refOrBuyer || "").localeCompare(b.refOrBuyer || "") * dir;
+                }
+                if (headerSort.key === "qty") {
+                    return (rowQty(a) - rowQty(b)) * dir;
+                }
+            }
+            if (sortOption === 'dateDesc') return dateMs(b.date || b.timestamp) - dateMs(a.date || a.timestamp);
+            if (sortOption === 'dateAsc') return dateMs(a.date || a.timestamp) - dateMs(b.date || b.timestamp);
             if (sortOption === 'refOrBuyerAsc') return (a.refOrBuyer || '').localeCompare(b.refOrBuyer || '');
             if (sortOption === 'refOrBuyerDesc') return (b.refOrBuyer || '').localeCompare(a.refOrBuyer || '');
             if (sortOption === 'totalQuantityDesc') return rowQty(b) - rowQty(a);
@@ -51,7 +97,7 @@ export default function InvoicesView({ isActive, searchTerm, sortOption, onEditI
         });
 
         return filtered;
-    }, [purchaseInvoices, salesVouchers, products, searchTerm, sortOption]);
+    }, [purchaseInvoices, salesVouchers, products, searchTerm, sortOption, headerSort]);
 
     const totalPages = Math.ceil(invoices.length / itemsPerPage);
     const invoicesToShow = invoices.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
@@ -64,16 +110,27 @@ export default function InvoicesView({ isActive, searchTerm, sortOption, onEditI
                 <table id="all-invoices-table">
                     <thead>
                         <tr>
-                            <th>Date</th>
-                            <th>Type</th>
-                            <th>Ref. No. / Buyer</th>
-                            <th>Total Quantity</th>
+                            <th className={`log-sort-th ${headerSort.key === "date" ? "active" : ""}`} onClick={() => handleHeaderSort("date")} style={{ whiteSpace: "nowrap" }}>
+                                <span className="log-th-inner">Vchr Date {sortIcon("date")}</span>
+                            </th>
+                            <th className={`log-sort-th ${headerSort.key === "createdAt" ? "active" : ""}`} onClick={() => handleHeaderSort("createdAt")} style={{ whiteSpace: "nowrap" }}>
+                                <span className="log-th-inner">Created Date {sortIcon("createdAt")}</span>
+                            </th>
+                            <th className={`log-sort-th ${headerSort.key === "type" ? "active" : ""}`} onClick={() => handleHeaderSort("type")}>
+                                <span className="log-th-inner">Type {sortIcon("type")}</span>
+                            </th>
+                            <th className={`log-sort-th ${headerSort.key === "refOrBuyer" ? "active" : ""}`} onClick={() => handleHeaderSort("refOrBuyer")}>
+                                <span className="log-th-inner">Ref. No. / Buyer {sortIcon("refOrBuyer")}</span>
+                            </th>
+                            <th className={`log-sort-th ${headerSort.key === "qty" ? "active" : ""}`} onClick={() => handleHeaderSort("qty")}>
+                                <span className="log-th-inner">Total Quantity {sortIcon("qty")}</span>
+                            </th>
                             <th>Narration</th>
                         </tr>
                     </thead>
                     <tbody>
                         {invoicesToShow.length === 0 ? (
-                            <tr><td colSpan="5" style={{ textAlign: 'center', padding: '20px', color: '#888' }}>No invoices found.</td></tr>
+                            <tr><td colSpan="6" style={{ textAlign: 'center', padding: '20px', color: '#888' }}>No invoices found.</td></tr>
                         ) : (
                             invoicesToShow.map(inv => (
                                 <InvoiceRow
@@ -185,7 +242,13 @@ function InvoiceRow({ inv, onView, onLongPress }) {
             onClick={activate}
             title="Tap to view · long press for actions"
         >
-            <td style={{ whiteSpace: 'nowrap' }}>{formatDateDDMMYYYY(inv.date)}</td>
+            <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{formatDateDDMMYYYY(inv.date)}</td>
+            <td style={{ whiteSpace: 'nowrap' }}>
+                <div>{formatDateDDMMYYYY(createdAtOf(inv))}</div>
+                {formatTimeShort(createdAtOf(inv)) && (
+                    <div style={{ fontSize: '0.78em', color: '#64748b' }}>{formatTimeShort(createdAtOf(inv))}</div>
+                )}
+            </td>
             <td className={inv.type === 'Purchase' ? 'purchase-text' : 'sales-text'}>{inv.type}</td>
             <td>{inv.refOrBuyer}</td>
             <td>{rowQty(inv)}</td>

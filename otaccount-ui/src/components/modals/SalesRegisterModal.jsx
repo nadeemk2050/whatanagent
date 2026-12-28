@@ -10,7 +10,9 @@ import RowActionSheet from "../ui/RowActionSheet";
 import ShareInvoiceModal from "./ShareInvoiceModal";
 import DateFilterModal from "./DateFilterModal";
 import { matchesSearch } from "../../utils/searchMatch";
-import { formatDateDDMMYYYY } from "../../utils/dateFormat";
+import { formatDateDDMMYYYY, formatTimeShort } from "../../utils/dateFormat";
+
+const createdAtOf = (v) => v.createdAt || v.savedOnDeviceAt || v.timestamp || null;
 
 export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onViewVoucher }) {
     const { salesVouchers, products, appId, dataScopeId, ownerId } = useData();
@@ -98,8 +100,11 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
             let valB = b[sortConfig.key];
 
             if (sortConfig.key === 'date') {
-                valA = new Date(a.date || a.timestamp);
-                valB = new Date(b.date || b.timestamp);
+                valA = new Date(a.date || a.timestamp).getTime() || 0;
+                valB = new Date(b.date || b.timestamp).getTime() || 0;
+            } else if (sortConfig.key === 'createdAt') {
+                valA = new Date(createdAtOf(a) || 0).getTime() || 0;
+                valB = new Date(createdAtOf(b) || 0).getTime() || 0;
             } else if (sortConfig.key === 'buyerName') {
                 valA = (valA || "").toLowerCase();
                 valB = (valB || "").toLowerCase();
@@ -308,16 +313,25 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
                         <thead style={{ position: 'sticky', top: 0, backgroundColor: '#f8f9fa', zIndex: 10 }}>
                             <tr>
                                 <th
-                                    style={{ padding: '10px', textAlign: 'left', borderBottom: '2px solid #ddd', cursor: 'pointer' }}
+                                    className={`log-sort-th ${sortConfig.key === 'date' ? 'active' : ''}`}
+                                    style={{ padding: '10px', textAlign: 'left', borderBottom: '2px solid #ddd', whiteSpace: 'nowrap' }}
                                     onClick={() => handleSort('date')}
                                 >
-                                    Date {sortConfig.key === 'date' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : ''}
+                                    Vchr Date {sortConfig.key === 'date' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '⇅'}
                                 </th>
                                 <th
-                                    style={{ padding: '10px', textAlign: 'left', borderBottom: '2px solid #ddd', cursor: 'pointer' }}
+                                    className={`log-sort-th ${sortConfig.key === 'createdAt' ? 'active' : ''}`}
+                                    style={{ padding: '10px', textAlign: 'left', borderBottom: '2px solid #ddd', whiteSpace: 'nowrap' }}
+                                    onClick={() => handleSort('createdAt')}
+                                >
+                                    Created Date {sortConfig.key === 'createdAt' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '⇅'}
+                                </th>
+                                <th
+                                    className={`log-sort-th ${sortConfig.key === 'buyerName' ? 'active' : ''}`}
+                                    style={{ padding: '10px', textAlign: 'left', borderBottom: '2px solid #ddd' }}
                                     onClick={() => handleSort('buyerName')}
                                 >
-                                    Buyer Name {sortConfig.key === 'buyerName' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : ''}
+                                    Buyer Name {sortConfig.key === 'buyerName' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '⇅'}
                                 </th>
                                 <th style={{ padding: '10px', textAlign: 'right', borderBottom: '2px solid #ddd' }}>Total Qty</th>
                             </tr>
@@ -338,7 +352,7 @@ export default function SalesRegisterModal({ isOpen, onClose, onEditVoucher, onV
                                     ))
                             ) : (
                                 <tr>
-                                    <td colSpan="3" style={{ textAlign: 'center', padding: '20px', color: '#888' }}>
+                                    <td colSpan="4" style={{ textAlign: 'center', padding: '20px', color: '#888' }}>
                                         No sales vouchers found.
                                     </td>
                                 </tr>
@@ -456,7 +470,13 @@ function ViewRow({ v, isDetailedView, products, onViewVoucher, onLongPress }) {
                 onClick={activate}
                 title="Tap to view · long press for edit / delete"
             >
-                <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal' }}>{formatDateDDMMYYYY(v.date)}</td>
+                <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal', whiteSpace: 'nowrap' }}>{formatDateDDMMYYYY(v.date)}</td>
+                <td style={{ padding: '12px 15px', whiteSpace: 'nowrap' }}>
+                    <div>{formatDateDDMMYYYY(createdAtOf(v))}</div>
+                    {formatTimeShort(createdAtOf(v)) && (
+                        <div style={{ fontSize: '0.78em', color: '#64748b' }}>{formatTimeShort(createdAtOf(v))}</div>
+                    )}
+                </td>
                 <td style={{ padding: '12px 15px', fontWeight: isDetailedView ? 'bold' : 'normal' }}>{v.buyerName}</td>
                 <td style={{ padding: '12px 15px', textAlign: 'right', fontWeight: isDetailedView ? 'bold' : 'normal' }}>
                     {v.items ? v.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0) : 0}
@@ -464,7 +484,7 @@ function ViewRow({ v, isDetailedView, products, onViewVoucher, onLongPress }) {
             </tr>
             {isDetailedView && v.items && v.items.length > 0 && (
                 <tr style={{ borderBottom: '1px solid #f1f3f5', backgroundColor: '#f9f9f9' }} onClick={activate}>
-                    <td colSpan="3" style={{ padding: '0 20px 20px 20px' }}>
+                    <td colSpan="4" style={{ padding: '0 20px 20px 20px' }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                             {v.items.map((item, idx) => {
                                 const product = products.find(p => p.id === item.productId);

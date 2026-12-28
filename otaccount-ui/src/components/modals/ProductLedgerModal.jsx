@@ -6,7 +6,7 @@ import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import SearchableSelect from "../SearchableSelect";
 import { FaArrowLeft, FaFilePdf, FaFileExcel, FaTimes, FaListUl, FaAlignLeft } from "react-icons/fa";
-import { formatDateDDMMYYYY } from "../../utils/dateFormat";
+import { formatDateDDMMYYYY, formatTimeShort } from "../../utils/dateFormat";
 
 export default function ProductLedgerModal({ isOpen, onClose, initialProductId, onViewTransaction }) {
     const { products, purchaseInvoices, salesVouchers } = useData();
@@ -16,6 +16,14 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
     // Compact (cond) shows one line per movement; detailed (detl) adds the narration
     // under each line. Compact is the default so the table stays narrow on phones.
     const [detailed, setDetailed] = useState(false);
+    const [sortConfig, setSortConfig] = useState({ key: 'createdAt', direction: 'asc' });
+
+    function handleSort(key) {
+        setSortConfig(prev => ({
+            key,
+            direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc',
+        }));
+    }
 
     useEffect(() => {
         if (isOpen && initialProductId) {
@@ -33,6 +41,7 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                 if (item.productId === selectedProductId) {
                     entries.push({
                         date: inv.date,
+                        createdAt: inv.createdAt || inv.savedOnDeviceAt || inv.timestamp || null,
                         type: 'Purchase',
                         quantity: Number(item.quantity),
                         refNo: inv.refNo,
@@ -51,6 +60,7 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                 if (item.productId === selectedProductId) {
                     entries.push({
                         date: v.date,
+                        createdAt: v.createdAt || v.savedOnDeviceAt || v.timestamp || null,
                         type: 'Sale',
                         quantity: Number(item.quantity),
                         refNo: 'N/A',
@@ -64,8 +74,29 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
             });
         });
 
-        return entries.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+        // Always compute running balance in chronological order first.
+        entries.sort((a, b) => new Date(a.timestamp || a.date || 0) - new Date(b.timestamp || b.date || 0));
+        let running = 0;
+        return entries.map(entry => {
+            running += entry.balanceChange;
+            return { ...entry, runningBalance: running };
+        });
     }, [selectedProductId, purchaseInvoices, salesVouchers, isOpen]);
+
+    const sortedLedgerEntries = useMemo(() => {
+        const list = ledgerEntries.slice();
+        const dir = sortConfig.direction === 'asc' ? 1 : -1;
+        list.sort((a, b) => {
+            if (sortConfig.key === 'date') {
+                return ((new Date(a.date || a.timestamp || 0).getTime() || 0) - (new Date(b.date || b.timestamp || 0).getTime() || 0)) * dir;
+            }
+            if (sortConfig.key === 'createdAt') {
+                return ((new Date(a.createdAt || 0).getTime() || 0) - (new Date(b.createdAt || 0).getTime() || 0)) * dir;
+            }
+            return 0;
+        });
+        return list;
+    }, [ledgerEntries, sortConfig]);
 
     const summaryStats = useMemo(() => {
         let totalPurchased = 0;
@@ -222,7 +253,12 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                     <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '680px' }}>
                         <thead style={{ position: 'sticky', top: 0, backgroundColor: '#007bff', color: 'white', zIndex: 10 }}>
                             <tr>
-                                <th style={{ padding: '10px' }}>Date</th>
+                                <th style={{ padding: '10px', cursor: 'pointer', whiteSpace: 'nowrap' }} onClick={() => handleSort('date')}>
+                                    Vchr Date {sortConfig.key === 'date' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '⇅'}
+                                </th>
+                                <th style={{ padding: '10px', cursor: 'pointer', whiteSpace: 'nowrap' }} onClick={() => handleSort('createdAt')}>
+                                    Created Date {sortConfig.key === 'createdAt' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '⇅'}
+                                </th>
                                 <th style={{ padding: '10px' }}>Ref</th>
                                 <th style={{ padding: '10px', textAlign: 'right' }}>Pur Qty</th>
                                 <th style={{ padding: '10px', textAlign: 'right' }}>Sold Qty</th>
@@ -231,12 +267,10 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                             </tr>
                         </thead>
                         <tbody>
-                            {ledgerEntries.length === 0 ? (
-                                <tr><td colSpan="6" style={{ textAlign: 'center', padding: '20px' }}>No transactions found.</td></tr>
+                            {sortedLedgerEntries.length === 0 ? (
+                                <tr><td colSpan="7" style={{ textAlign: 'center', padding: '20px' }}>No transactions found.</td></tr>
                             ) : (
-                                ledgerEntries.map((entry, idx) => {
-                                    runningBalance += entry.balanceChange;
-                                    const balance = runningBalance;
+                                sortedLedgerEntries.map((entry, idx) => {
                                     return (
                                         <Fragment key={idx}>
                                             <tr
@@ -244,16 +278,22 @@ export default function ProductLedgerModal({ isOpen, onClose, initialProductId, 
                                                 style={{ borderBottom: detailed ? 'none' : '1px solid #eee', cursor: 'pointer' }}
                                                 title="Click to view details"
                                             >
-                                                <td style={{ padding: '10px' }}>{formatDateDDMMYYYY(entry.date)}</td>
+                                                <td style={{ padding: '10px', whiteSpace: 'nowrap', fontWeight: 600 }}>{formatDateDDMMYYYY(entry.date)}</td>
+                                                <td style={{ padding: '10px', whiteSpace: 'nowrap' }}>
+                                                    <div>{formatDateDDMMYYYY(entry.createdAt)}</div>
+                                                    {formatTimeShort(entry.createdAt) && (
+                                                        <div style={{ fontSize: '0.78em', color: '#64748b' }}>{formatTimeShort(entry.createdAt)}</div>
+                                                    )}
+                                                </td>
                                                 <td style={{ padding: '10px' }}>{entry.refNo}</td>
                                                 <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#b45309' }}>{entry.type === 'Purchase' ? entry.quantity : '-'}</td>
                                                 <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#047857' }}>{entry.type === 'Sale' ? entry.quantity : '-'}</td>
-                                                <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold' }}>{balance}</td>
+                                                <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold' }}>{entry.runningBalance}</td>
                                                 <td style={{ padding: '10px' }}>{entry.party}</td>
                                             </tr>
                                             {detailed && (
                                                 <tr className="ledger-detail-row">
-                                                    <td colSpan="6">
+                                                    <td colSpan="7">
                                                         <span className="ledger-detail-label">{entry.type}</span>
                                                         {entry.narration ? entry.narration : <em style={{ color: '#94a3b8' }}>No narration</em>}
                                                     </td>
