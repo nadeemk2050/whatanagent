@@ -112,4 +112,15 @@ check('@123 owner summon enforces strict regex, fromMe, loop guard & promptCache
   assert.ok(waHtml.includes("fetch('/api/wa-web/summon'"), 'wa-web.html must intercept @123 locally');
 });
 
+check('BL Audit mode has KB categories, media support, and ISO 6346 validator', () => {
+  const academy = read('public/academy.html');
+  for (const cat of ['notify_party', 'hs_product', 'bl_checklist']) {
+    assert.ok(wa.includes(`'${cat}'`), `Missing category ${cat} in waWebClient.js`);
+    assert.ok(academy.includes(`'${cat}'`), `Missing category ${cat} in academy.html`);
+  }
+  assert.ok(wa.includes('export function validateIso6346Container('), 'Missing ISO 6346 validator');
+  assert.ok(wa.includes('quotedMessageId(msg)'), 'Missing quoted BL message support in @123');
+  assert.ok(wa.includes('mediaData: summonMediaData'), 'Missing mediaData forwarding into runAssistantZaheerSummon');
+});
+
 console.log(`\nALL ${passed} CHECKS PASSED`);
