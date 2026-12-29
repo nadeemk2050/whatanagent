@@ -42,6 +42,22 @@
     font-size:12.5px;line-height:1.5;color:#dbe5f5;
   }
   .hero b{color:#fde68a}
+  .shared-banner{
+    display:none;background:rgba(20,184,166,.16);border:1px solid rgba(20,184,166,.55);
+    color:#ccfbf1;border-radius:14px;padding:12px 14px;margin-bottom:12px;font-size:13px;font-weight:600;
+  }
+  .shared-banner.on{display:block}
+  .expiry-alert{
+    display:none;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.45);
+    color:#fecaca;border-radius:14px;padding:10px 14px;margin-bottom:12px;font-size:12.5px;font-weight:600;
+  }
+  .expiry-alert.on{display:block}
+  .quick-bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 4px}
+  .qbtn{
+    min-height:38px;border-radius:10px;border:1px solid var(--line);background:#0e1626;
+    color:#e2eaf7;padding:0 12px;font-size:12px;font-weight:600;cursor:pointer;
+    display:inline-flex;align-items:center;gap:5px;
+  }
   .card{
     background:var(--panel);border:1px solid var(--line);border-radius:16px;
     padding:14px;margin-bottom:14px;
@@ -57,6 +73,14 @@
   }
   input.f:focus,select.f:focus,textarea.f:focus{border-color:var(--gold)}
   textarea.f{min-height:104px;resize:vertical;line-height:1.45}
+  .preview-box{
+    display:none;margin-top:10px;background:#0d1422;border:1px dashed var(--gold-line);
+    border-radius:12px;padding:10px;align-items:center;gap:10px;
+  }
+  .preview-box.on{display:flex}
+  .preview-thumb{width:54px;height:54px;border-radius:8px;object-fit:cover;border:1px solid var(--line);flex:0 0 auto;background:#172133;display:flex;align-items:center;justify-content:center;font-size:24px}
+  .preview-info{flex:1;min-width:0;font-size:12.5px}
+  .preview-info b{display:block;color:#fde68a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   .btn{
     min-height:44px;border-radius:12px;border:1px solid var(--line);background:#172133;
@@ -93,6 +117,7 @@
   .badge{font-size:11px;padding:3px 9px;border-radius:999px;background:#0e1626;border:1px solid var(--line);color:#b7c6de}
   .badge.ok{background:rgba(34,197,94,.12);border-color:rgba(34,197,94,.35);color:#86efac}
   .badge.exp{background:rgba(239,68,68,.15);border-color:rgba(239,68,68,.4);color:#fca5a5}
+  .badge.warn{background:rgba(245,158,11,.15);border-color:rgba(245,158,11,.45);color:#fde68a}
   .badge.doc{background:rgba(20,184,166,.12);border-color:rgba(20,184,166,.35);color:#5eead4}
   .item-meta{font-size:11px;color:var(--muted)}
   .empty{text-align:center;color:var(--muted);padding:26px 14px;font-size:13px}
@@ -109,14 +134,17 @@
   <a class="hbtn" href="/boss/" aria-label="Back to Boss AI">←</a>
   <div class="title">
     <b>📚 Zaheer Assistant KB</b>
-    <small>Locations · BL Data · PDFs &amp; Images · On-Demand</small>
+    <small>Share Target · GPS · PDFs &amp; Images · BL Data</small>
   </div>
   <a class="hlink" href="/academy.html?agent=zaheer">🎩 Full Page</a>
 </header>
 
 <div class="wrap">
+  <div class="shared-banner" id="sharedBanner"></div>
+  <div class="expiry-alert" id="expiryAlert"></div>
+
   <div class="hero">
-    <b>Live-synced directly with WhatsApp &amp; @123!</b> Save locations, company addresses, shipper/consignee/notify party, HS codes, BL rules, PDFs &amp; images (Trade License, Passport, Emirates ID) or special notes. Documents are stored privately in <b>Google Drive + VPS cache</b> and sent <b>only when you type @123!</b>.
+    <b>Tip (Android Chrome):</b> Share any <b>PDF, photo, or Google Maps location</b> from any app → tap <b>Boss AI</b>! It opens right here pre-filled. Then just tap <b>Save to Zaheer KB</b>. Live-synced with WhatsApp <b>@123 / @123!</b>.
   </div>
 
   <section class="card" id="formCard">
@@ -125,6 +153,11 @@
       <button class="btn btn-sm" id="cancelEditBtn" style="display:none" onclick="resetForm()">Cancel</button>
     </div>
     <input type="hidden" id="pubId" />
+    <div class="quick-bar">
+      <button type="button" class="qbtn" onclick="useMyGps()">📍 My GPS Location</button>
+      <button type="button" class="qbtn" onclick="pasteFromClipboard()">📋 Paste Link / Text</button>
+      <button type="button" class="qbtn" onclick="$('pubFile').click()">📎 Pick PDF / Photo</button>
+    </div>
     <div class="grid2">
       <div>
         <label class="f">Category</label>
@@ -149,16 +182,24 @@
       </div>
     </div>
     <label class="f">Exact Details / Caption</label>
-    <textarea class="f" id="pubContent" placeholder="Paste exact address, Google Maps link, TRN, shipper/consignee/notify party details, HS codes, special notes… or short caption for an uploaded PDF/image"></textarea>
+    <textarea class="f" id="pubContent" placeholder="Paste exact address, Google Maps URL, TRN, shipper/consignee/notify party details, HS codes, special notes… or short caption for an uploaded PDF/image"></textarea>
     <div class="grid2">
       <div>
         <label class="f">📎 Attach PDF / Image (max 10 MB, private Drive + VPS cache)</label>
-        <input class="f" id="pubFile" type="file" accept=".pdf,image/jpeg,image/png,image/webp" />
+        <input class="f" id="pubFile" type="file" accept=".pdf,image/jpeg,image/png,image/webp" onchange="onFilePicked()" />
       </div>
       <div>
         <label class="f">Expiry Date (optional — License / EID / Passport)</label>
         <input class="f" id="pubExpiry" type="date" />
       </div>
+    </div>
+    <div class="preview-box" id="previewBox">
+      <div class="preview-thumb" id="previewThumb">📎</div>
+      <div class="preview-info">
+        <b id="previewName">file</b>
+        <span id="previewSize" style="color:var(--muted)">Ready to upload</span>
+      </div>
+      <button type="button" class="btn btn-sm btn-danger" onclick="clearPendingFile()">✕</button>
     </div>
     <div class="actions">
       <button class="btn btn-gold" id="saveBtn" onclick="saveItem()">💾 Save to Zaheer KB</button>
@@ -207,6 +248,7 @@
   };
 })();
 
+const SHARE_CACHE = 'boss-share-tmp-v1';
 const CATS = [
   ['location', '📍 Location / Maps'],
   ['company', '🏢 Company & Address'],
@@ -223,14 +265,81 @@ const CATS = [
 ];
 let items = [];
 let activeCat = 'all';
+let pendingFileObj = null; // File or { name, type, size, base64 }
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 const catLabel = (c) => { const f = CATS.find((x) => x[0] === c); return f ? f[1] : '📝 Special Note'; };
 function toast(msg) {
   const el = $('toast'); el.textContent = msg; el.classList.add('on');
-  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2600);
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2800);
 }
+function isMapLink(s) {
+  return /(google\.com\/maps|maps\.app\.goo\.gl|goo\.gl\/maps|maps\.apple\.com|waze\.com|openstreetmap\.org|geo:|-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,})/i.test(String(s || ''));
+}
+function suggestTitleFromFile(name) {
+  return String(name || '').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+function showPreview(name, mime, size, dataUrl) {
+  $('previewBox').classList.add('on');
+  $('previewName').textContent = name || 'file';
+  $('previewSize').textContent = (size ? Math.round(size / 1024) + ' KB · ' : '') + (mime || 'file');
+  const thumb = $('previewThumb');
+  if (dataUrl && String(mime || '').startsWith('image/')) {
+    thumb.innerHTML = '<img src="' + dataUrl + '" style="width:100%;height:100%;object-fit:cover;border-radius:7px;" />';
+  } else {
+    thumb.textContent = /pdf/i.test(mime || name || '') ? '📄' : '📎';
+  }
+}
+window.clearPendingFile = function() {
+  pendingFileObj = null;
+  $('pubFile').value = '';
+  $('previewBox').classList.remove('on');
+};
+window.onFilePicked = function() {
+  const f = $('pubFile').files && $('pubFile').files[0];
+  if (!f) return window.clearPendingFile();
+  pendingFileObj = null;
+  if (!$('pubTitle').value.trim()) $('pubTitle').value = suggestTitleFromFile(f.name);
+  $('pubCat').value = 'document';
+  if (f.type && f.type.startsWith('image/')) {
+    const fr = new FileReader();
+    fr.onload = () => showPreview(f.name, f.type, f.size, fr.result);
+    fr.readAsDataURL(f);
+  } else {
+    showPreview(f.name, f.type || 'application/pdf', f.size, '');
+  }
+};
+
+window.useMyGps = function() {
+  if (!navigator.geolocation) return toast('GPS not supported on this device');
+  toast('Getting GPS location…');
+  navigator.geolocation.getCurrentPosition((pos) => {
+    const lat = pos.coords.latitude.toFixed(6);
+    const lng = pos.coords.longitude.toFixed(6);
+    const link = 'https://maps.google.com/?q=' + lat + ',' + lng;
+    $('pubCat').value = 'location';
+    if (!$('pubTitle').value.trim()) $('pubTitle').value = 'Saved GPS Location';
+    const cur = $('pubContent').value.trim();
+    $('pubContent').value = cur ? (cur + '\n' + link) : link;
+    toast('📍 GPS location added!');
+  }, (err) => {
+    toast('GPS error: ' + err.message);
+  }, { enableHighAccuracy: true, timeout: 12000 });
+};
+
+window.pasteFromClipboard = async function() {
+  try {
+    const txt = (await navigator.clipboard.readText() || '').trim();
+    if (!txt) return toast('Clipboard is empty');
+    if (isMapLink(txt)) $('pubCat').value = 'location';
+    const cur = $('pubContent').value.trim();
+    $('pubContent').value = cur ? (cur + '\n' + txt) : txt;
+    toast('📋 Pasted from clipboard');
+  } catch (e) {
+    toast('Clipboard blocked — long-press inside the box to paste');
+  }
+};
 
 function initCats() {
   $('pubCat').innerHTML = CATS.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('');
@@ -245,6 +354,64 @@ function setCat(c) {
   renderItems();
 }
 
+async function consumeSharedPayload() {
+  const params = new URLSearchParams(location.search);
+  const shared = params.get('shared');
+  if (params.get('focus') === 'add') {
+    setTimeout(() => $('pubTitle').focus(), 200);
+    return;
+  }
+  if (!shared) return;
+  if (shared === 'err') {
+    toast('⚠️ Could not read shared item');
+    history.replaceState({}, '', '/boss/kb.html');
+    return;
+  }
+  try {
+    const cache = await caches.open(SHARE_CACHE);
+    const metaRes = await cache.match('/boss/__shared_meta__');
+    if (!metaRes) return;
+    const meta = await metaRes.json();
+    const fileRes = await cache.match('/boss/__shared_file__');
+    await cache.delete('/boss/__shared_meta__');
+    await cache.delete('/boss/__shared_file__');
+
+    const parts = [meta.text, meta.url].filter(Boolean).join('\n').trim();
+    if (parts) $('pubContent').value = parts;
+    if (meta.title) $('pubTitle').value = meta.title.slice(0, 120);
+
+    let msg = '📥 Shared item loaded — just check the Title and tap Save!';
+    if (fileRes) {
+      const blob = await fileRes.blob();
+      const fname = decodeURIComponent(fileRes.headers.get('X-File-Name') || (meta.file && meta.file.name) || 'shared-file');
+      const mime = fileRes.headers.get('Content-Type') || blob.type || 'application/octet-stream';
+      const dataUrl = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result));
+        fr.onerror = () => reject(new Error('Could not read shared file'));
+        fr.readAsDataURL(blob);
+      });
+      pendingFileObj = { name: fname, type: mime, size: blob.size, base64: dataUrl.split(',')[1] || '' };
+      $('pubCat').value = 'document';
+      if (!$('pubTitle').value.trim()) $('pubTitle').value = suggestTitleFromFile(fname);
+      showPreview(fname, mime, blob.size, dataUrl);
+      msg = '📥 Shared file "' + fname + '" ready! Type a short Title and tap 💾 Save to Zaheer KB.';
+    } else if (isMapLink(parts) || isMapLink(meta.title)) {
+      $('pubCat').value = 'location';
+      if (!$('pubTitle').value.trim()) $('pubTitle').value = 'Shared Location';
+      msg = '📍 Shared location ready! Give it a short name (e.g. Dubai Warehouse) and tap 💾 Save.';
+    }
+
+    const banner = $('sharedBanner');
+    banner.textContent = msg;
+    banner.classList.add('on');
+    $('pubTitle').focus();
+    history.replaceState({}, '', '/boss/kb.html');
+  } catch (e) {
+    toast('⚠️ Share read error: ' + e.message);
+  }
+}
+
 async function loadItems() {
   try {
     const r = await fetch('/api/agents/public-info');
@@ -257,8 +424,23 @@ async function loadItems() {
   }
 }
 
+function updateExpiryAlert() {
+  const now = Date.now();
+  const soon = now + 30 * 24 * 60 * 60 * 1000;
+  const expired = items.filter((p) => p.expiryDate && new Date(p.expiryDate).getTime() < now);
+  const expiring = items.filter((p) => p.expiryDate && new Date(p.expiryDate).getTime() >= now && new Date(p.expiryDate).getTime() <= soon);
+  const el = $('expiryAlert');
+  if (!expired.length && !expiring.length) { el.classList.remove('on'); return; }
+  const parts = [];
+  if (expired.length) parts.push('⛔ ' + expired.length + ' expired: ' + expired.map((x) => x.title).join(', '));
+  if (expiring.length) parts.push('⚠️ ' + expiring.length + ' expiring within 30d: ' + expiring.map((x) => x.title).join(', '));
+  el.textContent = parts.join('  ·  ');
+  el.classList.add('on');
+}
+
 function renderItems() {
   $('countNum').textContent = String(items.length);
+  updateExpiryAlert();
   const q = ($('searchBox').value || '').trim().toLowerCase();
   const filtered = items.filter((p) => {
     if (activeCat !== 'all' && p.category !== activeCat) return false;
@@ -270,12 +452,16 @@ function renderItems() {
     $('itemsList').innerHTML = '<div class="empty">No matching items yet. Add one above!</div>';
     return;
   }
+  const now = Date.now();
+  const soon = now + 30 * 24 * 60 * 60 * 1000;
   $('itemsList').innerHTML = filtered.map((p) => {
-    const expired = p.expiryDate && new Date(p.expiryDate) < new Date();
+    const expMs = p.expiryDate ? new Date(p.expiryDate).getTime() : 0;
+    const expired = expMs && expMs < now;
+    const expiringSoon = expMs && !expired && expMs <= soon;
     const badges = [];
     if (p.fileName) badges.push('<span class="badge doc">📎 ' + esc(p.fileName) + (p.fileSizeBytes ? ' · ' + Math.round(p.fileSizeBytes / 1024) + ' KB' : '') + '</span>');
     if (p.fileName) badges.push('<span class="badge">' + (p.storage === 'gdrive+cache' ? '☁️ Drive + VPS Cache' : '💾 VPS Cache') + '</span>');
-    if (p.expiryDate) badges.push('<span class="badge ' + (expired ? 'exp' : 'ok') + '">Exp: ' + esc(p.expiryDate) + (expired ? ' (EXPIRED)' : '') + '</span>');
+    if (p.expiryDate) badges.push('<span class="badge ' + (expired ? 'exp' : (expiringSoon ? 'warn' : 'ok')) + '">Exp: ' + esc(p.expiryDate) + (expired ? ' (EXPIRED)' : (expiringSoon ? ' (SOON)' : '')) + '</span>');
     if (p.keywords) badges.push('<span class="badge">🏷️ ' + esc(p.keywords) + '</span>');
     return '<div class="item">' +
       '<div class="item-top">' +
@@ -283,6 +469,7 @@ function renderItems() {
         '<div style="display:flex;gap:6px;">' +
           '<button class="btn btn-sm" onclick="editItem(\'' + esc(p.id) + '\')">✏️ Edit</button>' +
           (p.content ? '<button class="btn btn-sm" onclick="copyItem(\'' + esc(p.id) + '\')">📋</button>' : '') +
+          (p.content && navigator.share ? '<button class="btn btn-sm" onclick="nativeShareItem(\'' + esc(p.id) + '\')">↗️</button>' : '') +
           '<button class="btn btn-sm btn-danger" onclick="delItem(\'' + esc(p.id) + '\')">🗑️</button>' +
         '</div>' +
       '</div>' +
@@ -307,7 +494,8 @@ window.resetForm = function() {
   $('pubPolicy').value = 'on_demand';
   $('pubContent').value = '';
   $('pubExpiry').value = '';
-  $('pubFile').value = '';
+  window.clearPendingFile();
+  $('sharedBanner').classList.remove('on');
   $('formTitle').textContent = '➕ Add New Info / Document';
   $('cancelEditBtn').style.display = 'none';
 };
@@ -322,7 +510,7 @@ window.editItem = function(id) {
   $('pubPolicy').value = p.sharePolicy || 'on_demand';
   $('pubContent').value = p.content || '';
   $('pubExpiry').value = p.expiryDate || '';
-  $('pubFile').value = '';
+  window.clearPendingFile();
   $('formTitle').textContent = '✏️ Editing: ' + (p.title || '');
   $('cancelEditBtn').style.display = 'inline-flex';
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -334,6 +522,12 @@ window.copyItem = async function(id) {
   if (!p || !p.content) return;
   try { await navigator.clipboard.writeText(p.content); toast('📋 Copied "' + p.title + '"'); }
   catch (e) { toast('Could not copy'); }
+};
+
+window.nativeShareItem = async function(id) {
+  const p = items.find((x) => x.id === id);
+  if (!p || !p.content || !navigator.share) return;
+  try { await navigator.share({ title: p.title, text: p.content }); } catch (e) {}
 };
 
 window.saveItem = async function() {
@@ -348,10 +542,10 @@ window.saveItem = async function() {
   };
   const file = $('pubFile').files && $('pubFile').files[0];
   if (!body.title) return toast('⚠️ Enter a Title');
-  if (!body.content && !file && !body.id) return toast('⚠️ Enter details or attach a PDF/image');
+  if (!body.content && !file && !pendingFileObj && !body.id) return toast('⚠️ Enter details or attach a PDF/image');
   const btn = $('saveBtn');
   btn.disabled = true;
-  btn.textContent = file ? '⏳ Uploading…' : '⏳ Saving…';
+  btn.textContent = (file || pendingFileObj) ? '⏳ Uploading…' : '⏳ Saving…';
   try {
     if (file) {
       if (file.size > 10 * 1024 * 1024) throw new Error('File too large (max 10 MB)');
@@ -363,6 +557,11 @@ window.saveItem = async function() {
       });
       body.fileName = file.name;
       body.mimeType = file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'image/jpeg');
+    } else if (pendingFileObj) {
+      if (pendingFileObj.size > 10 * 1024 * 1024) throw new Error('File too large (max 10 MB)');
+      body.fileBase64 = pendingFileObj.base64;
+      body.fileName = pendingFileObj.name;
+      body.mimeType = pendingFileObj.type;
     }
     const r = await fetch('/api/agents/public-info', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -396,8 +595,10 @@ window.delItem = async function(id) {
   }
 };
 
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/boss/sw.js').catch(() => {});
 initCats();
 loadItems();
+consumeSharedPayload();
 </script>
 </body>
 </html>
