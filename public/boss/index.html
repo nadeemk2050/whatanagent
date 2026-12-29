@@ -6,8 +6,8 @@
 <title>Boss AI — Live Orders</title>
 <meta name="theme-color" content="#0f1420" />
 <link rel="manifest" href="/boss/manifest.webmanifest" />
-<link rel="icon" href="/icon-192.png" />
-<link rel="apple-touch-icon" href="/icon-192.png" />
+<link rel="icon" href="/boss/boss-icon-192.png" />
+<link rel="apple-touch-icon" href="/boss/boss-icon-180.png" />
 <style>
   :root{--bg:#0f1420;--panel:#151c2c;--card:#1b2436;--ink:#e7edf7;--muted:#8b97ad;--accent:#0f766e;--accent2:#14b8a6;--boss:#0f766e;--line:#26324a;}
   *{box-sizing:border-box}
@@ -19,6 +19,8 @@
   .title b{font-size:15px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .title small{color:var(--muted);font-size:11px}
   .pill{border:1px solid var(--line);background:#0e1626;color:var(--muted);border-radius:999px;padding:6px 10px;font-size:11px}
+  .pill.kb{border-color:rgba(229,184,75,.5);background:rgba(229,184,75,.14);color:#fde68a;text-decoration:none;font-weight:700;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+  @media (max-width:480px){.pill.kb{padding:6px 9px;font-size:10.5px}}
   main{flex:1;overflow:auto;padding:12px}
   .msgs{display:flex;flex-direction:column;gap:10px;max-width:820px;margin:0 auto}
   .bubble{max-width:82%;padding:10px 12px;border-radius:14px;line-height:1.4;font-size:14px;white-space:pre-wrap;word-wrap:break-word}
@@ -67,6 +69,7 @@
   <button class="hbtn" id="burger" aria-label="Menu">☰</button>
   <button class="hbtn" id="hdrBack" aria-label="Back" style="display:none">←</button>
   <div class="title"><b id="ttlName">Boss AI — Live Orders</b><small id="ttlSub">Same LLM as WhatsApp — Mr. Zaheer</small></div>
+  <a class="pill kb" href="/boss/kb.html" title="Add locations, BL data, PDFs, images & special notes">📚 Zaheer Assistant KB</a>
   <button class="pill" id="installBtn" style="display:none">Install</button>
 </header>
 
@@ -97,6 +100,8 @@
   <h3>👑 Boss Menu</h3>
   <ul class="menu">
     <li><button class="primary" id="mWa">🟢 WhatsApp Web<small>Open chats &amp; reply directly</small></button></li>
+    <li><button id="mZaheerKb" style="border-color:rgba(229,184,75,.45);background:rgba(229,184,75,.1);">📚 Zaheer Assistant KB<small>Locations, BL data, PDFs, images &amp; notes</small></button></li>
+    <li><button id="mZaheerFull">🎩 Mr. Zaheer Ahmed · Boss's Assistant (All-rounder)<small>Open full Zaheer Assistant page in Staff Academy</small></button></li>
     <li><button id="mModel">🧠 AI Model<small id="modelNow">default</small></button></li>
     <li><button id="mOrders">💬 Orders<small>Give orders to Mr. Zaheer</small></button></li>
     <li><button id="mClear">🧹 Clear order chat</button></li>
@@ -163,6 +168,8 @@
 
   $('burger').onclick=openDrawer;$('scrim').onclick=closeDrawer;
   $('mWa').onclick=function(){switchView('chats')};
+  $('mZaheerKb').onclick=function(){location.href='/boss/kb.html'};
+  $('mZaheerFull').onclick=function(){location.href='/academy.html?agent=zaheer'};
   $('mOrders').onclick=function(){switchView('orders')};
   $('mClear').onclick=function(){if(confirm('Clear the order chat?')){orders=[];save();renderOrders()}};
   $('mInstall').onclick=function(){if(installEvt){installEvt.prompt();installEvt=null}else toast('Browser menu → “Add to Home screen”')};

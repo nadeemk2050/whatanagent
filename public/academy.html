@@ -424,6 +424,11 @@ window.academyBoot = async function () {
   await loadAgents();
   if (location.hash === '#business') setTab('business');
   if (location.hash === '#cvs') setTab('cvs');
+  const params = new URLSearchParams(location.search);
+  const deepAgent = params.get('agent');
+  if (deepAgent) {
+    try { await openDetail(deepAgent, params.get('tab') || 'overview'); } catch (e) {}
+  }
   if (typeof window.loadCvs === 'function') window.loadCvs().then(() => renderTabs()).catch(() => {});
 };
 

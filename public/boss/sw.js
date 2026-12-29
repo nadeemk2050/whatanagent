@@ -1,6 +1,6 @@
 // Boss AI PWA service worker — offline shell, network-first for API.
-const CACHE = 'boss-ai-v1';
-const SHELL = ['/boss/', '/boss/index.html', '/boss/manifest.webmanifest', '/icon-192.png'];
+const CACHE = 'boss-ai-v2';
+const SHELL = ['/boss/', '/boss/index.html', '/boss/kb.html', '/boss/manifest.webmanifest', '/boss/boss-icon-180.png', '/boss/boss-icon-192.png', '/boss/boss-icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

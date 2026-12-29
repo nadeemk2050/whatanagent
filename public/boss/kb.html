@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Zaheer Assistant KB — Boss AI</title>
+<meta name="theme-color" content="#0b101b" />
+<link rel="manifest" href="/boss/manifest.webmanifest" />
+<link rel="icon" href="/boss/boss-icon-192.png" />
+<link rel="apple-touch-icon" href="/boss/boss-icon-180.png" />
+<style>
+  :root{
+    --bg:#0b101b;--panel:#121928;--card:#172133;--ink:#eef3fb;--muted:#8d9cb5;
+    --gold:#e5b84b;--gold-soft:rgba(229,184,75,.14);--gold-line:rgba(229,184,75,.45);
+    --accent:#14b8a6;--danger:#ef4444;--line:#25324a;--ok:#22c55e;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;min-height:100%;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+  body{padding-bottom:calc(36px + env(safe-area-inset-bottom))}
+  header{
+    position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;
+    padding:10px 12px;background:linear-gradient(180deg,#121a2a,#0b101b);
+    border-bottom:1px solid var(--line);
+  }
+  .hbtn{
+    min-width:40px;height:40px;border-radius:11px;border:1px solid var(--line);
+    background:#0e1524;color:var(--ink);font-size:17px;display:flex;align-items:center;
+    justify-content:center;cursor:pointer;text-decoration:none;flex:0 0 auto;
+  }
+  .title{flex:1;min-width:0}
+  .title b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+  .title small{display:block;font-size:11px;color:var(--gold);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hlink{
+    border:1px solid var(--gold-line);background:var(--gold-soft);color:#f7d982;
+    border-radius:999px;padding:8px 12px;font-size:11.5px;font-weight:700;text-decoration:none;
+    white-space:nowrap;flex:0 0 auto;
+  }
+  .wrap{max-width:860px;margin:0 auto;padding:12px}
+  .hero{
+    background:linear-gradient(135deg,rgba(229,184,75,.12),rgba(20,184,166,.08));
+    border:1px solid var(--gold-line);border-radius:14px;padding:12px 14px;margin-bottom:12px;
+    font-size:12.5px;line-height:1.5;color:#dbe5f5;
+  }
+  .hero b{color:#fde68a}
+  .card{
+    background:var(--panel);border:1px solid var(--line);border-radius:16px;
+    padding:14px;margin-bottom:14px;
+  }
+  .card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+  .card-head h2{margin:0;font-size:15px;color:#fff}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media (max-width:640px){.grid2{grid-template-columns:1fr}}
+  label.f{display:block;font-size:11.5px;color:var(--muted);font-weight:600;margin:8px 0 4px}
+  input.f,select.f,textarea.f{
+    width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);
+    background:#0d1422;color:var(--ink);padding:10px 12px;font-size:14.5px;font-family:inherit;outline:none;
+  }
+  input.f:focus,select.f:focus,textarea.f:focus{border-color:var(--gold)}
+  textarea.f{min-height:104px;resize:vertical;line-height:1.45}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .btn{
+    min-height:44px;border-radius:12px;border:1px solid var(--line);background:#172133;
+    color:var(--ink);padding:0 16px;font-size:13.5px;font-weight:700;cursor:pointer;
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  }
+  .btn-gold{background:linear-gradient(135deg,#e5b84b,#c99624);color:#1a1302;border-color:transparent;flex:1;min-width:150px}
+  .btn-sm{min-height:36px;padding:0 11px;font-size:12px;border-radius:10px}
+  .btn-danger{background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.35);color:#fca5a5}
+  .searchbar{margin-bottom:10px}
+  .searchbar input{
+    width:100%;min-height:44px;border-radius:999px;border:1px solid var(--line);
+    background:#0d1422;color:var(--ink);padding:0 16px;font-size:14px;outline:none;
+  }
+  .chips{
+    display:flex;gap:7px;overflow-x:auto;padding-bottom:6px;margin-bottom:10px;
+    scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  }
+  .chips::-webkit-scrollbar{display:none}
+  .chip{
+    flex:0 0 auto;border:1px solid var(--line);background:#121928;color:var(--muted);
+    border-radius:999px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;
+  }
+  .chip.on{background:var(--gold-soft);border-color:var(--gold);color:#fde68a}
+  .item{
+    background:var(--card);border:1px solid var(--line);border-left:4px solid var(--gold);
+    border-radius:14px;padding:12px;margin-bottom:10px;
+  }
+  .item-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap}
+  .item-title{font-size:14.5px;font-weight:700;color:#fff}
+  .item-cat{font-size:11px;color:#fde68a;font-weight:600;margin-bottom:2px}
+  .item-body{font-size:13.5px;color:#dce5f3;white-space:pre-wrap;word-break:break-word;margin:8px 0 6px;line-height:1.45}
+  .badges{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+  .badge{font-size:11px;padding:3px 9px;border-radius:999px;background:#0e1626;border:1px solid var(--line);color:#b7c6de}
+  .badge.ok{background:rgba(34,197,94,.12);border-color:rgba(34,197,94,.35);color:#86efac}
+  .badge.exp{background:rgba(239,68,68,.15);border-color:rgba(239,68,68,.4);color:#fca5a5}
+  .badge.doc{background:rgba(20,184,166,.12);border-color:rgba(20,184,166,.35);color:#5eead4}
+  .item-meta{font-size:11px;color:var(--muted)}
+  .empty{text-align:center;color:var(--muted);padding:26px 14px;font-size:13px}
+  .toast{
+    position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);
+    background:#1a1508;color:#fde68a;border:1px solid var(--gold-line);padding:10px 16px;
+    border-radius:999px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:.2s;z-index:50;max-width:92vw;text-align:center;
+  }
+  .toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <a class="hbtn" href="/boss/" aria-label="Back to Boss AI">←</a>
+  <div class="title">
+    <b>📚 Zaheer Assistant KB</b>
+    <small>Locations · BL Data · PDFs &amp; Images · On-Demand</small>
+  </div>
+  <a class="hlink" href="/academy.html?agent=zaheer">🎩 Full Page</a>
+</header>
+
+<div class="wrap">
+  <div class="hero">
+    <b>Live-synced directly with WhatsApp &amp; @123!</b> Save locations, company addresses, shipper/consignee/notify party, HS codes, BL rules, PDFs &amp; images (Trade License, Passport, Emirates ID) or special notes. Documents are stored privately in <b>Google Drive + VPS cache</b> and sent <b>only when you type @123!</b>.
+  </div>
+
+  <section class="card" id="formCard">
+    <div class="card-head">
+      <h2 id="formTitle">➕ Add New Info / Document</h2>
+      <button class="btn btn-sm" id="cancelEditBtn" style="display:none" onclick="resetForm()">Cancel</button>
+    </div>
+    <input type="hidden" id="pubId" />
+    <div class="grid2">
+      <div>
+        <label class="f">Category</label>
+        <select class="f" id="pubCat"></select>
+      </div>
+      <div>
+        <label class="f">Title / Short Name</label>
+        <input class="f" id="pubTitle" placeholder="e.g. Dubai Warehouse / Trade License 2026" />
+      </div>
+    </div>
+    <div class="grid2">
+      <div>
+        <label class="f">Search Tags / Aliases (optional)</label>
+        <input class="f" id="pubKeywords" placeholder="e.g. warehouse, map, shipper, license" />
+      </div>
+      <div>
+        <label class="f">Sharing Rule</label>
+        <select class="f" id="pubPolicy">
+          <option value="on_demand">On demand only (@123 / @123!)</option>
+          <option value="always_allowed">Can share if customer asks directly</option>
+        </select>
+      </div>
+    </div>
+    <label class="f">Exact Details / Caption</label>
+    <textarea class="f" id="pubContent" placeholder="Paste exact address, Google Maps link, TRN, shipper/consignee/notify party details, HS codes, special notes… or short caption for an uploaded PDF/image"></textarea>
+    <div class="grid2">
+      <div>
+        <label class="f">📎 Attach PDF / Image (max 10 MB, private Drive + VPS cache)</label>
+        <input class="f" id="pubFile" type="file" accept=".pdf,image/jpeg,image/png,image/webp" />
+      </div>
+      <div>
+        <label class="f">Expiry Date (optional — License / EID / Passport)</label>
+        <input class="f" id="pubExpiry" type="date" />
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn btn-gold" id="saveBtn" onclick="saveItem()">💾 Save to Zaheer KB</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Saved Items (<span id="countNum">0</span>)</h2>
+      <button class="btn btn-sm" onclick="loadItems()">🔄 Refresh</button>
+    </div>
+    <div class="searchbar">
+      <input type="search" id="searchBox" placeholder="Search title, tag, address, HS code, filename…" oninput="renderItems()" />
+    </div>
+    <div class="chips" id="catChips"></div>
+    <div id="itemsList"><div class="empty">Loading saved info…</div></div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  if (window.__zaheerKbGuard) return; window.__zaheerKbGuard = true;
+  var orig = window.fetch.bind(window);
+  window.fetch = function(input, init) {
+    init = init || {};
+    var url = (typeof input === 'string') ? input : (input && input.url) || '';
+    if (/(^|\/)api\/agents/.test(url)) {
+      var t = ''; try { t = localStorage.getItem('wat_admin_token') || ''; } catch (e) {}
+      init.headers = Object.assign({}, init.headers || {});
+      if (t) init.headers['x-admin-token'] = t;
+    }
+    return orig(input, init).then(function(res) {
+      if (/(^|\/)api\/agents/.test(url) && res.status === 401) {
+        var nt = null;
+        try { nt = window.prompt('Admin token required. Paste your ADMIN_TOKEN (same as the dashboard):'); } catch (e) {}
+        if (nt && nt.trim()) {
+          try { localStorage.setItem('wat_admin_token', nt.trim()); } catch (e) {}
+          init.headers = Object.assign({}, init.headers || {}, { 'x-admin-token': nt.trim() });
+          return orig(input, init);
+        }
+      }
+      return res;
+    });
+  };
+})();
+
+const CATS = [
+  ['location', '📍 Location / Maps'],
+  ['company', '🏢 Company & Address'],
+  ['shipper', '🚢 Shipper Details'],
+  ['consignee', '📦 Consignee Details'],
+  ['notify_party', '🧾 Notify Party'],
+  ['hs_product', '🏷️ Product & HS Code'],
+  ['bl_checklist', '📋 BL Rules / Checklist'],
+  ['document', '📎 Document (PDF/Img)'],
+  ['bank', '🏦 Bank / Payment'],
+  ['contact', '📞 Contact Person'],
+  ['hours', '🕒 Working Hours'],
+  ['note', '📝 Special Note']
+];
+let items = [];
+let activeCat = 'all';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const catLabel = (c) => { const f = CATS.find((x) => x[0] === c); return f ? f[1] : '📝 Special Note'; };
+function toast(msg) {
+  const el = $('toast'); el.textContent = msg; el.classList.add('on');
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2600);
+}
+
+function initCats() {
+  $('pubCat').innerHTML = CATS.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('');
+  $('catChips').innerHTML =
+    '<button class="chip on" data-cat="all" onclick="setCat(\'all\')">All</button>' +
+    CATS.map(([v, l]) => '<button class="chip" data-cat="' + v + '" onclick="setCat(\'' + v + '\')">' + l + '</button>').join('');
+}
+
+function setCat(c) {
+  activeCat = c;
+  document.querySelectorAll('#catChips .chip').forEach((el) => el.classList.toggle('on', el.dataset.cat === c));
+  renderItems();
+}
+
+async function loadItems() {
+  try {
+    const r = await fetch('/api/agents/public-info');
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Failed to load');
+    items = Array.isArray(j.items) ? j.items : [];
+    renderItems();
+  } catch (e) {
+    $('itemsList').innerHTML = '<div class="empty">⚠️ ' + esc(e.message) + '</div>';
+  }
+}
+
+function renderItems() {
+  $('countNum').textContent = String(items.length);
+  const q = ($('searchBox').value || '').trim().toLowerCase();
+  const filtered = items.filter((p) => {
+    if (activeCat !== 'all' && p.category !== activeCat) return false;
+    if (!q) return true;
+    const hay = [p.title, p.category, p.keywords, p.content, p.fileName].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  if (!filtered.length) {
+    $('itemsList').innerHTML = '<div class="empty">No matching items yet. Add one above!</div>';
+    return;
+  }
+  $('itemsList').innerHTML = filtered.map((p) => {
+    const expired = p.expiryDate && new Date(p.expiryDate) < new Date();
+    const badges = [];
+    if (p.fileName) badges.push('<span class="badge doc">📎 ' + esc(p.fileName) + (p.fileSizeBytes ? ' · ' + Math.round(p.fileSizeBytes / 1024) + ' KB' : '') + '</span>');
+    if (p.fileName) badges.push('<span class="badge">' + (p.storage === 'gdrive+cache' ? '☁️ Drive + VPS Cache' : '💾 VPS Cache') + '</span>');
+    if (p.expiryDate) badges.push('<span class="badge ' + (expired ? 'exp' : 'ok') + '">Exp: ' + esc(p.expiryDate) + (expired ? ' (EXPIRED)' : '') + '</span>');
+    if (p.keywords) badges.push('<span class="badge">🏷️ ' + esc(p.keywords) + '</span>');
+    return '<div class="item">' +
+      '<div class="item-top">' +
+        '<div><div class="item-cat">' + esc(catLabel(p.category)) + '</div><div class="item-title">' + esc(p.title || 'Untitled') + '</div></div>' +
+        '<div style="display:flex;gap:6px;">' +
+          '<button class="btn btn-sm" onclick="editItem(\'' + esc(p.id) + '\')">✏️ Edit</button>' +
+          (p.content ? '<button class="btn btn-sm" onclick="copyItem(\'' + esc(p.id) + '\')">📋</button>' : '') +
+          '<button class="btn btn-sm btn-danger" onclick="delItem(\'' + esc(p.id) + '\')">🗑️</button>' +
+        '</div>' +
+      '</div>' +
+      (p.content ? '<div class="item-body">' + esc(p.content) + '</div>' : '') +
+      (badges.length ? '<div class="badges">' + badges.join('') + '</div>' : '') +
+      '<div class="item-meta">' +
+        (p.sharePolicy === 'always_allowed' ? 'Allowed when customer asks' : 'Owner-only (@123 / @123!)') +
+        ' · Updated ' + new Date(p.updatedAt || Date.now()).toLocaleString() +
+      '</div>' +
+    '</div>';
+  }).join('');
+}
+
+window.setCat = setCat;
+window.loadItems = loadItems;
+window.renderItems = renderItems;
+window.resetForm = function() {
+  $('pubId').value = '';
+  $('pubCat').value = 'location';
+  $('pubTitle').value = '';
+  $('pubKeywords').value = '';
+  $('pubPolicy').value = 'on_demand';
+  $('pubContent').value = '';
+  $('pubExpiry').value = '';
+  $('pubFile').value = '';
+  $('formTitle').textContent = '➕ Add New Info / Document';
+  $('cancelEditBtn').style.display = 'none';
+};
+
+window.editItem = function(id) {
+  const p = items.find((x) => x.id === id);
+  if (!p) return;
+  $('pubId').value = p.id;
+  $('pubCat').value = p.category || 'note';
+  $('pubTitle').value = p.title || '';
+  $('pubKeywords').value = p.keywords || '';
+  $('pubPolicy').value = p.sharePolicy || 'on_demand';
+  $('pubContent').value = p.content || '';
+  $('pubExpiry').value = p.expiryDate || '';
+  $('pubFile').value = '';
+  $('formTitle').textContent = '✏️ Editing: ' + (p.title || '');
+  $('cancelEditBtn').style.display = 'inline-flex';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  $('pubTitle').focus();
+};
+
+window.copyItem = async function(id) {
+  const p = items.find((x) => x.id === id);
+  if (!p || !p.content) return;
+  try { await navigator.clipboard.writeText(p.content); toast('📋 Copied "' + p.title + '"'); }
+  catch (e) { toast('Could not copy'); }
+};
+
+window.saveItem = async function() {
+  const body = {
+    id: $('pubId').value.trim(),
+    category: $('pubCat').value,
+    title: $('pubTitle').value.trim(),
+    keywords: $('pubKeywords').value.trim(),
+    sharePolicy: $('pubPolicy').value,
+    expiryDate: $('pubExpiry').value.trim(),
+    content: $('pubContent').value.trim()
+  };
+  const file = $('pubFile').files && $('pubFile').files[0];
+  if (!body.title) return toast('⚠️ Enter a Title');
+  if (!body.content && !file && !body.id) return toast('⚠️ Enter details or attach a PDF/image');
+  const btn = $('saveBtn');
+  btn.disabled = true;
+  btn.textContent = file ? '⏳ Uploading…' : '⏳ Saving…';
+  try {
+    if (file) {
+      if (file.size > 10 * 1024 * 1024) throw new Error('File too large (max 10 MB)');
+      body.fileBase64 = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+        fr.onerror = () => reject(new Error('Could not read file'));
+        fr.readAsDataURL(file);
+      });
+      body.fileName = file.name;
+      body.mimeType = file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'image/jpeg');
+    }
+    const r = await fetch('/api/agents/public-info', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Save failed');
+    items = j.items || [];
+    resetForm();
+    renderItems();
+    const st = j.item && j.item.storage === 'gdrive+cache' ? ' (☁️ Drive + Cache)' : (j.item && j.item.fileName ? ' (💾 VPS Cache)' : '');
+    toast('✅ Saved to Zaheer KB' + st);
+  } catch (e) {
+    toast('❌ ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '💾 Save to Zaheer KB';
+  }
+};
+
+window.delItem = async function(id) {
+  if (!confirm('Delete this item permanently?')) return;
+  try {
+    const r = await fetch('/api/agents/public-info/' + encodeURIComponent(id), { method: 'DELETE' });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Delete failed');
+    items = j.items || [];
+    renderItems();
+    toast('🗑️ Deleted');
+  } catch (e) {
+    toast('❌ ' + e.message);
+  }
+};
+
+initCats();
+loadItems();
+</script>
+</body>
+</html>
