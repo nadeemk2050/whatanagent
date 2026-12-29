@@ -6759,14 +6759,15 @@ function buildSummonPromptParts({ mode, question, jid, brainSection, publicInfoB
 
   const blAuditRules = isBlAudit
     ? 'BL AUDIT MODE (Bill of Lading Check):\n' +
-      'Carefully read the attached BL (PDF/image) and/or message text and verify EVERY item below against the On-Demand Public Info Bank:\n' +
-      '1. Shipper spelling: letter-by-letter match vs saved SHIPPER details.\n' +
-      '2. Consignee spelling: letter-by-letter match vs saved CONSIGNEE details.\n' +
-      '3. Notify Party spelling: letter-by-letter match vs saved NOTIFY_PARTY details (or "SAME AS CONSIGNEE").\n' +
-      '4. Product description & HS Code: exact spelling match vs saved HS_PRODUCT entries, plus destination compatibility note (if not in KB, say "verify with clearing agent").\n' +
-      '5. Container number(s) & Seal number(s): verify format + ISO 6346 check-digit (note: for containers read from an image/PDF, double-check every digit carefully).\n' +
-      '6. Vessel / Voyage / POL / POD / Packages / Gross & Net Weight / CBM / BL Checklist rules.\n' +
-      'Output a crisp checklist using ✅ (match/ok) and ⚠️ (mismatch/missing — show EXACT difference). End with one line: either "All checked areas look perfect." or list what needs correction, AND offer: "If you want, I can help check vessel tracking status once you confirm (live tracking API not connected yet, so I never guess ETA)."'
+      'Carefully read the attached BL (PDF/image) and/or message text and verify EVERY item below against the On-Demand Public Info Bank (especially BL_DETAILS records + any legacy shipper/consignee/notify_party/hs_product/bl_checklist records):\n' +
+      '1. Parties spelling (compare Shipper, Consignee, AND Notify Party against ALL saved Companies Info — check exact Name, Address, Tel No., and Tax Details letter-by-letter).\n' +
+      '2. Product Description & HS Code: exact spelling match vs saved Item Description / HS Code pairs, plus destination compatibility note (if not in KB, say "verify with clearing agent").\n' +
+      '3. Route & Vessel: check Country, Port of Loading (POL), Port of Discharge (POD), and Vessel Name against saved BL Details.\n' +
+      '4. Container number(s) & Seal number(s): verify format + ISO 6346 check-digit (double-check every digit read from PDF/image).\n' +
+      '5. Logic & BL Rules / Checklist: apply all saved BL rules — check spelling mistakes AND logic mistakes (e.g. POL equals POD, missing seal, net weight > gross weight, zero/inconsistent packages or CBM).\n' +
+      'Output a crisp checklist using ✅ (match/ok) and ⚠️ (mismatch/missing — show EXACT difference).\n' +
+      'IMPORTANT: If the BL contains ANY NEW company name or NEW port name that is NOT saved in our database, list them clearly and ask: "Should I add this new company/port to your BL Details database?"\n' +
+      'End with one line: either "All checked areas look perfect." or list what needs correction, AND offer: "If you want, I can help check vessel tracking status once you confirm (live tracking API not connected yet, so I never guess ETA)."'
     : '';
 
   const modeRules = mode === 'public'
@@ -7233,7 +7234,7 @@ let publicInfoBankUnsub = null;
 let retentionPruneTimer = null;
 let retentionPruneInFlight = false;
 
-const PUBLIC_INFO_CATEGORIES = ['location', 'company', 'shipper', 'consignee', 'notify_party', 'hs_product', 'bl_checklist', 'document', 'bank', 'contact', 'hours', 'note'];
+const PUBLIC_INFO_CATEGORIES = ['location', 'company', 'bl_details', 'shipper', 'consignee', 'notify_party', 'hs_product', 'bl_checklist', 'document', 'bank', 'contact', 'hours', 'note'];
 const PUBLIC_DOCS_DIR = path.join(__dirname, 'data', 'public_docs');
 const MAX_PUBLIC_DOC_BYTES = 10 * 1024 * 1024; // 10 MB
 const _requireForGdrive = createRequire(import.meta.url);
@@ -7519,8 +7520,9 @@ export async function upsertPublicInfoItem(input = {}) {
     };
   }
 
+  const blData = (input.blData && typeof input.blData === 'object') ? input.blData : null;
   if (idx >= 0) {
-    saved = { ...publicInfoBank[idx], title, category, keywords, content, sharePolicy, expiryDate, ...fileMeta, updatedAt: now };
+    saved = { ...publicInfoBank[idx], title, category, keywords, content, sharePolicy, expiryDate, ...(blData ? { blData } : {}), ...fileMeta, updatedAt: now };
     publicInfoBank[idx] = saved;
   } else {
     saved = {
@@ -7531,6 +7533,7 @@ export async function upsertPublicInfoItem(input = {}) {
       content,
       sharePolicy,
       expiryDate,
+      ...(blData ? { blData } : {}),
       ...fileMeta,
       createdAt: now,
       updatedAt: now

@@ -161,17 +161,50 @@
     <div class="grid2">
       <div>
         <label class="f">Category</label>
-        <select class="f" id="pubCat"></select>
+        <select class="f" id="pubCat" onchange="onCatChange()"></select>
       </div>
       <div>
         <label class="f">Title / Short Name</label>
-        <input class="f" id="pubTitle" placeholder="e.g. Dubai Warehouse / Trade License 2026" />
+        <input class="f" id="pubTitle" placeholder="e.g. Dubai Warehouse / BL Profile UAE-India" />
       </div>
     </div>
+
+    <!-- Structured BL Details Form (shown only when category = bl_details) -->
+    <div id="blFormWrap" style="display:none;margin-top:10px;border:1px solid var(--gold-line);background:#0d1422;border-radius:14px;padding:12px;">
+      <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:6px;">🚢 Structured BL Details</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;">Every company saved below is checked against <b>Shipper, Consignee, AND Notify Party</b> automatically when auditing a BL.</div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px;">
+        <b style="font-size:12.5px;color:#fff;">🏢 Companies Info (Shipper / Consignee / Notify Party)</b>
+        <button type="button" class="qbtn" onclick="addBlCompanyRow()">+ Add Company</button>
+      </div>
+      <div id="blCompaniesRows"></div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;margin:12px 0 6px;">
+        <b style="font-size:12.5px;color:#fff;">🏷️ Item Descriptions &amp; Connected HS Codes</b>
+        <button type="button" class="qbtn" onclick="addBlItemRow()">+ Add Item / HS</button>
+      </div>
+      <div id="blItemsRows"></div>
+
+      <b style="display:block;font-size:12.5px;color:#fff;margin:12px 0 4px;">🌍 Route &amp; Vessel Details</b>
+      <div class="grid2">
+        <div><label class="f">Country</label><input class="f" id="blCountry" placeholder="e.g. UAE / Pakistan / Oman" /></div>
+        <div><label class="f">Vessel Name</label><input class="f" id="blVessel" placeholder="e.g. MSC GULSUN" /></div>
+      </div>
+      <div class="grid2">
+        <div><label class="f">Port of Loading (POL)</label><input class="f" id="blPol" placeholder="e.g. Jebel Ali" /></div>
+        <div><label class="f">Port of Discharge (POD)</label><input class="f" id="blPod" placeholder="e.g. Karachi (KICT)" /></div>
+      </div>
+
+      <label class="f" style="margin-top:10px;">📋 BL Checklist / Rules (spelling errors, logic mistakes, mandatory clauses)</label>
+      <textarea class="f" id="blRules" placeholder="e.g. Check exact company spelling, verify Net Wt <= Gross Wt, POL must differ from POD, require 14 free days clause, Clean on Board…"></textarea>
+    </div>
+
+    <div id="standardFieldsWrap">
     <div class="grid2">
       <div>
         <label class="f">Search Tags / Aliases (optional)</label>
-        <input class="f" id="pubKeywords" placeholder="e.g. warehouse, map, shipper, license" />
+        <input class="f" id="pubKeywords" placeholder="e.g. warehouse, map, license" />
       </div>
       <div>
         <label class="f">Sharing Rule</label>
@@ -182,7 +215,7 @@
       </div>
     </div>
     <label class="f">Exact Details / Caption</label>
-    <textarea class="f" id="pubContent" placeholder="Paste exact address, Google Maps URL, TRN, shipper/consignee/notify party details, HS codes, special notes… or short caption for an uploaded PDF/image"></textarea>
+    <textarea class="f" id="pubContent" placeholder="Paste exact address, Google Maps URL, TRN, bank details, special notes… or short caption for an uploaded PDF/image"></textarea>
     <div class="grid2">
       <div>
         <label class="f">📎 Attach PDF / Image (max 10 MB, private Drive + VPS cache)</label>
@@ -201,21 +234,24 @@
       </div>
       <button type="button" class="btn btn-sm btn-danger" onclick="clearPendingFile()">✕</button>
     </div>
+    </div>
     <div class="actions">
       <button class="btn btn-gold" id="saveBtn" onclick="saveItem()">💾 Save to Zaheer KB</button>
     </div>
   </section>
 
   <section class="card">
-    <div class="card-head">
-      <h2>Saved Items (<span id="countNum">0</span>)</h2>
-      <button class="btn btn-sm" onclick="loadItems()">🔄 Refresh</button>
+    <div class="card-head" style="margin-bottom:0;cursor:pointer;user-select:none;" onclick="toggleSavedSection()">
+      <h2 id="savedHeading"><span id="savedChevron">▸</span> Saved Items (<span id="countNum">0</span>)</h2>
+      <button class="btn btn-sm" onclick="event.stopPropagation();loadItems()">🔄 Refresh</button>
     </div>
-    <div class="searchbar">
-      <input type="search" id="searchBox" placeholder="Search title, tag, address, HS code, filename…" oninput="renderItems()" />
+    <div id="savedItemsBody" style="display:none;margin-top:12px;">
+      <div class="searchbar">
+        <input type="search" id="searchBox" placeholder="Search title, tag, address, HS code, filename…" oninput="renderItems()" />
+      </div>
+      <div class="chips" id="catChips"></div>
+      <div id="itemsList"><div class="empty">Loading saved info…</div></div>
     </div>
-    <div class="chips" id="catChips"></div>
-    <div id="itemsList"><div class="empty">Loading saved info…</div></div>
   </section>
 </div>
 
@@ -252,24 +288,124 @@ const SHARE_CACHE = 'boss-share-tmp-v1';
 const CATS = [
   ['location', '📍 Location / Maps'],
   ['company', '🏢 Company & Address'],
-  ['shipper', '🚢 Shipper Details'],
-  ['consignee', '📦 Consignee Details'],
-  ['notify_party', '🧾 Notify Party'],
-  ['hs_product', '🏷️ Product & HS Code'],
-  ['bl_checklist', '📋 BL Rules / Checklist'],
+  ['bl_details', '🚢 BL Details'],
   ['document', '📎 Document (PDF/Img)'],
   ['bank', '🏦 Bank / Payment'],
   ['contact', '📞 Contact Person'],
   ['hours', '🕒 Working Hours'],
   ['note', '📝 Special Note']
 ];
+const LEGACY_CAT_LABELS = {
+  shipper: '🚢 Shipper (Legacy)',
+  consignee: '📦 Consignee (Legacy)',
+  notify_party: '🧾 Notify Party (Legacy)',
+  hs_product: '🏷️ Product & HS (Legacy)',
+  bl_checklist: '📋 BL Rules (Legacy)'
+};
 let items = [];
 let activeCat = 'all';
 let pendingFileObj = null; // File or { name, type, size, base64 }
+let savedExpanded = false;
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-const catLabel = (c) => { const f = CATS.find((x) => x[0] === c); return f ? f[1] : '📝 Special Note'; };
+const catLabel = (c) => {
+  const f = CATS.find((x) => x[0] === c);
+  return f ? f[1] : (LEGACY_CAT_LABELS[c] || '📝 Special Note');
+};
+
+window.toggleSavedSection = function() {
+  savedExpanded = !savedExpanded;
+  $('savedItemsBody').style.display = savedExpanded ? 'block' : 'none';
+  $('savedChevron').textContent = savedExpanded ? '▾' : '▸';
+};
+
+window.onCatChange = function() {
+  const isBl = $('pubCat').value === 'bl_details';
+  $('blFormWrap').style.display = isBl ? 'block' : 'none';
+  $('standardFieldsWrap').style.display = isBl ? 'none' : 'block';
+  if (isBl) {
+    if (!$('blCompaniesRows').children.length) addBlCompanyRow();
+    if (!$('blItemsRows').children.length) addBlItemRow();
+  }
+};
+
+window.addBlCompanyRow = function(data = {}) {
+  const row = document.createElement('div');
+  row.className = 'bl-company-row';
+  row.style.cssText = 'border:1px solid var(--line);background:#121928;border-radius:10px;padding:10px;margin-bottom:8px;';
+  row.innerHTML =
+    '<div class="grid2">' +
+      '<div><label class="f" style="margin-top:0">Company Name</label><input class="f bl-c-name" placeholder="Exact legal name" value="' + esc(data.name || '') + '" /></div>' +
+      '<div><label class="f" style="margin-top:0">Tel No.</label><input class="f bl-c-tel" placeholder="+971..." value="' + esc(data.tel || '') + '" /></div>' +
+    '</div>' +
+    '<div class="grid2">' +
+      '<div><label class="f">Address</label><input class="f bl-c-addr" placeholder="Full legal address" value="' + esc(data.address || '') + '" /></div>' +
+      '<div><label class="f">Tax Details (TRN / NTN / EORI)</label><input class="f bl-c-tax" placeholder="TRN / Tax ID" value="' + esc(data.tax || '') + '" /></div>' +
+    '</div>' +
+    '<div style="text-align:right;margin-top:6px;"><button type="button" class="btn btn-sm btn-danger" onclick="this.closest(\'.bl-company-row\').remove()">Remove</button></div>';
+  $('blCompaniesRows').appendChild(row);
+};
+
+window.addBlItemRow = function(data = {}) {
+  const row = document.createElement('div');
+  row.className = 'bl-item-row';
+  row.style.cssText = 'border:1px solid var(--line);background:#121928;border-radius:10px;padding:10px;margin-bottom:8px;';
+  row.innerHTML =
+    '<div class="grid2">' +
+      '<div><label class="f" style="margin-top:0">Item Description / Name</label><input class="f bl-i-desc" placeholder="Exact approved product description" value="' + esc(data.description || '') + '" /></div>' +
+      '<div><label class="f" style="margin-top:0">HS Code</label><input class="f bl-i-hs" placeholder="e.g. 3304.99" value="' + esc(data.hsCode || '') + '" /></div>' +
+    '</div>' +
+    '<div style="text-align:right;margin-top:6px;"><button type="button" class="btn btn-sm btn-danger" onclick="this.closest(\'.bl-item-row\').remove()">Remove</button></div>';
+  $('blItemsRows').appendChild(row);
+};
+
+function collectBlData() {
+  const companies = Array.from(document.querySelectorAll('#blCompaniesRows .bl-company-row')).map((r) => ({
+    name: r.querySelector('.bl-c-name').value.trim(),
+    tel: r.querySelector('.bl-c-tel').value.trim(),
+    address: r.querySelector('.bl-c-addr').value.trim(),
+    tax: r.querySelector('.bl-c-tax').value.trim()
+  })).filter((c) => c.name || c.address || c.tel || c.tax);
+  const products = Array.from(document.querySelectorAll('#blItemsRows .bl-item-row')).map((r) => ({
+    description: r.querySelector('.bl-i-desc').value.trim(),
+    hsCode: r.querySelector('.bl-i-hs').value.trim()
+  })).filter((p) => p.description || p.hsCode);
+  return {
+    companies,
+    products,
+    country: $('blCountry').value.trim(),
+    pol: $('blPol').value.trim(),
+    pod: $('blPod').value.trim(),
+    vessel: $('blVessel').value.trim(),
+    rules: $('blRules').value.trim()
+  };
+}
+
+function formatBlSummary(bl) {
+  const lines = [];
+  if (bl.companies && bl.companies.length) {
+    lines.push('COMPANIES (check vs Shipper / Consignee / Notify Party):');
+    bl.companies.forEach((c) => {
+      lines.push('- ' + [c.name, c.address ? 'Addr: ' + c.address : '', c.tel ? 'Tel: ' + c.tel : '', c.tax ? 'Tax: ' + c.tax : ''].filter(Boolean).join(' | '));
+    });
+  }
+  if (bl.products && bl.products.length) {
+    lines.push('ITEMS & HS CODES:');
+    bl.products.forEach((p) => {
+      lines.push('- ' + (p.description || 'Item') + (p.hsCode ? ' (HS: ' + p.hsCode + ')' : ''));
+    });
+  }
+  const route = [
+    bl.country ? 'Country: ' + bl.country : '',
+    bl.pol ? 'POL: ' + bl.pol : '',
+    bl.pod ? 'POD: ' + bl.pod : '',
+    bl.vessel ? 'Vessel: ' + bl.vessel : ''
+  ].filter(Boolean);
+  if (route.length) lines.push('ROUTE & VESSEL: ' + route.join(' | '));
+  if (bl.rules) lines.push('BL CHECKLIST / RULES:\n' + bl.rules);
+  return lines.join('\n');
+}
 function toast(msg) {
   const el = $('toast'); el.textContent = msg; el.classList.add('on');
   clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2800);
@@ -494,6 +630,14 @@ window.resetForm = function() {
   $('pubPolicy').value = 'on_demand';
   $('pubContent').value = '';
   $('pubExpiry').value = '';
+  $('blCompaniesRows').innerHTML = '';
+  $('blItemsRows').innerHTML = '';
+  $('blCountry').value = '';
+  $('blPol').value = '';
+  $('blPod').value = '';
+  $('blVessel').value = '';
+  $('blRules').value = '';
+  window.onCatChange();
   window.clearPendingFile();
   $('sharedBanner').classList.remove('on');
   $('formTitle').textContent = '➕ Add New Info / Document';
@@ -504,12 +648,24 @@ window.editItem = function(id) {
   const p = items.find((x) => x.id === id);
   if (!p) return;
   $('pubId').value = p.id;
-  $('pubCat').value = p.category || 'note';
+  $('pubCat').value = CATS.some((c) => c[0] === p.category) ? p.category : 'note';
   $('pubTitle').value = p.title || '';
   $('pubKeywords').value = p.keywords || '';
   $('pubPolicy').value = p.sharePolicy || 'on_demand';
   $('pubContent').value = p.content || '';
   $('pubExpiry').value = p.expiryDate || '';
+  $('blCompaniesRows').innerHTML = '';
+  $('blItemsRows').innerHTML = '';
+  if (p.category === 'bl_details' && p.blData) {
+    (p.blData.companies || []).forEach((c) => addBlCompanyRow(c));
+    (p.blData.products || []).forEach((it) => addBlItemRow(it));
+    $('blCountry').value = p.blData.country || '';
+    $('blPol').value = p.blData.pol || '';
+    $('blPod').value = p.blData.pod || '';
+    $('blVessel').value = p.blData.vessel || '';
+    $('blRules').value = p.blData.rules || '';
+  }
+  window.onCatChange();
   window.clearPendingFile();
   $('formTitle').textContent = '✏️ Editing: ' + (p.title || '');
   $('cancelEditBtn').style.display = 'inline-flex';
@@ -531,16 +687,29 @@ window.nativeShareItem = async function(id) {
 };
 
 window.saveItem = async function() {
+  const cat = $('pubCat').value;
   const body = {
     id: $('pubId').value.trim(),
-    category: $('pubCat').value,
+    category: cat,
     title: $('pubTitle').value.trim(),
     keywords: $('pubKeywords').value.trim(),
     sharePolicy: $('pubPolicy').value,
     expiryDate: $('pubExpiry').value.trim(),
     content: $('pubContent').value.trim()
   };
-  const file = $('pubFile').files && $('pubFile').files[0];
+  if (cat === 'bl_details') {
+    body.blData = collectBlData();
+    body.content = formatBlSummary(body.blData);
+    body.keywords = [
+      body.keywords,
+      ...(body.blData.companies || []).map((c) => c.name),
+      ...(body.blData.products || []).map((p) => p.hsCode),
+      body.blData.country, body.blData.pol, body.blData.pod, body.blData.vessel
+    ].filter(Boolean).join(', ').slice(0, 300);
+    if (!body.title) body.title = 'BL Details' + (body.blData.country ? ' - ' + body.blData.country : '');
+    if (!body.content) return toast('⚠️ Add at least one company, item/HS, route, or rule');
+  }
+  const file = cat !== 'bl_details' && $('pubFile').files && $('pubFile').files[0];
   if (!body.title) return toast('⚠️ Enter a Title');
   if (!body.content && !file && !pendingFileObj && !body.id) return toast('⚠️ Enter details or attach a PDF/image');
   const btn = $('saveBtn');
