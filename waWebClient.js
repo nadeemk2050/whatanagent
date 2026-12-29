@@ -2168,15 +2168,32 @@ async function maybeSendDailyDigest() {
 
 // DONE / ON IT / SNOOZE / PENDING replies from team members (before the AI ever sees them).
 const ALIGN_ACK_RE = /^\s*(?:(?:the\s+)?(?:task|job|work)\s+(?:is\s+)?)?(done|finished|complete[d]?|completed|on\s*it|onit|ack|ok|okay|got\s*it|working|snooze|mute|pending|status|ho\s*gaya|kar\s*diya|mukammal|kaam\s*ho\s*gaya)\b|^\s*(?:✅|✔️|✔|👍|👌|🆗)\s*$/i;
-function quotedMessageId(msg) {
-  const m = msg && msg.message;
-  if (!m) return '';
-  const c = (m.extendedTextMessage && m.extendedTextMessage.contextInfo) ||
+function unwrapWaMessageContent(m) {
+  let cur = m;
+  for (let i = 0; i < 4 && cur; i++) {
+    if (cur.ephemeralMessage && cur.ephemeralMessage.message) { cur = cur.ephemeralMessage.message; continue; }
+    if (cur.viewOnceMessage && cur.viewOnceMessage.message) { cur = cur.viewOnceMessage.message; continue; }
+    if (cur.viewOnceMessageV2 && cur.viewOnceMessageV2.message) { cur = cur.viewOnceMessageV2.message; continue; }
+    if (cur.documentWithCaptionMessage && cur.documentWithCaptionMessage.message) { cur = cur.documentWithCaptionMessage.message; continue; }
+    break;
+  }
+  return cur;
+}
+
+function extractContextInfo(msg) {
+  const m = unwrapWaMessageContent(msg && msg.message);
+  if (!m) return null;
+  return (m.extendedTextMessage && m.extendedTextMessage.contextInfo) ||
     (m.imageMessage && m.imageMessage.contextInfo) ||
     (m.videoMessage && m.videoMessage.contextInfo) ||
     (m.documentMessage && m.documentMessage.contextInfo) ||
     (m.audioMessage && m.audioMessage.contextInfo) ||
-    (m.stickerMessage && m.stickerMessage.contextInfo);
+    (m.stickerMessage && m.stickerMessage.contextInfo) ||
+    null;
+}
+
+function quotedMessageId(msg) {
+  const c = extractContextInfo(msg);
   return c && c.stanzaId ? String(c.stanzaId) : '';
 }
 
@@ -5537,15 +5554,38 @@ export async function initWaWeb(db = null) {
                       let mType = ownerMediaType;
                       let mInfo = ownerMediaInfo;
                       if (!mediaMsg) {
-                        const qId = quotedMessageId(msg);
-                        const quotedRaw = qId ? rawMessagesMap.get(remoteJid + '_' + qId) : null;
+                        const ctx = extractContextInfo(msg);
+                        const qId = ctx && ctx.stanzaId ? String(ctx.stanzaId) : '';
+                        let foundVia = '';
+                        // Level 1: exact chat cache
+                        let quotedRaw = qId ? rawMessagesMap.get(remoteJid + '_' + qId) : null;
+                        if (quotedRaw) foundVia = 'cache';
+                        // Level 2: alias-safe scan (LID vs phone JID copy)
+                        if (!quotedRaw && qId) {
+                          for (const [k, v] of rawMessagesMap.entries()) {
+                            if (k.endsWith('_' + qId)) { quotedRaw = v; foundVia = 'alias'; break; }
+                          }
+                        }
+                        // Level 3: embedded contextInfo.quotedMessage (works even after restart / forwarded docs)
+                        if (!quotedRaw && ctx && ctx.quotedMessage) {
+                          quotedRaw = {
+                            key: { remoteJid, id: qId || ('quoted_' + Date.now()), fromMe: false, participant: ctx.participant },
+                            message: unwrapWaMessageContent(ctx.quotedMessage)
+                          };
+                          foundVia = 'contextInfo';
+                        }
                         if (quotedRaw) {
                           const qp = parseMessageContent(quotedRaw);
                           if (qp.mediaType === 'image' || qp.mediaType === 'document') {
                             mediaMsg = quotedRaw;
                             mType = qp.mediaType;
                             mInfo = qp.mediaInfo;
+                            console.log(`[WA-WEB @123] 🔎 Found quoted ${mType} (${mInfo?.fileName || 'file'}) via=${foundVia}`);
+                          } else {
+                            console.log(`[WA-WEB @123] ℹ️ Quoted msg found via=${foundVia} but mediaType=${qp.mediaType || 'none'}`);
                           }
+                        } else if (qId) {
+                          console.log(`[WA-WEB @123] ⚠️ Quoted msg ${qId} not found in cache or contextInfo`);
                         }
                       }
                       if (mediaMsg) {
