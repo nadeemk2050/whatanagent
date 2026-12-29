@@ -6812,10 +6812,14 @@ export async function runAssistantZaheerSummon(jid, rawText, { source = 'web', m
   }
 
   // On-demand saved PDF/image sharing (owner-only @123 / @123! — NEVER auto-sent to customers)
-  const wantsSendDoc = /\b(send|share|bhejo|bhej|attach|give|forward)\b/i.test(parsed.question) && !mediaData;
-  if (wantsSendDoc && (parsed.mode === 'public' || parsed.mode === 'private')) {
-    const matchedDoc = matchPublicDocumentItem(parsed.question);
-    if (matchedDoc) {
+  // Matches explicit send verbs (English + Roman Urdu) OR simply naming a saved document (e.g. "@123! id uae").
+  // Never fires on BL/document audit requests (check/verify/audit/spelling) or when media is attached.
+  const isAuditIntent = /\b(check|verify|audit|spelling|mistake|error|review|compare|hs\s*code|container)\b/i.test(parsed.question);
+  const hasSendVerb = /\b(send|share|bhejo|bhej|bhejdo|dedo|dena|de\s+do|dikhao|nikalo|attach|give|forward|post|upload|copy|pdf|image|photo|pic)\b/i.test(parsed.question);
+  if (!mediaData && !isAuditIntent && (parsed.mode === 'public' || parsed.mode === 'private')) {
+    const matched = matchPublicDocumentItem(parsed.question, { returnScore: true });
+    if (matched && matched.item && (hasSendVerb ? matched.score >= 2 : matched.score >= 4)) {
+      const matchedDoc = matched.item;
       const buf = await resolvePublicDocBuffer(matchedDoc);
       if (buf && buf.length) {
         const destJid = parsed.mode === 'public' ? targetJid : bossJid;
@@ -6829,7 +6833,7 @@ export async function runAssistantZaheerSummon(jid, rawText, { source = 'web', m
           });
         }
         const replyMsg = `Assistant Zaheer: ${parsed.mode === 'public' ? 'Sent' : 'Prepared private copy of'} "${matchedDoc.title}" (${matchedDoc.fileName || 'file'}).`;
-        console.log(`[WA-WEB @123] 📎 ${parsed.mode.toUpperCase()} document "${matchedDoc.title}" (${matchedDoc.storage || 'cache'}) -> ${destJid}`);
+        console.log(`[WA-WEB @123] 📎 ${parsed.mode.toUpperCase()} document "${matchedDoc.title}" (score=${matched.score}, ${matchedDoc.storage || 'cache'}) -> ${destJid}`);
         return {
           ok: true,
           mode: parsed.mode,
@@ -7286,24 +7290,78 @@ export async function resolvePublicDocBuffer(item) {
   return null;
 }
 
-export function matchPublicDocumentItem(queryText) {
+const DOC_STOPWORDS = new Set([
+  'send', 'share', 'bhejo', 'bhej', 'bhejdo', 'dedo', 'dena', 'de', 'do', 'dikhao', 'nikalo',
+  'give', 'attach', 'forward', 'post', 'upload', 'copy', 'file', 'pdf', 'image', 'photo', 'pic',
+  'doc', 'document', 'please', 'pls', 'plz', 'bhai', 'yaar', 'ka', 'ki', 'ke', 'ko', 'me', 'mein',
+  'is', 'yahan', 'idhar', 'here', 'this', 'that', 'the', 'my', 'mera', 'meri', 'mere', 'apna',
+  'apni', 'kr', 'kar', 'krdo', 'kardo', 'for', 'to', 'in', 'of', 'and', 'aur'
+]);
+
+const DOC_SYNONYM_GROUPS = [
+  ['eid', 'emirates', 'uaeid', 'uae', 'idcard', 'id', 'identity'],
+  ['passport', 'pp', 'pass'],
+  ['license', 'licence', 'tl', 'tradelicense', 'tradelicence'],
+  ['trn', 'vat', 'tax'],
+  ['visa', 'residency']
+];
+
+function expandDocToken(tok) {
+  const out = new Set([tok]);
+  for (const grp of DOC_SYNONYM_GROUPS) {
+    if (grp.includes(tok)) {
+      for (const g of grp) out.add(g);
+    }
+  }
+  return Array.from(out);
+}
+
+export function matchPublicDocumentItem(queryText, { returnScore = false } = {}) {
   const q = String(queryText || '').toLowerCase();
   const docs = publicInfoBank.filter(x => x && (x.category === 'document' || x.fileName || x.driveFileId || x.localFileName));
-  if (!docs.length) return null;
-  const qTokens = q.split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 2);
+  if (!docs.length) return returnScore ? null : null;
+  const rawTokens = q.split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 2 && !DOC_STOPWORDS.has(w));
+  if (!rawTokens.length) return null;
+
   let best = null;
   let bestScore = 0;
   for (const d of docs) {
-    const hay = (String(d.title || '') + ' ' + String(d.keywords || '') + ' ' + String(d.fileName || '')).toLowerCase();
+    const titleStr = String(d.title || '').toLowerCase();
+    const hay = (titleStr + ' ' + String(d.keywords || '') + ' ' + String(d.fileName || '')).toLowerCase();
+    const hayTokens = new Set(hay.split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 2));
+    const titleTokens = titleStr.split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 2 && !DOC_STOPWORDS.has(w));
+
     let score = 0;
-    if (d.title && q.includes(String(d.title).toLowerCase())) score += 10;
-    for (const t of qTokens) {
-      if (['send', 'share', 'bhejo', 'bhej', 'give', 'attach', 'file', 'pdf', 'image', 'photo', 'copy', 'please', 'pls', 'the', 'this', 'here'].includes(t)) continue;
-      if (hay.includes(t)) score += 2;
+    let matchedQueryCount = 0;
+
+    // Exact phrase match bonus
+    if (titleStr && q.includes(titleStr)) score += 10;
+
+    // Order-independent token + synonym matching (so "id uae" matches "nadeem uae id")
+    for (const t of rawTokens) {
+      if (hayTokens.has(t) || (t.length >= 3 && hay.includes(t))) {
+        score += 3;
+        matchedQueryCount++;
+      } else {
+        const syns = expandDocToken(t);
+        if (syns.some(s => hayTokens.has(s))) {
+          score += 2;
+          matchedQueryCount++;
+        }
+      }
     }
+
+    // Bonus if every meaningful word in the query matched this doc
+    if (matchedQueryCount === rawTokens.length && rawTokens.length >= 1) score += 3;
+    // Bonus if every meaningful word in the doc title is present in the query
+    if (titleTokens.length && titleTokens.every(tt => rawTokens.some(qt => qt === tt || expandDocToken(qt).includes(tt)))) {
+      score += 4;
+    }
+
     if (score > bestScore) { bestScore = score; best = d; }
   }
-  return bestScore >= 2 ? best : null;
+  if (bestScore < 2 || !best) return null;
+  return returnScore ? { item: best, score: bestScore } : best;
 }
 
 export async function sendWaWebMedia(to, buffer, { mediaType = 'document', mimetype = 'application/pdf', fileName = 'document.pdf', caption = '' } = {}) {
