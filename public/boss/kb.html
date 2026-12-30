@@ -174,9 +174,12 @@
       <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:6px;">🚢 Structured BL Details</div>
       <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;">Every company saved below is checked against <b>Shipper, Consignee, AND Notify Party</b> automatically when auditing a BL.</div>
 
-      <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0 6px;">
         <b style="font-size:12.5px;color:#fff;">🏢 Companies Info (Shipper / Consignee / Notify Party)</b>
-        <button type="button" class="qbtn" onclick="addBlCompanyRow()">+ Add Company</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="qbtn" onclick="importProformaCompanies()">📥 Import from Proforma</button>
+          <button type="button" class="qbtn" onclick="addBlCompanyRow()">+ Add Company</button>
+        </div>
       </div>
       <div id="blCompaniesRows"></div>
 
@@ -186,15 +189,17 @@
       </div>
       <div id="blItemsRows"></div>
 
-      <b style="display:block;font-size:12.5px;color:#fff;margin:12px 0 4px;">🌍 Route &amp; Vessel Details</b>
+      <b style="display:block;font-size:12.5px;color:#fff;margin:12px 0 4px;">🌍 Route &amp; Vessel Details <small id="worldRefStat" style="color:var(--muted);font-weight:400;"></small></b>
       <div class="grid2">
-        <div><label class="f">Country</label><input class="f" id="blCountry" placeholder="e.g. UAE / Pakistan / Oman" /></div>
+        <div><label class="f">Country</label><input class="f" id="blCountry" list="dlCountries" placeholder="e.g. United Arab Emirates / Pakistan" /></div>
         <div><label class="f">Vessel Name</label><input class="f" id="blVessel" placeholder="e.g. MSC GULSUN" /></div>
       </div>
       <div class="grid2">
-        <div><label class="f">Port of Loading (POL)</label><input class="f" id="blPol" placeholder="e.g. Jebel Ali" /></div>
-        <div><label class="f">Port of Discharge (POD)</label><input class="f" id="blPod" placeholder="e.g. Karachi (KICT)" /></div>
+        <div><label class="f">Port of Loading (POL)</label><input class="f" id="blPol" list="dlPorts" placeholder="e.g. Jebel Ali" /></div>
+        <div><label class="f">Port of Discharge (POD)</label><input class="f" id="blPod" list="dlPorts" placeholder="e.g. Karachi (KICT)" /></div>
       </div>
+      <datalist id="dlCountries"></datalist>
+      <datalist id="dlPorts"></datalist>
 
       <label class="f" style="margin-top:10px;">📋 BL Checklist / Rules (spelling errors, logic mistakes, mandatory clauses)</label>
       <textarea class="f" id="blRules" placeholder="e.g. Check exact company spelling, verify Net Wt <= Gross Wt, POL must differ from POD, require 14 free days clause, Clean on Board…"></textarea>
@@ -320,11 +325,49 @@ window.toggleSavedSection = function() {
   $('savedChevron').textContent = savedExpanded ? '▾' : '▸';
 };
 
+let worldRefLoaded = false;
+async function loadWorldRef() {
+  if (worldRefLoaded) return;
+  try {
+    const r = await fetch('/api/agents/world-reference');
+    const j = await r.json();
+    if (!r.ok || !j.ok) return;
+    $('dlCountries').innerHTML = (j.countries || []).map((c) => '<option value="' + esc(c.name) + '">' + esc(c.code) + '</option>').join('');
+    $('dlPorts').innerHTML = (j.ports || []).map((p) => '<option value="' + esc(p.name) + '">' + esc(p.code + ' · ' + p.country) + '</option>').join('');
+    if ($('worldRefStat')) $('worldRefStat').textContent = '(' + (j.countries || []).length + ' countries · ' + (j.ports || []).length + ' ports)';
+    worldRefLoaded = true;
+  } catch (e) {}
+}
+
+window.importProformaCompanies = async function() {
+  toast('Fetching Proforma Shippers & Consignees…');
+  try {
+    const r = await fetch('/api/agents/proforma-masters?fresh=1');
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Could not load');
+    const combined = [...(j.shippers || []), ...(j.consignees || [])];
+    if (!combined.length) return toast('No saved Shippers/Consignees found in Proforma Tracker yet.');
+    const existingNames = new Set(Array.from(document.querySelectorAll('#blCompaniesRows .bl-c-name')).map((el) => el.value.trim().toLowerCase()).filter(Boolean));
+    let added = 0;
+    for (const c of combined) {
+      const nm = String(c.name || '').trim();
+      if (!nm || existingNames.has(nm.toLowerCase())) continue;
+      existingNames.add(nm.toLowerCase());
+      addBlCompanyRow({ name: nm, address: String(c.details || '').trim() });
+      added++;
+    }
+    toast(added ? ('📥 Imported ' + added + ' company(ies) from Proforma Tracker!') : 'All Proforma companies are already listed.');
+  } catch (e) {
+    toast('❌ ' + e.message);
+  }
+};
+
 window.onCatChange = function() {
   const isBl = $('pubCat').value === 'bl_details';
   $('blFormWrap').style.display = isBl ? 'block' : 'none';
   $('standardFieldsWrap').style.display = isBl ? 'none' : 'block';
   if (isBl) {
+    loadWorldRef();
     if (!$('blCompaniesRows').children.length) addBlCompanyRow();
     if (!$('blItemsRows').children.length) addBlItemRow();
   }

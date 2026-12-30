@@ -22,7 +22,7 @@ import { listTools, runTool, attachToolDb } from './toolRegistry.mjs';
 import { attachLearningDb, listChatCandidates, learnFromSource, learnFromAllSources, maybeAutoLearn, listLearningRuns } from './agentLearning.mjs';
 import { makeAdminGuard } from './adminGuard.mjs';
 import { getAiActivityLog } from './aiTracker.mjs';
-import { getWaWebKnowledgeBase, listPublicInfoItems, upsertPublicInfoItem, deletePublicInfoItem } from './waWebClient.js';
+import { getWaWebKnowledgeBase, listPublicInfoItems, upsertPublicInfoItem, deletePublicInfoItem, getProformaMastersForBlAudit, getWorldReferenceData } from './waWebClient.js';
 import { generateCvDraft } from './cvMaker.mjs';
 
 const sstr = (v, n = 500) => String(v == null ? '' : v).slice(0, n);
@@ -346,6 +346,18 @@ export function registerAgentsRoutes(app, db) {
       if (!r.ok) return res.status(404).json(r);
       res.json({ ...r, items: listPublicInfoItems() });
     } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  });
+
+  app.get(api + '/proforma-masters', async (req, res) => {
+    try {
+      const data = await getProformaMastersForBlAudit({ force: req.query.fresh === '1' });
+      res.json({ ok: true, ...data });
+    } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  });
+
+  app.get(api + '/world-reference', (req, res) => {
+    try { res.json({ ok: true, ...getWorldReferenceData() }); }
+    catch (e) { res.status(500).json({ ok: false, error: e.message }); }
   });
 
   // ---------------------------------------------------------------- one agent
