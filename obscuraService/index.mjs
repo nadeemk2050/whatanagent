@@ -36,6 +36,15 @@ import {
   buildGoogleSearchLink,
   searchTrustedSources,
 } from './sourceSearch.mjs';
+import {
+  searchVessels,
+  lookupVessel,
+  listWatches,
+  addOrStartWatch,
+  stopWatch,
+  deleteWatch,
+  refreshWatch,
+} from './vesselTracker.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -915,6 +924,46 @@ export function registerObscuraRoutes(app) {
     }
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.sendFile(abs);
+  });
+
+  // ── Obscura Phase 3: Opt-in Vessel Browse & Tracking ─────────────────────
+  app.get('/api/obscura/vessel/search', async (req, res) => {
+    const r = await searchVessels(req.query.q || '');
+    res.status(r.ok ? 200 : 400).json(r);
+  });
+
+  app.get('/api/obscura/vessel/lookup', async (req, res) => {
+    const r = await lookupVessel({
+      query: req.query.q || '',
+      imo: req.query.imo || '',
+      mmsi: req.query.mmsi || '',
+      detailPath: req.query.detailPath || '',
+    });
+    res.status(r.ok ? 200 : 404).json(r);
+  });
+
+  app.get('/api/obscura/vessel/watches', (req, res) => {
+    res.json({ ok: true, watches: listWatches() });
+  });
+
+  app.post('/api/obscura/vessel/watch', async (req, res) => {
+    const r = await addOrStartWatch(req.body || {});
+    res.status(r.ok ? 200 : 400).json(r);
+  });
+
+  app.post('/api/obscura/vessel/watch/:id/refresh', async (req, res) => {
+    const r = await refreshWatch(String(req.params.id || ''));
+    res.status(r.ok ? 200 : 404).json(r);
+  });
+
+  app.post('/api/obscura/vessel/watch/:id/stop', (req, res) => {
+    const r = stopWatch(String(req.params.id || ''));
+    res.status(r.ok ? 200 : 404).json(r);
+  });
+
+  app.delete('/api/obscura/vessel/watch/:id', (req, res) => {
+    const r = deleteWatch(String(req.params.id || ''));
+    res.status(r.ok ? 200 : 404).json(r);
   });
 }
 

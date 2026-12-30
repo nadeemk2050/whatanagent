@@ -101,6 +101,7 @@
   <ul class="menu">
     <li><button class="primary" id="mWa">🟢 WhatsApp Web<small>Open chats &amp; reply directly</small></button></li>
     <li><button id="mZaheerKb" style="border-color:rgba(229,184,75,.45);background:rgba(229,184,75,.1);">📚 Zaheer Assistant KB<small>Locations, BL data, PDFs, images &amp; notes</small></button></li>
+    <li><button id="mVessels">🚢 Vessel Tracking<small>Browse &amp; track vessels via Obscura</small></button></li>
     <li><button id="mZaheerFull">🎩 Mr. Zaheer Ahmed · Boss's Assistant (All-rounder)<small>Open full Zaheer Assistant page in Staff Academy</small></button></li>
     <li><button id="mModel">🧠 AI Model<small id="modelNow">default</small></button></li>
     <li><button id="mOrders">💬 Orders<small>Give orders to Mr. Zaheer</small></button></li>
@@ -169,6 +170,7 @@
   $('burger').onclick=openDrawer;$('scrim').onclick=closeDrawer;
   $('mWa').onclick=function(){switchView('chats')};
   $('mZaheerKb').onclick=function(){location.href='/boss/kb.html'};
+  $('mVessels').onclick=function(){location.href='/boss/vessels.html'};
   $('mZaheerFull').onclick=function(){location.href='/academy.html?agent=zaheer'};
   $('mOrders').onclick=function(){switchView('orders')};
   $('mClear').onclick=function(){if(confirm('Clear the order chat?')){orders=[];save();renderOrders()}};

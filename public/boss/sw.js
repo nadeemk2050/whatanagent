@@ -1,10 +1,11 @@
 // Boss AI PWA service worker — offline shell, network-first for API, Web Share Target handler.
-const CACHE = 'boss-ai-v3';
+const CACHE = 'boss-ai-v4';
 const SHARE_CACHE = 'boss-share-tmp-v1';
 const SHELL = [
   '/boss/',
   '/boss/index.html',
   '/boss/kb.html',
+  '/boss/vessels.html',
   '/boss/manifest.webmanifest',
   '/boss/boss-icon-180.png',
   '/boss/boss-icon-192.png',

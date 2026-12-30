@@ -11,6 +11,14 @@ import { doc, getDoc, setDoc, deleteDoc, collection, collectionGroup, getDocs, a
 import { WORLD_COUNTRIES } from './worldCountries.mjs';
 import { WORLD_PORTS } from './worldPorts.mjs';
 import { readReference as readProformaReference } from './candlBlWatcher.mjs';
+import {
+  addOrStartWatch as addVesselWatch,
+  findWatchByQuery as findVesselWatch,
+  refreshWatch as refreshVesselWatch,
+  stopWatch as stopVesselWatch,
+  formatVesselCard,
+  startVesselWatchScheduler,
+} from './obscuraService/vesselTracker.mjs';
 import { brainPromptSectionForJid, getBrainForReply, getBrain, saveBrainDraft, escalateBrain, registerBrainAliasResolver, registerBrainPowersSaveHook, buildBrainPromptSection, isFamilyRelationship, isBusinessRelationship, maybeLearnVoice } from './contactBrain.mjs';
 import { goldBossAction, goldSnapshot, goldEventsSnapshot } from './goldAgent.mjs';
 import { recordAiCall } from './aiTracker.mjs';
@@ -5148,6 +5156,11 @@ export async function initWaWeb(db = null) {
     await restoreContactsIndexFromFirestore(globalDb);
     await restoreBossWebAuth();
     scheduleDailyRetentionPrune();
+    startVesselWatchScheduler(async (watch, kind, msg) => {
+      const bp = (waWebKnowledgeBase.bossPhone || waWebKnowledgeBase.bossKnowledge?.bossPhone || '971529244592').replace(/[^0-9]/g, '');
+      const bj = bp ? (bp + '@s.whatsapp.net') : '128046178803746@lid';
+      try { await sendWaWebMessage(bj, msg); } catch (e) {}
+    });
 
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     
@@ -5542,6 +5555,20 @@ export async function initWaWeb(db = null) {
                 if (msg.key.id && botSentMessageIds.has(msg.key.id)) return;
                 // Owner-only @123 summon works in EVERY chat/group (even when AI auto-reply is Off)
                 const { text: ownerText, mediaType: ownerMediaType, mediaInfo: ownerMediaInfo } = parseMessageContent(msg);
+                // Bare "TRACK" reply after a BL check starts Obscura vessel tracking for that BL
+                const bareTrack = /^\s*track\s*$/i.test(String(ownerText || ''));
+                if (bareTrack && lastBlCheckByChat.has(remoteJid)) {
+                  const sTs = msgTimestampMs(msg);
+                  if (Date.now() - sTs <= WA_MAX_REPLY_AGE_MINUTES * 60 * 1000) {
+                    if (msgId) markAutoReplyMsgProcessed(msgId, sTs);
+                    const lastBl = lastBlCheckByChat.get(remoteJid);
+                    const trackCmd = '@123! track vessel ' + (lastBl.vessel || lastBl.blNo || '');
+                    runAssistantZaheerSummon(remoteJid, trackCmd, { source: 'phone', msgId, blMeta: lastBl }).catch(e => {
+                      console.warn('[WA-WEB VESSEL] TRACK reply error:', e.message);
+                    });
+                    return;
+                  }
+                }
                 if (parseSummonCommand(ownerText)) {
                   const sTs = msgTimestampMs(msg);
                   if (Date.now() - sTs > WA_MAX_REPLY_AGE_MINUTES * 60 * 1000) {
@@ -5593,11 +5620,16 @@ export async function initWaWeb(db = null) {
                       }
                       if (mediaMsg) {
                         const dlOpts = { logger: pino({ level: 'silent' }), reuploadRequest: sock?.updateMediaMessage };
+                        const dlWithTimeout = () => Promise.race([
+                          downloadMediaMessage(mediaMsg, 'buffer', {}, dlOpts),
+                          new Promise((_, rej) => setTimeout(() => rej(new Error('media-download-timeout-20s')), 20000))
+                        ]);
                         let buffer = null;
-                        try { buffer = await downloadMediaMessage(mediaMsg, 'buffer', {}, dlOpts); }
+                        try { buffer = await dlWithTimeout(); }
                         catch (d1) {
+                          console.warn('[WA-WEB @123] Media download attempt 1 failed:', d1.message);
                           await new Promise(r => setTimeout(r, 1500));
-                          try { buffer = await downloadMediaMessage(mediaMsg, 'buffer', {}, dlOpts); } catch (d2) {}
+                          try { buffer = await dlWithTimeout(); } catch (d2) { console.warn('[WA-WEB @123] Media download retry failed:', d2.message); }
                         }
                         if (buffer && buffer.length > 0) {
                           let prepBuf = buffer;
@@ -5619,9 +5651,14 @@ export async function initWaWeb(db = null) {
                     } catch (me) {
                       console.warn('[WA-WEB @123] Media load warning:', me.message);
                     }
-                    await runAssistantZaheerSummon(remoteJid, ownerText, { source: 'phone', msgId, mediaData: summonMediaData });
-                  })().catch(e => {
+                    const res = await runAssistantZaheerSummon(remoteJid, ownerText, { source: 'phone', msgId, mediaData: summonMediaData });
+                    if (res && !res.ok && res.error) {
+                      const errText = 'Assistant Zaheer: ⚠️ ' + res.error;
+                      try { await sendWaWebMessage(remoteJid, errText); } catch (e2) {}
+                    }
+                  })().catch(async (e) => {
                     console.warn('[WA-WEB @123] Summon error:', e.message);
+                    try { await sendWaWebMessage(remoteJid, 'Assistant Zaheer: ⚠️ Error — ' + (e.message || 'Please try again.')); } catch (e2) {}
                   });
                   return;
                 }
@@ -6861,7 +6898,9 @@ function buildSummonPromptParts({ mode, question, jid, brainSection, publicInfoB
   });
 }
 
-export async function runAssistantZaheerSummon(jid, rawText, { source = 'web', msgId = '', mediaData = null } = {}) {
+const lastBlCheckByChat = new Map(); // jid -> { blNo, vessel, containers, at }
+
+export async function runAssistantZaheerSummon(jid, rawText, { source = 'web', msgId = '', mediaData = null, blMeta = null } = {}) {
   const parsed = parseSummonCommand(rawText);
   if (!parsed) return { ok: false, error: 'Not a valid @123 command' };
 
@@ -6870,6 +6909,66 @@ export async function runAssistantZaheerSummon(jid, rawText, { source = 'web', m
   const isGroup = targetJid.endsWith('@g.us');
   const bossPhone = (waWebKnowledgeBase.bossPhone || waWebKnowledgeBase.bossKnowledge?.bossPhone || '971529244592').replace(/[^0-9]/g, '');
   const bossJid = bossPhone ? (bossPhone + '@s.whatsapp.net') : '128046178803746@lid';
+
+  // Opt-in Obscura Vessel Tracking commands (never triggered by plain "check bl")
+  const qRaw = parsed.question;
+  const stopTrackM = /^stop\s+tracking\s+(.+)$/i.exec(qRaw);
+  if (stopTrackM) {
+    const r = stopVesselWatch(stopTrackM[1].trim());
+    const msgOut = r.ok
+      ? `Assistant Zaheer: ⏹ Stopped tracking *${r.watch.name}*${r.watch.blNo ? ` (BL ${r.watch.blNo})` : ''}.`
+      : `Assistant Zaheer: ${r.error}`;
+    if (parsed.mode === 'public') await sendWaWebMessage(targetJid, msgOut);
+    else if (source === 'phone') await sendWaWebMessage(bossJid, msgOut);
+    return { ok: r.ok, mode: parsed.mode, reply: msgOut, jid: targetJid };
+  }
+
+  const vesselStatusM = /^vessel\s+status\s+(.+)$/i.exec(qRaw);
+  if (vesselStatusM) {
+    const w = findVesselWatch(vesselStatusM[1].trim());
+    if (!w) {
+      const nf = `Assistant Zaheer: No active watch found for "${vesselStatusM[1].trim()}". Use @123 track vessel <name/IMO/MMSI>.`;
+      if (parsed.mode === 'public') await sendWaWebMessage(targetJid, nf);
+      else if (source === 'phone') await sendWaWebMessage(bossJid, nf);
+      return { ok: false, mode: parsed.mode, reply: nf, jid: targetJid };
+    }
+    let watch = w;
+    if (!watch.lastCheckedAt || Date.now() - Number(watch.lastCheckedAt) > 3600000) {
+      const ref = await refreshVesselWatch(watch.id);
+      if (ref.ok) watch = ref.watch;
+    }
+    const card = formatVesselCard(watch.latest || {}, watch);
+    if (parsed.mode === 'public') await sendWaWebMessage(targetJid, card);
+    else if (source === 'phone') await sendWaWebMessage(bossJid, card);
+    return { ok: true, mode: parsed.mode, reply: card, jid: targetJid, watch };
+  }
+
+  const trackVesselM = /^track\s+(?:vessel|ship)\s+(.+)$/i.exec(qRaw);
+  const trackBlM = /^track\s+bl\s+(.+)$/i.exec(qRaw);
+  if ((trackVesselM || trackBlM) && !mediaData) {
+    const target = trackVesselM ? trackVesselM[1].trim() : trackBlM[1].trim();
+    const meta = blMeta || (trackBlM ? lastBlCheckByChat.get(targetJid) : null) || {};
+    const watchRes = await addVesselWatch({
+      query: meta.vessel || target,
+      blNo: trackBlM ? target : (meta.blNo || ''),
+      container: Array.isArray(meta.containers) ? meta.containers.join(', ') : '',
+      source: meta.blNo ? 'BL' : 'MANUAL',
+    });
+    let replyMsg;
+    if (watchRes.ok && watchRes.watch) {
+      replyMsg = 'Assistant Zaheer: Tracking started via Obscura.\n\n' + formatVesselCard(watchRes.watch.latest || {}, watchRes.watch);
+    } else if (watchRes.ambiguous && Array.isArray(watchRes.candidates)) {
+      replyMsg = 'Assistant Zaheer: Multiple vessels matched. Reply with the exact IMO:\n' +
+        watchRes.candidates.slice(0, 6).map((c) => `• ${c.name} — IMO ${c.imo}${c.flag ? ` (${c.flag})` : ''}`).join('\n');
+    } else {
+      replyMsg = 'Assistant Zaheer: ' + (watchRes.error || 'Could not track vessel.');
+    }
+    if (parsed.mode === 'public') await sendWaWebMessage(targetJid, replyMsg);
+    else if (source === 'phone') await sendWaWebMessage(bossJid, replyMsg);
+    return { ok: !!watchRes.ok, mode: parsed.mode, reply: replyMsg, jid: targetJid, watch: watchRes.watch || null };
+  }
+
+  const wantsTrackWithBl = /\btrack(?:\s+the)?\s+vessel\b|\band\s+track\b/i.test(qRaw);
 
   if (parsed.mode === 'stop') {
     takePendingBurst(targetJid);
@@ -6976,23 +7075,61 @@ export async function runAssistantZaheerSummon(jid, rawText, { source = 'web', m
   });
 
   const startedAt = Date.now();
-  const rawReply = await generateWaWebAutoBotReply(
-    targetJid,
-    parsed.question,
-    summonSystemPrompt,
-    mediaData || null,
-    null,
-    { senderName: 'Mr. Nadeem (Owner @123)', isSummon: true }
-  );
+  let rawReply = '';
+  try {
+    rawReply = await Promise.race([
+      generateWaWebAutoBotReply(
+        targetJid,
+        parsed.question,
+        summonSystemPrompt,
+        mediaData || null,
+        null,
+        { senderName: 'Mr. Nadeem (Owner @123)', isSummon: true }
+      ),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('AI timeout after 45s — try again or send a clearer/smaller PDF')), 45000))
+    ]);
+  } catch (genErr) {
+    console.warn('[WA-WEB @123] AI generation error:', genErr.message);
+    return { ok: false, error: genErr.message || 'AI failed to respond' };
+  }
 
   if (!rawReply || !rawReply.trim()) {
-    return { ok: false, error: 'AI could not generate a reply right now' };
+    return { ok: false, error: 'AI returned an empty reply (provider quota or PDF read error). Please retry in a moment.' };
   }
 
   const fixed = romaniseScript(rawReply.trim()).text.trim();
   let finalReply = fixed;
   if (parsed.mode === 'public' && !/^Assistant Zaheer:/i.test(finalReply)) {
     finalReply = 'Assistant Zaheer: ' + finalReply;
+  }
+
+  // Remember checked BL info for optional "TRACK" reply, and keep tracking OPT-IN ONLY
+  if (isBlAudit) {
+    const blNoM = /(?:BL\s*(?:NO\.?|NUMBER|#)?\s*[:\-—]?\s*|CHECK\s*[—\-]\s*)([A-Z0-9]{6,22})/i.exec(finalReply);
+    const vesselM = /Vessel\s*[:\-]\s*([A-Z0-9][A-Z0-9 \-]{2,40}?)(?:\s*\(|\s*\/|\n|$)/i.exec(finalReply);
+    const extractedBl = blNoM ? blNoM[1].trim() : '';
+    const extractedVessel = vesselM ? vesselM[1].trim() : '';
+    const containers = checkContainersInText(finalReply).map(c => c.code);
+    if (extractedBl || extractedVessel) {
+      lastBlCheckByChat.set(targetJid, { blNo: extractedBl, vessel: extractedVessel, containers, at: Date.now() });
+    }
+    if (wantsTrackWithBl && extractedVessel) {
+      try {
+        const wRes = await addVesselWatch({
+          query: extractedVessel,
+          blNo: extractedBl,
+          container: containers.join(', '),
+          source: 'BL',
+        });
+        if (wRes.ok && wRes.watch) {
+          finalReply += '\n\n' + formatVesselCard(wRes.watch.latest || {}, wRes.watch);
+        } else if (wRes.ambiguous) {
+          finalReply += '\n\n⚠️ Multiple vessels matched "' + extractedVessel + '". Send @123 track vessel <IMO>.';
+        }
+      } catch (e) {}
+    } else if (!/Vessel tracking off/i.test(finalReply)) {
+      finalReply += '\nVessel tracking off — reply TRACK to start.';
+    }
   }
 
   let delivered = 'web_only';
@@ -7334,10 +7471,13 @@ export async function getProformaMastersForBlAudit({ force = false } = {}) {
     const ref = readProformaReference();
     for (const m of (ref && Array.isArray(ref.masters) ? ref.masters : [])) addMaster(m);
   } catch (e) { /* optional */ }
-  // 2. Live Firestore collectionGroup('masters') across users/{uid}/masters
+  // 2. Live Firestore collectionGroup('masters') across users/{uid}/masters (3s timeout so BL audit never hangs)
   if (globalDb) {
     try {
-      const snap = await getDocs(query(collectionGroup(globalDb, 'masters'), limit(500)));
+      const snap = await Promise.race([
+        getDocs(query(collectionGroup(globalDb, 'masters'), limit(500))),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('proforma-masters-timeout-3s')), 3000))
+      ]);
       snap.forEach(docSnap => {
         const d = docSnap.data() || {};
         addMaster({
@@ -7347,7 +7487,7 @@ export async function getProformaMastersForBlAudit({ force = false } = {}) {
         });
       });
     } catch (e) {
-      // May fail if Firestore index/rules restrict collectionGroup — local snapshot still works
+      // Timeout or restricted rules — local snapshot still works
     }
   }
   const all = Array.from(map.values());
