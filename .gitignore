@@ -47,6 +47,8 @@ service-account.json
 
 # Quran module build output (Gradle) and local APKs
 android-kotlin/quran/build/
+# myProCloud module build output (Gradle)
+android-kotlin/myprocloud/build/
 android-kotlin/quran/.gradle/
 
 # Session scratch: WhatsApp uploads, thumbnails, screenshots, editor backups
