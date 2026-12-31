@@ -81,22 +81,77 @@
     $('modalRoot').innerHTML = '';
   }
 
-  // ── PWA Install & Service Worker ──────────────────────────────────────────
+  // ── PWA Install, Service Worker & Desktop File Handlers ───────────────────
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/myprocloud/sw.js').catch(() => {});
+  }
+  const isStandalone = () =>
+    window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+  if (isStandalone()) {
+    $('installPwaBtn').classList.add('hidden');
   }
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredInstall = e;
     $('installPwaBtn').classList.remove('hidden');
   });
-  $('installPwaBtn').addEventListener('click', async () => {
-    if (!state.deferredInstall) return;
-    state.deferredInstall.prompt();
-    await state.deferredInstall.userChoice.catch(() => {});
+  window.addEventListener('appinstalled', () => {
     state.deferredInstall = null;
     $('installPwaBtn').classList.add('hidden');
+    toast('myProCloud installed! You can now Share/Open files straight into it.');
   });
+  $('installPwaBtn').addEventListener('click', async () => {
+    if (state.deferredInstall) {
+      state.deferredInstall.prompt();
+      await state.deferredInstall.userChoice.catch(() => {});
+      state.deferredInstall = null;
+      return;
+    }
+    openModal(`
+      <h3>📲 Install myProCloud App</h3>
+      <p style="font-size:13px;color:var(--muted);margin-top:-4px;">
+        Installing adds <b>myProCloud</b> to your device home screen / desktop AND enables direct
+        <b>Share → myProCloud</b> (Android) and <b>Open with → myProCloud</b> (Windows/Mac/ChromeOS).
+      </p>
+      <div class="info-grid">
+        <div class="info-tile">
+          <div class="k">Android (Chrome / Edge)</div>
+          <div style="font-size:12px;margin-top:4px;color:var(--text);">Tap menu <b>⋮</b> → <b>Install app</b> / <b>Add to Home screen</b>.</div>
+        </div>
+        <div class="info-tile">
+          <div class="k">iPhone / iPad (Safari)</div>
+          <div style="font-size:12px;margin-top:4px;color:var(--text);">Tap <b>Share</b> icon → <b>Add to Home Screen</b>.</div>
+        </div>
+        <div class="info-tile">
+          <div class="k">Windows / Mac (Chrome / Edge)</div>
+          <div style="font-size:12px;margin-top:4px;color:var(--text);">Click the <b>Install icon</b> in the browser address bar (top-right).</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" id="closeInstallHelpBtn">Got it</button>
+      </div>
+    `);
+    $('closeInstallHelpBtn').addEventListener('click', closeModal);
+  });
+
+  // Desktop "Open with -> myProCloud" file handler (Chrome/Edge PWA)
+  const pendingLaunchFiles = [];
+  if ('launchQueue' in window && typeof window.launchQueue.setConsumer === 'function') {
+    window.launchQueue.setConsumer(async (launchParams) => {
+      if (!launchParams || !launchParams.files || !launchParams.files.length) return;
+      const files = [];
+      for (const h of launchParams.files) {
+        try { files.push(await h.getFile()); } catch (e) {}
+      }
+      if (!files.length) return;
+      if (state.user) {
+        await uploadFileList(files);
+      } else {
+        pendingLaunchFiles.push(...files);
+      }
+    });
+  }
 
   // ── Auth ──────────────────────────────────────────────────────────────────
   function renderAuthChrome() {
@@ -687,6 +742,317 @@
     }
   });
 
+  // ── Configuration Modal: Attached Auto-Sync Folders (CRUD -> Cloud) ───────
+  const IDB_NAME = 'myprocloud-config-db';
+  const IDB_STORE = 'attached_folders';
+  let folderSyncBusy = false;
+
+  function openConfigDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function idbGetAllFolders() {
+    try {
+      const db = await openConfigDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => resolve([]);
+      });
+    } catch (e) { return []; }
+  }
+
+  async function idbPutFolder(rec) {
+    const db = await openConfigDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(rec);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function idbDeleteFolder(id) {
+    const db = await openConfigDb();
+    return new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  }
+
+  async function walkDirHandle(dirHandle, prefix = '', out = {}) {
+    for await (const entry of dirHandle.values()) {
+      const name = entry.name || '';
+      if (!name || name.startsWith('.') || name.endsWith('.myprocloud') || name.endsWith('.thumb.jpg') || name.endsWith('.part')) continue;
+      const rel = prefix ? `${prefix}/${name}` : name;
+      if (entry.kind === 'directory') {
+        await walkDirHandle(entry, rel, out);
+      } else if (entry.kind === 'file') {
+        out[rel] = entry;
+      }
+    }
+    return out;
+  }
+
+  async function syncOneAttachedFolder(rec, requestPerm = false) {
+    if (!state.user || !rec || !rec.handle) return { status: 'no-handle', changed: 0 };
+    let perm = await rec.handle.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt');
+    if (perm !== 'granted' && requestPerm) {
+      perm = await rec.handle.requestPermission({ mode: 'readwrite' }).catch(() => 'denied');
+    }
+    if (perm !== 'granted') return { status: 'needs-permission', changed: 0 };
+
+    const filesMap = await walkDirHandle(rec.handle);
+    const known = Object.assign({}, rec.known || {});
+    const prefix = String(rec.cloud_subfolder || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    let changed = 0;
+
+    // Create / Update
+    for (const [rel, fh] of Object.entries(filesMap)) {
+      const file = await fh.getFile();
+      const prev = known[rel];
+      if (!prev || prev.size !== file.size || prev.lastModified !== file.lastModified) {
+        const cloudRel = prefix ? `${prefix}/${rel}` : rel;
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('relativePath', cloudRel);
+        if (state.user.auto_cloud_only) fd.append('cloudOnly', '1');
+        try {
+          const resp = await api('/myprocloud/api/files/upload', { method: 'POST', body: fd });
+          known[rel] = {
+            size: file.size,
+            lastModified: file.lastModified,
+            gdrive_file_id: resp.item ? resp.item.gdrive_file_id : (prev ? prev.gdrive_file_id : '')
+          };
+          changed += 1;
+        } catch (err) { /* retry next cycle */ }
+      }
+    }
+
+    // Delete (CRUD sync when a previously synced file is removed locally)
+    if (rec.sync_deletes !== false) {
+      for (const rel of Object.keys(known)) {
+        if (!filesMap[rel]) {
+          const fid = known[rel] && known[rel].gdrive_file_id;
+          if (fid) {
+            try { await api(`/myprocloud/api/files/${fid}`, { method: 'DELETE' }); } catch (err) {}
+          }
+          delete known[rel];
+          changed += 1;
+        }
+      }
+    }
+
+    rec.known = known;
+    rec.last_sync_at = Date.now();
+    rec.files_count = Object.keys(filesMap).length;
+    await idbPutFolder(rec);
+    return { status: 'synced', changed };
+  }
+
+  async function runAutoFolderSync() {
+    if (!state.user || folderSyncBusy) return;
+    folderSyncBusy = true;
+    try {
+      const folders = await idbGetAllFolders();
+      let anyChanged = false;
+      for (const rec of folders) {
+        if (rec.auto_sync === false) continue;
+        const res = await syncOneAttachedFolder(rec, false);
+        if (res.changed > 0) anyChanged = true;
+      }
+      if (anyChanged) await loadFiles(state.parentId);
+    } catch (e) { /* ignore */ }
+    finally { folderSyncBusy = false; }
+  }
+
+  setInterval(runAutoFolderSync, 20000);
+
+  async function renderConfigModal() {
+    const canFsApi = typeof window.showDirectoryPicker === 'function';
+    const [browserFolders, serverResp] = await Promise.all([
+      idbGetAllFolders(),
+      api('/myprocloud/api/auth/me/sync-folders').catch(() => ({ sync_folders: [] }))
+    ]);
+    const serverFolders = serverResp.sync_folders || [];
+
+    const bRows = browserFolders.length
+      ? browserFolders.map((f) => `
+        <div class="info-tile" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <div>
+            <div style="font-weight:700;font-size:13px;">📂 ${esc(f.label)} <span class="pill blue" style="font-size:10px;padding:1px 7px;">→ /${esc(f.cloud_subfolder || '')}</span></div>
+            <div style="font-size:11px;color:var(--muted);margin-top:3px;">
+              ${f.files_count || 0} files tracked · Auto-sync: <b>${f.auto_sync !== false ? 'ON' : 'OFF'}</b> · Sync deletes: <b>${f.sync_deletes !== false ? 'ON' : 'OFF'}</b>
+            </div>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="btn sm green" data-bf-sync="${esc(f.id)}">↻ Sync Now</button>
+            <button class="btn sm" data-bf-toggle="${esc(f.id)}">${f.auto_sync !== false ? 'Pause' : 'Resume'}</button>
+            <button class="btn sm danger" data-bf-del="${esc(f.id)}">Remove</button>
+          </div>
+        </div>`).join('')
+      : `<div style="font-size:12px;color:var(--muted);padding:10px 0;">No device folders attached in this browser yet.</div>`;
+
+    const sRows = serverFolders.length
+      ? serverFolders.map((f) => `
+        <div class="info-tile" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <div>
+            <div style="font-weight:700;font-size:13px;">💻 ${esc(f.label)} <span class="pill green" style="font-size:10px;padding:1px 7px;">→ /${esc(f.cloud_subfolder || '')}</span></div>
+            <div style="font-size:11px;color:var(--muted);margin-top:3px;font-family:monospace;">${esc(f.local_path)}</div>
+          </div>
+          <button class="btn sm danger" data-sf-del="${esc(f.id)}">Remove</button>
+        </div>`).join('')
+      : `<div style="font-size:12px;color:var(--muted);padding:8px 0;">No background desktop paths added yet.</div>`;
+
+    openModal(`
+      <h3>⚙️ Configuration · Auto-Sync Device Folders</h3>
+      <p style="font-size:12px;color:var(--muted);margin-top:-4px;">
+        Attach folders on your device so any file you <b>add, edit, or delete (CRUD)</b> inside them automatically syncs straight to your Google Drive cloud.
+      </p>
+
+      <div class="card" style="background:#0a1020;padding:12px;margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <b style="font-size:13px;">Live Attached Folders (This Browser)</b>
+          ${canFsApi ? `<button id="attachBrowserFolderBtn" class="btn green sm">＋ Attach Device Folder</button>` : `<span class="pill amber">Use Desktop Chrome/Edge</span>`}
+        </div>
+        ${bRows}
+      </div>
+
+      <div class="card" style="background:#0a1020;padding:12px;">
+        <b style="font-size:13px;">Background Desktop Agent Paths (24/7 Sync)</b>
+        <p style="font-size:11px;color:var(--muted);margin:4px 0 8px;">
+          Saved to your account so <code>myprocloud_sync.py</code> watches these folders even when the browser is closed.
+        </p>
+        ${sRows}
+        <form id="addServerFolderForm" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+          <input id="sfPathInput" class="input" style="flex:2;min-width:170px;padding:7px 10px;font-size:12px;" placeholder="e.g. C:\\Users\\You\\Downloads" required />
+          <input id="sfCloudInput" class="input" style="flex:1;min-width:110px;padding:7px 10px;font-size:12px;" placeholder="Cloud folder (opt)" />
+          <button type="submit" class="btn primary sm">＋ Add Path</button>
+        </form>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn" id="closeConfigBtn">Close</button>
+      </div>
+    `, true);
+
+    $('closeConfigBtn').addEventListener('click', closeModal);
+
+    const attachBtn = $('attachBrowserFolderBtn');
+    if (attachBtn) {
+      attachBtn.addEventListener('click', async () => {
+        try {
+          const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+          const sub = prompt(`Sync "${handle.name}" into which cloud folder? (leave empty for root)`, handle.name);
+          if (sub === null) return;
+          const rec = {
+            id: 'bf_' + Date.now(),
+            label: handle.name,
+            cloud_subfolder: String(sub || '').trim(),
+            handle,
+            auto_sync: true,
+            sync_deletes: true,
+            known: {},
+            files_count: 0,
+            last_sync_at: 0
+          };
+          await idbPutFolder(rec);
+          toast(`Syncing "${handle.name}"...`);
+          const res = await syncOneAttachedFolder(rec, true);
+          toast(`Attached "${handle.name}" — synced ${res.changed} change(s)`);
+          await loadFiles(state.parentId);
+          await renderConfigModal();
+        } catch (err) {
+          if (err.name !== 'AbortError') toast('Error: ' + err.message);
+        }
+      });
+    }
+
+    document.querySelectorAll('[data-bf-sync]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const list = await idbGetAllFolders();
+        const rec = list.find((x) => x.id === b.dataset.bfSync);
+        if (!rec) return;
+        b.disabled = true;
+        b.textContent = 'Syncing...';
+        const res = await syncOneAttachedFolder(rec, true);
+        toast(res.status === 'synced' ? `Synced ${res.changed} change(s)` : 'Permission needed to access folder');
+        await loadFiles(state.parentId);
+        await renderConfigModal();
+      });
+    });
+
+    document.querySelectorAll('[data-bf-toggle]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const list = await idbGetAllFolders();
+        const rec = list.find((x) => x.id === b.dataset.bfToggle);
+        if (!rec) return;
+        rec.auto_sync = rec.auto_sync === false;
+        await idbPutFolder(rec);
+        await renderConfigModal();
+      });
+    });
+
+    document.querySelectorAll('[data-bf-del]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        await idbDeleteFolder(b.dataset.bfDel);
+        toast('Folder detached (your files were kept safe)');
+        await renderConfigModal();
+      });
+    });
+
+    $('addServerFolderForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const lp = $('sfPathInput').value.trim();
+      const cs = $('sfCloudInput').value.trim();
+      if (!lp) return;
+      const next = serverFolders.concat([{
+        id: 'sf_' + Date.now(),
+        label: lp.split(/[\\/]/).filter(Boolean).pop() || 'Folder',
+        local_path: lp,
+        cloud_subfolder: cs,
+        auto_sync: true,
+        sync_deletes: true,
+        device: 'desktop'
+      }]);
+      try {
+        await api('/myprocloud/api/auth/me/sync-folders', { method: 'POST', json: { sync_folders: next } });
+        toast('Desktop sync path saved!');
+        await renderConfigModal();
+      } catch (err) { toast('Error: ' + err.message); }
+    });
+
+    document.querySelectorAll('[data-sf-del]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const next = serverFolders.filter((x) => x.id !== b.dataset.sfDel);
+        await api('/myprocloud/api/auth/me/sync-folders', { method: 'POST', json: { sync_folders: next } });
+        toast('Path removed');
+        await renderConfigModal();
+      });
+    });
+  }
+
+  $('configBtn').addEventListener('click', renderConfigModal);
+
   // Boot
-  checkSession();
+  checkSession().then(() => {
+    if (state.user && pendingLaunchFiles.length) {
+      const batch = pendingLaunchFiles.splice(0, pendingLaunchFiles.length);
+      uploadFileList(batch);
+    }
+  });
 })();

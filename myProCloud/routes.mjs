@@ -132,6 +132,10 @@ function publicUser(u, extra = {}) {
     quota_gb: u.quota_gb,
     auto_cloud_only: !!u.auto_cloud_only,
     keep_local_count: u.keep_local_count !== undefined && u.keep_local_count !== null ? Number(u.keep_local_count) : 100,
+    sync_folders: (() => {
+      try { const a = JSON.parse(u.sync_folders_json || '[]'); return Array.isArray(a) ? a : []; }
+      catch (e) { return []; }
+    })(),
     status: u.status,
     sync_token_hint: u.sync_token_hint,
     files_count: u.files_count,
@@ -406,6 +410,30 @@ export function registerMyProCloudRoutes(app, multer) {
       retention,
       storage: getUserStorageBreakdown(req.mpcUser.id)
     });
+  });
+
+  authRouter.get('/me/sync-folders', userAuth, (req, res) => {
+    const u = getUser(req.mpcUser.id) || req.mpcUser;
+    let folders = [];
+    try { const parsed = JSON.parse(u.sync_folders_json || '[]'); if (Array.isArray(parsed)) folders = parsed; } catch (e) {}
+    res.json({ ok: true, sync_folders: folders });
+  });
+
+  authRouter.post('/me/sync-folders', userAuth, express.json({ limit: '64kb' }), (req, res) => {
+    const raw = Array.isArray(req.body && req.body.sync_folders) ? req.body.sync_folders : [];
+    const clean = raw.slice(0, 30).map((f) => ({
+      id: String(f.id || '').slice(0, 60) || ('sf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+      label: String(f.label || 'Folder').trim().slice(0, 80),
+      local_path: String(f.local_path || '').trim().slice(0, 400),
+      cloud_subfolder: String(f.cloud_subfolder || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim().slice(0, 120),
+      auto_sync: f.auto_sync !== false,
+      sync_deletes: f.sync_deletes !== false,
+      device: String(f.device || 'web').slice(0, 20),
+      added_at: Number(f.added_at) || Date.now()
+    }));
+    const updated = updateUser(req.mpcUser.id, { sync_folders_json: JSON.stringify(clean) });
+    logSync(req.mpcUser.id, 'config.sync_folders', `${clean.length} attached folder(s)`, req.mpcSource);
+    res.json({ ok: true, sync_folders: clean, user: publicUser(updated) });
   });
 
   app.use('/myprocloud/api/auth', authRouter);

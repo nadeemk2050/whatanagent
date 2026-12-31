@@ -96,6 +96,7 @@ function ensureColumn(table, column, definition) {
   }
 }
 ensureColumn('mpc_users', 'keep_local_count', 'INTEGER NOT NULL DEFAULT 100');
+ensureColumn('mpc_users', 'sync_folders_json', "TEXT NOT NULL DEFAULT '[]'");
 
 const now = () => Date.now();
 
@@ -145,7 +146,7 @@ export function insertUser(u) {
 export function updateUser(id, patch) {
   const allowed = [
     'display_name', 'password_hash', 'drive_id', 'gdrive_folder_id', 'quota_gb',
-    'auto_cloud_only', 'keep_local_count', 'status', 'sync_token_hash', 'sync_token_hint',
+    'auto_cloud_only', 'keep_local_count', 'sync_folders_json', 'status', 'sync_token_hash', 'sync_token_hint',
     'files_count', 'folders_count', 'bytes_used', 'last_login_at', 'last_sync_at'
   ];
   const sets = [];

@@ -388,6 +388,73 @@ def sync_once(root):
     save_state(root, state)
 
 
+def sync_attached_folders(primary_root):
+    """Sync any extra local folders configured in myProCloud Settings (CRUD -> cloud)."""
+    try:
+        resp = api_json("GET", "/myprocloud/api/auth/me/sync-folders", timeout=20)
+        extra_folders = resp.get("sync_folders", []) if resp.get("ok") else []
+    except Exception:
+        return
+
+    for entry in extra_folders:
+        if not entry.get("auto_sync", True):
+            continue
+        lp = str(entry.get("local_path") or "").strip()
+        if not lp:
+            continue
+        folder_path = Path(lp).expanduser()
+        if not folder_path.exists() or not folder_path.is_dir():
+            continue
+        if folder_path.resolve() == primary_root.resolve():
+            continue
+
+        prefix = str(entry.get("cloud_subfolder") or "").strip("/").replace("\\\\", "/")
+        sync_deletes = bool(entry.get("sync_deletes", True))
+        state = load_state(folder_path)
+        known = state.get("files", {})
+        seen = set()
+
+        for dirpath, dirnames, filenames in os.walk(folder_path):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for fn in filenames:
+                full = Path(dirpath) / fn
+                rel = full.relative_to(folder_path).as_posix()
+                if is_ignored(rel):
+                    continue
+                seen.add(rel)
+                cloud_rel = f"{prefix}/{rel}" if prefix else rel
+                stat = full.stat()
+                local_md5 = md5_of(full)
+                prev = known.get(rel)
+                if not prev or prev.get("md5") != local_md5:
+                    print(f"  [EXTRA-SYNC {'UPDATE' if prev else 'UPLOAD'}] {folder_path.name}/{rel} -> {cloud_rel}")
+                    try:
+                        up = api_upload(full, cloud_rel)
+                        it = up.get("item", {})
+                        known[rel] = {
+                            "gdrive_file_id": it.get("gdrive_file_id", ""),
+                            "md5": local_md5,
+                            "size": stat.st_size,
+                        }
+                    except Exception as e:
+                        print(f"    (upload failed: {e})")
+
+        if sync_deletes:
+            for rel in list(known.keys()):
+                if rel not in seen:
+                    fid = known[rel].get("gdrive_file_id")
+                    if fid:
+                        print(f"  [EXTRA-SYNC DELETE] {folder_path.name}/{rel}")
+                        try:
+                            api_json("DELETE", f"/myprocloud/api/files/{fid}")
+                        except Exception as e:
+                            print(f"    (delete failed: {e})")
+                    known.pop(rel, None)
+
+        state["files"] = known
+        save_state(folder_path, state)
+
+
 def main():
     parser = argparse.ArgumentParser(description="myProCloud Desktop Sync Agent")
     parser.add_argument("--folder", default=str(DEFAULT_FOLDER), help="Local sync folder (default: ~/Desktop/myProCloud)")
@@ -449,12 +516,14 @@ def main():
 
     if args.once:
         sync_once(root)
+        sync_attached_folders(root)
         print("Sync complete.")
         return
 
     while True:
         try:
             sync_once(root)
+            sync_attached_folders(root)
         except KeyboardInterrupt:
             print("\\nStopped.")
             break
