@@ -41,6 +41,16 @@
         "type": 302
       },
       {
+        "source": "/myprocloud/admin",
+        "destination": "https://whatanagent.duckdns.org/myprocloud/admin",
+        "type": 302
+      },
+      {
+        "source": "/myprocloud/admin/**",
+        "destination": "https://whatanagent.duckdns.org/myprocloud/admin",
+        "type": 302
+      },
+      {
         "source": "/myprocloud",
         "destination": "https://whatanagent.duckdns.org/myprocloud",
         "type": 302

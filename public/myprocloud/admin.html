@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>myProCloud Admin — Boss Control Centre</title>
+  <link rel="icon" type="image/svg+xml" href="/myprocloud/static/icon.svg" />
+  <link rel="stylesheet" href="/myprocloud/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <a class="back-btn" href="/admin.html" title="Back to whatanagent">←</a>
+      <div class="logo">🗂️</div>
+      <div>
+        <h1>myProCloud · Boss Control Centre</h1>
+        <p>Create &amp; manage staff accounts, isolated Google Drive folders, quotas &amp; app install link</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="pill green">● Admin Mode</span>
+      <a class="btn sm" href="/myprocloud" target="_blank">☁️ Open Staff App ↗</a>
+      <a class="btn sm" href="/gdrive-service">🔌 GDrive API Service Centre</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Shareable Staff App Download / Install Link -->
+    <div class="card" style="margin-bottom:18px;border-color:rgba(16,185,129,.35);background:linear-gradient(135deg,rgba(16,185,129,.08),rgba(56,189,248,.06));">
+      <div class="card-head" style="margin-bottom:10px;">
+        <div>
+          <h2 style="margin:0;">📲 Staff App Link (Share to Install on Mobile or Desktop)</h2>
+          <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">
+            Send this link to your staff. They will see <b>only their own private folder</b> — no Admin tab, no GDrive API Service Centre, and no whatanagent links.
+          </p>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <div id="staffAppUrlBox" class="code-box" style="flex:1;min-width:240px;font-size:13px;padding:10px 14px;"></div>
+        <button id="copyAppUrlBtn" class="btn green">📋 Copy Link</button>
+        <a id="openAppUrlBtn" class="btn primary" href="/myprocloud" target="_blank">Open App ↗</a>
+        <a id="whatsappShareBtn" class="btn" href="#" target="_blank">💬 Share on WhatsApp</a>
+      </div>
+    </div>
+
+    <!-- Connected Drives + Staff Users Table -->
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>👥 Staff myProCloud Users</h2>
+          <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">
+            Each user gets a separate isolated folder (<code>myProCloud/&lt;username&gt;</code>) inside your connected Google Drive.
+          </p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="openCreateUserBtn" class="btn green">＋ Create New myProCloud User</button>
+          <button id="refreshUsersBtn" class="btn">↻ Refresh</button>
+        </div>
+      </div>
+
+      <div class="info-grid" id="driveSummaryGrid"></div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Google Drive</th>
+              <th>Drive Folder</th>
+              <th>Usage</th>
+              <th>Files</th>
+              <th>Auto Cloud-Only</th>
+              <th>Last Sync</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="usersTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <div id="modalRoot" class="hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/myprocloud/static/admin.js"></script>
+</body>
+</html>

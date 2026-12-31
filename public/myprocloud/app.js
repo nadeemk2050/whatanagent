@@ -5,7 +5,6 @@
   'use strict';
 
   const state = {
-    tab: 'cloud',
     user: null,
     token: localStorage.getItem('mpc_token') || '',
     parentId: '',
@@ -13,8 +12,6 @@
     items: [],
     view: localStorage.getItem('mpc_view') || 'grid',
     search: '',
-    drives: [],
-    users: [],
     deferredInstall: null,
     dirHandle: null
   };
@@ -30,12 +27,6 @@
     if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
     if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
     return (b / 1073741824).toFixed(2) + ' GB';
-  }
-
-  function fmtTime(ms) {
-    if (!ms) return 'never';
-    const d = new Date(Number(ms));
-    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
 
   function fileIcon(it) {
@@ -106,22 +97,6 @@
     state.deferredInstall = null;
     $('installPwaBtn').classList.add('hidden');
   });
-
-  // ── Tabs ──────────────────────────────────────────────────────────────────
-  document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-  });
-
-  function switchTab(name) {
-    state.tab = name;
-    document.querySelectorAll('.tab-btn[data-tab]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tab === name);
-    });
-    $('tabCloud').classList.toggle('hidden', name !== 'cloud');
-    $('tabAdmin').classList.toggle('hidden', name !== 'admin');
-    if (name === 'admin') loadAdmin();
-    if (name === 'cloud' && state.user) loadFiles(state.parentId);
-  }
 
   // ── Auth ──────────────────────────────────────────────────────────────────
   function renderAuthChrome() {
@@ -568,197 +543,6 @@
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
-
-  // ── Admin: Manage Staff Users ─────────────────────────────────────────────
-  async function loadAdmin() {
-    try {
-      const [drivesRes, usersRes] = await Promise.all([
-        api('/myprocloud/api/admin/drives'),
-        api('/myprocloud/api/admin/users')
-      ]);
-      state.drives = drivesRes.drives || [];
-      state.users = usersRes.users || [];
-      renderAdmin();
-    } catch (err) {
-      toast('Admin load error: ' + err.message);
-    }
-  }
-
-  function renderAdmin() {
-    const dg = $('driveSummaryGrid');
-    dg.innerHTML = state.drives.map((d) => `
-      <div class="info-tile">
-        <div class="k">Drive #${d.id} · ${esc(d.status)}</div>
-        <div class="v">${esc(d.email || d.alias)}</div>
-        <div style="font-size:12px;color:var(--muted);margin-top:4px;">
-          ${fmtBytes(d.quota_used)} / ${d.quota_total ? fmtBytes(d.quota_total) : 'Unlimited'} ·
-          <span style="color:${d.last_health === 'ok' ? '#34d399' : '#fbbf24'};">${esc(d.last_health || 'unknown')}</span>
-        </div>
-      </div>
-    `).join('') || `<div class="info-tile"><div class="k">No Drive Connected</div><div class="v"><a href="/gdrive-service">Connect in GDrive API Service Centre →</a></div></div>`;
-
-    const tb = $('usersTbody');
-    if (!state.users.length) {
-      tb.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:32px;">No staff users yet. Click <b>+ Create New myProCloud User</b> above to create your first staff cloud folder.</td></tr>`;
-      return;
-    }
-
-    tb.innerHTML = state.users.map((u) => `<tr>
-      <td><b>${esc(u.display_name)}</b><div style="font-size:11px;color:var(--muted);">@${esc(u.username)}</div></td>
-      <td>${esc(u.drive_email || ('Drive #' + u.drive_id))}</td>
-      <td>${u.folder_url ? `<a href="${esc(u.folder_url)}" target="_blank">myProCloud/${esc(u.username)} ↗</a>` : '—'}</td>
-      <td>${fmtBytes(u.bytes_used)}${u.quota_gb ? ` / ${u.quota_gb} GB` : ''}</td>
-      <td>${u.files_count} files · ${u.folders_count} folders</td>
-      <td>${u.auto_cloud_only ? '<span class="pill blue">Auto ON</span>' : 'Manual'}</td>
-      <td>${fmtTime(u.last_sync_at)}</td>
-      <td><span class="pill ${u.status === 'active' ? 'green' : 'amber'}">${esc(u.status)}</span></td>
-      <td style="display:flex;gap:4px;">
-        <button class="btn sm" data-rescan="${u.id}">↻ Scan</button>
-        <button class="btn sm" data-pw="${u.id}">🔑 Password</button>
-        <button class="btn sm" data-pause="${u.id}">${u.status === 'active' ? 'Pause' : 'Resume'}</button>
-        <button class="btn sm danger" data-deluser="${u.id}">Delete</button>
-      </td>
-    </tr>`).join('');
-
-    tb.querySelectorAll('[data-rescan]').forEach((b) => {
-      b.addEventListener('click', async () => {
-        try {
-          b.disabled = true;
-          await api(`/myprocloud/api/admin/users/${b.dataset.rescan}/rescan`, { method: 'POST' });
-          toast('Folder rescanned from Google Drive');
-          await loadAdmin();
-        } catch (err) { toast('Error: ' + err.message); }
-        finally { b.disabled = false; }
-      });
-    });
-
-    tb.querySelectorAll('[data-pw]').forEach((b) => {
-      b.addEventListener('click', async () => {
-        const pw = prompt('Enter new password (min 4 chars):');
-        if (!pw) return;
-        try {
-          await api(`/myprocloud/api/admin/users/${b.dataset.pw}`, { method: 'PATCH', json: { password: pw } });
-          toast('Password updated');
-        } catch (err) { toast('Error: ' + err.message); }
-      });
-    });
-
-    tb.querySelectorAll('[data-pause]').forEach((b) => {
-      b.addEventListener('click', async () => {
-        const u = state.users.find((x) => String(x.id) === b.dataset.pause);
-        if (!u) return;
-        try {
-          await api(`/myprocloud/api/admin/users/${u.id}`, {
-            method: 'PATCH',
-            json: { status: u.status === 'active' ? 'paused' : 'active' }
-          });
-          await loadAdmin();
-        } catch (err) { toast('Error: ' + err.message); }
-      });
-    });
-
-    tb.querySelectorAll('[data-deluser]').forEach((b) => {
-      b.addEventListener('click', async () => {
-        const u = state.users.find((x) => String(x.id) === b.dataset.deluser);
-        if (!u || !confirm(`Remove myProCloud login for "${u.username}"?\n(Their Google Drive folder and files will be kept SAFE.)`)) return;
-        try {
-          await api(`/myprocloud/api/admin/users/${u.id}`, { method: 'DELETE' });
-          toast('User removed (Google Drive folder kept safe)');
-          await loadAdmin();
-        } catch (err) { toast('Error: ' + err.message); }
-      });
-    });
-  }
-
-  $('refreshUsersBtn').addEventListener('click', loadAdmin);
-
-  $('openCreateUserBtn').addEventListener('click', () => {
-    const driveOpts = state.drives.map((d) =>
-      `<option value="${d.id}">#${d.id} · ${esc(d.email || d.alias)} (${esc(d.status)})</option>`
-    ).join('');
-
-    openModal(`
-      <h3>＋ Create New myProCloud User</h3>
-      <p style="font-size:12px;color:var(--muted);margin-top:-6px;">
-        A private Google Drive folder <code>myProCloud/&lt;username&gt;</code> will be created immediately. Only that user can see or sync it.
-      </p>
-      <form id="createUserForm">
-        <div class="field">
-          <label>Google Drive Account (from GDrive API Service Centre)</label>
-          <select id="cuDrive" required>${driveOpts}</select>
-        </div>
-        <div class="field">
-          <label>Username (folder name, lowercase letters/numbers)</label>
-          <input id="cuUsername" class="input" placeholder="e.g. ahmed or sales-team" required />
-        </div>
-        <div class="field">
-          <label>Display Name</label>
-          <input id="cuDisplay" class="input" placeholder="e.g. Ahmed Khan" />
-        </div>
-        <div class="field">
-          <label>Password</label>
-          <input id="cuPassword" class="input" type="password" minlength="4" placeholder="Set login password" required />
-        </div>
-        <div class="field">
-          <label>Storage Quota in GB (0 = Unlimited / share Drive 5 TB)</label>
-          <input id="cuQuota" class="input" type="number" min="0" step="1" value="0" />
-        </div>
-        <label class="check-row" style="margin-bottom:10px;">
-          <input id="cuAutoCloud" type="checkbox" />
-          <span>Auto Cloud-Only (after upload, keep thumbnail only on desktop)</span>
-        </label>
-        <div id="cuError" class="pill red hidden" style="width:100%;justify-content:center;margin-bottom:10px;"></div>
-        <div class="modal-foot">
-          <button type="button" class="btn" id="cuCancel">Cancel</button>
-          <button type="submit" class="btn green" id="cuSubmit">Create User &amp; GDrive Folder</button>
-        </div>
-      </form>
-    `);
-
-    $('cuCancel').addEventListener('click', closeModal);
-    $('createUserForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = $('cuSubmit');
-      const errEl = $('cuError');
-      errEl.classList.add('hidden');
-      btn.disabled = true;
-      btn.textContent = 'Creating folder on Google Drive...';
-      try {
-        const res = await api('/myprocloud/api/admin/users', {
-          method: 'POST',
-          json: {
-            drive_id: Number($('cuDrive').value),
-            username: $('cuUsername').value.trim(),
-            display_name: $('cuDisplay').value.trim(),
-            password: $('cuPassword').value,
-            quota_gb: Number($('cuQuota').value) || 0,
-            auto_cloud_only: $('cuAutoCloud').checked
-          }
-        });
-        await loadAdmin();
-        openModal(`
-          <h3>✅ User Created!</h3>
-          <p style="font-size:13px;color:var(--muted);">
-            Private Google Drive folder created for <b>${esc(res.user.username)}</b>:
-            <a href="${esc(res.user.folder_url)}" target="_blank">Open in Google Drive ↗</a>
-          </p>
-          <div class="field">
-            <label>Desktop Sync Token (saved inside downloaded sync script — shown once)</label>
-            <div class="code-box">${esc(res.sync_token)}</div>
-          </div>
-          <div class="modal-foot">
-            <button class="btn primary" id="doneCuBtn">Done</button>
-          </div>
-        `);
-        $('doneCuBtn').addEventListener('click', closeModal);
-      } catch (err) {
-        errEl.textContent = err.message;
-        errEl.classList.remove('hidden');
-        btn.disabled = false;
-        btn.textContent = 'Create User & GDrive Folder';
-      }
-    });
-  });
 
   // Boot
   checkSession();

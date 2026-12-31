@@ -192,8 +192,17 @@ export function registerMyProCloudRoutes(app, multer) {
     res.sendFile(file);
   };
 
+  const serveAdmin = (req, res) => {
+    const file = path.join(PAGE_DIR, 'admin.html');
+    if (!fs.existsSync(file)) return res.status(404).send('myProCloud Admin UI missing');
+    res.set('Cache-Control', 'no-cache');
+    res.sendFile(file);
+  };
+
   app.get('/myprocloud', serveIndex);
   app.get('/myprocloud/', serveIndex);
+  app.get('/myprocloud/admin', serveAdmin);
+  app.get('/myprocloud/admin/', serveAdmin);
   app.get('/myprocloud/manifest.webmanifest', (req, res) => {
     res.set('Content-Type', 'application/manifest+json');
     res.sendFile(path.join(PAGE_DIR, 'manifest.webmanifest'));

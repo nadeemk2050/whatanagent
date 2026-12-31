@@ -20,7 +20,7 @@
       'background:rgba(16,185,129,0.08);border-left:4px solid #10b981;cursor:pointer;';
     div.innerHTML = '<span>🗂️ myProCloud</span>' +
       '<span style="font-size:8px;padding:1px 7px;border-radius:12px;background:#10b981;color:#fff;font-weight:bold;">SYNC</span>';
-    div.addEventListener('click', function () { window.location.href = '/myprocloud'; });
+    div.addEventListener('click', function () { window.location.href = '/myprocloud/admin'; });
     return div;
   }
 

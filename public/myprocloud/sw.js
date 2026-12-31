@@ -1,4 +1,4 @@
-const CACHE = 'myprocloud-shell-v1';
+const CACHE = 'myprocloud-shell-v2';
 const SHELL = [
   '/myprocloud',
   '/myprocloud/static/style.css',
