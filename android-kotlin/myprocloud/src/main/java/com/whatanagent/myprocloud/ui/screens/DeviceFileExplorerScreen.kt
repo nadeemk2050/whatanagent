@@ -7,6 +7,7 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -14,19 +15,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.whatanagent.myprocloud.data.DeviceSortOrder
 import com.whatanagent.myprocloud.data.LocalDeviceFile
 import com.whatanagent.myprocloud.sync.DeviceScanner
@@ -58,8 +65,11 @@ fun DeviceFileExplorerScreen(
     var skipWhatsApp by remember { mutableStateOf(initialSkipWhatsApp) }
     var categoryFilter by remember { mutableStateOf("all") }
     var sortOrder by remember { mutableStateOf(DeviceSortOrder.FOLDER) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     val selectedIds = remember { mutableStateListOf<String>() }
 
+    var previewFile by remember { mutableStateOf<LocalDeviceFile?>(null) }
     var pendingDeleteSingle by remember { mutableStateOf<LocalDeviceFile?>(null) }
     var pendingDeleteBulk by remember { mutableStateOf<List<LocalDeviceFile>?>(null) }
 
@@ -80,8 +90,14 @@ fun DeviceFileExplorerScreen(
         if (hasAllFilesAccess) scanNow()
     }
 
-    val filtered = remember(allFiles, categoryFilter, sortOrder) {
-        val base = if (categoryFilter == "all") allFiles else allFiles.filter { it.category == categoryFilter }
+    val filtered = remember(allFiles, categoryFilter, sortOrder, searchQuery) {
+        val byCat = if (categoryFilter == "all") allFiles else allFiles.filter { it.category == categoryFilter }
+        val q = searchQuery.trim().lowercase()
+        val base = if (q.isEmpty()) byCat else byCat.filter {
+            it.name.lowercase().contains(q) ||
+                it.folder.lowercase().contains(q) ||
+                it.relPath.lowercase().contains(q)
+        }
         when (sortOrder) {
             DeviceSortOrder.ALPHA -> base.sortedBy { it.name.lowercase() }
             DeviceSortOrder.SIZE_DESC -> base.sortedByDescending { it.size }
@@ -93,30 +109,97 @@ fun DeviceFileExplorerScreen(
     val totalBytes = remember(filtered) { filtered.sumOf { it.size } }
     val selectedFiles = remember(filtered, selectedIds.size) { filtered.filter { it.id in selectedIds } }
 
+    // Full-page bleeding preview overlay
+    previewFile?.let { target ->
+        FullScreenPreviewScreen(
+            name = target.name,
+            mime = target.mime,
+            size = target.size,
+            localFile = target.file,
+            subtitle = target.folder,
+            onClose = { previewFile = null },
+            onUpload = {
+                previewFile = null
+                scope.launch {
+                    busyText = "Uploading ${target.name}..."
+                    val ok = onUploadOneAndReplace(target)
+                    busyText = ""
+                    if (ok) {
+                        allFiles = allFiles.filterNot { it.id == target.id }
+                        selectedIds.remove(target.id)
+                        onMessage("Uploaded, kept thumbnail & deleted original")
+                    }
+                }
+            },
+            onDelete = {
+                previewFile = null
+                pendingDeleteSingle = target
+            }
+        )
+        return
+    }
+
     Surface(modifier = Modifier.fillMaxSize(), color = p.bg) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header
+            // Header with Power Search Filter Icon
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(p.panel)
                     .border(1.dp, p.border)
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = p.text)
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("📂 Device File Explorer", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text)
+                    Text("📂 Device File Explorer", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
                     Text(
                         "${filtered.size} files · ${FileHelpers.formatBytes(totalBytes)}",
                         fontSize = 11.sp,
                         color = p.muted
                     )
                 }
+                IconButton(onClick = {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) searchQuery = ""
+                }) {
+                    Icon(
+                        if (searchOpen) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = "Search Filter",
+                        tint = if (searchOpen || searchQuery.isNotBlank()) p.accent else p.text
+                    )
+                }
                 IconButton(onClick = { scanNow() }, enabled = !scanning) {
                     Icon(Icons.Default.Refresh, contentDescription = "Rescan", tint = p.text)
+                }
+            }
+
+            // Expandable Power Search Filter Field
+            if (searchOpen || searchQuery.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(p.panel2)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Filter by filename, folder, .pdf, .jpg...", fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (searchQuery.isNotBlank()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
@@ -185,11 +268,11 @@ fun DeviceFileExplorerScreen(
                 }
             }
 
-            // Skip WhatsApp + Sort Row
+            // Skip WhatsApp + Sort + Select All Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -311,7 +394,11 @@ fun DeviceFileExplorerScreen(
             // Results List (Folder-wise or Flat)
             if (filtered.isEmpty() && !scanning) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No matching files found on device.", color = p.muted, fontSize = 14.sp)
+                    Text(
+                        if (searchQuery.isNotBlank()) "No files match \"$searchQuery\"." else "No matching files found on device.",
+                        color = p.muted,
+                        fontSize = 14.sp
+                    )
                 }
             } else if (sortOrder == DeviceSortOrder.FOLDER) {
                 val grouped = filtered.groupBy { it.folder }
@@ -357,6 +444,7 @@ fun DeviceFileExplorerScreen(
                                 item = file,
                                 checked = file.id in selectedIds,
                                 busy = busyText.isNotBlank(),
+                                onPreview = { previewFile = file },
                                 onToggle = {
                                     if (file.id in selectedIds) selectedIds.remove(file.id)
                                     else selectedIds.add(file.id)
@@ -389,6 +477,7 @@ fun DeviceFileExplorerScreen(
                             item = file,
                             checked = file.id in selectedIds,
                             busy = busyText.isNotBlank(),
+                            onPreview = { previewFile = file },
                             onToggle = {
                                 if (file.id in selectedIds) selectedIds.remove(file.id)
                                 else selectedIds.add(file.id)
@@ -479,30 +568,95 @@ private fun DeviceFileRow(
     item: LocalDeviceFile,
     checked: Boolean,
     busy: Boolean,
+    onPreview: () -> Unit,
     onToggle: () -> Unit,
     onUpload: () -> Unit,
     onDelete: () -> Unit
 ) {
     val p = LocalMpcPalette.current
+    val isImage = item.category == "image" || item.mime.startsWith("image/")
+    val isVideo = item.category == "video" || item.mime.startsWith("video/")
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(if (checked) p.panel2 else p.panel)
             .border(1.dp, if (checked) p.accent else p.border, RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = checked, onCheckedChange = { onToggle() })
-            Text(FileHelpers.emojiForMime(item.mime, false), fontSize = 20.sp)
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(item.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${item.folder} · ${FileHelpers.formatBytes(item.size)}", fontSize = 11.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+            // Tiny crisp thumbnail — tap to open full-page bleeding preview!
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(p.surface)
+                    .border(1.dp, p.border, RoundedCornerShape(9.dp))
+                    .clickable { onPreview() },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isImage) {
+                    AsyncImage(
+                        model = item.file,
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (isVideo) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF1F2937)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = "Play video",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                } else {
+                    Text(FileHelpers.emojiForMime(item.mime, false), fontSize = 26.sp)
+                }
+            }
+
+            Spacer(Modifier.width(10.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onPreview() }
+            ) {
+                Text(
+                    item.name,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${item.folder} · ${FileHelpers.formatBytes(item.size)}",
+                    fontSize = 11.sp,
+                    color = p.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "Tap to view",
+                    fontSize = 10.sp,
+                    color = p.accent,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 42.dp, top = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 42.dp, top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(

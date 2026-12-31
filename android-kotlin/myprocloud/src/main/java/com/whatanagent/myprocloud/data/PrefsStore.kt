@@ -111,6 +111,58 @@ class PrefsStore(context: Context) {
         prefs.edit().putString("recent_locs", arr.toString()).apply()
     }
 
+    fun getSyncFolders(): List<PermanentSyncFolder> {
+        val raw = prefs.getString("sync_folders_json", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val path = o.optString("path").trim()
+                    if (path.isNotBlank()) {
+                        add(
+                            PermanentSyncFolder(
+                                path = path,
+                                label = o.optString("label").ifBlank { path.substringAfterLast('/') },
+                                enabled = o.optBoolean("enabled", true),
+                                cloudOnlyDelete = o.optBoolean("cloud_only_delete", false)
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveSyncFolders(list: List<PermanentSyncFolder>) {
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(
+                JSONObject()
+                    .put("path", it.path)
+                    .put("label", it.label)
+                    .put("enabled", it.enabled)
+                    .put("cloud_only_delete", it.cloudOnlyDelete)
+            )
+        }
+        prefs.edit().putString("sync_folders_json", arr.toString()).apply()
+    }
+
+    fun isFileSynced(key: String): Boolean {
+        val set = prefs.getStringSet("synced_keys", emptySet()) ?: emptySet()
+        return key in set
+    }
+
+    fun markFileSynced(key: String) {
+        val next = (prefs.getStringSet("synced_keys", emptySet()) ?: emptySet()).toMutableSet()
+        next.add(key)
+        // Keep bounded so prefs never bloat
+        val trimmed = if (next.size > 4000) next.toList().takeLast(3000).toSet() else next
+        prefs.edit().putStringSet("synced_keys", trimmed).apply()
+    }
+
     fun clearSession() {
         prefs.edit().remove("token").remove("user_json").apply()
     }

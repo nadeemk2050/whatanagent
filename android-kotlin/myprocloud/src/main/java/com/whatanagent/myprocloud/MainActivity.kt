@@ -46,6 +46,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var api: MyProCloudApi
 
     private val incomingShareFiles = mutableStateListOf<PendingUploadFile>()
+    private val scannedPages = mutableStateListOf<ScannedPage>()
+    private var showScannerState = mutableStateOf(false)
     private var pendingCameraFile: File? = null
 
     private val pickFilesLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -58,14 +60,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val pickScanGalleryLauncher = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) {
+            val copied = uris.mapNotNull { FileHelpers.copyUriToTempFile(this, it) }
+            if (copied.isNotEmpty()) {
+                copied.forEach { scannedPages.add(ScannedPage(it.tempFile)) }
+                showScannerState.value = true
+            }
+        }
+    }
+
     private val takePictureLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val file = pendingCameraFile
         pendingCameraFile = null
         if (success && file != null && file.exists() && file.length() > 0) {
-            incomingShareFiles.clear()
-            incomingShareFiles.add(
-                PendingUploadFile(file, file.name, "image/jpeg", file.length())
-            )
+            scannedPages.add(ScannedPage(file))
+            showScannerState.value = true
         }
     }
 
@@ -200,6 +210,30 @@ class MainActivity : ComponentActivity() {
                         PinLockScreen(
                             expectedHash = prefs.pinHash,
                             onUnlocked = { isLocked = false }
+                        )
+                    }
+
+                    showScannerState.value -> {
+                        ScannerScreen(
+                            pages = scannedPages.toList(),
+                            onUpdatePage = { idx, updated ->
+                                if (idx in scannedPages.indices) scannedPages[idx] = updated
+                            },
+                            onRemovePage = { idx ->
+                                if (idx in scannedPages.indices) scannedPages.removeAt(idx)
+                            },
+                            onAddFromCamera = { launchCamera() },
+                            onAddFromGallery = { pickScanGalleryLauncher.launch("image/*") },
+                            onCancel = {
+                                scannedPages.clear()
+                                showScannerState.value = false
+                            },
+                            onFinished = { outputFiles ->
+                                scannedPages.clear()
+                                showScannerState.value = false
+                                incomingShareFiles.clear()
+                                incomingShareFiles.addAll(outputFiles)
+                            }
                         )
                     }
 
@@ -354,7 +388,9 @@ class MainActivity : ComponentActivity() {
                             onRefresh = { loadCurrentFolder(currentFolderId, refresh = true); refreshFoldersCache() },
                             onNewFolder = { showNewFolderDialog = true },
                             onPickUpload = { pickFilesLauncher.launch(arrayOf("*/*")) },
-                            onCamera = { launchCamera() },
+                            onCamera = {
+                                showScannerState.value = true
+                            },
                             onOpenDeviceExplorer = { showDeviceExplorer = true },
                             onOpenStorage = {
                                 showStorageDialog = true
@@ -481,39 +517,15 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Preview Dialog
+                // Full-Page Bleeding Cloud Preview Overlay
                 previewTarget?.let { item ->
-                    val p = LocalMpcPalette.current
-                    AlertDialog(
-                        onDismissRequest = { previewTarget = null },
-                        title = { Text("${FileHelpers.emojiForMime(item.mime, false)} ${item.name}", maxLines = 1) },
-                        text = {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                                if (item.mime.startsWith("image/")) {
-                                    AsyncImage(
-                                        model = item.previewUrl,
-                                        contentDescription = item.name,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).clip(RoundedCornerShape(10.dp))
-                                    )
-                                } else {
-                                    Text(FileHelpers.emojiForMime(item.mime, false), fontSize = 54.sp)
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    "${FileHelpers.formatBytes(item.size)} · ${if (item.cloudOnly) "☁️ Cloud Only" else "💾 Local + Cloud"}",
-                                    fontSize = 12.sp,
-                                    color = p.muted
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            Button(onClick = {
-                                previewTarget = null
-                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.downloadUrl)))
-                            }) { Text("Download / Open") }
-                        },
-                        dismissButton = { TextButton(onClick = { previewTarget = null }) { Text("Close") } }
+                    FullScreenPreviewScreen(
+                        name = item.name,
+                        mime = item.mime,
+                        size = item.size,
+                        remoteUrl = if (item.mime.startsWith("image/") || item.mime.startsWith("video/")) item.previewUrl else item.downloadUrl,
+                        subtitle = if (item.cloudOnly) "☁️ Cloud Only" else "💾 Local + Cloud",
+                        onClose = { previewTarget = null }
                     )
                 }
 
@@ -570,75 +582,241 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Settings & Activity Log Dialog
+                // Settings, Permanent Auto-Sync Folders & Activity Log Dialog
                 if (showSettingsDialog) {
                     val p = LocalMpcPalette.current
                     var wifiOnly by remember { mutableStateOf(prefs.wifiOnlySync) }
                     var skipWa by remember { mutableStateOf(prefs.skipWhatsApp) }
                     var newPin by remember { mutableStateOf("") }
+                    var syncFolders by remember { mutableStateOf(prefs.getSyncFolders()) }
+                    var customPath by remember { mutableStateOf("") }
+                    val extRoot = android.os.Environment.getExternalStorageDirectory().absolutePath
+
+                    fun updateFolders(next: List<PermanentSyncFolder>) {
+                        syncFolders = next
+                        prefs.saveSyncFolders(next)
+                    }
+
                     AlertDialog(
                         onDismissRequest = { showSettingsDialog = false },
-                        title = { Text("⚙️ Settings & Activity") },
+                        title = { Text("⚙️ Settings & Auto-Sync") },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Background Sync: Wi-Fi Only", fontSize = 13.sp)
-                                    Switch(checked = wifiOnly, onCheckedChange = {
-                                        wifiOnly = it
-                                        prefs.wifiOnlySync = it
-                                        AutoSyncWorker.schedule(this@MainActivity, it)
-                                    })
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                item {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Background Sync: Wi-Fi Only", fontSize = 13.sp)
+                                        Switch(checked = wifiOnly, onCheckedChange = {
+                                            wifiOnly = it
+                                            prefs.wifiOnlySync = it
+                                            AutoSyncWorker.schedule(this@MainActivity, it)
+                                        })
+                                    }
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Default: Skip WhatsApp Folders", fontSize = 13.sp)
-                                    Switch(checked = skipWa, onCheckedChange = {
-                                        skipWa = it
-                                        prefs.skipWhatsApp = it
-                                    })
+                                item {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Default: Skip WhatsApp Folders", fontSize = 13.sp)
+                                        Switch(checked = skipWa, onCheckedChange = {
+                                            skipWa = it
+                                            prefs.skipWhatsApp = it
+                                        })
+                                    }
                                 }
-                                OutlinedTextField(
-                                    value = newPin,
-                                    onValueChange = { if (it.length <= 6) newPin = it.filter { ch -> ch.isDigit() } },
-                                    label = { Text(if (prefs.pinHash.isBlank()) "Set App Lock PIN (4-6 digits)" else "Change App Lock PIN") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Button(
-                                        onClick = {
-                                            if (newPin.length in 4..6) {
-                                                prefs.pinHash = FileHelpers.sha256("mpc-pin:$newPin")
-                                                newPin = ""
-                                                toast("PIN Lock enabled")
+                                item { HorizontalDivider() }
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("📁 Permanent Auto-Sync Folders", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = p.accent)
+                                            TextButton(
+                                                onClick = {
+                                                    AutoSyncWorker.runNow(this@MainActivity)
+                                                    toast("Auto-sync started in background")
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                            ) { Text("Sync Now", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                        }
+                                        Text(
+                                            "Files in these folders auto-upload to ProDrive. Enable \"Thumbnail & Delete\" to keep only a tiny .thumb.jpg and delete the original after upload.",
+                                            fontSize = 11.sp,
+                                            color = p.muted
+                                        )
+                                        val presets = listOf(
+                                            "Camera" to "$extRoot/DCIM/Camera",
+                                            "Download" to "$extRoot/Download",
+                                            "Documents" to "$extRoot/Documents",
+                                            "Pictures" to "$extRoot/Pictures",
+                                            "Screenshots" to "$extRoot/Pictures/Screenshots"
+                                        )
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            presets.take(3).forEach { (label, path) ->
+                                                val added = syncFolders.any { it.path == path }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        if (!added) updateFolders(syncFolders + PermanentSyncFolder(path, label, enabled = true, cloudOnlyDelete = false))
+                                                    },
+                                                    enabled = !added,
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(28.dp)
+                                                ) { Text(if (added) "✓ $label" else "+ $label", fontSize = 10.sp) }
                                             }
-                                        },
-                                        enabled = newPin.length in 4..6,
-                                        modifier = Modifier.height(34.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                                    ) { Text("Save PIN", fontSize = 12.sp) }
-                                    if (prefs.pinHash.isNotBlank()) {
-                                        OutlinedButton(
-                                            onClick = { prefs.pinHash = ""; toast("PIN removed") },
-                                            modifier = Modifier.height(34.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                                        ) { Text("Remove PIN", fontSize = 12.sp) }
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            presets.drop(3).forEach { (label, path) ->
+                                                val added = syncFolders.any { it.path == path }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        if (!added) updateFolders(syncFolders + PermanentSyncFolder(path, label, enabled = true, cloudOnlyDelete = false))
+                                                    },
+                                                    enabled = !added,
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(28.dp)
+                                                ) { Text(if (added) "✓ $label" else "+ $label", fontSize = 10.sp) }
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedTextField(
+                                                value = customPath,
+                                                onValueChange = { customPath = it },
+                                                label = { Text("Custom folder path", fontSize = 11.sp) },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Button(
+                                                onClick = {
+                                                    val raw = customPath.trim().trimEnd('/')
+                                                    if (raw.isNotBlank()) {
+                                                        val full = if (raw.startsWith("/")) raw else "$extRoot/$raw"
+                                                        if (syncFolders.none { it.path == full }) {
+                                                            updateFolders(syncFolders + PermanentSyncFolder(full, full.substringAfterLast('/'), enabled = true, cloudOnlyDelete = false))
+                                                        }
+                                                        customPath = ""
+                                                    }
+                                                },
+                                                enabled = customPath.isNotBlank(),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(36.dp)
+                                            ) { Text("Add", fontSize = 11.sp) }
+                                        }
+                                    }
+                                }
+                                if (syncFolders.isEmpty()) {
+                                    item {
+                                        Text(
+                                            "No permanent folders added yet. Tap a button above (e.g. + Camera or + Download) to start.",
+                                            fontSize = 11.sp,
+                                            color = p.muted
+                                        )
+                                    }
+                                } else {
+                                    items(syncFolders, key = { it.path }) { folderCfg ->
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(p.surface)
+                                                .border(1.dp, p.border, RoundedCornerShape(10.dp))
+                                                .padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("📁 ${folderCfg.label}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.text)
+                                                    Text(folderCfg.path.removePrefix("$extRoot/"), fontSize = 10.sp, color = p.muted, maxLines = 1)
+                                                }
+                                                TextButton(
+                                                    onClick = { updateFolders(syncFolders.filterNot { it.path == folderCfg.path }) },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                                ) { Text("Remove", fontSize = 10.sp, color = p.red) }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text("Auto-sync enabled", fontSize = 11.sp, color = p.text)
+                                                Switch(
+                                                    checked = folderCfg.enabled,
+                                                    onCheckedChange = { checked ->
+                                                        updateFolders(syncFolders.map {
+                                                            if (it.path == folderCfg.path) it.copy(enabled = checked) else it
+                                                        })
+                                                    }
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text("Make thumbnail & delete original", fontSize = 11.sp, color = p.text)
+                                                Switch(
+                                                    checked = folderCfg.cloudOnlyDelete,
+                                                    onCheckedChange = { checked ->
+                                                        updateFolders(syncFolders.map {
+                                                            if (it.path == folderCfg.path) it.copy(cloudOnlyDelete = checked) else it
+                                                        })
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                item { HorizontalDivider() }
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedTextField(
+                                            value = newPin,
+                                            onValueChange = { if (it.length <= 6) newPin = it.filter { ch -> ch.isDigit() } },
+                                            label = { Text(if (prefs.pinHash.isBlank()) "Set App Lock PIN (4-6 digits)" else "Change App Lock PIN") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Button(
+                                                onClick = {
+                                                    if (newPin.length in 4..6) {
+                                                        prefs.pinHash = FileHelpers.sha256("mpc-pin:$newPin")
+                                                        newPin = ""
+                                                        toast("PIN Lock enabled")
+                                                    }
+                                                },
+                                                enabled = newPin.length in 4..6,
+                                                modifier = Modifier.height(34.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                            ) { Text("Save PIN", fontSize = 12.sp) }
+                                            if (prefs.pinHash.isNotBlank()) {
+                                                OutlinedButton(
+                                                    onClick = { prefs.pinHash = ""; toast("PIN removed") },
+                                                    modifier = Modifier.height(34.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                                ) { Text("Remove PIN", fontSize = 12.sp) }
+                                            }
+                                        }
                                     }
                                 }
                                 if (logs.isNotEmpty()) {
-                                    Text("Recent Activity", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        items(logs.take(10)) { l ->
-                                            Text(
-                                                "${l.action}: ${l.detail}",
-                                                fontSize = 11.sp,
-                                                color = p.muted,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(p.surface)
-                                                    .padding(6.dp)
-                                            )
-                                        }
+                                    item { Text("Recent Activity", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                    items(logs.take(8)) { l ->
+                                        Text(
+                                            "${l.action}: ${l.detail}",
+                                            fontSize = 11.sp,
+                                            color = p.muted,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(p.surface)
+                                                .padding(6.dp)
+                                        )
                                     }
                                 }
                             }

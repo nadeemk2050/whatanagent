@@ -81,6 +81,13 @@ data class SyncLogEntry(
     val at: Long
 )
 
+data class PermanentSyncFolder(
+    val path: String,
+    val label: String,
+    val enabled: Boolean = true,
+    val cloudOnlyDelete: Boolean = false
+)
+
 enum class FileFilter(val label: String) {
     ALL("All"),
     PINNED("📌 Pinned"),

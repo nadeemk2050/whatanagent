@@ -2045,21 +2045,36 @@
     if (!state.user) { toast('Please sign in to myProCloud first'); return; }
 
     const canRw = typeof window.showDirectoryPicker === 'function';
+    const thumbCache = new Map();
+    const getThumbUrl = (it) => {
+      if (!it.file || !String(it.type || '').startsWith('image/')) return '';
+      if (!thumbCache.has(it.id)) {
+        try { thumbCache.set(it.id, URL.createObjectURL(it.file)); } catch (e) { thumbCache.set(it.id, ''); }
+      }
+      return thumbCache.get(it.id) || '';
+    };
     const fe = {
       files: [],
       rootLabel: '',
       typeFilter: 'all',
       sortBy: 'folder',
       skipWa: true,
+      searchOpen: false,
+      searchQuery: '',
       selected: new Set(),
       busy: false,
       statusText: ''
     };
 
     const getFiltered = () => {
+      const q = String(fe.searchQuery || '').trim().toLowerCase();
       let list = fe.files.filter((it) => {
         if (fe.skipWa && feIsWhatsAppPath(it.relPath)) return false;
         if (fe.typeFilter !== 'all' && it.cat !== fe.typeFilter) return false;
+        if (q) {
+          const hay = `${it.name} ${it.folder} ${it.relPath}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
         return true;
       });
       if (fe.sortBy === 'alpha') {
@@ -2072,6 +2087,44 @@
         list.sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));
       }
       return list;
+    };
+
+    const openFeFullPreview = (it) => {
+      const overlay = document.createElement('div');
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(10,10,14,0.97);display:flex;flex-direction:column;';
+      const mime = String(it.type || '').toLowerCase();
+      const nameL = String(it.name || '').toLowerCase();
+      const objUrl = it.file ? URL.createObjectURL(it.file) : '';
+      let bodyHtml = '';
+      if (mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/.test(nameL)) {
+        bodyHtml = `<img src="${objUrl}" style="max-width:100%;max-height:100%;object-fit:contain;" />`;
+      } else if (mime.startsWith('video/') || /\.(mp4|mov|webm|mkv|3gp)$/.test(nameL)) {
+        bodyHtml = `<video src="${objUrl}" controls autoplay style="max-width:100%;max-height:100%;"></video>`;
+      } else if (mime.includes('pdf') || nameL.endsWith('.pdf')) {
+        bodyHtml = `<iframe src="${objUrl}" style="width:100%;height:100%;border:0;background:#fff;"></iframe>`;
+      } else {
+        bodyHtml = `<div style="text-align:center;color:#fff;padding:24px;">
+          <div style="font-size:64px;margin-bottom:12px;">${fileIcon({ mime: it.type, is_folder: false })}</div>
+          <div style="font-size:16px;font-weight:700;">${esc(it.name)}</div>
+          <div style="font-size:12px;opacity:.75;margin:6px 0 18px;">${fmtBytes(it.size)}</div>
+          <a href="${objUrl}" download="${esc(it.name)}" class="btn primary sm">Download / Open</a>
+        </div>`;
+      }
+      overlay.innerHTML = `
+        <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;background:rgba(0,0,0,0.65);color:#fff;">
+          <button type="button" id="fePrevClose" style="background:none;border:0;color:#fff;font-size:22px;cursor:pointer;">←</button>
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.name)}</div>
+            <div style="font-size:11px;opacity:.75;">${esc(it.folder)} · ${fmtBytes(it.size)}</div>
+          </div>
+          <a href="${objUrl}" download="${esc(it.name)}" style="color:#fff;font-size:13px;text-decoration:none;padding:6px 10px;border:1px solid rgba(255,255,255,0.3);border-radius:8px;">⬇</a>
+        </div>
+        <div style="flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:0;">${bodyHtml}</div>`;
+      document.body.appendChild(overlay);
+      overlay.querySelector('#fePrevClose').addEventListener('click', () => {
+        try { if (objUrl) URL.revokeObjectURL(objUrl); } catch (e) {}
+        overlay.remove();
+      });
     };
 
     const uploadAndReplaceOne = async (it) => {
@@ -2153,10 +2206,16 @@
               <h3>📂 File Explorer</h3>
             </div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="icon-btn" id="feSearchToggleBtn" title="Search / Filter files" style="${fe.searchOpen || fe.searchQuery ? 'color:var(--accent);border-color:var(--accent);' : ''}">🔍</button>
               <button type="button" class="btn primary sm" id="feScanBtn" ${fe.busy ? 'disabled' : ''}>📂 Scan Device Folder</button>
               <input id="feFallbackInput" type="file" webkitdirectory multiple class="hidden" />
             </div>
           </div>
+
+          ${(fe.searchOpen || fe.searchQuery) ? `<div style="display:flex;gap:6px;margin-bottom:10px;align-items:center;">
+            <input id="feSearchInput" type="search" value="${esc(fe.searchQuery)}" placeholder="Filter by filename, folder, .pdf, .jpg..." style="flex:1;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;" />
+            ${fe.searchQuery ? '<button type="button" class="btn sm" id="feSearchClearBtn">✕</button>' : ''}
+          </div>` : ''}
 
           <div class="fe-controls">
             <div class="filter-pills" style="flex:1;">
@@ -2190,6 +2249,37 @@
 
       $('modalBackdrop').addEventListener('click', (e) => { if (e.target.id === 'modalBackdrop') closeModal(); });
       $('feCloseBtn').addEventListener('click', closeModal);
+
+      if ($('feSearchToggleBtn')) {
+        $('feSearchToggleBtn').addEventListener('click', () => {
+          fe.searchOpen = !fe.searchOpen;
+          if (!fe.searchOpen) fe.searchQuery = '';
+          renderExplorer();
+          if (fe.searchOpen && $('feSearchInput')) $('feSearchInput').focus();
+        });
+      }
+      if ($('feSearchInput')) {
+        $('feSearchInput').addEventListener('input', (e) => {
+          fe.searchQuery = e.target.value;
+          const pos = e.target.selectionStart;
+          renderExplorer();
+          const el = $('feSearchInput');
+          if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (_) {} }
+        });
+      }
+      if ($('feSearchClearBtn')) {
+        $('feSearchClearBtn').addEventListener('click', () => {
+          fe.searchQuery = '';
+          renderExplorer();
+          if ($('feSearchInput')) $('feSearchInput').focus();
+        });
+      }
+      root.querySelectorAll('[data-fe-preview]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const it = fe.files.find((x) => x.id === el.dataset.fePreview);
+          if (it) openFeFullPreview(it);
+        });
+      });
 
       $('feScanBtn').addEventListener('click', async () => {
         if (canRw) {
@@ -2393,13 +2483,17 @@
 
     const renderFileRow = (it) => {
       const checked = fe.selected.has(it.id);
+      const tUrl = getThumbUrl(it);
+      const thumbHtml = tUrl
+        ? `<img src="${tUrl}" alt="${esc(it.name)}" data-fe-preview="${esc(it.id)}" style="width:46px;height:46px;object-fit:cover;border-radius:8px;flex-shrink:0;cursor:pointer;border:1px solid var(--border);" />`
+        : `<span data-fe-preview="${esc(it.id)}" style="width:46px;height:46px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;background:var(--surface);border:1px solid var(--border);font-size:22px;flex-shrink:0;cursor:pointer;">${fileIcon({ mime: it.type, is_folder: false })}</span>`;
       return `<div class="fe-file-row${checked ? ' selected' : ''}">
         <div class="fe-file-info">
           <input type="checkbox" class="item-select-cb" data-fe-cb="${esc(it.id)}" ${checked ? 'checked' : ''} />
-          <span style="font-size:18px;flex-shrink:0;">${fileIcon({ mime: it.type, is_folder: false })}</span>
-          <div style="min-width:0;flex:1;">
+          ${thumbHtml}
+          <div style="min-width:0;flex:1;cursor:pointer;" data-fe-preview="${esc(it.id)}">
             <div class="fe-file-name" title="${esc(it.name)}">${esc(it.name)}</div>
-            <div class="fe-file-sub">${esc(it.folder)} · ${fmtBytes(it.size)}</div>
+            <div class="fe-file-sub">${esc(it.folder)} · ${fmtBytes(it.size)} · <span style="color:var(--accent);">Tap to view</span></div>
           </div>
         </div>
         <div class="fe-file-actions">
