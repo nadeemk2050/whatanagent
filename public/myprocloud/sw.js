@@ -1,4 +1,4 @@
-const CACHE = 'myprocloud-shell-v7';
+const CACHE = 'myprocloud-shell-v8';
 const SHARE_CACHE = 'myprocloud-shared-inbox-v1';
 const OFFLINE_CACHE = 'myprocloud-offline-v1';
 const SHELL = [

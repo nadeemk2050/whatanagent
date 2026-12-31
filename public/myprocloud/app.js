@@ -146,16 +146,16 @@
       }
       if (!files.length) return;
       if (state.user) {
-        await uploadFileList(files);
+        await openUploadDialog(files);
       } else {
         pendingLaunchFiles.push(...files);
       }
     });
   }
 
-  // ── Theme Toggle (Dark ↔ Light Beige Golden "Roshan") ─────────────────────
+  // ── Theme Toggle (Light Beige Golden "Roshan" default ↔ Dark) ─────────────
   function applyTheme(theme) {
-    const isRoshan = theme === 'roshan';
+    const isRoshan = theme !== 'dark';
     if (isRoshan) document.documentElement.setAttribute('data-theme', 'roshan');
     else document.documentElement.removeAttribute('data-theme');
     const meta = document.getElementById('themeColorMeta');
@@ -165,9 +165,9 @@
       btn.textContent = isRoshan ? '🌙' : '☀️';
       btn.title = isRoshan ? 'Switch to Dark view' : 'Switch to Light Beige Golden (Roshan) view';
     }
-    try { localStorage.setItem('mpc_theme', isRoshan ? 'roshan' : 'dark'); } catch (e) {}
+    try { localStorage.setItem('mpc_theme_v2', isRoshan ? 'roshan' : 'dark'); } catch (e) {}
   }
-  applyTheme((() => { try { return localStorage.getItem('mpc_theme') || 'dark'; } catch (e) { return 'dark'; } })());
+  applyTheme((() => { try { return localStorage.getItem('mpc_theme_v2') || 'roshan'; } catch (e) { return 'roshan'; } })());
   if ($('themeToggleBtn')) {
     $('themeToggleBtn').addEventListener('click', () => {
       const cur = document.documentElement.getAttribute('data-theme') === 'roshan' ? 'roshan' : 'dark';
@@ -534,19 +534,51 @@
     } catch (err) { toast('Error: ' + err.message); }
   });
 
-  async function uploadFileList(fileList) {
+  // ── Recent Upload Locations (Last Saved + 3 Recent) ───────────────────────
+  const RECENT_LOCS_KEY = 'mpc_recent_locs_v1';
+
+  function loadRecentLocations() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(RECENT_LOCS_KEY) || '[]');
+      return Array.isArray(raw) ? raw.filter((x) => x && x.id).slice(0, 4) : [];
+    } catch (e) { return []; }
+  }
+
+  function saveRecentLocation(loc) {
+    if (!loc || !loc.id) return;
+    const label = String(loc.label || loc.path || 'Root').trim() || 'Root';
+    const path = String(loc.path || label).trim() || label;
+    const list = loadRecentLocations().filter((x) => x.id !== loc.id);
+    list.unshift({ id: loc.id, label, path, at: Date.now() });
+    try { localStorage.setItem(RECENT_LOCS_KEY, JSON.stringify(list.slice(0, 4))); } catch (e) {}
+  }
+
+  function splitExt(name) {
+    const s = String(name || 'file');
+    const idx = s.lastIndexOf('.');
+    if (idx <= 0 || idx === s.length - 1) return { base: s, ext: '' };
+    return { base: s.slice(0, idx), ext: s.slice(idx) };
+  }
+
+  async function uploadFileList(fileList, opts = {}) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
+    const targetParentId = opts.parentId || state.parentId;
+    const customNames = opts.customNames || null;
     const status = $('uploadStatus');
     status.classList.remove('hidden');
     let ok = 0;
     for (let i = 0; i < files.length; i++) {
-      const f = files[i];
+      const orig = files[i];
+      const desiredName = (customNames && customNames[i]) ? customNames[i] : orig.name;
+      const f = desiredName && desiredName !== orig.name
+        ? new File([orig], desiredName, { type: orig.type || 'application/octet-stream' })
+        : orig;
       status.textContent = `Uploading ${i + 1}/${files.length}: ${f.name}...`;
       const fd = new FormData();
       fd.append('file', f);
-      fd.append('parentId', state.parentId);
-      if (f.webkitRelativePath) fd.append('relativePath', f.webkitRelativePath);
+      fd.append('parentId', targetParentId);
+      if (orig.webkitRelativePath) fd.append('relativePath', orig.webkitRelativePath);
       if (state.user && state.user.auto_cloud_only) fd.append('cloudOnly', '1');
       try {
         await api('/myprocloud/api/files/upload', { method: 'POST', body: fd });
@@ -556,13 +588,295 @@
       }
     }
     status.classList.add('hidden');
-    toast(`Uploaded ${ok}/${files.length} file(s) to Google Drive`);
+    if (ok > 0 && opts.locationInfo) saveRecentLocation(opts.locationInfo);
+    toast(`Uploaded ${ok}/${files.length} file(s) to myProCloud`);
     await loadFiles(state.parentId);
   }
 
-  $('fileInput').addEventListener('change', (e) => { uploadFileList(e.target.files); e.target.value = ''; });
+  // Google-Drive-style "Upload to myProCloud" dialog (for Share, Upload Files, Camera, Drop, Open With)
+  async function openUploadDialog(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length || !state.user) return;
+
+    const rootId = state.user.gdrive_folder_id;
+    const rootName = state.user.display_name || state.user.username || 'Root';
+
+    // Load all folders for easy dropdown navigation
+    let allFolders = [];
+    try {
+      const tree = await api('/myprocloud/api/files/tree?live=0');
+      allFolders = (tree.items || []).filter((x) => x.is_folder);
+    } catch (e) { allFolders = []; }
+
+    const folderMap = new Map();
+    folderMap.set(rootId, { gdrive_file_id: rootId, parent_gdrive_id: '', name: rootName, rel_path: rootName });
+    for (const f of allFolders) folderMap.set(f.gdrive_file_id, f);
+
+    const recentLocs = loadRecentLocations();
+    let selectedLoc = (() => {
+      // Remember last saved location if it still exists
+      const last = recentLocs.find((x) => folderMap.has(x.id));
+      if (last) return { id: last.id, label: last.label, path: last.path };
+      const curFolder = folderMap.get(state.parentId);
+      if (curFolder) return { id: curFolder.gdrive_file_id, label: curFolder.name, path: curFolder.rel_path || curFolder.name };
+      return { id: rootId, label: rootName, path: rootName };
+    })();
+
+    let pickerOpen = false;
+    let browseId = selectedLoc.id;
+    const first = files[0];
+    const isSingle = files.length === 1;
+    const isImg = isSingle && String(first.type || '').startsWith('image/');
+    let previewUrl = isImg ? URL.createObjectURL(first) : '';
+    const customNames = files.map((f) => f.name);
+
+    const iconForFile = (f) => {
+      const m = String(f.type || '');
+      if (m.startsWith('image/')) return '🖼️';
+      if (m.startsWith('video/')) return '🎬';
+      if (m.startsWith('audio/')) return '🎵';
+      if (m.includes('pdf')) return '📕';
+      if (m.includes('sheet') || m.includes('excel') || m.includes('csv')) return '📊';
+      if (m.includes('word') || m.includes('document')) return '📄';
+      return '📎';
+    };
+
+    const cleanup = () => {
+      if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch (e) {} previewUrl = ''; }
+      closeModal();
+    };
+
+    const folderPathOf = (id) => {
+      if (id === rootId) return rootName;
+      const it = folderMap.get(id);
+      if (!it) return rootName;
+      return it.rel_path ? `${rootName} / ${it.rel_path}` : it.name;
+    };
+
+    const renderDialog = () => {
+      const previewHtml = isSingle
+        ? (previewUrl
+            ? `<div class="upload-preview-box"><img src="${previewUrl}" alt="" /></div>`
+            : `<div class="upload-preview-box"><div class="big-icon">${iconForFile(first)}</div><div class="meta">${fmtBytes(first.size)}</div></div>`)
+        : `<div class="upload-preview-box"><div class="big-icon">📦</div><div class="meta">${files.length} files selected</div></div>`;
+
+      const nameFieldHtml = isSingle
+        ? `<div class="upload-field">
+            <span class="uf-label">File name</span>
+            <div class="uf-row">
+              <span style="font-size:18px;flex-shrink:0;">${iconForFile(first)}</span>
+              <input id="udFileName" type="text" dir="auto" value="${esc(customNames[0])}" placeholder="Enter file name" />
+              <button type="button" class="uf-clear" id="udClearName" title="Clear name">✕</button>
+            </div>
+          </div>`
+        : `<div class="multi-files-list">
+            ${files.map((f, idx) => `
+              <div class="multi-file-row">
+                <span style="font-size:15px;">${iconForFile(f)}</span>
+                <input type="text" dir="auto" data-mname="${idx}" value="${esc(customNames[idx])}" />
+                <span style="font-size:11px;color:var(--muted);white-space:nowrap;">${fmtBytes(f.size)}</span>
+              </div>`).join('')}
+          </div>`;
+
+      const quickRecents = recentLocs.slice(0, 3);
+      const recentsHtml = quickRecents.length
+        ? `<div class="recent-locs">
+            <div class="rl-title">Recent locations</div>
+            <div class="recent-chips">
+              ${quickRecents.map((r) => `
+                <button type="button" class="recent-chip${r.id === selectedLoc.id ? ' active' : ''}" data-recent="${esc(r.id)}" title="${esc(r.path)}">
+                  📁 ${esc(r.label)}
+                </button>`).join('')}
+            </div>
+          </div>`
+        : '';
+
+      let pickerHtml = '';
+      if (pickerOpen) {
+        const cur = folderMap.get(browseId) || folderMap.get(rootId);
+        const parentOfBrowse = (cur && cur.parent_gdrive_id && folderMap.has(cur.parent_gdrive_id))
+          ? cur.parent_gdrive_id
+          : (browseId !== rootId ? rootId : '');
+        const children = allFolders
+          .filter((f) => f.parent_gdrive_id === browseId)
+          .sort((a, b) => a.name.localeCompare(b.name));
+        pickerHtml = `
+          <div class="folder-picker-wrap">
+            <div class="fp-head">
+              <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+                ${parentOfBrowse ? `<button type="button" class="btn sm" id="fpBackBtn">←</button>` : ''}
+                <span style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                  📂 ${esc(folderPathOf(browseId))}
+                </span>
+              </div>
+              <div style="display:flex;gap:5px;">
+                <button type="button" class="btn sm" id="fpNewFolderBtn">＋ Folder</button>
+                <button type="button" class="btn sm green" id="fpSelectHereBtn">Save here</button>
+              </div>
+            </div>
+            <div class="fp-list">
+              ${children.length
+                ? children.map((c) => `
+                  <div class="fp-row" data-fp-enter="${esc(c.gdrive_file_id)}">
+                    <span>📁 ${esc(c.name)}</span>
+                    <span style="font-size:12px;color:var(--muted);">›</span>
+                  </div>`).join('')
+                : `<div class="fp-empty">No subfolders inside here. Tap <b>Save here</b> or <b>＋ Folder</b>.</div>`}
+            </div>
+          </div>`;
+      }
+
+      const root = $('modalRoot');
+      root.innerHTML = `<div class="modal-backdrop" id="modalBackdrop">
+        <div class="modal upload-sheet-modal">
+          <div class="upload-sheet-head">
+            <div class="left">
+              <button type="button" class="icon-btn" id="udCancelBtn" title="Cancel">✕</button>
+              <h3>Upload to myProCloud</h3>
+            </div>
+            <button type="button" class="btn primary sm" id="udUploadBtn" style="border-radius:999px;padding:7px 18px;">Upload</button>
+          </div>
+          <div style="overflow-y:auto;flex:1;">
+            ${previewHtml}
+            ${nameFieldHtml}
+            <div class="upload-field">
+              <span class="uf-label">Location</span>
+              <button type="button" class="upload-loc-btn" id="udLocToggle">
+                <span>📁</span>
+                <span class="loc-path">${esc(selectedLoc.path || selectedLoc.label)}</span>
+                <span style="color:var(--muted);">${pickerOpen ? '▴' : '▾'}</span>
+              </button>
+            </div>
+            ${pickerHtml}
+            ${recentsHtml}
+          </div>
+        </div>
+      </div>`;
+      root.classList.remove('hidden');
+
+      $('modalBackdrop').addEventListener('click', (e) => {
+        if (e.target.id === 'modalBackdrop') cleanup();
+      });
+      $('udCancelBtn').addEventListener('click', cleanup);
+
+      if (isSingle) {
+        const inp = $('udFileName');
+        inp.addEventListener('input', () => { customNames[0] = inp.value; });
+        $('udClearName').addEventListener('click', () => {
+          const { ext } = splitExt(customNames[0] || first.name);
+          inp.value = ext;
+          customNames[0] = ext;
+          inp.focus();
+          inp.setSelectionRange(0, 0);
+        });
+      } else {
+        root.querySelectorAll('[data-mname]').forEach((inp) => {
+          inp.addEventListener('input', () => { customNames[Number(inp.dataset.mname)] = inp.value; });
+        });
+      }
+
+      $('udLocToggle').addEventListener('click', () => {
+        pickerOpen = !pickerOpen;
+        browseId = selectedLoc.id;
+        renderDialog();
+      });
+
+      root.querySelectorAll('[data-recent]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const id = chip.dataset.recent;
+          const r = recentLocs.find((x) => x.id === id);
+          if (!r) return;
+          selectedLoc = { id: r.id, label: r.label, path: r.path };
+          browseId = r.id;
+          pickerOpen = false;
+          renderDialog();
+        });
+      });
+
+      const backBtn = $('fpBackBtn');
+      if (backBtn) {
+        backBtn.addEventListener('click', () => {
+          const cur = folderMap.get(browseId);
+          browseId = (cur && cur.parent_gdrive_id && folderMap.has(cur.parent_gdrive_id))
+            ? cur.parent_gdrive_id
+            : rootId;
+          renderDialog();
+        });
+      }
+
+      const selHere = $('fpSelectHereBtn');
+      if (selHere) {
+        selHere.addEventListener('click', () => {
+          const cur = folderMap.get(browseId) || folderMap.get(rootId);
+          selectedLoc = {
+            id: cur.gdrive_file_id,
+            label: cur.name,
+            path: folderPathOf(cur.gdrive_file_id)
+          };
+          pickerOpen = false;
+          renderDialog();
+        });
+      }
+
+      const newFBtn = $('fpNewFolderBtn');
+      if (newFBtn) {
+        newFBtn.addEventListener('click', async () => {
+          const name = prompt('New folder name:');
+          if (!name || !name.trim()) return;
+          try {
+            const res = await api('/myprocloud/api/files/folder', {
+              method: 'POST',
+              json: { parentId: browseId, name: name.trim() }
+            });
+            const created = res.item;
+            if (created) {
+              allFolders.push(created);
+              folderMap.set(created.gdrive_file_id, created);
+              browseId = created.gdrive_file_id;
+              selectedLoc = {
+                id: created.gdrive_file_id,
+                label: created.name,
+                path: folderPathOf(created.gdrive_file_id)
+              };
+            }
+            toast('Folder created');
+            renderDialog();
+          } catch (err) { toast('Error: ' + err.message); }
+        });
+      }
+
+      root.querySelectorAll('[data-fp-enter]').forEach((row) => {
+        row.addEventListener('click', () => {
+          browseId = row.dataset.fpEnter;
+          renderDialog();
+        });
+      });
+
+      $('udUploadBtn').addEventListener('click', async () => {
+        // Ensure extensions are preserved if user removed them accidentally? Keep exact trimmed name.
+        const finalNames = files.map((f, idx) => {
+          const typed = String(customNames[idx] || '').trim();
+          if (!typed) return f.name;
+          const origExt = splitExt(f.name).ext;
+          if (origExt && !typed.includes('.')) return typed + origExt;
+          return typed;
+        });
+        const chosenLoc = Object.assign({}, selectedLoc);
+        cleanup();
+        await uploadFileList(files, {
+          parentId: chosenLoc.id,
+          customNames: finalNames,
+          locationInfo: chosenLoc
+        });
+      });
+    };
+
+    renderDialog();
+  }
+
+  $('fileInput').addEventListener('change', (e) => { openUploadDialog(e.target.files); e.target.value = ''; });
   $('folderInput').addEventListener('change', (e) => { uploadFileList(e.target.files); e.target.value = ''; });
-  $('cameraInput').addEventListener('change', (e) => { uploadFileList(e.target.files); e.target.value = ''; });
+  $('cameraInput').addEventListener('change', (e) => { openUploadDialog(e.target.files); e.target.value = ''; });
 
   const dz = $('dropzone');
   dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
@@ -570,7 +884,7 @@
   dz.addEventListener('drop', (e) => {
     e.preventDefault();
     dz.classList.remove('dragover');
-    if (e.dataTransfer && e.dataTransfer.files) uploadFileList(e.dataTransfer.files);
+    if (e.dataTransfer && e.dataTransfer.files) openUploadDialog(e.dataTransfer.files);
   });
 
   // ── Desktop Sync Modal (Download Agent + Browser Folder Sync) ─────────────
@@ -686,10 +1000,10 @@
         await cache.delete(req);
       }
       if (files.length) {
-        await uploadFileList(files);
         if (window.location.search.includes('shared=')) {
           window.history.replaceState({}, '', '/myprocloud');
         }
+        await openUploadDialog(files);
       }
     } catch (e) { /* ignore */ }
   }
@@ -1111,7 +1425,7 @@
   checkSession().then(() => {
     if (state.user && pendingLaunchFiles.length) {
       const batch = pendingLaunchFiles.splice(0, pendingLaunchFiles.length);
-      uploadFileList(batch);
+      openUploadDialog(batch);
     }
   });
 })();

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="roshan">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b1120" id="themeColorMeta" />
+  <meta name="theme-color" content="#f6efe0" id="themeColorMeta" />
   <title>myProCloud</title>
   <link rel="manifest" href="/myprocloud/manifest.webmanifest" />
   <link rel="icon" type="image/png" href="/myprocloud/static/icon-64.png" />
@@ -11,11 +11,13 @@
   <script>
     (function () {
       try {
-        var t = localStorage.getItem('mpc_theme') || 'dark';
-        if (t === 'roshan') {
-          document.documentElement.setAttribute('data-theme', 'roshan');
+        var t = localStorage.getItem('mpc_theme_v2') || 'roshan';
+        if (t === 'dark') {
+          document.documentElement.removeAttribute('data-theme');
           var m = document.getElementById('themeColorMeta');
-          if (m) m.setAttribute('content', '#f6efe0');
+          if (m) m.setAttribute('content', '#0b1120');
+        } else {
+          document.documentElement.setAttribute('data-theme', 'roshan');
         }
       } catch (e) {}
     })();

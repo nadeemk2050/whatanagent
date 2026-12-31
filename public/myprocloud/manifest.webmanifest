@@ -7,8 +7,8 @@
   "scope": "/myprocloud",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0b1120",
-  "theme_color": "#0b1120",
+  "background_color": "#f6efe0",
+  "theme_color": "#f6efe0",
   "icons": [
     {
       "src": "/myprocloud/static/icon-192.png",
