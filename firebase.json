@@ -39,6 +39,16 @@
         "source": "/gdrive-service/**",
         "destination": "https://whatanagent.duckdns.org/gdrive-service",
         "type": 302
+      },
+      {
+        "source": "/myprocloud",
+        "destination": "https://whatanagent.duckdns.org/myprocloud",
+        "type": 302
+      },
+      {
+        "source": "/myprocloud/**",
+        "destination": "https://whatanagent.duckdns.org/myprocloud",
+        "type": 302
       }
     ],
     "headers": [

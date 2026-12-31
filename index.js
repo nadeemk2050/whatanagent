@@ -22,6 +22,7 @@ import { registerCandlWhatsAppRoutes } from './candlWhatsApp.mjs';
 import { registerCandlBlInboxRoutes, startCandlBlWatcher } from './candlBlWatcher.mjs';
 import { registerCandlXrayRoutes } from './candlBlXray.mjs';
 import { registerGDriveService } from './gdriveService/index.mjs';
+import { registerMyProCloud } from './myProCloud/index.mjs';
 import { registerAgentsRoutes, maybeAgentAutoLearn } from './agentsApi.mjs';
 import { registerLlmTankRoutes } from './llmTankApi.mjs';
 import { attachReminderDeps, registerReminderRoutes, reminderTick } from './reminderEngine.mjs';
@@ -236,6 +237,8 @@ registerCandlXrayRoutes(app, { getSettings });
 startCandlBlWatcher();
 // ☁️ GDrive API Service Centre — multi-tenant Google Drive gateway (own DB, own queue, own UI).
 registerGDriveService(app);
+// 🗂️ myProCloud — per-user isolated staff cloud synced with Desktop/Web/PWA via GDrive Service Centre.
+registerMyProCloud(app);
 // Ã°Å¸Å½â€œ AI Staff Academy (hire/train/deploy named AI staff; every route is fail-closed admin guarded)
 registerAgentsRoutes(app, db);
 // 🧠 LLM Tank — automatic learning from real chats, landed in an approval queue (admin guarded)

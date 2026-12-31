@@ -1,0 +1,19 @@
+{
+  "name": "myProCloud",
+  "short_name": "myProCloud",
+  "description": "Private staff cloud synced with Google Drive & Desktop",
+  "start_url": "/myprocloud",
+  "scope": "/myprocloud",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    {
+      "src": "/myprocloud/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

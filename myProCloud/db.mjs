@@ -1,0 +1,339 @@
+// ============================================================================
+// ☁️ myProCloud — SQLite store (data/myprocloud.db)
+// ============================================================================
+// Completely separate database from gdrive-service.db and the rest of the app.
+// Stores staff user accounts, their isolated Google Drive root folder id,
+// active sessions, a cached file/folder index (including cloud_only flags),
+// and an append-only sync/audit trail.
+// ============================================================================
+import fs from 'fs';
+import path from 'path';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+const { DatabaseSync } = require('node:sqlite');
+
+const DATA_DIR = process.env.CANDL_DATA_DIR || path.resolve(process.cwd(), 'data');
+export const DB_PATH = process.env.MYPROCLOUD_DB_PATH || path.join(DATA_DIR, 'myprocloud.db');
+export const THUMB_DIR = process.env.MYPROCLOUD_THUMB_DIR || path.join(DATA_DIR, 'myprocloud-thumbs');
+export const UPLOAD_TMP_DIR = process.env.MYPROCLOUD_TMP_DIR || path.join(DATA_DIR, 'myprocloud-tmp');
+
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+fs.mkdirSync(THUMB_DIR, { recursive: true });
+fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true });
+
+const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA journal_mode = WAL');
+db.exec('PRAGMA foreign_keys = ON');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS mpc_users (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  username         TEXT NOT NULL UNIQUE,
+  display_name     TEXT NOT NULL,
+  password_hash    TEXT NOT NULL,
+  drive_id         INTEGER NOT NULL,
+  gdrive_folder_id TEXT NOT NULL DEFAULT '',
+  quota_gb         REAL NOT NULL DEFAULT 0,
+  auto_cloud_only  INTEGER NOT NULL DEFAULT 0,
+  status           TEXT NOT NULL DEFAULT 'active',
+  sync_token_hash  TEXT NOT NULL DEFAULT '',
+  sync_token_hint  TEXT NOT NULL DEFAULT '',
+  files_count      INTEGER NOT NULL DEFAULT 0,
+  folders_count    INTEGER NOT NULL DEFAULT 0,
+  bytes_used       INTEGER NOT NULL DEFAULT 0,
+  last_login_at    INTEGER NOT NULL DEFAULT 0,
+  last_sync_at     INTEGER NOT NULL DEFAULT 0,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mpc_sessions (
+  token_hash   TEXT PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES mpc_users(id) ON DELETE CASCADE,
+  label        TEXT DEFAULT 'web',
+  created_at   INTEGER NOT NULL,
+  expires_at   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mpc_items (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id          INTEGER NOT NULL REFERENCES mpc_users(id) ON DELETE CASCADE,
+  gdrive_file_id   TEXT NOT NULL,
+  parent_gdrive_id TEXT NOT NULL DEFAULT '',
+  name             TEXT NOT NULL,
+  rel_path         TEXT NOT NULL DEFAULT '',
+  is_folder        INTEGER NOT NULL DEFAULT 0,
+  mime             TEXT NOT NULL DEFAULT 'application/octet-stream',
+  size             INTEGER NOT NULL DEFAULT 0,
+  md5              TEXT NOT NULL DEFAULT '',
+  modified_time    TEXT NOT NULL DEFAULT '',
+  cloud_only       INTEGER NOT NULL DEFAULT 0,
+  has_thumb        INTEGER NOT NULL DEFAULT 0,
+  trashed          INTEGER NOT NULL DEFAULT 0,
+  updated_at       INTEGER NOT NULL,
+  UNIQUE(user_id, gdrive_file_id)
+);
+
+CREATE TABLE IF NOT EXISTS mpc_sync_log (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER,
+  action     TEXT NOT NULL,
+  detail     TEXT DEFAULT '',
+  source     TEXT DEFAULT 'web',
+  at         INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mpc_items_user_parent ON mpc_items(user_id, parent_gdrive_id, trashed);
+CREATE INDEX IF NOT EXISTS idx_mpc_items_user_path ON mpc_items(user_id, rel_path);
+CREATE INDEX IF NOT EXISTS idx_mpc_log_user ON mpc_sync_log(user_id, at DESC);
+`);
+
+const now = () => Date.now();
+
+// ── users ───────────────────────────────────────────────────────────────────
+export function listUsers() {
+  return db.prepare('SELECT * FROM mpc_users ORDER BY id ASC').all();
+}
+
+export function getUser(id) {
+  return db.prepare('SELECT * FROM mpc_users WHERE id = ?').get(Number(id)) || null;
+}
+
+export function getUserByUsername(username) {
+  const clean = String(username || '').trim().toLowerCase();
+  if (!clean) return null;
+  return db.prepare('SELECT * FROM mpc_users WHERE username = ?').get(clean) || null;
+}
+
+export function getUserBySyncTokenHash(hash) {
+  if (!hash) return null;
+  return db.prepare('SELECT * FROM mpc_users WHERE sync_token_hash = ?').get(String(hash)) || null;
+}
+
+export function insertUser(u) {
+  const t = now();
+  const res = db.prepare(`INSERT INTO mpc_users
+    (username, display_name, password_hash, drive_id, gdrive_folder_id, quota_gb,
+     auto_cloud_only, status, sync_token_hash, sync_token_hint, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    String(u.username || '').trim().toLowerCase(),
+    String(u.display_name || u.username || '').trim(),
+    String(u.password_hash || ''),
+    Number(u.drive_id),
+    String(u.gdrive_folder_id || ''),
+    Number(u.quota_gb) || 0,
+    u.auto_cloud_only ? 1 : 0,
+    u.status === 'paused' ? 'paused' : 'active',
+    String(u.sync_token_hash || ''),
+    String(u.sync_token_hint || ''),
+    t, t
+  );
+  return getUser(Number(res.lastInsertRowid));
+}
+
+export function updateUser(id, patch) {
+  const allowed = [
+    'display_name', 'password_hash', 'drive_id', 'gdrive_folder_id', 'quota_gb',
+    'auto_cloud_only', 'status', 'sync_token_hash', 'sync_token_hint',
+    'files_count', 'folders_count', 'bytes_used', 'last_login_at', 'last_sync_at'
+  ];
+  const sets = [];
+  const vals = [];
+  for (const k of allowed) {
+    if (patch[k] === undefined) continue;
+    sets.push(`${k} = ?`);
+    vals.push(k === 'auto_cloud_only' ? (patch[k] ? 1 : 0) : patch[k]);
+  }
+  if (!sets.length) return getUser(id);
+  sets.push('updated_at = ?');
+  vals.push(now());
+  vals.push(Number(id));
+  db.prepare(`UPDATE mpc_users SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+  return getUser(id);
+}
+
+export function deleteUser(id) {
+  db.prepare('DELETE FROM mpc_users WHERE id = ?').run(Number(id));
+}
+
+// ── sessions ────────────────────────────────────────────────────────────────
+export function createSession(userId, tokenHash, label = 'web', ttlMs = 30 * 24 * 3600 * 1000) {
+  const t = now();
+  db.prepare('INSERT INTO mpc_sessions (token_hash, user_id, label, created_at, expires_at) VALUES (?,?,?,?,?)')
+    .run(String(tokenHash), Number(userId), String(label || 'web').slice(0, 40), t, t + ttlMs);
+}
+
+export function getSession(tokenHash) {
+  if (!tokenHash) return null;
+  const row = db.prepare('SELECT * FROM mpc_sessions WHERE token_hash = ?').get(String(tokenHash));
+  if (!row) return null;
+  if (row.expires_at < now()) {
+    db.prepare('DELETE FROM mpc_sessions WHERE token_hash = ?').run(String(tokenHash));
+    return null;
+  }
+  return row;
+}
+
+export function deleteSession(tokenHash) {
+  if (!tokenHash) return;
+  db.prepare('DELETE FROM mpc_sessions WHERE token_hash = ?').run(String(tokenHash));
+}
+
+export function deleteUserSessions(userId) {
+  db.prepare('DELETE FROM mpc_sessions WHERE user_id = ?').run(Number(userId));
+}
+
+// ── items index ─────────────────────────────────────────────────────────────
+export function getItem(userId, gdriveFileId) {
+  return db.prepare('SELECT * FROM mpc_items WHERE user_id = ? AND gdrive_file_id = ?')
+    .get(Number(userId), String(gdriveFileId)) || null;
+}
+
+export function listItemsByParent(userId, parentGdriveId) {
+  return db.prepare(`SELECT * FROM mpc_items
+    WHERE user_id = ? AND parent_gdrive_id = ? AND trashed = 0
+    ORDER BY is_folder DESC, name COLLATE NOCASE ASC`)
+    .all(Number(userId), String(parentGdriveId));
+}
+
+export function listAllUserItems(userId) {
+  return db.prepare(`SELECT * FROM mpc_items
+    WHERE user_id = ? AND trashed = 0
+    ORDER BY is_folder DESC, rel_path COLLATE NOCASE ASC`)
+    .all(Number(userId));
+}
+
+export function searchUserItems(userId, query, limit = 100) {
+  const q = '%' + String(query || '').trim().replace(/[%_]/g, '') + '%';
+  return db.prepare(`SELECT * FROM mpc_items
+    WHERE user_id = ? AND trashed = 0 AND (name LIKE ? OR rel_path LIKE ?)
+    ORDER BY is_folder DESC, name COLLATE NOCASE ASC LIMIT ?`)
+    .all(Number(userId), q, q, Math.max(1, Math.min(Number(limit) || 100, 300)));
+}
+
+export function upsertItem(item) {
+  const existing = getItem(item.user_id, item.gdrive_file_id);
+  const t = now();
+  if (existing) {
+    const cloudOnly = item.cloud_only !== undefined ? (item.cloud_only ? 1 : 0) : existing.cloud_only;
+    const hasThumb = item.has_thumb !== undefined ? (item.has_thumb ? 1 : 0) : existing.has_thumb;
+    db.prepare(`UPDATE mpc_items SET
+      parent_gdrive_id = ?, name = ?, rel_path = ?, is_folder = ?, mime = ?,
+      size = ?, md5 = ?, modified_time = ?, cloud_only = ?, has_thumb = ?, trashed = ?, updated_at = ?
+      WHERE id = ?`).run(
+      String(item.parent_gdrive_id || ''),
+      String(item.name || ''),
+      String(item.rel_path || ''),
+      item.is_folder ? 1 : 0,
+      String(item.mime || 'application/octet-stream'),
+      Number(item.size) || 0,
+      String(item.md5 || ''),
+      String(item.modified_time || ''),
+      cloudOnly,
+      hasThumb,
+      item.trashed ? 1 : 0,
+      t,
+      existing.id
+    );
+    return getItem(item.user_id, item.gdrive_file_id);
+  }
+  db.prepare(`INSERT INTO mpc_items
+    (user_id, gdrive_file_id, parent_gdrive_id, name, rel_path, is_folder, mime, size, md5,
+     modified_time, cloud_only, has_thumb, trashed, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    Number(item.user_id),
+    String(item.gdrive_file_id),
+    String(item.parent_gdrive_id || ''),
+    String(item.name || ''),
+    String(item.rel_path || ''),
+    item.is_folder ? 1 : 0,
+    String(item.mime || 'application/octet-stream'),
+    Number(item.size) || 0,
+    String(item.md5 || ''),
+    String(item.modified_time || ''),
+    item.cloud_only ? 1 : 0,
+    item.has_thumb ? 1 : 0,
+    item.trashed ? 1 : 0,
+    t
+  );
+  return getItem(item.user_id, item.gdrive_file_id);
+}
+
+export function setItemCloudOnly(userId, gdriveFileId, cloudOnly) {
+  db.prepare('UPDATE mpc_items SET cloud_only = ?, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
+    .run(cloudOnly ? 1 : 0, now(), Number(userId), String(gdriveFileId));
+  return getItem(userId, gdriveFileId);
+}
+
+export function setItemHasThumb(userId, gdriveFileId, hasThumb) {
+  db.prepare('UPDATE mpc_items SET has_thumb = ?, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
+    .run(hasThumb ? 1 : 0, now(), Number(userId), String(gdriveFileId));
+}
+
+export function markItemTrashed(userId, gdriveFileId) {
+  db.prepare('UPDATE mpc_items SET trashed = 1, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
+    .run(now(), Number(userId), String(gdriveFileId));
+}
+
+export function deleteItemRow(userId, gdriveFileId) {
+  db.prepare('DELETE FROM mpc_items WHERE user_id = ? AND gdrive_file_id = ?')
+    .run(Number(userId), String(gdriveFileId));
+}
+
+/** Replace the live index for a user while preserving cloud_only / has_thumb flags. */
+export function reconcileUserItems(userId, liveItems) {
+  const existing = db.prepare('SELECT gdrive_file_id, cloud_only, has_thumb FROM mpc_items WHERE user_id = ?')
+    .all(Number(userId));
+  const flags = new Map(existing.map((r) => [r.gdrive_file_id, r]));
+  const seen = new Set();
+
+  for (const it of liveItems) {
+    seen.add(it.gdrive_file_id);
+    const prev = flags.get(it.gdrive_file_id);
+    upsertItem({
+      ...it,
+      user_id: userId,
+      cloud_only: prev ? prev.cloud_only : (it.cloud_only || 0),
+      has_thumb: prev ? prev.has_thumb : (it.has_thumb || 0),
+      trashed: 0
+    });
+  }
+
+  for (const prev of existing) {
+    if (!seen.has(prev.gdrive_file_id)) {
+      db.prepare('DELETE FROM mpc_items WHERE user_id = ? AND gdrive_file_id = ?')
+        .run(Number(userId), prev.gdrive_file_id);
+    }
+  }
+
+  return recomputeUserStats(userId);
+}
+
+export function recomputeUserStats(userId) {
+  const stats = db.prepare(`SELECT
+    SUM(CASE WHEN is_folder = 0 THEN 1 ELSE 0 END) AS files_count,
+    SUM(CASE WHEN is_folder = 1 THEN 1 ELSE 0 END) AS folders_count,
+    COALESCE(SUM(CASE WHEN is_folder = 0 THEN size ELSE 0 END), 0) AS bytes_used
+    FROM mpc_items WHERE user_id = ? AND trashed = 0`).get(Number(userId)) || {};
+  const fc = Number(stats.files_count) || 0;
+  const dc = Number(stats.folders_count) || 0;
+  const bu = Number(stats.bytes_used) || 0;
+  updateUser(userId, { files_count: fc, folders_count: dc, bytes_used: bu });
+  return { files_count: fc, folders_count: dc, bytes_used: bu };
+}
+
+// ── sync log ────────────────────────────────────────────────────────────────
+export function logSync(userId, action, detail = '', source = 'web') {
+  try {
+    db.prepare('INSERT INTO mpc_sync_log (user_id, action, detail, source, at) VALUES (?,?,?,?,?)')
+      .run(userId ? Number(userId) : null, String(action).slice(0, 60), String(detail || '').slice(0, 500), String(source || 'web').slice(0, 20), now());
+  } catch (e) { /* never break request */ }
+}
+
+export function listSyncLog(userId, limit = 60) {
+  return db.prepare('SELECT * FROM mpc_sync_log WHERE user_id = ? ORDER BY at DESC LIMIT ?')
+    .all(Number(userId), Math.max(1, Math.min(Number(limit) || 60, 200)));
+}
+
+export default db;

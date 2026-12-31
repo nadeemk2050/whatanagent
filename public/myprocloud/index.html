@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>myProCloud — Private Staff Cloud</title>
+  <link rel="manifest" href="/myprocloud/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/myprocloud/static/icon.svg" />
+  <link rel="apple-touch-icon" href="/myprocloud/static/icon.svg" />
+  <link rel="stylesheet" href="/myprocloud/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <a class="back-btn" href="/admin.html" title="Back to whatanagent">←</a>
+      <div class="logo">🗂️</div>
+      <div>
+        <h1>myProCloud</h1>
+        <p>Private staff cloud · Isolated Google Drive folders · Desktop, Web &amp; PWA sync</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="installPwaBtn" class="btn sm green hidden">📲 Install App</button>
+      <span id="userPill" class="pill green hidden"></span>
+      <button id="desktopSyncBtn" class="btn sm hidden">💻 Desktop Sync</button>
+      <button id="logoutBtn" class="btn sm danger hidden">Sign out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="cloud">☁️ My Cloud Files</button>
+      <button class="tab-btn" data-tab="admin">👥 Manage Staff Users (Admin)</button>
+      <a class="tab-btn" href="/gdrive-service" style="margin-left:auto;">🔌 GDrive API Service Centre</a>
+    </div>
+
+    <!-- TAB 1: MY CLOUD (LOGIN OR EXPLORER) -->
+    <section id="tabCloud">
+      <!-- Sign in card -->
+      <div id="loginCard" class="card login-wrap">
+        <h2 style="margin-top:0;">Sign in to myProCloud</h2>
+        <p style="font-size:13px;color:var(--muted);margin-top:4px;">
+          Use your staff username &amp; password created in the <b>Manage Staff Users</b> tab.
+          Each user only sees their own private Google Drive folder.
+        </p>
+        <form id="loginForm">
+          <div class="field">
+            <label for="loginUsername">Username</label>
+            <input id="loginUsername" class="input" autocomplete="username" placeholder="e.g. ahmed" required />
+          </div>
+          <div class="field">
+            <label for="loginPassword">Password</label>
+            <input id="loginPassword" class="input" type="password" autocomplete="current-password" placeholder="Enter password" required />
+          </div>
+          <div id="loginError" class="pill red hidden" style="margin-bottom:12px;width:100%;justify-content:center;"></div>
+          <button type="submit" class="btn primary" style="width:100%;justify-content:center;padding:11px;">Sign in</button>
+        </form>
+      </div>
+
+      <!-- File Explorer -->
+      <div id="explorerCard" class="card hidden">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <button id="newFolderBtn" class="btn primary sm">📁 New Folder</button>
+            <label class="btn green sm" style="margin:0;cursor:pointer;">
+              ⬆️ Upload Files
+              <input id="fileInput" type="file" multiple class="hidden" />
+            </label>
+            <label class="btn sm" style="margin:0;cursor:pointer;">
+              📂 Upload Folder
+              <input id="folderInput" type="file" webkitdirectory multiple class="hidden" />
+            </label>
+            <label class="btn sm" style="margin:0;cursor:pointer;">
+              📷 Camera
+              <input id="cameraInput" type="file" accept="image/*,video/*" capture="environment" class="hidden" />
+            </label>
+            <button id="refreshBtn" class="btn sm">↻ Refresh</button>
+          </div>
+          <div class="toolbar-right">
+            <div class="quota-bar">
+              <span id="quotaText">0 MB</span>
+              <div class="bar-track"><div id="quotaFill" class="bar-fill" style="width:0%"></div></div>
+            </div>
+            <label class="check-row" title="Automatically mark newly uploaded files as Cloud Only (thumbnail-only on desktop)">
+              <input id="autoCloudOnlyToggle" type="checkbox" />
+              <span style="font-size:12px;">Auto Cloud-Only</span>
+            </label>
+            <button id="viewToggleBtn" class="btn sm">☰ List</button>
+          </div>
+        </div>
+
+        <div class="toolbar" style="margin-bottom:10px;">
+          <div id="breadcrumbs" class="breadcrumbs" style="flex:1;margin:0;"></div>
+          <input id="searchInput" class="input" style="max-width:240px;padding:7px 11px;font-size:13px;" placeholder="Search my files..." />
+        </div>
+
+        <div id="uploadStatus" class="pill blue hidden" style="margin-bottom:12px;"></div>
+
+        <div id="dropzone" class="dropzone">
+          <div id="itemsContainer"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ADMIN STAFF USER MANAGEMENT -->
+    <section id="tabAdmin" class="hidden">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Staff myProCloud Users</h2>
+            <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">
+              Create a username &amp; password for each staff member. A dedicated private folder
+              (<code>myProCloud/&lt;username&gt;</code>) is automatically created inside your connected Google Drive.
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="openCreateUserBtn" class="btn green">＋ Create New myProCloud User</button>
+            <button id="refreshUsersBtn" class="btn">↻ Refresh</button>
+          </div>
+        </div>
+
+        <div class="info-grid" id="driveSummaryGrid"></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Google Drive</th>
+                <th>Drive Folder</th>
+                <th>Usage</th>
+                <th>Files</th>
+                <th>Auto Cloud-Only</th>
+                <th>Last Sync</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="usersTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal Root -->
+  <div id="modalRoot" class="hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/myprocloud/static/app.js"></script>
+</body>
+</html>
