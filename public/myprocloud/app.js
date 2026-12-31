@@ -103,12 +103,15 @@
     const signedIn = !!state.user;
     $('loginCard').classList.toggle('hidden', signedIn);
     $('explorerCard').classList.toggle('hidden', !signedIn);
+    $('topExplorerTools').classList.toggle('hidden', !signedIn);
+    $('breadcrumbs').classList.toggle('hidden', !signedIn);
     $('userPill').classList.toggle('hidden', !signedIn);
-    $('desktopSyncBtn').classList.toggle('hidden', !signedIn);
     $('logoutBtn').classList.toggle('hidden', !signedIn);
     if (signedIn) {
       $('userPill').textContent = `● ${state.user.username}`;
-      $('autoCloudOnlyToggle').checked = !!state.user.auto_cloud_only;
+      const aco = !!state.user.auto_cloud_only;
+      $('autoCloudOnlyToggle').checked = aco;
+      $('autoCloudOnlyLabel').classList.toggle('active', aco);
     }
   }
 
@@ -119,6 +122,7 @@
       state.parentId = res.user.gdrive_folder_id;
       renderAuthChrome();
       await loadFiles(state.parentId);
+      await consumeSharedInbox();
     } catch (e) {
       state.user = null;
       renderAuthChrome();
@@ -167,10 +171,12 @@
         json: { auto_cloud_only: val }
       });
       state.user = res.user;
+      $('autoCloudOnlyLabel').classList.toggle('active', val);
       toast(val ? 'Auto Cloud-Only enabled for new uploads' : 'Auto Cloud-Only turned off');
     } catch (err) {
       toast('Error: ' + err.message);
       e.target.checked = !val;
+      $('autoCloudOnlyLabel').classList.toggle('active', !val);
     }
   });
 
@@ -210,7 +216,9 @@
 
   function renderItems() {
     const wrap = $('itemsContainer');
-    $('viewToggleBtn').textContent = state.view === 'grid' ? '☰ List' : '⊞ Grid';
+    const vb = $('viewToggleBtn');
+    vb.textContent = state.view === 'grid' ? '☰' : '⊞';
+    vb.title = state.view === 'grid' ? 'Switch to List View' : 'Switch to Grid View';
 
     if (!state.items.length) {
       wrap.innerHTML = `<div class="empty">
@@ -543,6 +551,141 @@
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
+
+  // ── Android Share Sheet Inbox Uploader ────────────────────────────────────
+  const SHARE_CACHE = 'myprocloud-shared-inbox-v1';
+  const OFFLINE_CACHE = 'myprocloud-offline-v1';
+
+  async function consumeSharedInbox() {
+    if (!state.user || typeof caches === 'undefined') return;
+    try {
+      const cache = await caches.open(SHARE_CACHE);
+      const keys = await cache.keys();
+      if (!keys.length) return;
+      const files = [];
+      for (const req of keys) {
+        const resp = await cache.match(req);
+        if (!resp) continue;
+        const rawName = decodeURIComponent(resp.headers.get('X-Shared-Name') || 'shared-file');
+        const blob = await resp.blob();
+        files.push(new File([blob], rawName, { type: blob.type || 'application/octet-stream' }));
+        await cache.delete(req);
+      }
+      if (files.length) {
+        await uploadFileList(files);
+        if (window.location.search.includes('shared=')) {
+          window.history.replaceState({}, '', '/myprocloud');
+        }
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  // Keep only the latest N full files in mobile PWA offline cache (always keep thumbnails)
+  async function syncOfflineCache() {
+    if (!state.user || typeof caches === 'undefined') return;
+    try {
+      const tree = await api('/myprocloud/api/files/tree?live=0');
+      const items = (tree.items || []).filter((x) => !x.is_folder);
+      const keepUrls = new Set();
+      for (const it of items) {
+        if (it.thumb_url) keepUrls.add(new URL(it.thumb_url, window.location.origin).href);
+        if (!it.cloud_only && it.download_url) {
+          keepUrls.add(new URL(it.download_url, window.location.origin).href);
+        }
+      }
+      const cache = await caches.open(OFFLINE_CACHE);
+      const existing = await cache.keys();
+      for (const req of existing) {
+        if (!keepUrls.has(req.url)) await cache.delete(req);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  // ── Mobile & Desktop Rolling Storage Modal ("Keep Last N Files") ──────────
+  $('storageBtn').addEventListener('click', async () => {
+    try {
+      const info = await api('/myprocloud/api/files/storage-stats');
+      const s = info.storage || {};
+      const currentKeep = Number(info.keep_local_count ?? 100);
+      openModal(`
+        <h3>📱 Storage &amp; Keep-Last-N Control</h3>
+        <p style="font-size:13px;color:var(--muted);margin-top:-4px;">
+          Keep only your <b>newest files</b> on your mobile/desktop device and in Google Drive.
+          All older files automatically switch to <b>Cloud Only (thumbnail only on device)</b> and download on demand anytime — freeing up storage automatically!
+        </p>
+
+        <div class="info-grid">
+          <div class="info-tile">
+            <div class="k">Total Files</div>
+            <div class="v">${s.total_files || 0}</div>
+          </div>
+          <div class="info-tile">
+            <div class="k">Kept on Device</div>
+            <div class="v" style="color:#34d399;">${s.local_files || 0} files</div>
+            <div style="font-size:11px;color:var(--muted);">${fmtBytes(s.local_bytes || 0)}</div>
+          </div>
+          <div class="info-tile">
+            <div class="k">Cloud Only (Thumb)</div>
+            <div class="v" style="color:#7dd3fc;">${s.cloud_only_files || 0} files</div>
+            <div style="font-size:11px;color:var(--muted);">Saved ${fmtBytes(s.saved_bytes || 0)}</div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="keepLocalInput">Keep newest files on device (Mobile &amp; Desktop)</label>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+            ${[0, 50, 100, 150, 200, 500].map((n) =>
+              `<button type="button" class="btn sm keep-preset" data-n="${n}">${n === 0 ? '0 (All Cloud)' : n}</button>`
+            ).join('')}
+          </div>
+          <input id="keepLocalInput" class="input" type="number" min="0" max="50000" step="10" value="${currentKeep}" />
+        </div>
+
+        <div class="card" style="background:#0a1020;margin-top:14px;padding:12px;">
+          <div style="font-size:13px;font-weight:600;margin-bottom:4px;">📲 Saving Android Downloads directly to myProCloud</div>
+          <p style="font-size:12px;color:var(--muted);margin:0;">
+            After installing this app on Android, <b>myProCloud</b> appears in Android's <b>Share menu</b>!
+            Open any downloaded image, PDF, or file → tap <b>Share → myProCloud</b> and it uploads straight to your cloud.
+            For old files, tap <b>📂 Upload Folder</b> on the toolbar and pick your phone's <b>Download</b> folder.
+          </p>
+        </div>
+
+        <div class="modal-foot">
+          <button class="btn" id="closeStorageBtn">Close</button>
+          <button class="btn green" id="applyKeepBtn">Apply &amp; Free Space Now</button>
+        </div>
+      `, true);
+
+      document.querySelectorAll('.keep-preset').forEach((b) => {
+        b.addEventListener('click', () => { $('keepLocalInput').value = b.dataset.n; });
+      });
+      $('closeStorageBtn').addEventListener('click', closeModal);
+      $('applyKeepBtn').addEventListener('click', async () => {
+        const btn = $('applyKeepBtn');
+        const val = Math.max(0, Math.min(50000, Math.round(Number($('keepLocalInput').value) || 0)));
+        btn.disabled = true;
+        btn.textContent = 'Applying...';
+        try {
+          const res = await api('/myprocloud/api/files/apply-retention', {
+            method: 'POST',
+            json: { keep_local_count: val }
+          });
+          state.user = res.user;
+          await syncOfflineCache();
+          const r = res.retention || {};
+          toast(`Done! Keeping newest ${r.kept} files on device; ${r.dehydrated} older files are now Cloud Only thumbnails.`);
+          closeModal();
+          await loadFiles(state.parentId);
+        } catch (err) {
+          toast('Error: ' + err.message);
+          btn.disabled = false;
+          btn.textContent = 'Apply & Free Space Now';
+        }
+      });
+    } catch (err) {
+      toast('Could not load storage stats: ' + err.message);
+    }
+  });
 
   // Boot
   checkSession();

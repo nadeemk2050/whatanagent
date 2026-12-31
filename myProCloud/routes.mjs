@@ -21,7 +21,8 @@ import {
   createSession, getSession, deleteSession, deleteUserSessions,
   getItem, listItemsByParent, listAllUserItems, searchUserItems,
   upsertItem, setItemCloudOnly, setItemHasThumb, markItemTrashed,
-  recomputeUserStats, logSync, listSyncLog, UPLOAD_TMP_DIR
+  recomputeUserStats, enforceKeepLocalLimit, getUserStorageBreakdown,
+  logSync, listSyncLog, UPLOAD_TMP_DIR
 } from './db.mjs';
 import {
   hashPassword, verifyPassword, sha256,
@@ -130,6 +131,7 @@ function publicUser(u, extra = {}) {
     folder_url: u.gdrive_folder_id ? `https://drive.google.com/drive/folders/${u.gdrive_folder_id}` : '',
     quota_gb: u.quota_gb,
     auto_cloud_only: !!u.auto_cloud_only,
+    keep_local_count: u.keep_local_count !== undefined && u.keep_local_count !== null ? Number(u.keep_local_count) : 100,
     status: u.status,
     sync_token_hint: u.sync_token_hint,
     files_count: u.files_count,
@@ -248,6 +250,9 @@ export function registerMyProCloudRoutes(app, multer) {
       const password = String((req.body && req.body.password) || '');
       const quotaGb = Math.max(0, Number((req.body && req.body.quota_gb) || 0));
       const autoCloudOnly = !!(req.body && req.body.auto_cloud_only);
+      const keepLocalCount = req.body && req.body.keep_local_count !== undefined
+        ? Math.max(0, Math.min(Math.round(Number(req.body.keep_local_count) || 0), 50000))
+        : 100;
 
       if (username.length < 2) return res.status(400).json({ ok: false, error: 'Username must be at least 2 characters (letters/numbers/._-)' });
       if (password.length < 4) return res.status(400).json({ ok: false, error: 'Password must be at least 4 characters' });
@@ -271,6 +276,7 @@ export function registerMyProCloudRoutes(app, multer) {
         gdrive_folder_id: userFolderId,
         quota_gb: quotaGb,
         auto_cloud_only: autoCloudOnly,
+        keep_local_count: keepLocalCount,
         status: 'active',
         sync_token_hash: sha256(syncTok),
         sync_token_hint: tokenHint(syncTok)
@@ -297,6 +303,9 @@ export function registerMyProCloudRoutes(app, multer) {
     if (req.body.display_name !== undefined) patch.display_name = String(req.body.display_name).trim().slice(0, 80);
     if (req.body.quota_gb !== undefined) patch.quota_gb = Math.max(0, Number(req.body.quota_gb) || 0);
     if (req.body.auto_cloud_only !== undefined) patch.auto_cloud_only = req.body.auto_cloud_only ? 1 : 0;
+    if (req.body.keep_local_count !== undefined) {
+      patch.keep_local_count = Math.max(0, Math.min(Math.round(Number(req.body.keep_local_count) || 0), 50000));
+    }
     if (req.body.status !== undefined) patch.status = req.body.status === 'paused' ? 'paused' : 'active';
     if (req.body.password) {
       if (String(req.body.password).length < 4) return res.status(400).json({ ok: false, error: 'Password must be at least 4 characters' });
@@ -310,6 +319,9 @@ export function registerMyProCloudRoutes(app, multer) {
     }
 
     const updated = updateUser(u.id, patch);
+    if (patch.keep_local_count !== undefined) {
+      enforceKeepLocalLimit(u.id, patch.keep_local_count);
+    }
     logSync(u.id, 'user.updated', Object.keys(patch).join(','), 'admin');
     res.json({ ok: true, user: publicUser(updated), ...(newTok ? { sync_token: newTok } : {}) });
   });
@@ -379,14 +391,55 @@ export function registerMyProCloudRoutes(app, multer) {
   authRouter.post('/me/settings', userAuth, express.json({ limit: '16kb' }), (req, res) => {
     const patch = {};
     if (req.body.auto_cloud_only !== undefined) patch.auto_cloud_only = req.body.auto_cloud_only ? 1 : 0;
+    if (req.body.keep_local_count !== undefined) {
+      patch.keep_local_count = Math.max(0, Math.min(Math.round(Number(req.body.keep_local_count) || 0), 50000));
+    }
     const updated = updateUser(req.mpcUser.id, patch);
-    res.json({ ok: true, user: publicUser(updated) });
+    let retention = null;
+    if (patch.keep_local_count !== undefined) {
+      retention = enforceKeepLocalLimit(req.mpcUser.id, patch.keep_local_count);
+      logSync(req.mpcUser.id, 'retention.update', `keep_last=${patch.keep_local_count} cloud_only=${retention.dehydrated}`, req.mpcSource);
+    }
+    res.json({
+      ok: true,
+      user: publicUser(updated),
+      retention,
+      storage: getUserStorageBreakdown(req.mpcUser.id)
+    });
   });
 
   app.use('/myprocloud/api/auth', authRouter);
 
   // ── User File API (strictly isolated to user's own Drive folder) ──────────
   const fileRouter = express.Router();
+
+  // Rolling local storage stats (how many kept locally vs Cloud Only thumbnail)
+  fileRouter.get('/storage-stats', userAuth, (req, res) => {
+    const user = getUser(req.mpcUser.id) || req.mpcUser;
+    res.json({
+      ok: true,
+      keep_local_count: Number(user.keep_local_count ?? 100),
+      auto_cloud_only: !!user.auto_cloud_only,
+      storage: getUserStorageBreakdown(user.id)
+    });
+  });
+
+  // Immediately enforce keep-last-N retention (keeps newest N Local+Cloud, older -> Cloud Only)
+  fileRouter.post('/apply-retention', userAuth, express.json({ limit: '16kb' }), (req, res) => {
+    let user = getUser(req.mpcUser.id) || req.mpcUser;
+    if (req.body && req.body.keep_local_count !== undefined) {
+      const next = Math.max(0, Math.min(Math.round(Number(req.body.keep_local_count) || 0), 50000));
+      user = updateUser(user.id, { keep_local_count: next });
+    }
+    const retention = enforceKeepLocalLimit(user.id, user.keep_local_count ?? 100);
+    logSync(user.id, 'retention.apply', `kept=${retention.kept} cloud_only=${retention.dehydrated}`, req.mpcSource);
+    res.json({
+      ok: true,
+      user: publicUser(user),
+      retention,
+      storage: getUserStorageBreakdown(user.id)
+    });
+  });
 
   // List directory contents (or search inside user's folder)
   fileRouter.get('/list', userAuth, async (req, res) => {
@@ -557,10 +610,14 @@ export function registerMyProCloudRoutes(app, multer) {
       });
 
       recomputeUserStats(user.id);
+      if (!user.auto_cloud_only && !cloudOnlyFlag) {
+        enforceKeepLocalLimit(user.id, user.keep_local_count ?? 100);
+      }
       updateUser(user.id, { last_sync_at: Date.now() });
       logSync(user.id, updated ? 'file.update' : 'file.upload', relPath, req.mpcSource);
 
-      res.status(updated ? 200 : 201).json({ ok: true, updated, item: publicItem(user, row) });
+      const freshRow = getItem(user.id, uploaded.id) || row;
+      res.status(updated ? 200 : 201).json({ ok: true, updated, item: publicItem(user, freshRow) });
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message });
     } finally {

@@ -395,6 +395,7 @@ def main():
     parser.add_argument("--status", action="store_true", help="Show account status and exit")
     parser.add_argument("--cloud-only", metavar="REL_PATH", help="Mark a file as Cloud Only and free disk space")
     parser.add_argument("--restore", metavar="REL_PATH", help="Restore a Cloud Only file back to desktop")
+    parser.add_argument("--keep-last", metavar="COUNT", type=int, help="Keep only newest COUNT files on device; older become thumbnail-only")
     args = parser.parse_args()
 
     if not SYNC_TOKEN or not SERVER_URL:
@@ -407,6 +408,13 @@ def main():
     if args.status:
         resp = api_json("GET", "/myprocloud/api/auth/me")
         print(json.dumps(resp, indent=2))
+        return
+
+    if args.keep_last is not None:
+        resp = api_json("POST", "/myprocloud/api/files/apply-retention", {"keep_local_count": max(0, args.keep_last)})
+        ret = resp.get("retention", {})
+        print(f"Retention updated: keep newest {ret.get('keep_local_count')} files locally ({ret.get('dehydrated')} older files -> Cloud Only thumbnail).")
+        sync_once(root)
         return
 
     if args.cloud_only:

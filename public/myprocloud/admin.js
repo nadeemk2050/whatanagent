@@ -120,7 +120,7 @@
       <td>${u.folder_url ? `<a href="${esc(u.folder_url)}" target="_blank">myProCloud/${esc(u.username)} ↗</a>` : '—'}</td>
       <td>${fmtBytes(u.bytes_used)}${u.quota_gb ? ` / ${u.quota_gb} GB` : ''}</td>
       <td>${u.files_count} files · ${u.folders_count} folders</td>
-      <td>${u.auto_cloud_only ? '<span class="pill blue">Auto ON</span>' : 'Manual'}</td>
+      <td><button class="btn sm" data-keep="${u.id}" title="Click to change how many newest files stay on device">${u.auto_cloud_only ? '0 (All Cloud)' : `Last ${u.keep_local_count ?? 100}`}</button></td>
       <td>${fmtTime(u.last_sync_at)}</td>
       <td><span class="pill ${u.status === 'active' ? 'green' : 'amber'}">${esc(u.status)}</span></td>
       <td style="display:flex;gap:4px;">
@@ -138,6 +138,24 @@
         if (!u) return;
         const msg = `myProCloud App Link: ${STAFF_APP_URL}\nUsername: ${u.username}\n\nOpen the link in Chrome/Edge (desktop) or Safari/Chrome (mobile) and tap Install App.`;
         copyText(msg, `Copied invite for @${u.username}`);
+      });
+    });
+
+    tb.querySelectorAll('[data-keep]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const u = state.users.find((x) => String(x.id) === b.dataset.keep);
+        if (!u) return;
+        const raw = prompt(`Keep how many newest files on device for @${u.username}?\n(Older files become Cloud Only thumbnails; 0 = All Cloud Only)`, String(u.keep_local_count ?? 100));
+        if (raw === null) return;
+        const val = Math.max(0, Math.min(50000, Math.round(Number(raw) || 0)));
+        try {
+          await api(`/myprocloud/api/admin/users/${u.id}`, {
+            method: 'PATCH',
+            json: { keep_local_count: val, auto_cloud_only: val === 0 }
+          });
+          toast(`Updated @${u.username} to keep newest ${val} files on device`);
+          await loadAdmin();
+        } catch (err) { toast('Error: ' + err.message); }
       });
     });
 
@@ -224,9 +242,13 @@
           <label>Storage Quota in GB (0 = Unlimited / share Drive 5 TB)</label>
           <input id="cuQuota" class="input" type="number" min="0" step="1" value="0" />
         </div>
+        <div class="field">
+          <label>Keep newest files on device (Mobile &amp; Desktop — older become thumbnail-only)</label>
+          <input id="cuKeepLocal" class="input" type="number" min="0" max="50000" step="10" value="100" />
+        </div>
         <label class="check-row" style="margin-bottom:10px;">
           <input id="cuAutoCloud" type="checkbox" />
-          <span>Auto Cloud-Only (after upload, keep thumbnail only on desktop)</span>
+          <span>Auto Cloud-Only (0 files kept locally — all become thumbnail-only after upload)</span>
         </label>
         <div id="cuError" class="pill red hidden" style="width:100%;justify-content:center;margin-bottom:10px;"></div>
         <div class="modal-foot">
@@ -247,6 +269,8 @@
       try {
         const username = $('cuUsername').value.trim();
         const password = $('cuPassword').value;
+        const autoCloud = $('cuAutoCloud').checked;
+        const keepLocal = autoCloud ? 0 : Math.max(0, Math.min(50000, Math.round(Number($('cuKeepLocal').value) || 100)));
         const res = await api('/myprocloud/api/admin/users', {
           method: 'POST',
           json: {
@@ -255,7 +279,8 @@
             display_name: $('cuDisplay').value.trim(),
             password,
             quota_gb: Number($('cuQuota').value) || 0,
-            auto_cloud_only: $('cuAutoCloud').checked
+            keep_local_count: keepLocal,
+            auto_cloud_only: autoCloud
           }
         });
         await loadAdmin();

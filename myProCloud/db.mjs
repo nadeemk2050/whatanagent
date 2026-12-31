@@ -89,6 +89,14 @@ CREATE INDEX IF NOT EXISTS idx_mpc_items_user_path ON mpc_items(user_id, rel_pat
 CREATE INDEX IF NOT EXISTS idx_mpc_log_user ON mpc_sync_log(user_id, at DESC);
 `);
 
+function ensureColumn(table, column, definition) {
+  const cols = db.prepare('PRAGMA table_info(' + table + ')').all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + definition);
+  }
+}
+ensureColumn('mpc_users', 'keep_local_count', 'INTEGER NOT NULL DEFAULT 100');
+
 const now = () => Date.now();
 
 // ── users ───────────────────────────────────────────────────────────────────
@@ -113,10 +121,11 @@ export function getUserBySyncTokenHash(hash) {
 
 export function insertUser(u) {
   const t = now();
+  const keepCount = u.keep_local_count !== undefined ? Math.max(0, Math.min(Number(u.keep_local_count) || 0, 50000)) : 100;
   const res = db.prepare(`INSERT INTO mpc_users
     (username, display_name, password_hash, drive_id, gdrive_folder_id, quota_gb,
-     auto_cloud_only, status, sync_token_hash, sync_token_hint, created_at, updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+     auto_cloud_only, keep_local_count, status, sync_token_hash, sync_token_hint, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     String(u.username || '').trim().toLowerCase(),
     String(u.display_name || u.username || '').trim(),
     String(u.password_hash || ''),
@@ -124,6 +133,7 @@ export function insertUser(u) {
     String(u.gdrive_folder_id || ''),
     Number(u.quota_gb) || 0,
     u.auto_cloud_only ? 1 : 0,
+    keepCount,
     u.status === 'paused' ? 'paused' : 'active',
     String(u.sync_token_hash || ''),
     String(u.sync_token_hint || ''),
@@ -135,7 +145,7 @@ export function insertUser(u) {
 export function updateUser(id, patch) {
   const allowed = [
     'display_name', 'password_hash', 'drive_id', 'gdrive_folder_id', 'quota_gb',
-    'auto_cloud_only', 'status', 'sync_token_hash', 'sync_token_hint',
+    'auto_cloud_only', 'keep_local_count', 'status', 'sync_token_hash', 'sync_token_hint',
     'files_count', 'folders_count', 'bytes_used', 'last_login_at', 'last_sync_at'
   ];
   const sets = [];
@@ -143,7 +153,9 @@ export function updateUser(id, patch) {
   for (const k of allowed) {
     if (patch[k] === undefined) continue;
     sets.push(`${k} = ?`);
-    vals.push(k === 'auto_cloud_only' ? (patch[k] ? 1 : 0) : patch[k]);
+    if (k === 'auto_cloud_only') vals.push(patch[k] ? 1 : 0);
+    else if (k === 'keep_local_count') vals.push(Math.max(0, Math.min(Math.round(Number(patch[k]) || 0), 50000)));
+    else vals.push(patch[k]);
   }
   if (!sets.length) return getUser(id);
   sets.push('updated_at = ?');
@@ -321,6 +333,55 @@ export function recomputeUserStats(userId) {
   const bu = Number(stats.bytes_used) || 0;
   updateUser(userId, { files_count: fc, folders_count: dc, bytes_used: bu });
   return { files_count: fc, folders_count: dc, bytes_used: bu };
+}
+
+/**
+ * Rolling local cache retention:
+ * Keep the newest `keepCount` files marked Local + Cloud (cloud_only = 0),
+ * and mark all older files as Cloud Only (cloud_only = 1, thumbnail only on device).
+ * Folders are never affected.
+ */
+export function enforceKeepLocalLimit(userId, keepCount) {
+  const limit = Math.max(0, Math.min(Math.round(Number(keepCount) || 0), 50000));
+  const files = db.prepare(`SELECT id, cloud_only FROM mpc_items
+    WHERE user_id = ? AND is_folder = 0 AND trashed = 0
+    ORDER BY modified_time DESC, id DESC`).all(Number(userId));
+
+  let kept = 0;
+  let dehydrated = 0;
+  let changed = 0;
+  const t = now();
+  const stmt = db.prepare('UPDATE mpc_items SET cloud_only = ?, updated_at = ? WHERE id = ?');
+
+  for (let i = 0; i < files.length; i++) {
+    const shouldCloudOnly = i >= limit ? 1 : 0;
+    if (shouldCloudOnly) dehydrated += 1;
+    else kept += 1;
+    if (Number(files[i].cloud_only) !== shouldCloudOnly) {
+      stmt.run(shouldCloudOnly, t, files[i].id);
+      changed += 1;
+    }
+  }
+  return { total_files: files.length, keep_local_count: limit, kept, dehydrated, changed };
+}
+
+export function getUserStorageBreakdown(userId) {
+  const row = db.prepare(`SELECT
+    SUM(CASE WHEN is_folder = 0 THEN 1 ELSE 0 END) AS total_files,
+    SUM(CASE WHEN is_folder = 0 AND cloud_only = 0 THEN 1 ELSE 0 END) AS local_files,
+    SUM(CASE WHEN is_folder = 0 AND cloud_only = 1 THEN 1 ELSE 0 END) AS cloud_only_files,
+    COALESCE(SUM(CASE WHEN is_folder = 0 AND cloud_only = 0 THEN size ELSE 0 END), 0) AS local_bytes,
+    COALESCE(SUM(CASE WHEN is_folder = 0 AND cloud_only = 1 THEN size ELSE 0 END), 0) AS saved_bytes,
+    COALESCE(SUM(CASE WHEN is_folder = 0 THEN size ELSE 0 END), 0) AS total_bytes
+    FROM mpc_items WHERE user_id = ? AND trashed = 0`).get(Number(userId)) || {};
+  return {
+    total_files: Number(row.total_files) || 0,
+    local_files: Number(row.local_files) || 0,
+    cloud_only_files: Number(row.cloud_only_files) || 0,
+    local_bytes: Number(row.local_bytes) || 0,
+    saved_bytes: Number(row.saved_bytes) || 0,
+    total_bytes: Number(row.total_bytes) || 0
+  };
 }
 
 // ── sync log ────────────────────────────────────────────────────────────────
