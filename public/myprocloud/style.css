@@ -587,3 +587,73 @@ tr:hover td { background: var(--hover-row); }
 .log-row .act { font-weight: 700; color: var(--blue); }
 .log-row .det { color: var(--text); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .log-row .tm { color: var(--muted); white-space: nowrap; }
+
+/* ── Top-Right Hamburger Menu ────────────────────────────────────────────── */
+.menu-wrap { position: relative; }
+.hamburger-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 120;
+  min-width: 215px; padding: 6px;
+  background: var(--panel); border: 1px solid var(--border-hi);
+  border-radius: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  display: flex; flex-direction: column; gap: 3px;
+}
+.hm-item {
+  width: 100%; border: 0; background: transparent; color: var(--text);
+  text-align: left; padding: 9px 12px; border-radius: 8px;
+  font-size: 13px; font-weight: 600; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+}
+.hm-item:hover { background: var(--hover-row); }
+.hm-item.primary {
+  background: var(--blue-btn); color: #fff;
+}
+.hm-item.primary:hover { filter: brightness(1.08); }
+.hm-sep { height: 1px; background: var(--border); margin: 3px 4px; }
+
+/* ── Device File Explorer Modal ──────────────────────────────────────────── */
+.fe-modal { max-width: 960px !important; width: 100%; }
+.fe-controls {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap; margin-bottom: 10px;
+}
+.fe-bulk-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; border-radius: 10px; margin-bottom: 10px;
+  background: var(--panel-2); border: 1px solid var(--blue);
+}
+.fe-results {
+  max-height: 56vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+  padding-right: 2px;
+}
+.fe-folder-group {
+  border: 1px solid var(--border-hi); border-radius: 11px;
+  background: var(--surface); overflow: hidden;
+}
+.fe-folder-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; background: var(--panel-2); border-bottom: 1px solid var(--border);
+  font-size: 13px; font-weight: 700;
+}
+.fe-file-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.fe-file-row:last-child { border-bottom: 0; }
+.fe-file-row.selected { background: var(--hover-row); }
+.fe-file-info {
+  display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 200px;
+}
+.fe-file-name {
+  font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fe-file-sub {
+  font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fe-file-actions {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .fe-modal { height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .fe-results { max-height: calc(100dvh - 250px); }
+}

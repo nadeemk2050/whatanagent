@@ -1938,6 +1938,487 @@
   updateLockBtn();
   if (hasAppPin()) lockApp();
 
+  // ── Top-Right Hamburger Menu ──────────────────────────────────────────────
+  const hmBtn = $('hamburgerBtn');
+  const hmMenu = $('hamburgerMenu');
+  const closeHamburger = () => { if (hmMenu) hmMenu.classList.add('hidden'); };
+  if (hmBtn && hmMenu) {
+    hmBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hmMenu.classList.toggle('hidden');
+    });
+    document.addEventListener('click', (e) => {
+      if (!hmMenu.contains(e.target) && e.target !== hmBtn) closeHamburger();
+    });
+  }
+  if ($('menuStorageBtn')) $('menuStorageBtn').addEventListener('click', () => { closeHamburger(); if (state.user) $('storageBtn').click(); else toast('Sign in first'); });
+  if ($('menuConfigBtn')) $('menuConfigBtn').addEventListener('click', () => { closeHamburger(); if (state.user) $('configBtn').click(); else toast('Sign in first'); });
+  if ($('menuDesktopSyncBtn')) $('menuDesktopSyncBtn').addEventListener('click', () => { closeHamburger(); if (state.user) $('desktopSyncBtn').click(); else toast('Sign in first'); });
+
+  // ── Device File Explorer (Scan, Filter, Sort, Upload+Thumb+Delete, Bulk) ──
+  function feFileCategory(name, mime) {
+    const m = String(mime || '').toLowerCase();
+    const n = String(name || '').toLowerCase();
+    if (m.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|heic|svg)$/.test(n)) return 'image';
+    if (m.includes('pdf') || n.endsWith('.pdf')) return 'pdf';
+    if (m.includes('word') || m.includes('document') || /\.(docx?|rtf|odt|txt)$/.test(n)) return 'doc';
+    if (m.includes('sheet') || m.includes('excel') || m.includes('csv') || /\.(xlsx?|csv|ods)$/.test(n)) return 'excel';
+    if (m.startsWith('video/') || /\.(mp4|mov|mkv|avi|webm|3gp)$/.test(n)) return 'video';
+    if (m.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|aac|flac)$/.test(n)) return 'audio';
+    return 'other';
+  }
+
+  function feIsWhatsAppPath(relPath) {
+    return /(^|\/)(whatsapp|com\.whatsapp|com\.whatsapp\.w4b|\.thumbnails)(\/|$)/i.test(String(relPath || ''));
+  }
+
+  async function feSaveThumbInDir(dirHandle, file, fileName) {
+    if (!dirHandle || typeof dirHandle.getFileHandle !== 'function') return false;
+    if (!String(file.type || '').startsWith('image/')) return false;
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = url;
+      });
+      const maxSide = 260;
+      let w = img.naturalWidth || img.width;
+      let h = img.naturalHeight || img.height;
+      if (!w || !h) return false;
+      if (Math.max(w, h) > maxSide) {
+        const s = maxSide / Math.max(w, h);
+        w = Math.max(1, Math.round(w * s));
+        h = Math.max(1, Math.round(h * s));
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.68));
+      if (!blob) return false;
+      const thumbHandle = await dirHandle.getFileHandle(fileName + '.thumb.jpg', { create: true });
+      const writable = await thumbHandle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return true;
+    } catch (e) {
+      return false;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function feWalkRwHandle(dirHandle, folderLabel = '', out = []) {
+    for await (const entry of dirHandle.values()) {
+      const name = entry.name || '';
+      if (!name || name.startsWith('.') || name.endsWith('.myprocloud') || name.endsWith('.thumb.jpg') || name.endsWith('.part')) continue;
+      if (entry.kind === 'directory') {
+        const nextLabel = folderLabel ? `${folderLabel}/${name}` : name;
+        await feWalkRwHandle(entry, nextLabel, out);
+      } else if (entry.kind === 'file') {
+        try {
+          const f = await entry.getFile();
+          const folder = folderLabel || 'Root Folder';
+          const relPath = folderLabel ? `${folderLabel}/${name}` : name;
+          out.push({
+            id: 'fe_' + Math.random().toString(36).slice(2, 10) + '_' + out.length,
+            name,
+            folder,
+            relPath,
+            size: f.size || 0,
+            type: f.type || 'application/octet-stream',
+            cat: feFileCategory(name, f.type),
+            file: f,
+            parentHandle: dirHandle,
+            canDelete: true
+          });
+        } catch (e) {}
+      }
+    }
+    return out;
+  }
+
+  function openDeviceFileExplorer() {
+    if (!state.user) { toast('Please sign in to myProCloud first'); return; }
+
+    const canRw = typeof window.showDirectoryPicker === 'function';
+    const fe = {
+      files: [],
+      rootLabel: '',
+      typeFilter: 'all',
+      sortBy: 'folder',
+      skipWa: true,
+      selected: new Set(),
+      busy: false,
+      statusText: ''
+    };
+
+    const getFiltered = () => {
+      let list = fe.files.filter((it) => {
+        if (fe.skipWa && feIsWhatsAppPath(it.relPath)) return false;
+        if (fe.typeFilter !== 'all' && it.cat !== fe.typeFilter) return false;
+        return true;
+      });
+      if (fe.sortBy === 'alpha') {
+        list.sort((a, b) => a.name.localeCompare(b.name));
+      } else if (fe.sortBy === 'size-desc') {
+        list.sort((a, b) => b.size - a.size);
+      } else if (fe.sortBy === 'size-asc') {
+        list.sort((a, b) => a.size - b.size);
+      } else {
+        list.sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));
+      }
+      return list;
+    };
+
+    const uploadAndReplaceOne = async (it) => {
+      const fd = new FormData();
+      fd.append('file', it.file);
+      fd.append('relativePath', it.relPath);
+      fd.append('cloudOnly', '1');
+      const resp = await api('/myprocloud/api/files/upload', { method: 'POST', body: fd });
+      if (!resp || !resp.ok || !resp.item || !resp.item.gdrive_file_id) {
+        throw new Error('Upload verification failed');
+      }
+      // Save lightweight thumbnail + remove original file if read/write permission granted
+      let deletedLocal = false;
+      if (it.canDelete && it.parentHandle && typeof it.parentHandle.removeEntry === 'function') {
+        await feSaveThumbInDir(it.parentHandle, it.file, it.name);
+        try {
+          await it.parentHandle.removeEntry(it.name);
+          deletedLocal = true;
+        } catch (e) {}
+      }
+      return { ok: true, deletedLocal };
+    };
+
+    const renderExplorer = () => {
+      const filtered = getFiltered();
+      const totalBytes = filtered.reduce((s, x) => s + (x.size || 0), 0);
+      const selList = filtered.filter((x) => fe.selected.has(x.id));
+      const selBytes = selList.reduce((s, x) => s + (x.size || 0), 0);
+
+      let resultsHtml = '';
+      if (!fe.files.length) {
+        resultsHtml = `<div class="empty" style="padding:36px 16px;">
+          <div class="big">📂</div>
+          <div style="font-weight:700;color:var(--text);">No device folder scanned yet</div>
+          <p style="font-size:12px;">Click <b>📂 Scan Device Folder</b> above to list all files &amp; images from your device, grouped folder-wise. ${canRw ? '' : '<em>(Note: deleting original local files requires Chrome/Edge on Desktop.)</em>'}</p>
+        </div>`;
+      } else if (!filtered.length) {
+        resultsHtml = `<div class="empty" style="padding:28px 16px;">
+          <div class="big">🔍</div>
+          <div style="font-weight:600;color:var(--text);">No files match this filter</div>
+        </div>`;
+      } else if (fe.sortBy === 'folder') {
+        const groups = new Map();
+        for (const it of filtered) {
+          if (!groups.has(it.folder)) groups.set(it.folder, []);
+          groups.get(it.folder).push(it);
+        }
+        resultsHtml = Array.from(groups.entries()).map(([folder, items]) => {
+          const gBytes = items.reduce((s, x) => s + (x.size || 0), 0);
+          return `<div class="fe-folder-group">
+            <div class="fe-folder-head">
+              <span>📁 ${esc(folder)} <span style="font-weight:500;color:var(--muted);">(${items.length} · ${fmtBytes(gBytes)})</span></span>
+              <button type="button" class="btn sm" data-fe-selfolder="${esc(folder)}">Select Folder</button>
+            </div>
+            ${items.map((it) => renderFileRow(it)).join('')}
+          </div>`;
+        }).join('');
+      } else {
+        resultsHtml = `<div class="fe-folder-group">${filtered.map((it) => renderFileRow(it)).join('')}</div>`;
+      }
+
+      const bulkHtml = selList.length
+        ? `<div class="fe-bulk-bar">
+            <span style="font-weight:700;font-size:13px;">${selList.length} selected (${fmtBytes(selBytes)})</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn sm green" id="feBulkUploadBtn" ${fe.busy ? 'disabled' : ''}>⬆️ Upload (${selList.length}) to ProDrive</button>
+              <button type="button" class="btn sm danger" id="feBulkDeleteBtn" ${fe.busy ? 'disabled' : ''}>🗑️ Delete (${selList.length})</button>
+              <button type="button" class="btn sm" id="feBulkClearBtn">Clear</button>
+            </div>
+          </div>`
+        : '';
+
+      const root = $('modalRoot');
+      root.innerHTML = `<div class="modal-backdrop" id="modalBackdrop">
+        <div class="modal fe-modal">
+          <div class="upload-sheet-head" style="margin-bottom:10px;">
+            <div class="left">
+              <button type="button" class="icon-btn" id="feCloseBtn" title="Close">✕</button>
+              <h3>📂 File Explorer</h3>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn primary sm" id="feScanBtn" ${fe.busy ? 'disabled' : ''}>📂 Scan Device Folder</button>
+              <input id="feFallbackInput" type="file" webkitdirectory multiple class="hidden" />
+            </div>
+          </div>
+
+          <div class="fe-controls">
+            <div class="filter-pills" style="flex:1;">
+              ${[['all', 'All'], ['image', '🖼️ Images'], ['pdf', '📕 PDF'], ['doc', '📄 Docs'], ['excel', '📊 Excel'], ['video', '🎬 Video'], ['audio', '🎵 Audio'], ['other', '📎 Other']]
+                .map(([k, lbl]) => `<button type="button" class="filter-pill${fe.typeFilter === k ? ' active' : ''}" data-fe-type="${k}">${lbl}</button>`)
+                .join('')}
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <label class="check-row" style="font-size:12px;" title="Automatically skip WhatsApp folders">
+                <input id="feSkipWa" type="checkbox" ${fe.skipWa ? 'checked' : ''} />
+                <span>Skip WhatsApp</span>
+              </label>
+              <select id="feSortSel" class="sort-select" aria-label="Sort device files">
+                <option value="folder" ${fe.sortBy === 'folder' ? 'selected' : ''}>Folder-wise</option>
+                <option value="alpha" ${fe.sortBy === 'alpha' ? 'selected' : ''}>Alphabet A–Z</option>
+                <option value="size-desc" ${fe.sortBy === 'size-desc' ? 'selected' : ''}>Size: Largest</option>
+                <option value="size-asc" ${fe.sortBy === 'size-asc' ? 'selected' : ''}>Size: Smallest</option>
+              </select>
+              ${filtered.length ? `<button type="button" class="btn sm" id="feSelectAllBtn">Select All (${filtered.length})</button>` : ''}
+            </div>
+          </div>
+
+          ${fe.rootLabel ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Scanned: <b>${esc(fe.rootLabel)}</b> · Showing <b>${filtered.length}</b> file(s) · Total <b>${fmtBytes(totalBytes)}</b></div>` : ''}
+          ${fe.statusText ? `<div class="pill blue" style="margin-bottom:8px;width:100%;justify-content:center;">${esc(fe.statusText)}</div>` : ''}
+          ${bulkHtml}
+
+          <div class="fe-results">${resultsHtml}</div>
+        </div>
+      </div>`;
+      root.classList.remove('hidden');
+
+      $('modalBackdrop').addEventListener('click', (e) => { if (e.target.id === 'modalBackdrop') closeModal(); });
+      $('feCloseBtn').addEventListener('click', closeModal);
+
+      $('feScanBtn').addEventListener('click', async () => {
+        if (canRw) {
+          try {
+            const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+            fe.statusText = `Scanning "${handle.name}"...`;
+            fe.busy = true;
+            renderExplorer();
+            const found = await feWalkRwHandle(handle, handle.name, []);
+            fe.files = found;
+            fe.rootLabel = handle.name;
+            fe.selected.clear();
+            fe.statusText = '';
+            fe.busy = false;
+            renderExplorer();
+          } catch (err) {
+            fe.busy = false;
+            fe.statusText = '';
+            if (err.name !== 'AbortError') toast('Scan error: ' + err.message);
+            renderExplorer();
+          }
+        } else {
+          $('feFallbackInput').click();
+        }
+      });
+
+      $('feFallbackInput').addEventListener('change', (e) => {
+        const picked = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (!picked.length) return;
+        fe.files = picked.map((f, idx) => {
+          const rel = f.webkitRelativePath || f.name;
+          const parts = rel.split('/');
+          const folder = parts.length > 1 ? parts.slice(0, -1).join('/') : 'Selected Files';
+          return {
+            id: 'fef_' + idx + '_' + Date.now(),
+            name: f.name,
+            folder,
+            relPath: rel,
+            size: f.size || 0,
+            type: f.type || 'application/octet-stream',
+            cat: feFileCategory(f.name, f.type),
+            file: f,
+            parentHandle: null,
+            canDelete: false
+          };
+        });
+        fe.rootLabel = fe.files[0] ? fe.files[0].folder.split('/')[0] : 'Selected';
+        fe.selected.clear();
+        renderExplorer();
+      });
+
+      root.querySelectorAll('[data-fe-type]').forEach((b) => {
+        b.addEventListener('click', () => { fe.typeFilter = b.dataset.feType; fe.selected.clear(); renderExplorer(); });
+      });
+      $('feSkipWa').addEventListener('change', (e) => { fe.skipWa = e.target.checked; fe.selected.clear(); renderExplorer(); });
+      $('feSortSel').addEventListener('change', (e) => { fe.sortBy = e.target.value; renderExplorer(); });
+
+      if ($('feSelectAllBtn')) {
+        $('feSelectAllBtn').addEventListener('click', () => {
+          getFiltered().forEach((x) => fe.selected.add(x.id));
+          renderExplorer();
+        });
+      }
+      if ($('feBulkClearBtn')) {
+        $('feBulkClearBtn').addEventListener('click', () => { fe.selected.clear(); renderExplorer(); });
+      }
+
+      root.querySelectorAll('[data-fe-selfolder]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const fn = b.dataset.feSelfolder;
+          getFiltered().filter((x) => x.folder === fn).forEach((x) => fe.selected.add(x.id));
+          renderExplorer();
+        });
+      });
+
+      root.querySelectorAll('[data-fe-cb]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          if (cb.checked) fe.selected.add(cb.dataset.feCb);
+          else fe.selected.delete(cb.dataset.feCb);
+          renderExplorer();
+        });
+      });
+
+      // Single: Upload to ProDrive (thumbnail + delete original)
+      root.querySelectorAll('[data-fe-upload]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const it = fe.files.find((x) => x.id === b.dataset.feUpload);
+          if (!it || fe.busy) return;
+          fe.busy = true;
+          fe.statusText = `Uploading "${it.name}" to ProDrive...`;
+          renderExplorer();
+          try {
+            const res = await uploadAndReplaceOne(it);
+            fe.files = fe.files.filter((x) => x.id !== it.id);
+            fe.selected.delete(it.id);
+            toast(res.deletedLocal ? `✅ Uploaded "${it.name}", kept thumbnail & deleted original` : `✅ Uploaded "${it.name}" to ProDrive (Cloud Only)`);
+            await loadFiles(state.parentId);
+          } catch (err) {
+            toast('Upload failed: ' + err.message);
+          } finally {
+            fe.busy = false;
+            fe.statusText = '';
+            renderExplorer();
+          }
+        });
+      });
+
+      // Single: Delete with confirmation
+      root.querySelectorAll('[data-fe-del]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const it = fe.files.find((x) => x.id === b.dataset.feDel);
+          if (!it) return;
+          if (!confirm(`Are you sure you want to delete "${it.name}"?`)) return;
+          if (it.canDelete && it.parentHandle && typeof it.parentHandle.removeEntry === 'function') {
+            try {
+              await it.parentHandle.removeEntry(it.name);
+              fe.files = fe.files.filter((x) => x.id !== it.id);
+              fe.selected.delete(it.id);
+              toast(`🗑️ Deleted "${it.name}" from device`);
+            } catch (err) {
+              toast('Delete failed: ' + err.message);
+            }
+          } else {
+            fe.files = fe.files.filter((x) => x.id !== it.id);
+            fe.selected.delete(it.id);
+            toast(`Removed "${it.name}" from list (browser cannot delete original directly)`);
+          }
+          renderExplorer();
+        });
+      });
+
+      // Bulk: Upload Selected (4x parallel)
+      if ($('feBulkUploadBtn')) {
+        $('feBulkUploadBtn').addEventListener('click', async () => {
+          const batch = getFiltered().filter((x) => fe.selected.has(x.id));
+          if (!batch.length || fe.busy) return;
+          fe.busy = true;
+          let cursor = 0;
+          let done = 0;
+          let okCount = 0;
+          let delCount = 0;
+          const okIds = new Set();
+          fe.statusText = `Uploading 0/${batch.length} to ProDrive...`;
+          renderExplorer();
+
+          const worker = async () => {
+            while (cursor < batch.length) {
+              const it = batch[cursor++];
+              try {
+                const res = await uploadAndReplaceOne(it);
+                okIds.add(it.id);
+                okCount += 1;
+                if (res.deletedLocal) delCount += 1;
+              } catch (e) {}
+              done += 1;
+              fe.statusText = `Uploading ${done}/${batch.length} to ProDrive...`;
+              const pill = document.querySelector('.fe-modal .pill.blue');
+              if (pill) pill.textContent = fe.statusText;
+            }
+          };
+
+          await Promise.all(Array.from({ length: Math.min(4, batch.length) }, () => worker()));
+          fe.files = fe.files.filter((x) => !okIds.has(x.id));
+          okIds.forEach((id) => fe.selected.delete(id));
+          fe.busy = false;
+          fe.statusText = '';
+          toast(`✅ Uploaded ${okCount}/${batch.length} to ProDrive${delCount ? ` · deleted ${delCount} original(s)` : ''}`);
+          await loadFiles(state.parentId);
+          renderExplorer();
+        });
+      }
+
+      // Bulk: Delete Selected with EXPLICIT QUANTITY confirmation
+      if ($('feBulkDeleteBtn')) {
+        $('feBulkDeleteBtn').addEventListener('click', async () => {
+          const batch = getFiltered().filter((x) => fe.selected.has(x.id));
+          const qty = batch.length;
+          if (!qty) return;
+          if (!confirm(`You are deleting bulk files: ${qty} file(s) selected to be deleted from your device.\n\nAre you sure you want to delete them?`)) return;
+          let deleted = 0;
+          const removedIds = new Set();
+          for (const it of batch) {
+            if (it.canDelete && it.parentHandle && typeof it.parentHandle.removeEntry === 'function') {
+              try {
+                await it.parentHandle.removeEntry(it.name);
+                deleted += 1;
+                removedIds.add(it.id);
+              } catch (e) {}
+            } else {
+              removedIds.add(it.id);
+            }
+          }
+          fe.files = fe.files.filter((x) => !removedIds.has(x.id));
+          removedIds.forEach((id) => fe.selected.delete(id));
+          toast(deleted ? `🗑️ Deleted ${deleted}/${qty} file(s) from device` : `Removed ${removedIds.size} file(s) from list`);
+          renderExplorer();
+        });
+      }
+    };
+
+    const renderFileRow = (it) => {
+      const checked = fe.selected.has(it.id);
+      return `<div class="fe-file-row${checked ? ' selected' : ''}">
+        <div class="fe-file-info">
+          <input type="checkbox" class="item-select-cb" data-fe-cb="${esc(it.id)}" ${checked ? 'checked' : ''} />
+          <span style="font-size:18px;flex-shrink:0;">${fileIcon({ mime: it.type, is_folder: false })}</span>
+          <div style="min-width:0;flex:1;">
+            <div class="fe-file-name" title="${esc(it.name)}">${esc(it.name)}</div>
+            <div class="fe-file-sub">${esc(it.folder)} · ${fmtBytes(it.size)}</div>
+          </div>
+        </div>
+        <div class="fe-file-actions">
+          <button type="button" class="btn sm green" data-fe-upload="${esc(it.id)}" ${fe.busy ? 'disabled' : ''}>Upload to ProDrive</button>
+          <button type="button" class="btn sm danger" data-fe-del="${esc(it.id)}" ${fe.busy ? 'disabled' : ''}>Delete</button>
+        </div>
+      </div>`;
+    };
+
+    renderExplorer();
+  }
+
+  if ($('menuFileExplorerBtn')) {
+    $('menuFileExplorerBtn').addEventListener('click', () => {
+      closeHamburger();
+      openDeviceFileExplorer();
+    });
+  }
+
   // Boot
   checkSession().then(() => {
     if (state.user) {
