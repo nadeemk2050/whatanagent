@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
@@ -39,6 +40,7 @@ import com.whatanagent.myprocloud.data.LocalDeviceFile
 import com.whatanagent.myprocloud.sync.DeviceScanner
 import com.whatanagent.myprocloud.ui.theme.LocalMpcPalette
 import com.whatanagent.myprocloud.util.FileHelpers
+import com.whatanagent.myprocloud.util.ImageSimilarity
 import kotlinx.coroutines.launch
 
 @Composable
@@ -73,6 +75,38 @@ fun DeviceFileExplorerScreen(
     var pendingDeleteSingle by remember { mutableStateOf<LocalDeviceFile?>(null) }
     var pendingDeleteBulk by remember { mutableStateOf<List<LocalDeviceFile>?>(null) }
 
+    // "Find Similar Images Like This" state
+    var similarActive by remember { mutableStateOf(false) }
+    var similarSeeds by remember { mutableStateOf<List<LocalDeviceFile>>(emptyList()) }
+    var similarThreshold by remember { mutableStateOf(65) }
+    var similarScores by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+
+    fun runFindSimilar(seeds: List<LocalDeviceFile>, threshold: Int = similarThreshold) {
+        val imgSeeds = seeds.filter { it.category == "image" || it.mime.startsWith("image/") }
+        if (imgSeeds.isEmpty()) {
+            onMessage("Select at least 1 image to find similar images")
+            return
+        }
+        scope.launch {
+            similarActive = true
+            similarSeeds = imgSeeds
+            similarThreshold = threshold
+            busyText = "Finding images like your ${imgSeeds.size} selected photo(s)..."
+            val matches = ImageSimilarity.findSimilarImages(
+                seeds = imgSeeds,
+                candidates = allFiles,
+                minScorePercent = threshold
+            ) { done, total ->
+                busyText = "Comparing images $done / $total..."
+            }
+            busyText = ""
+            similarScores = matches.associate { it.file.id to it.scorePercent }
+            selectedIds.clear()
+            selectedIds.addAll(matches.map { it.file.id })
+            onMessage("Found ${matches.size} similar image(s) (${threshold}%+ match)")
+        }
+    }
+
     fun scanNow() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             hasAllFilesAccess = Environment.isExternalStorageManager()
@@ -81,6 +115,8 @@ fun DeviceFileExplorerScreen(
         scope.launch {
             scanning = true
             selectedIds.clear()
+            similarActive = false
+            similarScores = emptyMap()
             allFiles = DeviceScanner.scanAllDeviceFiles(skipWhatsApp = skipWhatsApp)
             scanning = false
         }
@@ -90,7 +126,14 @@ fun DeviceFileExplorerScreen(
         if (hasAllFilesAccess) scanNow()
     }
 
-    val filtered = remember(allFiles, categoryFilter, sortOrder, searchQuery) {
+    val filtered = remember(allFiles, categoryFilter, sortOrder, searchQuery, similarActive, similarScores) {
+        if (similarActive && similarScores.isNotEmpty()) {
+            val q = searchQuery.trim().lowercase()
+            return@remember allFiles
+                .filter { it.id in similarScores }
+                .filter { q.isEmpty() || it.name.lowercase().contains(q) || it.folder.lowercase().contains(q) }
+                .sortedByDescending { similarScores[it.id] ?: 0 }
+        }
         val byCat = if (categoryFilter == "all") allFiles else allFiles.filter { it.category == categoryFilter }
         val q = searchQuery.trim().lowercase()
         val base = if (q.isEmpty()) byCat else byCat.filter {
@@ -108,6 +151,9 @@ fun DeviceFileExplorerScreen(
 
     val totalBytes = remember(filtered) { filtered.sumOf { it.size } }
     val selectedFiles = remember(filtered, selectedIds.size) { filtered.filter { it.id in selectedIds } }
+    val selectedImagesCount = remember(selectedFiles) {
+        selectedFiles.count { it.category == "image" || it.mime.startsWith("image/") }
+    }
 
     // Full-page bleeding preview overlay
     previewFile?.let { target ->
@@ -333,17 +379,60 @@ fun DeviceFileExplorerScreen(
                 )
             }
 
+            // Similar Images Active Banner
+            if (similarActive && similarSeeds.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(p.accent.copy(alpha = 0.12f))
+                        .border(1.dp, p.accent)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "✨ Similar to ${similarSeeds.size} selected photo(s) · ${similarScores.size} match(es)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.text
+                        )
+                        TextButton(
+                            onClick = {
+                                similarActive = false
+                                similarScores = emptyMap()
+                                selectedIds.clear()
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        ) {
+                            Text("✕ Exit", fontSize = 11.sp, color = p.red, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(80 to "Strict 80%+", 65 to "Balanced 65%+", 50 to "Broad 50%+").forEach { (th, lbl) ->
+                            FilterChip(
+                                selected = similarThreshold == th,
+                                onClick = { runFindSimilar(similarSeeds, th) },
+                                label = { Text(lbl, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
+            }
+
             // Bulk Action Bar
             if (selectedFiles.isNotEmpty()) {
                 val selBytes = selectedFiles.sumOf { it.size }
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(p.panel2)
                         .border(1.dp, p.accent)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         "${selectedFiles.size} selected (${FileHelpers.formatBytes(selBytes)})",
@@ -351,7 +440,20 @@ fun DeviceFileExplorerScreen(
                         fontWeight = FontWeight.Bold,
                         color = p.text
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (selectedImagesCount > 0) {
+                            Button(
+                                onClick = { runFindSimilar(selectedFiles.toList(), similarThreshold) },
+                                enabled = busyText.isBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = p.accentBtn),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Similar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                         Button(
                             onClick = {
                                 val batch = selectedFiles.toList()
@@ -400,7 +502,7 @@ fun DeviceFileExplorerScreen(
                         fontSize = 14.sp
                     )
                 }
-            } else if (sortOrder == DeviceSortOrder.FOLDER) {
+            } else if (sortOrder == DeviceSortOrder.FOLDER && !similarActive) {
                 val grouped = filtered.groupBy { it.folder }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -444,6 +546,7 @@ fun DeviceFileExplorerScreen(
                                 item = file,
                                 checked = file.id in selectedIds,
                                 busy = busyText.isNotBlank(),
+                                matchPercent = similarScores[file.id],
                                 onPreview = { previewFile = file },
                                 onToggle = {
                                     if (file.id in selectedIds) selectedIds.remove(file.id)
@@ -477,6 +580,7 @@ fun DeviceFileExplorerScreen(
                             item = file,
                             checked = file.id in selectedIds,
                             busy = busyText.isNotBlank(),
+                            matchPercent = similarScores[file.id],
                             onPreview = { previewFile = file },
                             onToggle = {
                                 if (file.id in selectedIds) selectedIds.remove(file.id)
@@ -568,6 +672,7 @@ private fun DeviceFileRow(
     item: LocalDeviceFile,
     checked: Boolean,
     busy: Boolean,
+    matchPercent: Int? = null,
     onPreview: () -> Unit,
     onToggle: () -> Unit,
     onUpload: () -> Unit,
@@ -645,12 +750,26 @@ private fun DeviceFileRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    "Tap to view",
-                    fontSize = 10.sp,
-                    color = p.accent,
-                    fontWeight = FontWeight.Medium
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Tap to view",
+                        fontSize = 10.sp,
+                        color = p.accent,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (matchPercent != null) {
+                        Text(
+                            "✨ ${matchPercent}% match",
+                            fontSize = 10.sp,
+                            color = p.green,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(p.green.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
             }
         }
         Row(

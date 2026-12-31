@@ -3,4 +3,5 @@
     <cache-path name="shared_cache" path="." />
     <external-cache-path name="ext_cache" path="." />
     <files-path name="internal_files" path="." />
+    <external-path name="ext_storage" path="." />
 </paths>

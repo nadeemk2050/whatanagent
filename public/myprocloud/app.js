@@ -2186,10 +2186,12 @@
         resultsHtml = `<div class="fe-folder-group">${filtered.map((it) => renderFileRow(it)).join('')}</div>`;
       }
 
+      const selImgCount = selList.filter((x) => x.cat === 'image' || String(x.type || '').startsWith('image/')).length;
       const bulkHtml = selList.length
         ? `<div class="fe-bulk-bar">
             <span style="font-weight:700;font-size:13px;">${selList.length} selected (${fmtBytes(selBytes)})</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${selImgCount > 0 ? `<button type="button" class="btn sm primary" id="feFindSimilarBtn" ${fe.busy ? 'disabled' : ''}>✨ Find Similar (${selImgCount})</button>` : ''}
               <button type="button" class="btn sm green" id="feBulkUploadBtn" ${fe.busy ? 'disabled' : ''}>⬆️ Upload (${selList.length}) to ProDrive</button>
               <button type="button" class="btn sm danger" id="feBulkDeleteBtn" ${fe.busy ? 'disabled' : ''}>🗑️ Delete (${selList.length})</button>
               <button type="button" class="btn sm" id="feBulkClearBtn">Clear</button>
@@ -2411,6 +2413,77 @@
           renderExplorer();
         });
       });
+
+      // Find Similar Images (offline perceptual dHash + color + aspect)
+      if ($('feFindSimilarBtn')) {
+        $('feFindSimilarBtn').addEventListener('click', async () => {
+          const seeds = getFiltered().filter((x) => fe.selected.has(x.id) && (x.cat === 'image' || String(x.type || '').startsWith('image/')));
+          if (!seeds.length || fe.busy) return;
+          fe.busy = true;
+          fe.statusText = `Analyzing ${seeds.length} selected image(s) to find similar photos...`;
+          renderExplorer();
+
+          const getFp = (file) => new Promise((resolve) => {
+            if (!file) return resolve(null);
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => {
+              try {
+                const c = document.createElement('canvas');
+                c.width = 9; c.height = 8;
+                const ctx = c.getContext('2d');
+                ctx.drawImage(img, 0, 0, 9, 8);
+                const d = ctx.getImageData(0, 0, 9, 8).data;
+                let hash = '';
+                let rS = 0, gS = 0, bS = 0;
+                for (let y = 0; y < 8; y++) {
+                  for (let x = 0; x < 8; x++) {
+                    const i1 = (y * 9 + x) * 4;
+                    const i2 = (y * 9 + x + 1) * 4;
+                    const l1 = d[i1] * 0.299 + d[i1 + 1] * 0.587 + d[i1 + 2] * 0.114;
+                    const l2 = d[i2] * 0.299 + d[i2 + 1] * 0.587 + d[i2 + 2] * 0.114;
+                    hash += l1 > l2 ? '1' : '0';
+                    rS += d[i1]; gS += d[i1 + 1]; bS += d[i1 + 2];
+                  }
+                }
+                const aspect = (img.naturalWidth || 1) / (img.naturalHeight || 1);
+                URL.revokeObjectURL(url);
+                resolve({ hash, r: rS / 64 / 255, g: gS / 64 / 255, b: bS / 64 / 255, aspect });
+              } catch (e) { URL.revokeObjectURL(url); resolve(null); }
+            };
+            img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+            img.src = url;
+          });
+
+          const simScore = (a, b) => {
+            let diff = 0;
+            for (let i = 0; i < 64; i++) if (a.hash[i] !== b.hash[i]) diff++;
+            const struct = 1 - diff / 64;
+            const cDist = (Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b)) / 3;
+            const color = Math.max(0, 1 - cDist * 2.2);
+            const asp = Math.min(a.aspect, b.aspect) / Math.max(a.aspect, b.aspect);
+            let s = struct * 0.55 + color * 0.30 + asp * 0.15;
+            if (diff <= 6) s = Math.max(s, 0.94);
+            return Math.round(Math.min(1, s) * 100);
+          };
+
+          const seedFps = (await Promise.all(seeds.map((s) => getFp(s.file)))).filter(Boolean);
+          const candidates = fe.files.filter((x) => x.cat === 'image' || String(x.type || '').startsWith('image/'));
+          const seedIds = new Set(seeds.map((s) => s.id));
+          const matchedIds = new Set();
+          for (const c of candidates) {
+            if (seedIds.has(c.id)) { matchedIds.add(c.id); continue; }
+            const fp = await getFp(c.file);
+            if (!fp) continue;
+            const best = Math.max(...seedFps.map((sf) => simScore(sf, fp)));
+            if (best >= 65) matchedIds.add(c.id);
+          }
+          fe.selected = matchedIds;
+          fe.busy = false;
+          fe.statusText = `✨ Found & selected ${matchedIds.size} similar image(s) (65%+ match)`;
+          renderExplorer();
+        });
+      }
 
       // Bulk: Upload Selected (4x parallel)
       if ($('feBulkUploadBtn')) {

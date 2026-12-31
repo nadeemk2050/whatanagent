@@ -1,6 +1,8 @@
 package com.whatanagent.myprocloud
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -8,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -67,6 +70,18 @@ class MainActivity : ComponentActivity() {
                 copied.forEach { scannedPages.add(ScannedPage(it.tempFile)) }
                 showScannerState.value = true
             }
+        }
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            launchCameraInternal()
+        } else {
+            Toast.makeText(
+                this,
+                "Camera permission denied. Enable Camera in App Settings or tap Import to pick images.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -867,11 +882,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingCameraFile?.absolutePath?.let { outState.putString("pending_cam_path", it) }
+    }
+
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        super.onRestoreInstanceState(savedInstanceState)
+        val saved = savedInstanceState.getString("pending_cam_path")
+        if (!saved.isNullOrBlank()) {
+            val f = File(saved)
+            if (f.exists() || f.parentFile?.exists() == true) pendingCameraFile = f
+        }
+    }
+
     private fun launchCamera() {
-        val dir = File(cacheDir, "camera").apply { mkdirs() }
-        val file = File(dir, "Photo_${System.currentTimeMillis()}.jpg")
-        pendingCameraFile = file
-        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-        takePictureLauncher.launch(uri)
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            return
+        }
+        launchCameraInternal()
+    }
+
+    private fun launchCameraInternal() {
+        try {
+            val dir = File(cacheDir, "camera").apply { mkdirs() }
+            val file = File(dir, "Photo_${System.currentTimeMillis()}.jpg")
+            pendingCameraFile = file
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            takePictureLauncher.launch(uri)
+        } catch (e: Exception) {
+            pendingCameraFile = null
+            Toast.makeText(
+                this,
+                "Could not open camera: ${e.message ?: "No camera app available"}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 }
