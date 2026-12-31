@@ -239,12 +239,56 @@
     }
   });
 
-  $('logoutBtn').addEventListener('click', async () => {
-    try { await api('/myprocloud/api/auth/logout', { method: 'POST' }); } catch (e) {}
+  async function clearAllPrivateStateAndCaches() {
     state.user = null;
     state.token = '';
-    localStorage.removeItem('mpc_token');
+    state.items = [];
+    state.breadcrumbs = [];
+    state.logs = [];
+    state.parentId = '';
+    state.searchQuery = '';
+    if (state.selected && typeof state.selected.clear === 'function') state.selected.clear();
+    try {
+      const toDelete = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('mpc_') && k !== 'mpc_theme') toDelete.push(k);
+      }
+      toDelete.forEach((k) => localStorage.removeItem(k));
+    } catch (e) {}
+    try { sessionStorage.clear(); } catch (e) {}
+    // Wipe rendered DOM lists/thumbnails immediately
+    const fileArea = $('fileArea') || $('filesContainer') || $('fileGrid');
+    if (fileArea) fileArea.innerHTML = '';
+    const crumbsEl = $('breadcrumbs');
+    if (crumbsEl) crumbsEl.innerHTML = '';
+    // Wipe PWA offline & share caches
+    try {
+      if ('caches' in window) {
+        await Promise.all([
+          caches.delete('myprocloud-offline-v1'),
+          caches.delete('myprocloud-shared-inbox-v1')
+        ]);
+      }
+    } catch (e) {}
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_USER_CACHES' });
+      }
+    } catch (e) {}
+    try { window.history.replaceState(null, '', '/myprocloud'); } catch (e) {}
     renderAuthChrome();
+  }
+
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted && !state.user) {
+      clearAllPrivateStateAndCaches();
+    }
+  });
+
+  $('logoutBtn').addEventListener('click', async () => {
+    try { await api('/myprocloud/api/auth/logout', { method: 'POST' }); } catch (e) {}
+    await clearAllPrivateStateAndCaches();
   });
 
   $('autoCloudOnlyToggle').addEventListener('change', async (e) => {
@@ -759,23 +803,26 @@
     } catch (err) { toast('Error: ' + err.message); }
   });
 
-  // ── Recent Upload Locations (Last Saved + 3 Recent) ───────────────────────
-  const RECENT_LOCS_KEY = 'mpc_recent_locs_v1';
+  // ── Recent Upload Locations (Last Saved + 3 Recent, partitioned by owner_id) ──
+  const recentLocsKey = () => (state.user && state.user.id ? `mpc_recent_locs_v2_${state.user.id}` : '');
 
   function loadRecentLocations() {
+    const key = recentLocsKey();
+    if (!key) return [];
     try {
-      const raw = JSON.parse(localStorage.getItem(RECENT_LOCS_KEY) || '[]');
+      const raw = JSON.parse(localStorage.getItem(key) || '[]');
       return Array.isArray(raw) ? raw.filter((x) => x && x.id).slice(0, 4) : [];
     } catch (e) { return []; }
   }
 
   function saveRecentLocation(loc) {
-    if (!loc || !loc.id) return;
+    const key = recentLocsKey();
+    if (!key || !loc || !loc.id) return;
     const label = String(loc.label || loc.path || 'Root').trim() || 'Root';
     const path = String(loc.path || label).trim() || label;
     const list = loadRecentLocations().filter((x) => x.id !== loc.id);
     list.unshift({ id: loc.id, label, path, at: Date.now() });
-    try { localStorage.setItem(RECENT_LOCS_KEY, JSON.stringify(list.slice(0, 4))); } catch (e) {}
+    try { localStorage.setItem(key, JSON.stringify(list.slice(0, 4))); } catch (e) {}
   }
 
   function splitExt(name) {

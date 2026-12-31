@@ -278,8 +278,18 @@ export async function generateLocalThumb(userId, gdriveFileId, absPath, mime) {
 }
 
 export function thumbPathFor(userId, gdriveFileId) {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) {
+    throw new Error('Strict isolation violation: valid owner_id required for thumbnail path');
+  }
   const safeId = String(gdriveFileId || '').replace(/[^a-zA-Z0-9_-]/g, '');
-  return path.join(THUMB_DIR, String(userId), `${safeId}.jpg`);
+  if (!safeId) throw new Error('Invalid file id for thumbnail path');
+  const ownerDir = path.resolve(THUMB_DIR, String(uid));
+  const target = path.resolve(ownerDir, `${safeId}.jpg`);
+  if (!target.startsWith(ownerDir + path.sep)) {
+    throw new Error('Thumbnail path escapes owner directory');
+  }
+  return target;
 }
 
 /** Fetch a thumbnail buffer (cached disk -> Google Drive thumbnailLink). */
