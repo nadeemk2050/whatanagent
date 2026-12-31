@@ -58,7 +58,7 @@ DEFAULT_FOLDER = Path.home() / "Desktop" / "myProCloud"
 STATE_FILENAME = ".myprocloud-state.json"
 STUB_EXT = ".myprocloud"
 THUMB_SUFFIX = ".thumb.jpg"
-POLL_SECONDS = 10
+POLL_SECONDS = 4
 
 IGNORED_NAMES = {
     STATE_FILENAME,

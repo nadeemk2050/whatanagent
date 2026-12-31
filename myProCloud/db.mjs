@@ -97,6 +97,7 @@ function ensureColumn(table, column, definition) {
 }
 ensureColumn('mpc_users', 'keep_local_count', 'INTEGER NOT NULL DEFAULT 100');
 ensureColumn('mpc_users', 'sync_folders_json', "TEXT NOT NULL DEFAULT '[]'");
+ensureColumn('mpc_items', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
 
 const now = () => Date.now();
 
@@ -284,9 +285,48 @@ export function setItemHasThumb(userId, gdriveFileId, hasThumb) {
     .run(hasThumb ? 1 : 0, now(), Number(userId), String(gdriveFileId));
 }
 
+export function setItemPinned(userId, gdriveFileId, pinned) {
+  if (pinned) {
+    db.prepare('UPDATE mpc_items SET pinned = 1, cloud_only = 0, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
+      .run(now(), Number(userId), String(gdriveFileId));
+  } else {
+    db.prepare('UPDATE mpc_items SET pinned = 0, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
+      .run(now(), Number(userId), String(gdriveFileId));
+  }
+  return getItem(userId, gdriveFileId);
+}
+
 export function markItemTrashed(userId, gdriveFileId) {
   db.prepare('UPDATE mpc_items SET trashed = 1, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
     .run(now(), Number(userId), String(gdriveFileId));
+}
+
+export function markItemUntrashed(userId, gdriveFileId) {
+  db.prepare('UPDATE mpc_items SET trashed = 0, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
+    .run(now(), Number(userId), String(gdriveFileId));
+  return getItem(userId, gdriveFileId);
+}
+
+export function listTrashedItems(userId) {
+  return db.prepare(`SELECT * FROM mpc_items
+    WHERE user_id = ? AND trashed = 1
+    ORDER BY updated_at DESC LIMIT 200`).all(Number(userId));
+}
+
+export function findDuplicateItem(userId, { md5 = '', name = '', size = 0 } = {}) {
+  if (md5) {
+    const byMd5 = db.prepare(`SELECT * FROM mpc_items
+      WHERE user_id = ? AND is_folder = 0 AND trashed = 0 AND md5 = ? LIMIT 1`)
+      .get(Number(userId), String(md5));
+    if (byMd5) return byMd5;
+  }
+  if (name && Number(size) > 0) {
+    const byNS = db.prepare(`SELECT * FROM mpc_items
+      WHERE user_id = ? AND is_folder = 0 AND trashed = 0 AND LOWER(name) = LOWER(?) AND size = ? LIMIT 1`)
+      .get(Number(userId), String(name), Number(size));
+    if (byNS) return byNS;
+  }
+  return null;
 }
 
 export function deleteItemRow(userId, gdriveFileId) {
@@ -294,9 +334,9 @@ export function deleteItemRow(userId, gdriveFileId) {
     .run(Number(userId), String(gdriveFileId));
 }
 
-/** Replace the live index for a user while preserving cloud_only / has_thumb flags. */
+/** Replace the live index for a user while preserving cloud_only / has_thumb / pinned / trashed flags. */
 export function reconcileUserItems(userId, liveItems) {
-  const existing = db.prepare('SELECT gdrive_file_id, cloud_only, has_thumb FROM mpc_items WHERE user_id = ?')
+  const existing = db.prepare('SELECT gdrive_file_id, cloud_only, has_thumb, pinned, trashed FROM mpc_items WHERE user_id = ?')
     .all(Number(userId));
   const flags = new Map(existing.map((r) => [r.gdrive_file_id, r]));
   const seen = new Set();
@@ -314,7 +354,7 @@ export function reconcileUserItems(userId, liveItems) {
   }
 
   for (const prev of existing) {
-    if (!seen.has(prev.gdrive_file_id)) {
+    if (!seen.has(prev.gdrive_file_id) && !prev.trashed) {
       db.prepare('DELETE FROM mpc_items WHERE user_id = ? AND gdrive_file_id = ?')
         .run(Number(userId), prev.gdrive_file_id);
     }
@@ -338,26 +378,35 @@ export function recomputeUserStats(userId) {
 
 /**
  * Rolling local cache retention:
- * Keep the newest `keepCount` files marked Local + Cloud (cloud_only = 0),
- * and mark all older files as Cloud Only (cloud_only = 1, thumbnail only on device).
+ * Keep the newest `keepCount` unpinned files (plus ALL pinned files) as Local + Cloud (cloud_only = 0),
+ * and mark all older unpinned files as Cloud Only (cloud_only = 1, thumbnail only on device).
  * Folders are never affected.
  */
 export function enforceKeepLocalLimit(userId, keepCount) {
   const limit = Math.max(0, Math.min(Math.round(Number(keepCount) || 0), 50000));
-  const files = db.prepare(`SELECT id, cloud_only FROM mpc_items
+  const files = db.prepare(`SELECT id, cloud_only, pinned FROM mpc_items
     WHERE user_id = ? AND is_folder = 0 AND trashed = 0
     ORDER BY modified_time DESC, id DESC`).all(Number(userId));
 
   let kept = 0;
+  let unpinnedSeen = 0;
   let dehydrated = 0;
   let changed = 0;
   const t = now();
   const stmt = db.prepare('UPDATE mpc_items SET cloud_only = ?, updated_at = ? WHERE id = ?');
 
   for (let i = 0; i < files.length; i++) {
-    const shouldCloudOnly = i >= limit ? 1 : 0;
-    if (shouldCloudOnly) dehydrated += 1;
-    else kept += 1;
+    const isPinned = Number(files[i].pinned) === 1;
+    let shouldCloudOnly = 0;
+    if (isPinned) {
+      shouldCloudOnly = 0;
+      kept += 1;
+    } else {
+      shouldCloudOnly = unpinnedSeen >= limit ? 1 : 0;
+      unpinnedSeen += 1;
+      if (shouldCloudOnly) dehydrated += 1;
+      else kept += 1;
+    }
     if (Number(files[i].cloud_only) !== shouldCloudOnly) {
       stmt.run(shouldCloudOnly, t, files[i].id);
       changed += 1;

@@ -10,6 +10,10 @@
     parentId: '',
     breadcrumbs: [],
     items: [],
+    filter: 'all',
+    sort: localStorage.getItem('mpc_sort') || 'newest',
+    selected: new Set(),
+    logs: [],
     view: localStorage.getItem('mpc_view') || 'grid',
     search: '',
     deferredInstall: null,
@@ -198,6 +202,7 @@
     try {
       const res = await api('/myprocloud/api/auth/me');
       state.user = res.user;
+      state.logs = res.logs || [];
       state.parentId = res.user.gdrive_folder_id;
       renderAuthChrome();
       await loadFiles(state.parentId);
@@ -323,84 +328,157 @@
     });
   }
 
+  function getVisibleItems() {
+    let list = (state.items || []).slice();
+    const f = state.filter || 'all';
+    if (f !== 'all' && f !== 'trash') {
+      list = list.filter((it) => {
+        if (it.is_folder) return false;
+        const m = String(it.mime || '').toLowerCase();
+        if (f === 'pinned') return !!it.pinned;
+        if (f === 'pdf') return m.includes('pdf') || /\.pdf$/i.test(it.name || '');
+        if (f === 'image') return m.startsWith('image/');
+        if (f === 'video') return m.startsWith('video/');
+        if (f === 'audio') return m.startsWith('audio/');
+        if (f === 'cloud') return !!it.cloud_only;
+        if (f === 'local') return !it.cloud_only;
+        return true;
+      });
+    }
+    const sortBy = state.sort || 'newest';
+    list.sort((a, b) => {
+      if (!!a.is_folder !== !!b.is_folder) return a.is_folder ? -1 : 1;
+      if (sortBy === 'name') return String(a.name || '').localeCompare(String(b.name || ''));
+      if (sortBy === 'size') return (Number(b.size) || 0) - (Number(a.size) || 0);
+      if (sortBy === 'oldest') return String(a.modified_time || '').localeCompare(String(b.modified_time || ''));
+      return String(b.modified_time || '').localeCompare(String(a.modified_time || ''));
+    });
+    return list;
+  }
+
+  function updateBulkBar() {
+    const bar = $('bulkBar');
+    if (!bar) return;
+    const count = state.selected.size;
+    bar.classList.toggle('hidden', count === 0 || state.filter === 'trash');
+    const lbl = $('bulkCount');
+    if (lbl) lbl.textContent = `${count} selected`;
+  }
+
   function renderItems() {
     const wrap = $('itemsContainer');
+    const visible = getVisibleItems();
+    const isTrash = state.filter === 'trash';
+
     const metaEl = $('pathMeta');
     if (metaEl) {
-      const n = state.items.length;
-      metaEl.textContent = n === 1 ? '1 item' : `${n} items`;
+      const n = visible.length;
+      metaEl.textContent = isTrash ? `Trash (${n})` : (n === 1 ? '1 item' : `${n} items`);
     }
     const vb = $('viewToggleBtn');
     vb.textContent = state.view === 'grid' ? '☰' : '⊞';
     vb.title = state.view === 'grid' ? 'Switch to List View' : 'Switch to Grid View';
+    updateBulkBar();
 
-    if (!state.items.length) {
+    if (!visible.length) {
       wrap.innerHTML = `<div class="empty">
-        <div class="big">☁️</div>
-        <div style="font-size:15px;font-weight:600;color:var(--text);">This folder is empty</div>
-        <p style="font-size:13px;">Drop files here, click Upload, take a photo on mobile, or sync from your Desktop/myProCloud folder.</p>
+        <div class="big">${isTrash ? '🗑️' : '☁️'}</div>
+        <div style="font-size:15px;font-weight:600;color:var(--text);">${isTrash ? 'Trash is empty' : (state.filter === 'all' ? 'This folder is empty' : 'No matching files')}</div>
+        <p style="font-size:13px;">${isTrash ? 'Deleted files stay safely here so you can restore them anytime.' : 'Drop files here, click Upload, scan a document to PDF, or sync from Desktop.'}</p>
       </div>`;
       return;
     }
 
     if (state.view === 'grid') {
-      wrap.innerHTML = `<div class="grid">${state.items.map((it) => {
+      wrap.innerHTML = `<div class="grid">${visible.map((it) => {
         const isImg = !it.is_folder && String(it.mime || '').startsWith('image/');
+        const sel = state.selected.has(it.gdrive_file_id);
         const thumb = isImg
           ? `<img src="${esc(it.thumb_url)}" alt="" loading="lazy" onerror="this.outerHTML='<span>${fileIcon(it)}</span>'" />`
           : `<span>${fileIcon(it)}</span>`;
-        const badge = (!it.is_folder && it.cloud_only)
-          ? `<span class="cloud-badge" title="Cloud Only: full file stored on Google Drive, thumbnail only on device">☁️ Cloud Only</span>`
+        const badge = (!isTrash && !it.is_folder && it.cloud_only)
+          ? `<span class="cloud-badge" title="Cloud Only: thumbnail only on device">☁️ Cloud</span>`
           : '';
-        return `<div class="item-card" data-id="${esc(it.gdrive_file_id)}">
-          <div class="thumb-box" data-open="${esc(it.gdrive_file_id)}">${thumb}${badge}</div>
+        const pinBadge = (!isTrash && it.pinned)
+          ? `<span class="pin-badge" title="Pinned Offline Favorite">📌</span>`
+          : '';
+        const cb = (!isTrash && !it.is_folder)
+          ? `<span class="card-select-wrap"><input type="checkbox" class="item-select-cb" data-sel="${esc(it.gdrive_file_id)}" ${sel ? 'checked' : ''} /></span>`
+          : '';
+        const actionsHtml = isTrash
+          ? `<button class="btn sm green" data-untrash="${esc(it.gdrive_file_id)}" title="Restore from Trash">↩ Restore</button>
+             <button class="btn sm danger" data-delforever="${esc(it.gdrive_file_id)}" title="Delete Forever">Delete</button>`
+          : `${it.is_folder ? '' : `<button class="btn sm" data-dl="${esc(it.gdrive_file_id)}" title="Download">⬇️</button>`}
+             ${it.is_folder ? '' : `<button class="btn sm${it.pinned ? ' primary' : ''}" data-pin="${esc(it.gdrive_file_id)}" title="${it.pinned ? 'Unpin favorite' : 'Pin offline favorite (never auto Cloud Only)'}">📌</button>`}
+             ${it.is_folder ? '' : (it.cloud_only
+               ? `<button class="btn sm green" data-restore="${esc(it.gdrive_file_id)}" title="Keep full copy on device">💾</button>`
+               : `<button class="btn sm" data-cloudonly="${esc(it.gdrive_file_id)}" title="Cloud Only (thumbnail only)">☁️</button>`)}
+             <button class="btn sm" data-rename="${esc(it.gdrive_file_id)}" title="Rename">✏️</button>
+             <button class="btn sm danger" data-del="${esc(it.gdrive_file_id)}" title="Move to Trash">🗑️</button>`;
+        return `<div class="item-card${sel ? ' selected' : ''}" data-id="${esc(it.gdrive_file_id)}">
+          <div class="thumb-box" data-open="${esc(it.gdrive_file_id)}">${cb}${thumb}${badge}${pinBadge}</div>
           <div class="item-name" data-open="${esc(it.gdrive_file_id)}" title="${esc(it.name)}">${esc(it.name)}</div>
           <div class="item-meta">
             <span>${it.is_folder ? 'Folder' : fmtBytes(it.size)}</span>
-            <span>${it.cloud_only ? 'Thumb on device' : (it.is_folder ? '' : 'Local+Cloud')}</span>
+            <span>${isTrash ? 'In Trash' : (it.pinned ? 'Pinned' : (it.cloud_only ? 'Thumb only' : (it.is_folder ? '' : 'Local+Cloud')))}</span>
           </div>
-          <div class="item-actions">
-            ${it.is_folder ? '' : `<button class="btn sm" data-dl="${esc(it.gdrive_file_id)}" title="Download">⬇️</button>`}
-            ${it.is_folder ? '' : (it.cloud_only
-              ? `<button class="btn sm green" data-restore="${esc(it.gdrive_file_id)}" title="Keep full copy on device">💾</button>`
-              : `<button class="btn sm" data-cloudonly="${esc(it.gdrive_file_id)}" title="Cloud Only (delete full copy from desktop, keep thumbnail)">☁️</button>`)}
-            <button class="btn sm" data-rename="${esc(it.gdrive_file_id)}" title="Rename">✏️</button>
-            <button class="btn sm danger" data-del="${esc(it.gdrive_file_id)}" title="Delete">🗑️</button>
-          </div>
+          <div class="item-actions">${actionsHtml}</div>
         </div>`;
       }).join('')}</div>`;
     } else {
       wrap.innerHTML = `<div class="table-wrap"><table>
-        <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Sync Mode</th><th>Actions</th></tr></thead>
-        <tbody>${state.items.map((it) => `<tr>
-          <td><span style="cursor:pointer;font-weight:600;" data-open="${esc(it.gdrive_file_id)}">${fileIcon(it)} ${esc(it.name)}</span></td>
+        <thead><tr>${isTrash ? '' : '<th style="width:32px;"></th>'}<th>Name</th><th>Type</th><th>Size</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>${visible.map((it) => {
+          const sel = state.selected.has(it.gdrive_file_id);
+          return `<tr>
+          ${isTrash ? '' : `<td>${it.is_folder ? '' : `<input type="checkbox" class="item-select-cb" data-sel="${esc(it.gdrive_file_id)}" ${sel ? 'checked' : ''} />`}</td>`}
+          <td><span style="cursor:pointer;font-weight:600;" data-open="${esc(it.gdrive_file_id)}">${fileIcon(it)} ${it.pinned ? '📌 ' : ''}${esc(it.name)}</span></td>
           <td>${it.is_folder ? 'Folder' : esc((it.mime || '').split('/')[1] || 'file')}</td>
           <td>${it.is_folder ? '—' : fmtBytes(it.size)}</td>
-          <td>${it.is_folder ? '—' : (it.cloud_only ? '<span class="pill blue">☁️ Cloud Only</span>' : '<span class="pill green">Local + Cloud</span>')}</td>
+          <td>${isTrash ? '<span class="pill red">Trash</span>' : (it.is_folder ? '—' : (it.pinned ? '<span class="pill amber">📌 Pinned</span>' : (it.cloud_only ? '<span class="pill blue">☁️ Cloud Only</span>' : '<span class="pill green">Local + Cloud</span>')))}</td>
           <td style="display:flex;gap:4px;">
-            ${it.is_folder ? '' : `<button class="btn sm" data-dl="${esc(it.gdrive_file_id)}">Download</button>`}
-            ${it.is_folder ? '' : (it.cloud_only
-              ? `<button class="btn sm green" data-restore="${esc(it.gdrive_file_id)}">Restore Local</button>`
-              : `<button class="btn sm" data-cloudonly="${esc(it.gdrive_file_id)}">Cloud Only</button>`)}
-            <button class="btn sm" data-rename="${esc(it.gdrive_file_id)}">Rename</button>
-            <button class="btn sm danger" data-del="${esc(it.gdrive_file_id)}">Delete</button>
+            ${isTrash
+              ? `<button class="btn sm green" data-untrash="${esc(it.gdrive_file_id)}">↩ Restore</button>
+                 <button class="btn sm danger" data-delforever="${esc(it.gdrive_file_id)}">Delete Forever</button>`
+              : `${it.is_folder ? '' : `<button class="btn sm" data-dl="${esc(it.gdrive_file_id)}" title="Download">⬇️</button>`}
+                 ${it.is_folder ? '' : `<button class="btn sm${it.pinned ? ' primary' : ''}" data-pin="${esc(it.gdrive_file_id)}" title="Pin favorite">📌</button>`}
+                 ${it.is_folder ? '' : (it.cloud_only
+                   ? `<button class="btn sm green" data-restore="${esc(it.gdrive_file_id)}">Restore Local</button>`
+                   : `<button class="btn sm" data-cloudonly="${esc(it.gdrive_file_id)}">Cloud Only</button>`)}
+                 <button class="btn sm" data-rename="${esc(it.gdrive_file_id)}">Rename</button>
+                 <button class="btn sm danger" data-del="${esc(it.gdrive_file_id)}">Trash</button>`}
           </td>
-        </tr>`).join('')}</tbody>
+        </tr>`;
+        }).join('')}</tbody>
       </table></div>`;
     }
 
     const byId = (id) => state.items.find((x) => x.gdrive_file_id === id);
 
+    wrap.querySelectorAll('[data-sel]').forEach((cb) => {
+      cb.addEventListener('click', (e) => e.stopPropagation());
+      cb.addEventListener('change', () => {
+        const id = cb.dataset.sel;
+        if (cb.checked) state.selected.add(id);
+        else state.selected.delete(id);
+        const card = cb.closest('.item-card');
+        if (card) card.classList.toggle('selected', cb.checked);
+        updateBulkBar();
+      });
+    });
+
     wrap.querySelectorAll('[data-open]').forEach((el) => {
       el.addEventListener('click', () => {
+        if (isTrash) return;
         const it = byId(el.dataset.open);
         if (!it) return;
         if (it.is_folder) {
           state.search = '';
           $('searchInput').value = '';
+          state.selected.clear();
           loadFiles(it.gdrive_file_id);
         } else {
-          showPreview(it);
+          showPreview(it, visible.filter((x) => !x.is_folder));
         }
       });
     });
@@ -412,13 +490,28 @@
       });
     });
 
+    wrap.querySelectorAll('[data-pin]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const it = byId(el.dataset.pin);
+        if (!it) return;
+        try {
+          const res = await api(`/myprocloud/api/files/${it.gdrive_file_id}/pin`, {
+            method: 'POST',
+            json: { pinned: !it.pinned }
+          });
+          toast(res.item && res.item.pinned ? `📌 Pinned "${it.name}" (kept offline)` : `Unpinned "${it.name}"`);
+          await loadFiles(state.parentId);
+        } catch (err) { toast('Error: ' + err.message); }
+      });
+    });
+
     wrap.querySelectorAll('[data-cloudonly]').forEach((el) => {
       el.addEventListener('click', async () => {
         const it = byId(el.dataset.cloudonly);
         if (!it) return;
         try {
           await api(`/myprocloud/api/files/${it.gdrive_file_id}/cloud-only`, { method: 'POST' });
-          toast(`☁️ "${it.name}" set to Cloud Only (desktop keeps thumbnail only)`);
+          toast(`☁️ "${it.name}" set to Cloud Only`);
           await loadFiles(state.parentId);
         } catch (err) { toast('Error: ' + err.message); }
       });
@@ -453,40 +546,124 @@
     wrap.querySelectorAll('[data-del]').forEach((el) => {
       el.addEventListener('click', async () => {
         const it = byId(el.dataset.del);
-        if (!it || !confirm(`Move "${it.name}" to Google Drive Trash?`)) return;
+        if (!it) return;
         try {
           await api(`/myprocloud/api/files/${it.gdrive_file_id}`, { method: 'DELETE' });
-          toast('Moved to Drive Trash');
+          state.selected.delete(it.gdrive_file_id);
+          showUndoToast(`Moved "${it.name}" to Trash`, it.gdrive_file_id);
+          await loadFiles(state.parentId);
+        } catch (err) { toast('Error: ' + err.message); }
+      });
+    });
+
+    wrap.querySelectorAll('[data-untrash]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const it = byId(el.dataset.untrash);
+        if (!it) return;
+        try {
+          await api(`/myprocloud/api/files/${it.gdrive_file_id}/untrash`, { method: 'POST' });
+          toast(`↩ Restored "${it.name}"`);
+          await loadFiles(state.parentId);
+        } catch (err) { toast('Error: ' + err.message); }
+      });
+    });
+
+    wrap.querySelectorAll('[data-delforever]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const it = byId(el.dataset.delforever);
+        if (!it || !confirm(`Permanently delete "${it.name}"? This cannot be undone.`)) return;
+        try {
+          await api(`/myprocloud/api/files/${it.gdrive_file_id}?permanent=1`, { method: 'DELETE' });
+          toast('Deleted permanently');
           await loadFiles(state.parentId);
         } catch (err) { toast('Error: ' + err.message); }
       });
     });
   }
 
-  function showPreview(it) {
-    const m = String(it.mime || '');
-    let mediaHtml = `<div class="empty"><div class="big">${fileIcon(it)}</div><div>${esc(it.name)}</div><div style="font-size:12px;margin-top:6px;">${fmtBytes(it.size)}</div></div>`;
-    if (m.startsWith('image/')) mediaHtml = `<img class="preview-media" src="${esc(it.preview_url)}" alt="${esc(it.name)}" />`;
-    else if (m.startsWith('video/')) mediaHtml = `<video class="preview-media" src="${esc(it.preview_url)}" controls></video>`;
-    else if (m.startsWith('audio/')) mediaHtml = `<audio src="${esc(it.preview_url)}" controls style="width:100%;"></audio>`;
-    else if (m.includes('pdf')) mediaHtml = `<iframe src="${esc(it.preview_url)}" style="width:100%;height:62vh;border:0;border-radius:10px;background:#fff;"></iframe>`;
+  function showUndoToast(message, fileId) {
+    const el = $('toast');
+    el.innerHTML = `${esc(message)} <button type="button" id="undoTrashBtn" class="btn sm green" style="margin-left:8px;padding:3px 9px;">Undo</button>`;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    $('undoTrashBtn').addEventListener('click', async () => {
+      el.classList.add('hidden');
+      try {
+        await api(`/myprocloud/api/files/${fileId}/untrash`, { method: 'POST' });
+        toast('↩ Restored!');
+        await loadFiles(state.parentId);
+      } catch (e) { toast('Restore failed: ' + e.message); }
+    });
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 6000);
+  }
 
-    openModal(`
-      <h3>${fileIcon(it)} ${esc(it.name)}</h3>
-      <div style="margin-bottom:12px;font-size:12px;color:var(--muted);">
-        ${fmtBytes(it.size)} · ${it.cloud_only ? '☁️ Cloud Only (thumbnail only on desktop)' : '💾 Local + Cloud'}
-      </div>
-      ${mediaHtml}
-      <div class="modal-foot">
-        <a class="btn primary" href="${esc(it.download_url)}" target="_blank">⬇️ Download Full File</a>
-        <button class="btn" id="closePrevBtn">Close</button>
-      </div>
-    `, true);
-    $('closePrevBtn').addEventListener('click', closeModal);
+  let previewKeyHandler = null;
+  function showPreview(it, list = []) {
+    const peers = list && list.length ? list : [it];
+    let idx = peers.findIndex((x) => x.gdrive_file_id === it.gdrive_file_id);
+    if (idx < 0) idx = 0;
+
+    const cleanupKey = () => {
+      if (previewKeyHandler) {
+        document.removeEventListener('keydown', previewKeyHandler);
+        previewKeyHandler = null;
+      }
+    };
+
+    const render = () => {
+      const cur = peers[idx];
+      const m = String(cur.mime || '');
+      let mediaHtml = `<div class="empty"><div class="big">${fileIcon(cur)}</div><div>${esc(cur.name)}</div><div style="font-size:12px;margin-top:6px;">${fmtBytes(cur.size)}</div></div>`;
+      if (m.startsWith('image/')) mediaHtml = `<img class="preview-media" src="${esc(cur.preview_url)}" alt="${esc(cur.name)}" />`;
+      else if (m.startsWith('video/')) mediaHtml = `<video class="preview-media" src="${esc(cur.preview_url)}" controls></video>`;
+      else if (m.startsWith('audio/')) mediaHtml = `<audio src="${esc(cur.preview_url)}" controls style="width:100%;"></audio>`;
+      else if (m.includes('pdf')) mediaHtml = `<iframe src="${esc(cur.preview_url)}" style="width:100%;height:62vh;border:0;border-radius:10px;background:#fff;"></iframe>`;
+
+      openModal(`
+        <div class="prev-nav-row">
+          <button class="btn sm" id="prevFileBtn" ${idx <= 0 ? 'disabled' : ''}>← Prev</button>
+          <div style="font-size:12px;color:var(--muted);font-weight:700;">${idx + 1} / ${peers.length}</div>
+          <button class="btn sm" id="nextFileBtn" ${idx >= peers.length - 1 ? 'disabled' : ''}>Next →</button>
+        </div>
+        <h3 style="margin-bottom:4px;">${fileIcon(cur)} ${esc(cur.name)}</h3>
+        <div style="margin-bottom:12px;font-size:12px;color:var(--muted);">
+          ${fmtBytes(cur.size)} · ${cur.pinned ? '📌 Pinned · ' : ''}${cur.cloud_only ? '☁️ Cloud Only' : '💾 Local + Cloud'}
+        </div>
+        ${mediaHtml}
+        <div class="modal-foot">
+          <a class="btn primary" href="${esc(cur.download_url)}" target="_blank">⬇️ Download Full File</a>
+          <button class="btn" id="closePrevBtn">Close</button>
+        </div>
+      `, true);
+
+      $('closePrevBtn').addEventListener('click', () => { cleanupKey(); closeModal(); });
+      $('prevFileBtn').addEventListener('click', () => { if (idx > 0) { idx -= 1; render(); } });
+      $('nextFileBtn').addEventListener('click', () => { if (idx < peers.length - 1) { idx += 1; render(); } });
+    };
+
+    cleanupKey();
+    previewKeyHandler = (e) => {
+      if ($('modalRoot').classList.contains('hidden')) { cleanupKey(); return; }
+      if (e.key === 'ArrowLeft' && idx > 0) { idx -= 1; render(); }
+      else if (e.key === 'ArrowRight' && idx < peers.length - 1) { idx += 1; render(); }
+      else if (e.key === 'Escape') { cleanupKey(); closeModal(); }
+    };
+    document.addEventListener('keydown', previewKeyHandler);
+    render();
   }
 
   async function loadFiles(parentId, refresh = false) {
     if (!state.user) return;
+    if (state.filter === 'trash') {
+      try {
+        const res = await api('/myprocloud/api/files/trash');
+        state.items = res.items || [];
+        renderBreadcrumbs();
+        renderItems();
+      } catch (err) { toast('Error loading trash: ' + err.message); }
+      return;
+    }
+
     const pid = parentId || state.user.gdrive_folder_id;
     state.parentId = pid;
     const params = new URLSearchParams({ parentId: pid });
@@ -504,6 +681,54 @@
       toast('Error loading files: ' + err.message);
     }
   }
+
+  // Filter Pills & Sort Dropdown
+  document.querySelectorAll('.filter-pill[data-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.filter = btn.dataset.filter;
+      state.selected.clear();
+      document.querySelectorAll('.filter-pill').forEach((b) => b.classList.toggle('active', b === btn));
+      if (state.filter === 'trash') loadFiles(state.parentId);
+      else loadFiles(state.parentId);
+    });
+  });
+
+  if ($('sortSelect')) {
+    $('sortSelect').value = state.sort;
+    $('sortSelect').addEventListener('change', (e) => {
+      state.sort = e.target.value;
+      try { localStorage.setItem('mpc_sort', state.sort); } catch (err) {}
+      renderItems();
+    });
+  }
+
+  // Multi-Select Bulk Actions
+  $('bulkSelectAllBtn').addEventListener('click', () => {
+    getVisibleItems().filter((x) => !x.is_folder).forEach((x) => state.selected.add(x.gdrive_file_id));
+    renderItems();
+  });
+  $('bulkClearBtn').addEventListener('click', () => {
+    state.selected.clear();
+    renderItems();
+  });
+  async function runBulk(label, fn) {
+    const ids = Array.from(state.selected);
+    if (!ids.length) return;
+    let ok = 0;
+    for (const id of ids) {
+      try { await fn(id); ok += 1; } catch (e) {}
+    }
+    state.selected.clear();
+    toast(`${label}: ${ok}/${ids.length} item(s)`);
+    await loadFiles(state.parentId);
+  }
+  $('bulkPinBtn').addEventListener('click', () => runBulk('Pinned', (id) => api(`/myprocloud/api/files/${id}/pin`, { method: 'POST', json: { pinned: true } })));
+  $('bulkCloudBtn').addEventListener('click', () => runBulk('Cloud Only', (id) => api(`/myprocloud/api/files/${id}/cloud-only`, { method: 'POST' })));
+  $('bulkRestoreBtn').addEventListener('click', () => runBulk('Restored Local', (id) => api(`/myprocloud/api/files/${id}/restore`, { method: 'POST' })));
+  $('bulkDeleteBtn').addEventListener('click', () => {
+    if (!confirm(`Move ${state.selected.size} selected file(s) to Trash?`)) return;
+    runBulk('Moved to Trash', (id) => api(`/myprocloud/api/files/${id}`, { method: 'DELETE' }));
+  });
 
   $('refreshBtn').addEventListener('click', () => loadFiles(state.parentId, true));
   $('viewToggleBtn').addEventListener('click', () => {
@@ -666,9 +891,11 @@
             <div class="uf-row">
               <span style="font-size:18px;flex-shrink:0;">${iconForFile(first)}</span>
               <input id="udFileName" type="text" dir="auto" value="${esc(customNames[0])}" placeholder="Enter file name" />
+              <button type="button" class="uf-clear" id="udSuggestName" title="✨ Smart Auto-Rename">✨</button>
               <button type="button" class="uf-clear" id="udClearName" title="Clear name">✕</button>
             </div>
-          </div>`
+          </div>
+          <div id="udDupWarn" class="pill amber hidden" style="width:100%;justify-content:flex-start;margin:-6px 0 12px;font-size:11px;"></div>`
         : `<div class="multi-files-list">
             ${files.map((f, idx) => `
               <div class="multi-file-row">
@@ -762,6 +989,15 @@
       if (isSingle) {
         const inp = $('udFileName');
         inp.addEventListener('input', () => { customNames[0] = inp.value; });
+        const sugBtn = $('udSuggestName');
+        if (sugBtn) {
+          sugBtn.addEventListener('click', () => {
+            const clean = suggestCleanName(inp.value || first.name, first.type);
+            inp.value = clean;
+            customNames[0] = clean;
+            toast('✨ Suggested clean name');
+          });
+        }
         $('udClearName').addEventListener('click', () => {
           const { ext } = splitExt(customNames[0] || first.name);
           inp.value = ext;
@@ -769,6 +1005,19 @@
           inp.focus();
           inp.setSelectionRange(0, 0);
         });
+        // Check duplicate in background (non-blocking)
+        const dupEl = $('udDupWarn');
+        if (dupEl) {
+          api('/myprocloud/api/files/check-duplicate', {
+            method: 'POST',
+            json: { name: first.name, size: first.size }
+          }).then((resp) => {
+            if (resp && resp.duplicate && $('udDupWarn')) {
+              $('udDupWarn').textContent = `⚠️ Similar file already exists: ${resp.duplicate.rel_path || resp.duplicate.name}`;
+              $('udDupWarn').classList.remove('hidden');
+            }
+          }).catch(() => {});
+        }
       } else {
         root.querySelectorAll('[data-mname]').forEach((inp) => {
           inp.addEventListener('input', () => { customNames[Number(inp.dataset.mname)] = inp.value; });
@@ -1194,45 +1443,72 @@
     const prefix = String(rec.cloud_subfolder || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     let changed = 0;
 
-    // Create / Update
-    for (const [rel, fh] of Object.entries(filesMap)) {
-      const file = await fh.getFile();
-      const prev = known[rel];
-      if (!prev || prev.size !== file.size || prev.lastModified !== file.lastModified) {
-        const cloudRel = prefix ? `${prefix}/${rel}` : rel;
-        const fd = new FormData();
-        fd.append('file', file);
-        fd.append('relativePath', cloudRel);
-        if (state.user.auto_cloud_only) fd.append('cloudOnly', '1');
-        try {
-          const resp = await api('/myprocloud/api/files/upload', { method: 'POST', body: fd });
-          known[rel] = {
-            size: file.size,
-            lastModified: file.lastModified,
-            gdrive_file_id: resp.item ? resp.item.gdrive_file_id : (prev ? prev.gdrive_file_id : '')
-          };
-          changed += 1;
-        } catch (err) { /* retry next cycle */ }
+    // Collect only new or changed files first (fast parallel stat check)
+    const pending = [];
+    const entries = Object.entries(filesMap);
+    for (const [rel, fh] of entries) {
+      try {
+        const file = await fh.getFile();
+        const prev = known[rel];
+        if (!prev || prev.size !== file.size || prev.lastModified !== file.lastModified) {
+          pending.push({ rel, file, prev });
+        }
+      } catch (e) {}
+    }
+
+    // Parallel upload queue (4 concurrent uploads — ~3-4x faster for images!)
+    const status = $('uploadStatus');
+    if (pending.length) {
+      const CONCURRENCY = Math.min(4, pending.length);
+      let cursor = 0;
+      let done = 0;
+      if (status) {
+        status.classList.remove('hidden');
+        status.textContent = `⚡ Auto-syncing ${rec.label}: 0/${pending.length}...`;
       }
+
+      const worker = async () => {
+        while (cursor < pending.length) {
+          const job = pending[cursor++];
+          const cloudRel = prefix ? `${prefix}/${job.rel}` : job.rel;
+          const fd = new FormData();
+          fd.append('file', job.file);
+          fd.append('relativePath', cloudRel);
+          if (state.user && state.user.auto_cloud_only) fd.append('cloudOnly', '1');
+          try {
+            const resp = await api('/myprocloud/api/files/upload', { method: 'POST', body: fd });
+            known[job.rel] = {
+              size: job.file.size,
+              lastModified: job.file.lastModified,
+              gdrive_file_id: resp.item ? resp.item.gdrive_file_id : (job.prev ? job.prev.gdrive_file_id : '')
+            };
+            changed += 1;
+          } catch (err) { /* retry automatically on next fast cycle */ }
+          done += 1;
+          if (status) status.textContent = `⚡ Auto-syncing ${rec.label}: ${done}/${pending.length}...`;
+        }
+      };
+
+      await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+      if (status) status.classList.add('hidden');
     }
 
     // Delete (CRUD sync when a previously synced file is removed locally)
     if (rec.sync_deletes !== false) {
-      for (const rel of Object.keys(known)) {
-        if (!filesMap[rel]) {
-          const fid = known[rel] && known[rel].gdrive_file_id;
-          if (fid) {
-            try { await api(`/myprocloud/api/files/${fid}`, { method: 'DELETE' }); } catch (err) {}
-          }
-          delete known[rel];
-          changed += 1;
+      const removed = Object.keys(known).filter((rel) => !filesMap[rel]);
+      for (const rel of removed) {
+        const fid = known[rel] && known[rel].gdrive_file_id;
+        if (fid) {
+          try { await api(`/myprocloud/api/files/${fid}`, { method: 'DELETE' }); } catch (err) {}
         }
+        delete known[rel];
+        changed += 1;
       }
     }
 
     rec.known = known;
     rec.last_sync_at = Date.now();
-    rec.files_count = Object.keys(filesMap).length;
+    rec.files_count = entries.length;
     await idbPutFolder(rec);
     return { status: 'synced', changed };
   }
@@ -1253,7 +1529,11 @@
     finally { folderSyncBusy = false; }
   }
 
-  setInterval(runAutoFolderSync, 20000);
+  // Fast automatic background check every 5s + instant sync when returning/reconnecting
+  setInterval(runAutoFolderSync, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) runAutoFolderSync(); });
+  window.addEventListener('focus', runAutoFolderSync);
+  window.addEventListener('online', runAutoFolderSync);
 
   async function renderConfigModal() {
     const canFsApi = typeof window.showDirectoryPicker === 'function';
@@ -1305,7 +1585,7 @@
         ${bRows}
       </div>
 
-      <div class="card" style="background:var(--surface);padding:12px;">
+      <div class="card" style="background:var(--surface);padding:12px;margin-bottom:12px;">
         <b style="font-size:13px;">Background Desktop Agent Paths (24/7 Sync)</b>
         <p style="font-size:11px;color:var(--muted);margin:4px 0 8px;">
           Saved to your account so <code>myprocloud_sync.py</code> watches these folders even when the browser is closed.
@@ -1318,12 +1598,61 @@
         </form>
       </div>
 
+      <div class="card" style="background:var(--surface);padding:12px;margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div>
+            <b style="font-size:13px;">🔒 App Lock PIN (Optional Privacy)</b>
+            <div style="font-size:11px;color:var(--muted);margin-top:2px;">
+              ${hasAppPin() ? 'PIN lock is <b>ENABLED</b> on this device.' : 'Protect myProCloud with a 4–6 digit PIN on shared devices.'}
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn sm primary" id="setPinBtn">${hasAppPin() ? 'Change PIN' : 'Set PIN'}</button>
+            ${hasAppPin() ? `<button type="button" class="btn sm danger" id="clearPinBtn">Remove PIN</button>` : ''}
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="background:var(--surface);padding:12px;">
+        <b style="font-size:13px;">📋 Recent Sync &amp; Activity Log</b>
+        <div class="log-list" style="margin-top:8px;">
+          ${(state.logs && state.logs.length)
+            ? state.logs.map((l) => `
+              <div class="log-row">
+                <span class="act">${esc(l.action)}</span>
+                <span class="det" title="${esc(l.detail)}">${esc(l.detail || '')}</span>
+                <span class="tm">${new Date(Number(l.at || Date.now())).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+              </div>`).join('')
+            : `<div style="font-size:12px;color:var(--muted);">No recent activity logged yet.</div>`}
+        </div>
+      </div>
+
       <div class="modal-foot">
         <button class="btn" id="closeConfigBtn">Close</button>
       </div>
     `, true);
 
     $('closeConfigBtn').addEventListener('click', closeModal);
+
+    if ($('setPinBtn')) {
+      $('setPinBtn').addEventListener('click', async () => {
+        const pin = prompt('Enter a 4 to 6 digit App Lock PIN:');
+        if (!pin) return;
+        const clean = pin.trim();
+        if (!/^\d{4,6}$/.test(clean)) { toast('PIN must be 4–6 digits'); return; }
+        await setAppPin(clean);
+        toast('🔒 App Lock PIN enabled');
+        await renderConfigModal();
+      });
+    }
+    if ($('clearPinBtn')) {
+      $('clearPinBtn').addEventListener('click', async () => {
+        localStorage.removeItem(PIN_HASH_KEY);
+        updateLockBtn();
+        toast('PIN lock removed');
+        await renderConfigModal();
+      });
+    }
 
     const attachBtn = $('attachBrowserFolderBtn');
     if (attachBtn) {
@@ -1421,11 +1750,202 @@
 
   $('configBtn').addEventListener('click', renderConfigModal);
 
+  // ── Smart Auto-Rename Suggestion ──────────────────────────────────────────
+  function suggestCleanName(rawName, mime) {
+    const { base, ext } = splitExt(rawName || 'file');
+    const cleanExt = ext || (String(mime || '').includes('pdf') ? '.pdf' : '');
+    let s = base.trim();
+    // WhatsApp Image 2026-12-31 at 14.20.11
+    let m = s.match(/WhatsApp\s+(Image|Video|Audio|Document)\s+(\d{4}-\d{2}-\d{2})\s+at\s+(\d{2})[.:](\d{2})/i);
+    if (m) return `WA_${m[1]}_${m[2]}_${m[3]}-${m[4]}${cleanExt}`;
+    // IMG_20261231_183422 / VID_20261231_183422 / PXL_...
+    m = s.match(/^(IMG|VID|PXL|DSC|SCAN|Screenshot)[_-]?(\d{4})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})/i);
+    if (m) {
+      const label = /^IMG|DSC|PXL/i.test(m[1]) ? 'Photo' : (/^VID/i.test(m[1]) ? 'Video' : (/^SCAN/i.test(m[1]) ? 'Scan' : 'Screenshot'));
+      return `${label}_${m[2]}-${m[3]}-${m[4]}_${m[5]}-${m[6]}${cleanExt}`;
+    }
+    // Strip trailing " (1)", " - Copy", double spaces/underscores
+    s = s.replace(/\s*\(\d+\)\s*$/g, '').replace(/\s*-\s*copy(\s*\d+)?$/i, '').replace(/[_\s]{2,}/g, '_').replace(/^[_-]+|[_-]+$/g, '');
+    if (!s || /^\d{6,}$/.test(s)) {
+      const d = new Date().toISOString().slice(0, 10);
+      const kind = String(mime || '').startsWith('image/') ? 'Photo' : (String(mime || '').includes('pdf') ? 'Document' : 'File');
+      return `${kind}_${d}${cleanExt}`;
+    }
+    return s + cleanExt;
+  }
+
+  // ── Built-in Scan Document to Multi-Page PDF (Pure JS, Zero Deps) ─────────
+  async function imageToEnhancedJpeg(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = url;
+      });
+      const maxSide = 1600;
+      let w = img.naturalWidth || img.width;
+      let h = img.naturalHeight || img.height;
+      if (Math.max(w, h) > maxSide) {
+        const scale = maxSide / Math.max(w, h);
+        w = Math.round(w * scale);
+        h = Math.round(h * scale);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      // Light document contrast & brightness boost
+      ctx.filter = 'contrast(1.18) brightness(1.06)';
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+      const bin = atob(dataUrl.split(',')[1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return { bytes, w, h };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  function buildPdfFromJpegs(pages) {
+    // Minimal valid PDF 1.4 writer embedding JPEG streams directly (DCTDecode)
+    const enc = new TextEncoder();
+    const parts = [];
+    const offsets = [0];
+    let pos = 0;
+    const push = (chunk) => {
+      const buf = typeof chunk === 'string' ? enc.encode(chunk) : chunk;
+      parts.push(buf);
+      pos += buf.length;
+    };
+    push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+
+    const totalPages = pages.length;
+    // Object numbering: 1=Catalog, 2=Pages, then per page: (3+i*3)=Page, (4+i*3)=Content, (5+i*3)=Image
+    const kids = pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ');
+    const addObj = (id, bodyBuilder) => {
+      offsets[id] = pos;
+      push(`${id} 0 obj\n`);
+      bodyBuilder();
+      push('\nendobj\n');
+    };
+
+    addObj(1, () => push('<< /Type /Catalog /Pages 2 0 R >>'));
+    addObj(2, () => push(`<< /Type /Pages /Kids [${kids}] /Count ${totalPages} >>`));
+
+    pages.forEach((p, i) => {
+      const pageId = 3 + i * 3;
+      const contentId = 4 + i * 3;
+      const imgId = 5 + i * 3;
+      // Fit onto A4 portrait (595 x 842 pt) or landscape if wider
+      const landscape = p.w > p.h;
+      const pw = landscape ? 842 : 595;
+      const ph = landscape ? 595 : 842;
+      const margin = 16;
+      const scale = Math.min((pw - margin * 2) / p.w, (ph - margin * 2) / p.h);
+      const dw = p.w * scale;
+      const dh = p.h * scale;
+      const dx = (pw - dw) / 2;
+      const dy = (ph - dh) / 2;
+      const stream = `q ${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${dx.toFixed(2)} ${dy.toFixed(2)} cm /Im0 Do Q\n`;
+
+      addObj(pageId, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>`));
+      addObj(contentId, () => push(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`));
+      addObj(imgId, () => {
+        push(`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.bytes.length} >>\nstream\n`);
+        push(p.bytes);
+        push('\nendstream');
+      });
+    });
+
+    const xrefPos = pos;
+    const totalObjs = 3 + totalPages * 3;
+    push(`xref\n0 ${totalObjs}\n0000000000 65535 f \n`);
+    for (let id = 1; id < totalObjs; id++) {
+      push(String(offsets[id] || 0).padStart(10, '0') + ' 00000 n \n');
+    }
+    push(`trailer\n<< /Size ${totalObjs} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+
+  if ($('scanPdfInput')) {
+    $('scanPdfInput').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (!files.length) return;
+      toast(`🧾 Building PDF from ${files.length} page(s)...`);
+      try {
+        const pages = [];
+        for (const f of files) pages.push(await imageToEnhancedJpeg(f));
+        const pdfBlob = buildPdfFromJpegs(pages);
+        const stamp = new Date().toISOString().slice(0, 16).replace('T', '_').replace(':', '-');
+        const pdfFile = new File([pdfBlob], `Scan_${stamp}.pdf`, { type: 'application/pdf' });
+        await openUploadDialog([pdfFile]);
+      } catch (err) {
+        toast('Scan PDF failed: ' + err.message);
+      }
+    });
+  }
+
+  // ── Optional Local PIN App Lock ───────────────────────────────────────────
+  const PIN_HASH_KEY = 'mpc_app_pin_hash';
+  const hasAppPin = () => !!localStorage.getItem(PIN_HASH_KEY);
+
+  async function sha256Hex(str) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(str)));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function setAppPin(pin) {
+    const h = await sha256Hex('mpc-pin:' + pin);
+    localStorage.setItem(PIN_HASH_KEY, h);
+    updateLockBtn();
+  }
+
+  function updateLockBtn() {
+    const btn = $('lockAppBtn');
+    if (btn) btn.classList.toggle('hidden', !hasAppPin());
+  }
+
+  function lockApp() {
+    if (!hasAppPin()) return;
+    $('pinLockOverlay').classList.remove('hidden');
+    $('pinUnlockErr').classList.add('hidden');
+    $('pinUnlockInput').value = '';
+    setTimeout(() => $('pinUnlockInput').focus(), 50);
+  }
+
+  if ($('lockAppBtn')) $('lockAppBtn').addEventListener('click', lockApp);
+  if ($('pinUnlockForm')) {
+    $('pinUnlockForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const typed = $('pinUnlockInput').value.trim();
+      const h = await sha256Hex('mpc-pin:' + typed);
+      if (h === localStorage.getItem(PIN_HASH_KEY)) {
+        $('pinLockOverlay').classList.add('hidden');
+        $('pinUnlockErr').classList.add('hidden');
+        $('pinUnlockInput').value = '';
+      } else {
+        $('pinUnlockErr').classList.remove('hidden');
+        $('pinUnlockInput').value = '';
+      }
+    });
+  }
+  updateLockBtn();
+  if (hasAppPin()) lockApp();
+
   // Boot
   checkSession().then(() => {
-    if (state.user && pendingLaunchFiles.length) {
-      const batch = pendingLaunchFiles.splice(0, pendingLaunchFiles.length);
-      openUploadDialog(batch);
+    if (state.user) {
+      runAutoFolderSync();
+      if (pendingLaunchFiles.length) {
+        const batch = pendingLaunchFiles.splice(0, pendingLaunchFiles.length);
+        openUploadDialog(batch);
+      }
     }
   });
 })();

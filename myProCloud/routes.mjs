@@ -20,7 +20,8 @@ import {
   insertUser, updateUser, deleteUser,
   createSession, getSession, deleteSession, deleteUserSessions,
   getItem, listItemsByParent, listAllUserItems, searchUserItems,
-  upsertItem, setItemCloudOnly, setItemHasThumb, markItemTrashed,
+  upsertItem, setItemCloudOnly, setItemHasThumb, setItemPinned,
+  markItemTrashed, markItemUntrashed, listTrashedItems, findDuplicateItem, deleteItemRow,
   recomputeUserStats, enforceKeepLocalLimit, getUserStorageBreakdown,
   logSync, listSyncLog, UPLOAD_TMP_DIR
 } from './db.mjs';
@@ -162,6 +163,7 @@ function publicItem(user, it) {
     md5: it.md5,
     modified_time: it.modified_time,
     cloud_only: !!it.cloud_only,
+    pinned: !!it.pinned,
     has_thumb: !!it.has_thumb,
     download_url: `/myprocloud/api/files/${it.gdrive_file_id}/download?u=${user.id}&sig=${sigFile}`,
     preview_url: `/myprocloud/api/files/${it.gdrive_file_id}/download?u=${user.id}&sig=${sigFile}&inline=1`,
@@ -738,7 +740,62 @@ export function registerMyProCloudRoutes(app, multer) {
     }
   });
 
-  // Delete (moves to Google Drive Trash by default for safety)
+  // List trashed items (Recycle Bin)
+  fileRouter.get('/trash', userAuth, (req, res) => {
+    const user = req.mpcUser;
+    const items = listTrashedItems(user.id).map((it) => publicItem(user, it));
+    res.json({ ok: true, items });
+  });
+
+  // Check if a file already exists in the user's cloud (duplicate detector)
+  fileRouter.post('/check-duplicate', userAuth, express.json({ limit: '16kb' }), (req, res) => {
+    const user = req.mpcUser;
+    const md5 = String((req.body && req.body.md5) || '').trim().toLowerCase();
+    const name = String((req.body && req.body.name) || '').trim();
+    const size = Number((req.body && req.body.size) || 0);
+    const dup = findDuplicateItem(user.id, { md5, name, size });
+    res.json({ ok: true, duplicate: dup ? publicItem(user, dup) : null });
+  });
+
+  // Pin / Unpin offline favorite (pinned files are never turned Cloud Only by Keep-Last-N)
+  fileRouter.post('/:fileId/pin', userAuth, express.json({ limit: '8kb' }), (req, res) => {
+    const user = req.mpcUser;
+    const fileId = String(req.params.fileId || '').trim();
+    const existing = getItem(user.id, fileId);
+    if (!existing) return res.status(404).json({ ok: false, error: 'File not found' });
+    const nextPinned = (req.body && req.body.pinned !== undefined) ? !!req.body.pinned : !existing.pinned;
+    const row = setItemPinned(user.id, fileId, nextPinned);
+    logSync(user.id, nextPinned ? 'item.pin' : 'item.unpin', row.rel_path, req.mpcSource);
+    res.json({ ok: true, item: publicItem(user, row) });
+  });
+
+  // Restore a file from Google Drive Trash (Recycle Bin undo)
+  fileRouter.post('/:fileId/untrash', userAuth, async (req, res) => {
+    try {
+      const user = req.mpcUser;
+      const fileId = String(req.params.fileId || '').trim();
+      const account = requireDriveAccount(user.drive_id);
+      const inside = await assertInsideUserRoot(account, fileId, user.gdrive_folder_id);
+      if (!inside) return res.status(403).json({ ok: false, error: 'File is outside your myProCloud' });
+
+      const { driveFor } = await import('../gdriveService/drive.mjs');
+      const drive = driveFor(account);
+      await drive.files.update({
+        fileId,
+        requestBody: { trashed: false },
+        supportsAllDrives: true
+      }, { timeout: 30000 });
+
+      const row = markItemUntrashed(user.id, fileId);
+      recomputeUserStats(user.id);
+      logSync(user.id, 'item.untrash', row ? row.rel_path : fileId, req.mpcSource);
+      res.json({ ok: true, item: row ? publicItem(user, row) : null });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  // Delete (moves to Google Drive Trash by default; ?permanent=1 deletes forever)
   fileRouter.delete('/:fileId', userAuth, async (req, res) => {
     try {
       const user = req.mpcUser;
@@ -750,10 +807,11 @@ export function registerMyProCloudRoutes(app, multer) {
 
       const existing = getItem(user.id, fileId);
       await removeRemoteItem(account, fileId, permanent);
-      markItemTrashed(user.id, fileId);
+      if (permanent) deleteItemRow(user.id, fileId);
+      else markItemTrashed(user.id, fileId);
       recomputeUserStats(user.id);
-      logSync(user.id, 'item.delete', existing ? existing.rel_path : fileId, req.mpcSource);
-      res.json({ ok: true, removed: true });
+      logSync(user.id, permanent ? 'item.delete_forever' : 'item.delete', existing ? existing.rel_path : fileId, req.mpcSource);
+      res.json({ ok: true, removed: true, permanent });
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message });
     }
