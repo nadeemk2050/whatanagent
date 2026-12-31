@@ -594,7 +594,7 @@ export function registerMyProCloudRoutes(app, multer) {
         if (parts.length > 1) {
           fileName = safeName(parts.pop());
           relDir = parts.join('/');
-          targetParentId = await ensureNestedPath(account, user.gdrive_folder_id, relDir);
+          targetParentId = await ensureNestedPath(account, user.gdrive_folder_id, relDir, user.id);
         } else if (parts.length === 1) {
           fileName = safeName(parts[0]);
           targetParentId = user.gdrive_folder_id;

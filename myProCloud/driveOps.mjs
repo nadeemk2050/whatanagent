@@ -15,7 +15,7 @@ import path from 'path';
 import { createRequire } from 'module';
 import { driveFor, ensureFolder } from '../gdriveService/drive.mjs';
 import { getAccount, listAccounts } from '../gdriveService/db.mjs';
-import { THUMB_DIR, reconcileUserItems } from './db.mjs';
+import { THUMB_DIR, reconcileUserItems, upsertItem } from './db.mjs';
 
 const require = createRequire(import.meta.url);
 let sharpLib = null;
@@ -118,15 +118,32 @@ export async function rescanUserFolder(user) {
 }
 
 /** Find or create a nested relative path (e.g. "Photos/2026/Trip") inside userRootId. */
-export async function ensureNestedPath(account, userRootId, relDir) {
+export async function ensureNestedPath(account, userRootId, relDir, userId = null) {
   const parts = String(relDir || '')
     .replace(/\\/g, '/')
     .split('/')
     .map((p) => p.trim())
     .filter((p) => p && p !== '.' && p !== '..');
   let cur = userRootId;
+  let accPath = '';
   for (const seg of parts) {
-    cur = await ensureFolder(account, seg, cur);
+    const parentId = cur;
+    const nextId = await ensureFolder(account, seg, parentId);
+    accPath = accPath ? `${accPath}/${seg}` : seg;
+    if (userId) {
+      upsertItem({
+        user_id: userId,
+        gdrive_file_id: nextId,
+        parent_gdrive_id: parentId,
+        name: seg,
+        rel_path: accPath,
+        is_folder: 1,
+        mime: FOLDER_MIME,
+        size: 0,
+        modified_time: new Date().toISOString()
+      });
+    }
+    cur = nextId;
   }
   return cur;
 }
