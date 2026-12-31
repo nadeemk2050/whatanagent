@@ -153,13 +153,37 @@
     });
   }
 
+  // ── Theme Toggle (Dark ↔ Light Beige Golden "Roshan") ─────────────────────
+  function applyTheme(theme) {
+    const isRoshan = theme === 'roshan';
+    if (isRoshan) document.documentElement.setAttribute('data-theme', 'roshan');
+    else document.documentElement.removeAttribute('data-theme');
+    const meta = document.getElementById('themeColorMeta');
+    if (meta) meta.setAttribute('content', isRoshan ? '#f6efe0' : '#0b1120');
+    const btn = $('themeToggleBtn');
+    if (btn) {
+      btn.textContent = isRoshan ? '🌙' : '☀️';
+      btn.title = isRoshan ? 'Switch to Dark view' : 'Switch to Light Beige Golden (Roshan) view';
+    }
+    try { localStorage.setItem('mpc_theme', isRoshan ? 'roshan' : 'dark'); } catch (e) {}
+  }
+  applyTheme((() => { try { return localStorage.getItem('mpc_theme') || 'dark'; } catch (e) { return 'dark'; } })());
+  if ($('themeToggleBtn')) {
+    $('themeToggleBtn').addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme') === 'roshan' ? 'roshan' : 'dark';
+      const next = cur === 'roshan' ? 'dark' : 'roshan';
+      applyTheme(next);
+      toast(next === 'roshan' ? '☀️ Roshan (Light Beige Golden) view ON' : '🌙 Dark view ON');
+    });
+  }
+
   // ── Auth ──────────────────────────────────────────────────────────────────
   function renderAuthChrome() {
     const signedIn = !!state.user;
     $('loginCard').classList.toggle('hidden', signedIn);
     $('explorerCard').classList.toggle('hidden', !signedIn);
     $('topExplorerTools').classList.toggle('hidden', !signedIn);
-    $('breadcrumbs').classList.toggle('hidden', !signedIn);
+    $('pathBar').classList.toggle('hidden', !signedIn);
     $('userPill').classList.toggle('hidden', !signedIn);
     $('logoutBtn').classList.toggle('hidden', !signedIn);
     if (signedIn) {
@@ -252,14 +276,44 @@
 
   function renderBreadcrumbs() {
     const el = $('breadcrumbs');
+    const backBtn = $('pathBackBtn');
+    const metaEl = $('pathMeta');
+
     if (state.search) {
-      el.innerHTML = `<span class="crumb" data-id="${esc(state.user.gdrive_folder_id)}">🏠 Root</span> <span>›</span> <span class="crumb current">Search: "${esc(state.search)}"</span>`;
+      el.innerHTML = `<span class="crumb" data-id="${esc(state.user.gdrive_folder_id)}">🏠 Root</span> <span class="sep">›</span> <span class="crumb current">Search: "${esc(state.search)}"</span>`;
+      if (backBtn) {
+        backBtn.classList.remove('hidden');
+        backBtn.onclick = () => {
+          state.search = '';
+          $('searchInput').value = '';
+          loadFiles(state.user.gdrive_folder_id);
+        };
+      }
     } else {
-      el.innerHTML = state.breadcrumbs.map((c, idx) => {
-        const last = idx === state.breadcrumbs.length - 1;
-        return `<span class="crumb${last ? ' current' : ''}" data-id="${esc(c.id)}">${idx === 0 ? '🏠 ' : ''}${esc(c.name)}</span>`;
-      }).join(' <span>›</span> ');
+      const crumbs = state.breadcrumbs || [];
+      el.innerHTML = crumbs.map((c, idx) => {
+        const last = idx === crumbs.length - 1;
+        return `<span class="crumb${last ? ' current' : ''}" data-id="${esc(c.id)}" title="${last ? 'Current folder' : 'Jump to ' + esc(c.name)}">${idx === 0 ? '🏠 ' : ''}${esc(c.name)}</span>`;
+      }).join(' <span class="sep">›</span> ');
+
+      if (backBtn) {
+        if (crumbs.length > 1) {
+          const parent = crumbs[crumbs.length - 2];
+          backBtn.classList.remove('hidden');
+          backBtn.title = `Go back to ${parent.name}`;
+          backBtn.onclick = () => loadFiles(parent.id);
+        } else {
+          backBtn.classList.add('hidden');
+          backBtn.onclick = null;
+        }
+      }
     }
+
+    if (metaEl) {
+      const n = state.items.length;
+      metaEl.textContent = n === 1 ? '1 item' : `${n} items`;
+    }
+
     el.querySelectorAll('.crumb:not(.current)').forEach((c) => {
       c.addEventListener('click', () => {
         state.search = '';
@@ -271,6 +325,11 @@
 
   function renderItems() {
     const wrap = $('itemsContainer');
+    const metaEl = $('pathMeta');
+    if (metaEl) {
+      const n = state.items.length;
+      metaEl.textContent = n === 1 ? '1 item' : `${n} items`;
+    }
     const vb = $('viewToggleBtn');
     vb.textContent = state.view === 'grid' ? '☰' : '⊞';
     vb.title = state.view === 'grid' ? 'Switch to List View' : 'Switch to Grid View';
@@ -523,7 +582,7 @@
         Connect your <b>Desktop/myProCloud</b> folder directly to your private Google Drive folder.
         Anything added, edited, or deleted syncs both ways. Files marked <b>Cloud Only</b> are deleted from your desktop after upload and replaced with a tiny thumbnail preview!
       </p>
-      <div class="card" style="background:#0a1020;margin-bottom:12px;">
+      <div class="card" style="background:var(--surface);margin-bottom:12px;">
         <h4 style="margin:0 0 6px;">Option 1: Background Desktop Sync App (Recommended)</h4>
         <p style="font-size:12px;color:var(--muted);margin:0 0 10px;">
           Download both files into one folder and run <code>start-myprocloud-sync.bat</code> (Windows) or
@@ -538,7 +597,7 @@
           python myprocloud_sync.py --restore "Photos/big.mp4" &nbsp;&nbsp;&nbsp;# Restore full file back
         </div>
       </div>
-      <div class="card" style="background:#0a1020;">
+      <div class="card" style="background:var(--surface);">
         <h4 style="margin:0 0 6px;">Option 2: Quick Browser Folder Link (Chrome / Edge)</h4>
         <p style="font-size:12px;color:var(--muted);margin:0 0 10px;">
           ${canFsApi ? 'Pick your Desktop/myProCloud folder to sync right from this tab (no script needed).' : 'Your browser does not support File System Access API. Use Option 1 above (works everywhere).'}
@@ -696,7 +755,7 @@
           <input id="keepLocalInput" class="input" type="number" min="0" max="50000" step="10" value="${currentKeep}" />
         </div>
 
-        <div class="card" style="background:#0a1020;margin-top:14px;padding:12px;">
+        <div class="card" style="background:var(--surface);margin-top:14px;padding:12px;">
           <div style="font-size:13px;font-weight:600;margin-bottom:4px;">📲 Saving Android Downloads directly to myProCloud</div>
           <p style="font-size:12px;color:var(--muted);margin:0;">
             After installing this app on Android, <b>myProCloud</b> appears in Android's <b>Share menu</b>!
@@ -924,7 +983,7 @@
         Attach folders on your device so any file you <b>add, edit, or delete (CRUD)</b> inside them automatically syncs straight to your Google Drive cloud.
       </p>
 
-      <div class="card" style="background:#0a1020;padding:12px;margin-bottom:12px;">
+      <div class="card" style="background:var(--surface);padding:12px;margin-bottom:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
           <b style="font-size:13px;">Live Attached Folders (This Browser)</b>
           ${canFsApi ? `<button id="attachBrowserFolderBtn" class="btn green sm">＋ Attach Device Folder</button>` : `<span class="pill amber">Use Desktop Chrome/Edge</span>`}
@@ -932,7 +991,7 @@
         ${bRows}
       </div>
 
-      <div class="card" style="background:#0a1020;padding:12px;">
+      <div class="card" style="background:var(--surface);padding:12px;">
         <b style="font-size:13px;">Background Desktop Agent Paths (24/7 Sync)</b>
         <p style="font-size:11px;color:var(--muted);margin:4px 0 8px;">
           Saved to your account so <code>myprocloud_sync.py</code> watches these folders even when the browser is closed.

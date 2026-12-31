@@ -3,19 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b1120" />
+  <meta name="theme-color" content="#0b1120" id="themeColorMeta" />
   <title>myProCloud</title>
   <link rel="manifest" href="/myprocloud/manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="/myprocloud/static/icon.svg" />
-  <link rel="apple-touch-icon" href="/myprocloud/static/icon.svg" />
+  <link rel="icon" type="image/png" href="/myprocloud/static/icon-64.png" />
+  <link rel="apple-touch-icon" href="/myprocloud/static/icon-192.png" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('mpc_theme') || 'dark';
+        if (t === 'roshan') {
+          document.documentElement.setAttribute('data-theme', 'roshan');
+          var m = document.getElementById('themeColorMeta');
+          if (m) m.setAttribute('content', '#f6efe0');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="/myprocloud/static/style.css" />
 </head>
 <body>
   <header class="topbar topbar-compact">
     <div class="brand">
-      <div class="logo" title="myProCloud">🗂️</div>
+      <div class="logo" title="myProCloud"><img src="/myprocloud/static/icon-64.png" alt="myProCloud" /></div>
       <h1>myProCloud</h1>
-      <div id="breadcrumbs" class="top-breadcrumbs hidden"></div>
     </div>
 
     <div id="topExplorerTools" class="top-tools hidden">
@@ -56,15 +67,16 @@
     </div>
 
     <div class="top-actions" style="gap:5px;">
+      <button id="themeToggleBtn" class="icon-btn" title="Switch to Light Beige Golden (Roshan) view" aria-label="Toggle theme">☀️</button>
       <button id="installPwaBtn" class="btn sm green" title="Install myProCloud App" aria-label="Install App" style="padding:5px 10px;font-size:12px;">📲 Install</button>
       <span id="userPill" class="pill green hidden" style="padding:3px 9px;font-size:11px;"></span>
       <button id="logoutBtn" class="icon-btn danger hidden" title="Sign out" aria-label="Sign out">⎋</button>
     </div>
   </header>
 
-  <main class="container" style="padding-top:12px;">
+  <main class="container full-bleed">
     <!-- Sign in card -->
-    <div id="loginCard" class="card login-wrap">
+    <div id="loginCard" class="card login-wrap" style="margin:48px auto;padding:24px;">
       <h2 style="margin-top:0;">Sign in to myProCloud</h2>
       <p style="font-size:13px;color:var(--muted);margin-top:4px;">
         Enter your username and password to access your private cloud folder.
@@ -83,11 +95,22 @@
       </form>
     </div>
 
-    <!-- File Explorer -->
-    <div id="explorerCard" class="card hidden" style="padding:12px;">
-      <div id="uploadStatus" class="pill blue hidden" style="margin-bottom:10px;"></div>
-      <div id="dropzone" class="dropzone">
-        <div id="itemsContainer"></div>
+    <!-- Full-Bleed File Explorer -->
+    <div id="explorerCard" class="explorer-bleed hidden">
+      <!-- Prominent Folder Path & Back Bar -->
+      <div id="pathBar" class="path-bar hidden">
+        <div class="path-left">
+          <button id="pathBackBtn" class="path-back-btn hidden" title="Go back to parent folder">← Back</button>
+          <div id="breadcrumbs" class="path-crumbs"></div>
+        </div>
+        <div id="pathMeta" class="path-meta"></div>
+      </div>
+
+      <div class="explorer-body">
+        <div id="uploadStatus" class="pill blue hidden" style="margin-bottom:10px;"></div>
+        <div id="dropzone" class="dropzone">
+          <div id="itemsContainer"></div>
+        </div>
       </div>
     </div>
   </main>

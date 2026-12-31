@@ -1,11 +1,13 @@
-const CACHE = 'myprocloud-shell-v5';
+const CACHE = 'myprocloud-shell-v7';
 const SHARE_CACHE = 'myprocloud-shared-inbox-v1';
 const OFFLINE_CACHE = 'myprocloud-offline-v1';
 const SHELL = [
   '/myprocloud',
   '/myprocloud/static/style.css',
   '/myprocloud/static/app.js',
-  '/myprocloud/static/icon.svg',
+  '/myprocloud/static/icon-64.png',
+  '/myprocloud/static/icon-192.png',
+  '/myprocloud/static/icon-512.png',
   '/myprocloud/manifest.webmanifest'
 ];
 
