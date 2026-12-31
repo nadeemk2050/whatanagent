@@ -1,4 +1,4 @@
-const CACHE = 'myprocloud-shell-v11';
+const CACHE = 'myprocloud-shell-v12';
 const SHARE_CACHE = 'myprocloud-shared-inbox-v1';
 const OFFLINE_CACHE = 'myprocloud-offline-v1';
 const SHELL = [
@@ -27,6 +27,18 @@ self.addEventListener('activate', (e) => {
     )
   );
   self.clients.claim();
+});
+
+// Logout wipe: clears all private offline files, thumbnails, and share inbox caches.
+self.addEventListener('message', (e) => {
+  if (e.data && e.data.type === 'CLEAR_USER_CACHES') {
+    e.waitUntil(
+      Promise.all([
+        caches.delete(OFFLINE_CACHE),
+        caches.delete(SHARE_CACHE)
+      ]).catch(() => {})
+    );
+  }
 });
 
 self.addEventListener('fetch', (e) => {
@@ -58,10 +70,14 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Serve cached offline files/thumbnails if available when offline
+  // Never serve private API files from shared CACHE.
+  // Only check OFFLINE_CACHE on network failure, and require owner-bound query string (u + exp + sig).
   if (url.pathname.startsWith('/myprocloud/api/files/') && (url.pathname.endsWith('/thumb') || url.pathname.endsWith('/download'))) {
     e.respondWith(
       fetch(e.request).catch(async () => {
+        if (!url.searchParams.get('u') || !url.searchParams.get('sig') || !url.searchParams.get('exp')) {
+          return new Response('Unauthorized', { status: 401 });
+        }
         const hit = await caches.open(OFFLINE_CACHE).then((c) => c.match(e.request.url));
         return hit || new Response('Offline', { status: 503 });
       })
@@ -69,14 +85,17 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
+  // Never cache any /myprocloud/api/* response in the shared cache
   if (url.pathname.startsWith('/myprocloud/api/')) {
-    return; // Live network for API calls
+    return;
   }
   if (e.request.method !== 'GET') return;
+
+  // Static shell assets only (no query-string user data)
   e.respondWith(
     fetch(e.request)
       .then((resp) => {
-        if (resp && resp.ok && url.pathname.startsWith('/myprocloud')) {
+        if (resp && resp.ok && url.pathname.startsWith('/myprocloud/static/')) {
           const copy = resp.clone();
           caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
         }

@@ -81,6 +81,38 @@
     copyText(STAFF_APP_URL, 'Staff app link copied!');
   });
 
+  function promptAdminLogin(msg = '') {
+    openModal(`
+      <h3>🔐 Boss Admin Sign In</h3>
+      <p style="font-size:12px;color:var(--muted);margin-top:-6px;">
+        Separate Boss Admin role required. Staff logins are rejected server-side.
+      </p>
+      ${msg ? `<div class="pill red" style="width:100%;justify-content:center;margin-bottom:10px;">${esc(msg)}</div>` : ''}
+      <form id="adminLoginForm">
+        <div class="field">
+          <label>Boss Admin Password / Token</label>
+          <input id="adminPwInput" class="input" type="password" placeholder="Enter Boss Admin password" required />
+        </div>
+        <div class="modal-foot">
+          <button type="submit" class="btn primary">Sign In as Boss Admin</button>
+        </div>
+      </form>
+    `);
+    $('adminLoginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/myprocloud/api/admin/login', {
+          method: 'POST',
+          json: { password: $('adminPwInput').value }
+        });
+        closeModal();
+        await loadAdmin();
+      } catch (err) {
+        promptAdminLogin(err.message);
+      }
+    });
+  }
+
   // ── Load & Render Admin Data ──────────────────────────────────────────────
   async function loadAdmin() {
     try {
@@ -92,7 +124,11 @@
       state.users = usersRes.users || [];
       renderAdmin();
     } catch (err) {
-      toast('Error loading admin data: ' + err.message);
+      if (/auth|admin|401|403|role/i.test(err.message)) {
+        promptAdminLogin(err.message);
+      } else {
+        toast('Error loading admin data: ' + err.message);
+      }
     }
   }
 
@@ -123,8 +159,10 @@
       <td><button class="btn sm" data-keep="${u.id}" title="Click to change how many newest files stay on device">${u.auto_cloud_only ? '0 (All Cloud)' : `Last ${u.keep_local_count ?? 100}`}</button></td>
       <td>${fmtTime(u.last_sync_at)}</td>
       <td><span class="pill ${u.status === 'active' ? 'green' : 'amber'}">${esc(u.status)}</span></td>
-      <td style="display:flex;gap:4px;">
+      <td style="display:flex;gap:4px;flex-wrap:wrap;">
         <button class="btn sm green" data-share="${u.id}" title="Copy app link & username for this user">📲 Share</button>
+        <button class="btn sm" data-devices="${u.id}" title="View & revoke sync agent devices">📱 Devices</button>
+        <button class="btn sm" data-audit="${u.id}" title="View security & cross-user audit log">🛡️ Audit</button>
         <button class="btn sm" data-rescan="${u.id}">↻ Scan</button>
         <button class="btn sm" data-pw="${u.id}">🔑 Password</button>
         <button class="btn sm" data-pause="${u.id}">${u.status === 'active' ? 'Pause' : 'Resume'}</button>
@@ -138,6 +176,71 @@
         if (!u) return;
         const msg = `myProCloud App Link: ${STAFF_APP_URL}\nUsername: ${u.username}\n\nOpen the link in Chrome/Edge (desktop) or Safari/Chrome (mobile) and tap Install App.`;
         copyText(msg, `Copied invite for @${u.username}`);
+      });
+    });
+
+    tb.querySelectorAll('[data-devices]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const u = state.users.find((x) => String(x.id) === b.dataset.devices);
+        if (!u) return;
+        const renderDevices = async () => {
+          try {
+            const res = await api(`/myprocloud/api/admin/users/${u.id}/devices`);
+            const list = res.devices || [];
+            const rows = list.length
+              ? list.map((d) => `<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;">
+                  <div>
+                    <div style="font-weight:700;font-size:13px;">${esc(d.device_label)} <span style="color:var(--muted);font-weight:500;">${esc(d.token_hint)}</span></div>
+                    <div style="font-size:11px;color:var(--muted);">Created ${fmtTime(d.created_at)} · Last used ${fmtTime(d.last_used_at)}</div>
+                  </div>
+                  ${d.revoked_at
+                    ? `<span class="pill red">Revoked</span>`
+                    : `<button class="btn sm danger" data-revoke-tok="${d.id}">Revoke</button>`}
+                </div>`).join('')
+              : `<p style="font-size:12px;color:var(--muted);">No sync agent devices registered yet.</p>`;
+            openModal(`
+              <h3>📱 Sync Devices — @${esc(u.username)}</h3>
+              <p style="font-size:12px;color:var(--muted);margin-top:-6px;">Each device gets its own revocable token scoped ONLY to @${esc(u.username)}.</p>
+              <div style="max-height:320px;overflow:auto;">${rows}</div>
+              <div class="modal-foot">
+                <button class="btn primary" id="devCloseBtn">Close</button>
+              </div>
+            `);
+            $('devCloseBtn').addEventListener('click', closeModal);
+            $('modalRoot').querySelectorAll('[data-revoke-tok]').forEach((rb) => {
+              rb.addEventListener('click', async () => {
+                if (!confirm('Revoke this device sync token immediately?')) return;
+                await api(`/myprocloud/api/admin/users/${u.id}/devices/${rb.dataset.revokeTok}/revoke`, { method: 'POST' });
+                toast('Device token revoked');
+                await renderDevices();
+              });
+            });
+          } catch (err) { toast('Error: ' + err.message); }
+        };
+        await renderDevices();
+      });
+    });
+
+    tb.querySelectorAll('[data-audit]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const u = state.users.find((x) => String(x.id) === b.dataset.audit);
+        if (!u) return;
+        try {
+          const res = await api(`/myprocloud/api/admin/audit?owner_id=${u.id}&limit=80`);
+          const logs = res.logs || [];
+          const rows = logs.length
+            ? logs.map((l) => `<div style="padding:7px 9px;border-bottom:1px solid var(--border);font-size:12px;">
+                <div><b>${esc(l.action)}</b> · <span style="color:var(--muted);">${esc(l.actor_role)} (${esc(l.actor_name)})</span></div>
+                <div style="color:var(--muted);font-size:11px;">${fmtTime(l.at)} · ${esc(l.target_file_id || '—')} · ${esc(l.reason || '')}</div>
+              </div>`).join('')
+            : `<p style="font-size:12px;color:var(--muted);">No audit entries recorded for @${esc(u.username)} yet.</p>`;
+          openModal(`
+            <h3>🛡️ Audit Log — @${esc(u.username)}</h3>
+            <div style="max-height:360px;overflow:auto;">${rows}</div>
+            <div class="modal-foot"><button class="btn primary" id="auditCloseBtn">Close</button></div>
+          `);
+          $('auditCloseBtn').addEventListener('click', closeModal);
+        } catch (err) { toast('Error: ' + err.message); }
       });
     });
 

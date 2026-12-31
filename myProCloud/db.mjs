@@ -1,14 +1,19 @@
 // ============================================================================
-// ☁️ myProCloud — SQLite store (data/myprocloud.db)
+// ☁️ myProCloud — SQLite store (data/myprocloud.db) — STRICT owner_id ISOLATION
 // ============================================================================
-// Completely separate database from gdrive-service.db and the rest of the app.
-// Stores staff user accounts, their isolated Google Drive root folder id,
-// active sessions, a cached file/folder index (including cloud_only flags),
-// and an append-only sync/audit trail.
+// Every user-data table carries `owner_id NOT NULL`. Every user-scoped query
+// (list, search, autocomplete, recent, get, update, delete, retention, sync,
+// trash, counts, duplicate check) enforces `WHERE owner_id = ?` and rejects
+// missing/invalid ownerId before touching SQLite.
+// Separate tables store:
+//   - mpc_sync_tokens    : per-user, per-device, revocable sync tokens
+//   - mpc_admin_sessions : separate Boss Admin role sessions
+//   - mpc_audit_log      : immutable audit log for cross-user & security events
 // ============================================================================
 import fs from 'fs';
 import path from 'path';
 import { createRequire } from 'module';
+import { encryptForUser, decryptForUser } from './crypto.mjs';
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require('node:sqlite');
@@ -36,6 +41,8 @@ CREATE TABLE IF NOT EXISTS mpc_users (
   gdrive_folder_id TEXT NOT NULL DEFAULT '',
   quota_gb         REAL NOT NULL DEFAULT 0,
   auto_cloud_only  INTEGER NOT NULL DEFAULT 0,
+  keep_local_count INTEGER NOT NULL DEFAULT 100,
+  sync_folders_json TEXT NOT NULL DEFAULT '[]',
   status           TEXT NOT NULL DEFAULT 'active',
   sync_token_hash  TEXT NOT NULL DEFAULT '',
   sync_token_hint  TEXT NOT NULL DEFAULT '',
@@ -50,14 +57,35 @@ CREATE TABLE IF NOT EXISTS mpc_users (
 
 CREATE TABLE IF NOT EXISTS mpc_sessions (
   token_hash   TEXT PRIMARY KEY,
+  owner_id     INTEGER NOT NULL,
   user_id      INTEGER NOT NULL REFERENCES mpc_users(id) ON DELETE CASCADE,
   label        TEXT DEFAULT 'web',
   created_at   INTEGER NOT NULL,
   expires_at   INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS mpc_admin_sessions (
+  token_hash   TEXT PRIMARY KEY,
+  actor_name   TEXT NOT NULL DEFAULT 'boss_admin',
+  role         TEXT NOT NULL DEFAULT 'boss_admin',
+  created_at   INTEGER NOT NULL,
+  expires_at   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mpc_sync_tokens (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id     INTEGER NOT NULL REFERENCES mpc_users(id) ON DELETE CASCADE,
+  token_hash   TEXT NOT NULL UNIQUE,
+  token_hint   TEXT NOT NULL DEFAULT '',
+  device_label TEXT NOT NULL DEFAULT 'Desktop Sync',
+  created_at   INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL DEFAULT 0,
+  revoked_at   INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS mpc_items (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id         INTEGER NOT NULL,
   user_id          INTEGER NOT NULL REFERENCES mpc_users(id) ON DELETE CASCADE,
   gdrive_file_id   TEXT NOT NULL,
   parent_gdrive_id TEXT NOT NULL DEFAULT '',
@@ -70,6 +98,7 @@ CREATE TABLE IF NOT EXISTS mpc_items (
   modified_time    TEXT NOT NULL DEFAULT '',
   cloud_only       INTEGER NOT NULL DEFAULT 0,
   has_thumb        INTEGER NOT NULL DEFAULT 0,
+  pinned           INTEGER NOT NULL DEFAULT 0,
   trashed          INTEGER NOT NULL DEFAULT 0,
   updated_at       INTEGER NOT NULL,
   UNIQUE(user_id, gdrive_file_id)
@@ -77,6 +106,7 @@ CREATE TABLE IF NOT EXISTS mpc_items (
 
 CREATE TABLE IF NOT EXISTS mpc_sync_log (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id   INTEGER NOT NULL DEFAULT 0,
   user_id    INTEGER,
   action     TEXT NOT NULL,
   detail     TEXT DEFAULT '',
@@ -84,9 +114,17 @@ CREATE TABLE IF NOT EXISTS mpc_sync_log (
   at         INTEGER NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_mpc_items_user_parent ON mpc_items(user_id, parent_gdrive_id, trashed);
-CREATE INDEX IF NOT EXISTS idx_mpc_items_user_path ON mpc_items(user_id, rel_path);
-CREATE INDEX IF NOT EXISTS idx_mpc_log_user ON mpc_sync_log(user_id, at DESC);
+CREATE TABLE IF NOT EXISTS mpc_audit_log (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id       INTEGER NOT NULL DEFAULT 0,
+  actor_role     TEXT NOT NULL,
+  actor_name     TEXT NOT NULL,
+  target_file_id TEXT NOT NULL DEFAULT '',
+  action         TEXT NOT NULL,
+  reason         TEXT NOT NULL DEFAULT '',
+  ip             TEXT NOT NULL DEFAULT '',
+  at             INTEGER NOT NULL
+);
 `);
 
 function ensureColumn(table, column, definition) {
@@ -95,13 +133,53 @@ function ensureColumn(table, column, definition) {
     db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + definition);
   }
 }
+
+// Migrate legacy DBs smoothly
 ensureColumn('mpc_users', 'keep_local_count', 'INTEGER NOT NULL DEFAULT 100');
 ensureColumn('mpc_users', 'sync_folders_json', "TEXT NOT NULL DEFAULT '[]'");
 ensureColumn('mpc_items', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('mpc_items', 'owner_id', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('mpc_sessions', 'owner_id', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('mpc_sync_log', 'owner_id', 'INTEGER NOT NULL DEFAULT 0');
+
+// Backfill owner_id from user_id for any existing rows
+db.exec('UPDATE mpc_items SET owner_id = user_id WHERE owner_id = 0');
+db.exec('UPDATE mpc_sessions SET owner_id = user_id WHERE owner_id = 0');
+db.exec('UPDATE mpc_sync_log SET owner_id = COALESCE(user_id, 0) WHERE owner_id = 0');
+
+// Indexes partitioned by owner_id
+db.exec(`
+CREATE INDEX IF NOT EXISTS idx_mpc_items_owner_parent ON mpc_items(owner_id, parent_gdrive_id, trashed);
+CREATE INDEX IF NOT EXISTS idx_mpc_items_owner_path ON mpc_items(owner_id, rel_path);
+CREATE INDEX IF NOT EXISTS idx_mpc_items_owner_recent ON mpc_items(owner_id, trashed, modified_time DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mpc_items_owner_file ON mpc_items(owner_id, gdrive_file_id);
+CREATE INDEX IF NOT EXISTS idx_mpc_sessions_owner ON mpc_sessions(owner_id);
+CREATE INDEX IF NOT EXISTS idx_mpc_sync_tokens_owner ON mpc_sync_tokens(owner_id, revoked_at);
+CREATE INDEX IF NOT EXISTS idx_mpc_log_owner ON mpc_sync_log(owner_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_mpc_audit_owner ON mpc_audit_log(owner_id, at DESC);
+`);
+
+// Backfill legacy single sync_token_hash into mpc_sync_tokens once
+const legacyTokens = db.prepare("SELECT id, sync_token_hash, sync_token_hint, created_at FROM mpc_users WHERE sync_token_hash != ''").all();
+for (const lt of legacyTokens) {
+  const exists = db.prepare('SELECT id FROM mpc_sync_tokens WHERE token_hash = ?').get(lt.sync_token_hash);
+  if (!exists) {
+    db.prepare('INSERT OR IGNORE INTO mpc_sync_tokens (owner_id, token_hash, token_hint, device_label, created_at) VALUES (?,?,?,?,?)')
+      .run(lt.id, lt.sync_token_hash, lt.sync_token_hint || '', 'Legacy Sync Agent', lt.created_at || Date.now());
+  }
+}
 
 const now = () => Date.now();
 
-// ── users ───────────────────────────────────────────────────────────────────
+function requireOwnerId(ownerId) {
+  const id = Number(ownerId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error('Strict isolation violation: valid owner_id is required');
+  }
+  return id;
+}
+
+// ── users (Boss Admin only) ─────────────────────────────────────────────────
 export function listUsers() {
   return db.prepare('SELECT * FROM mpc_users ORDER BY id ASC').all();
 }
@@ -118,7 +196,14 @@ export function getUserByUsername(username) {
 
 export function getUserBySyncTokenHash(hash) {
   if (!hash) return null;
-  return db.prepare('SELECT * FROM mpc_users WHERE sync_token_hash = ?').get(String(hash)) || null;
+  const tokRow = db.prepare('SELECT * FROM mpc_sync_tokens WHERE token_hash = ? AND revoked_at = 0').get(String(hash));
+  if (tokRow) {
+    const user = getUser(tokRow.owner_id);
+    if (!user) return null;
+    db.prepare('UPDATE mpc_sync_tokens SET last_used_at = ? WHERE id = ? AND owner_id = ?').run(now(), tokRow.id, tokRow.owner_id);
+    return { user, tokenRow: tokRow };
+  }
+  return null;
 }
 
 export function insertUser(u) {
@@ -141,10 +226,15 @@ export function insertUser(u) {
     String(u.sync_token_hint || ''),
     t, t
   );
-  return getUser(Number(res.lastInsertRowid));
+  const createdId = Number(res.lastInsertRowid);
+  if (u.sync_token_hash) {
+    createSyncToken(createdId, u.sync_token_hash, u.sync_token_hint || '', 'Initial Sync Token');
+  }
+  return getUser(createdId);
 }
 
 export function updateUser(id, patch) {
+  const uid = requireOwnerId(id);
   const allowed = [
     'display_name', 'password_hash', 'drive_id', 'gdrive_folder_id', 'quota_gb',
     'auto_cloud_only', 'keep_local_count', 'sync_folders_json', 'status', 'sync_token_hash', 'sync_token_hint',
@@ -157,25 +247,98 @@ export function updateUser(id, patch) {
     sets.push(`${k} = ?`);
     if (k === 'auto_cloud_only') vals.push(patch[k] ? 1 : 0);
     else if (k === 'keep_local_count') vals.push(Math.max(0, Math.min(Math.round(Number(patch[k]) || 0), 50000)));
+    else if (k === 'sync_folders_json') vals.push(encryptForUser(uid, String(patch[k] || '[]')));
     else vals.push(patch[k]);
   }
-  if (!sets.length) return getUser(id);
+  if (!sets.length) return getUser(uid);
   sets.push('updated_at = ?');
   vals.push(now());
-  vals.push(Number(id));
+  vals.push(uid);
   db.prepare(`UPDATE mpc_users SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
-  return getUser(id);
+  return getUser(uid);
+}
+
+/** Decrypt per-user sync_folders_json (transparently handles legacy plaintext). */
+export function getDecryptedSyncFolders(user) {
+  if (!user || !user.id) return [];
+  try {
+    const raw = decryptForUser(user.id, user.sync_folders_json || '[]');
+    const arr = JSON.parse(raw || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
 }
 
 export function deleteUser(id) {
-  db.prepare('DELETE FROM mpc_users WHERE id = ?').run(Number(id));
+  const uid = requireOwnerId(id);
+  db.prepare('DELETE FROM mpc_users WHERE id = ?').run(uid);
 }
 
-// ── sessions ────────────────────────────────────────────────────────────────
-export function createSession(userId, tokenHash, label = 'web', ttlMs = 30 * 24 * 3600 * 1000) {
+// ── per-device revocable sync tokens ────────────────────────────────────────
+export function createSyncToken(ownerId, tokenHash, tokenHintStr = '', deviceLabel = 'Desktop Sync') {
+  const uid = requireOwnerId(ownerId);
   const t = now();
-  db.prepare('INSERT INTO mpc_sessions (token_hash, user_id, label, created_at, expires_at) VALUES (?,?,?,?,?)')
-    .run(String(tokenHash), Number(userId), String(label || 'web').slice(0, 40), t, t + ttlMs);
+  const res = db.prepare(`INSERT INTO mpc_sync_tokens
+    (owner_id, token_hash, token_hint, device_label, created_at, last_used_at, revoked_at)
+    VALUES (?,?,?,?,?,0,0)`).run(
+    uid,
+    String(tokenHash),
+    String(tokenHintStr || '').slice(0, 12),
+    String(deviceLabel || 'Desktop Sync').trim().slice(0, 60),
+    t
+  );
+  return db.prepare('SELECT id, owner_id, token_hint, device_label, created_at, last_used_at, revoked_at FROM mpc_sync_tokens WHERE owner_id = ? AND id = ?')
+    .get(uid, Number(res.lastInsertRowid)) || null;
+}
+
+export function listSyncTokensForOwner(ownerId) {
+  const uid = requireOwnerId(ownerId);
+  return db.prepare(`SELECT id, owner_id, token_hint, device_label, created_at, last_used_at, revoked_at
+    FROM mpc_sync_tokens WHERE owner_id = ? ORDER BY created_at DESC`).all(uid);
+}
+
+export function revokeSyncToken(ownerId, tokenId) {
+  const uid = requireOwnerId(ownerId);
+  const res = db.prepare('UPDATE mpc_sync_tokens SET revoked_at = ? WHERE owner_id = ? AND id = ? AND revoked_at = 0')
+    .run(now(), uid, Number(tokenId));
+  return res.changes > 0;
+}
+
+export function revokeAllSyncTokens(ownerId) {
+  const uid = requireOwnerId(ownerId);
+  db.prepare('UPDATE mpc_sync_tokens SET revoked_at = ? WHERE owner_id = ? AND revoked_at = 0').run(now(), uid);
+}
+
+// ── Boss Admin sessions (separate role) ─────────────────────────────────────
+export function createAdminSession(tokenHash, actorName = 'boss_admin', ttlMs = 12 * 3600 * 1000) {
+  const t = now();
+  db.prepare('INSERT INTO mpc_admin_sessions (token_hash, actor_name, role, created_at, expires_at) VALUES (?,?,?,?,?)')
+    .run(String(tokenHash), String(actorName || 'boss_admin').slice(0, 60), 'boss_admin', t, t + ttlMs);
+}
+
+export function getAdminSession(tokenHash) {
+  if (!tokenHash) return null;
+  const row = db.prepare("SELECT * FROM mpc_admin_sessions WHERE token_hash = ? AND role = 'boss_admin'").get(String(tokenHash));
+  if (!row) return null;
+  if (row.expires_at < now()) {
+    db.prepare('DELETE FROM mpc_admin_sessions WHERE token_hash = ?').run(String(tokenHash));
+    return null;
+  }
+  return row;
+}
+
+export function deleteAdminSession(tokenHash) {
+  if (!tokenHash) return;
+  db.prepare('DELETE FROM mpc_admin_sessions WHERE token_hash = ?').run(String(tokenHash));
+}
+
+// ── staff sessions ──────────────────────────────────────────────────────────
+export function createSession(ownerId, tokenHash, label = 'web', ttlMs = 30 * 24 * 3600 * 1000) {
+  const uid = requireOwnerId(ownerId);
+  const t = now();
+  db.prepare('INSERT INTO mpc_sessions (token_hash, owner_id, user_id, label, created_at, expires_at) VALUES (?,?,?,?,?,?)')
+    .run(String(tokenHash), uid, uid, String(label || 'web').slice(0, 40), t, t + ttlMs);
 }
 
 export function getSession(tokenHash) {
@@ -183,7 +346,7 @@ export function getSession(tokenHash) {
   const row = db.prepare('SELECT * FROM mpc_sessions WHERE token_hash = ?').get(String(tokenHash));
   if (!row) return null;
   if (row.expires_at < now()) {
-    db.prepare('DELETE FROM mpc_sessions WHERE token_hash = ?').run(String(tokenHash));
+    db.prepare('DELETE FROM mpc_sessions WHERE owner_id = ? AND token_hash = ?').run(Number(row.owner_id), String(tokenHash));
     return null;
   }
   return row;
@@ -194,40 +357,73 @@ export function deleteSession(tokenHash) {
   db.prepare('DELETE FROM mpc_sessions WHERE token_hash = ?').run(String(tokenHash));
 }
 
-export function deleteUserSessions(userId) {
-  db.prepare('DELETE FROM mpc_sessions WHERE user_id = ?').run(Number(userId));
+export function deleteUserSessions(ownerId) {
+  const uid = requireOwnerId(ownerId);
+  db.prepare('DELETE FROM mpc_sessions WHERE owner_id = ?').run(uid);
 }
 
-// ── items index ─────────────────────────────────────────────────────────────
-export function getItem(userId, gdriveFileId) {
-  return db.prepare('SELECT * FROM mpc_items WHERE user_id = ? AND gdrive_file_id = ?')
-    .get(Number(userId), String(gdriveFileId)) || null;
+// ── items index (ALL strictly scoped by WHERE owner_id = ?) ─────────────────
+export function getItem(ownerId, gdriveFileId) {
+  const uid = requireOwnerId(ownerId);
+  return db.prepare('SELECT * FROM mpc_items WHERE owner_id = ? AND gdrive_file_id = ?')
+    .get(uid, String(gdriveFileId)) || null;
 }
 
-export function listItemsByParent(userId, parentGdriveId) {
+export function listItemsByParent(ownerId, parentGdriveId) {
+  const uid = requireOwnerId(ownerId);
   return db.prepare(`SELECT * FROM mpc_items
-    WHERE user_id = ? AND parent_gdrive_id = ? AND trashed = 0
+    WHERE owner_id = ? AND parent_gdrive_id = ? AND trashed = 0
     ORDER BY is_folder DESC, name COLLATE NOCASE ASC`)
-    .all(Number(userId), String(parentGdriveId));
+    .all(uid, String(parentGdriveId));
 }
 
-export function listAllUserItems(userId) {
+export function listAllUserItems(ownerId) {
+  const uid = requireOwnerId(ownerId);
   return db.prepare(`SELECT * FROM mpc_items
-    WHERE user_id = ? AND trashed = 0
+    WHERE owner_id = ? AND trashed = 0
     ORDER BY is_folder DESC, rel_path COLLATE NOCASE ASC`)
-    .all(Number(userId));
+    .all(uid);
 }
 
-export function searchUserItems(userId, query, limit = 100) {
-  const q = '%' + String(query || '').trim().replace(/[%_]/g, '') + '%';
+export function listRecentItems(ownerId, limit = 50) {
+  const uid = requireOwnerId(ownerId);
   return db.prepare(`SELECT * FROM mpc_items
-    WHERE user_id = ? AND trashed = 0 AND (name LIKE ? OR rel_path LIKE ?)
+    WHERE owner_id = ? AND is_folder = 0 AND trashed = 0
+    ORDER BY modified_time DESC, id DESC LIMIT ?`)
+    .all(uid, Math.max(1, Math.min(Number(limit) || 50, 200)));
+}
+
+/** Partitioned search: filters by owner_id BEFORE ranking/LIMIT. */
+export function searchUserItems(ownerId, query, limit = 100) {
+  const uid = requireOwnerId(ownerId);
+  const raw = String(query || '').trim().replace(/[%_]/g, '');
+  if (!raw) return [];
+  const q = '%' + raw + '%';
+  const prefix = raw + '%';
+  return db.prepare(`SELECT * FROM mpc_items
+    WHERE owner_id = ? AND trashed = 0 AND (name LIKE ? OR rel_path LIKE ?)
+    ORDER BY is_folder DESC,
+             CASE WHEN name LIKE ? THEN 0 ELSE 1 END,
+             name COLLATE NOCASE ASC
+    LIMIT ?`)
+    .all(uid, q, q, prefix, Math.max(1, Math.min(Number(limit) || 100, 300)));
+}
+
+/** Partitioned autocomplete: filters by owner_id BEFORE ranking/LIMIT. */
+export function autocompleteUserItems(ownerId, query, limit = 10) {
+  const uid = requireOwnerId(ownerId);
+  const raw = String(query || '').trim().replace(/[%_]/g, '');
+  if (!raw) return [];
+  const q = '%' + raw + '%';
+  return db.prepare(`SELECT gdrive_file_id, name, rel_path, is_folder, mime FROM mpc_items
+    WHERE owner_id = ? AND trashed = 0 AND name LIKE ?
     ORDER BY is_folder DESC, name COLLATE NOCASE ASC LIMIT ?`)
-    .all(Number(userId), q, q, Math.max(1, Math.min(Number(limit) || 100, 300)));
+    .all(uid, q, Math.max(1, Math.min(Number(limit) || 10, 30)));
 }
 
 export function upsertItem(item) {
-  const existing = getItem(item.user_id, item.gdrive_file_id);
+  const uid = requireOwnerId(item.owner_id ?? item.user_id);
+  const existing = getItem(uid, item.gdrive_file_id);
   const t = now();
   if (existing) {
     const cloudOnly = item.cloud_only !== undefined ? (item.cloud_only ? 1 : 0) : existing.cloud_only;
@@ -235,7 +431,7 @@ export function upsertItem(item) {
     db.prepare(`UPDATE mpc_items SET
       parent_gdrive_id = ?, name = ?, rel_path = ?, is_folder = ?, mime = ?,
       size = ?, md5 = ?, modified_time = ?, cloud_only = ?, has_thumb = ?, trashed = ?, updated_at = ?
-      WHERE id = ?`).run(
+      WHERE id = ? AND owner_id = ?`).run(
       String(item.parent_gdrive_id || ''),
       String(item.name || ''),
       String(item.rel_path || ''),
@@ -248,15 +444,17 @@ export function upsertItem(item) {
       hasThumb,
       item.trashed ? 1 : 0,
       t,
-      existing.id
+      existing.id,
+      uid
     );
-    return getItem(item.user_id, item.gdrive_file_id);
+    return getItem(uid, item.gdrive_file_id);
   }
   db.prepare(`INSERT INTO mpc_items
-    (user_id, gdrive_file_id, parent_gdrive_id, name, rel_path, is_folder, mime, size, md5,
+    (owner_id, user_id, gdrive_file_id, parent_gdrive_id, name, rel_path, is_folder, mime, size, md5,
      modified_time, cloud_only, has_thumb, trashed, updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-    Number(item.user_id),
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    uid,
+    uid,
     String(item.gdrive_file_id),
     String(item.parent_gdrive_id || ''),
     String(item.name || ''),
@@ -271,73 +469,82 @@ export function upsertItem(item) {
     item.trashed ? 1 : 0,
     t
   );
-  return getItem(item.user_id, item.gdrive_file_id);
+  return getItem(uid, item.gdrive_file_id);
 }
 
-export function setItemCloudOnly(userId, gdriveFileId, cloudOnly) {
-  db.prepare('UPDATE mpc_items SET cloud_only = ?, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
-    .run(cloudOnly ? 1 : 0, now(), Number(userId), String(gdriveFileId));
-  return getItem(userId, gdriveFileId);
+export function setItemCloudOnly(ownerId, gdriveFileId, cloudOnly) {
+  const uid = requireOwnerId(ownerId);
+  db.prepare('UPDATE mpc_items SET cloud_only = ?, updated_at = ? WHERE owner_id = ? AND gdrive_file_id = ?')
+    .run(cloudOnly ? 1 : 0, now(), uid, String(gdriveFileId));
+  return getItem(uid, gdriveFileId);
 }
 
-export function setItemHasThumb(userId, gdriveFileId, hasThumb) {
-  db.prepare('UPDATE mpc_items SET has_thumb = ?, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
-    .run(hasThumb ? 1 : 0, now(), Number(userId), String(gdriveFileId));
+export function setItemHasThumb(ownerId, gdriveFileId, hasThumb) {
+  const uid = requireOwnerId(ownerId);
+  db.prepare('UPDATE mpc_items SET has_thumb = ?, updated_at = ? WHERE owner_id = ? AND gdrive_file_id = ?')
+    .run(hasThumb ? 1 : 0, now(), uid, String(gdriveFileId));
 }
 
-export function setItemPinned(userId, gdriveFileId, pinned) {
+export function setItemPinned(ownerId, gdriveFileId, pinned) {
+  const uid = requireOwnerId(ownerId);
   if (pinned) {
-    db.prepare('UPDATE mpc_items SET pinned = 1, cloud_only = 0, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
-      .run(now(), Number(userId), String(gdriveFileId));
+    db.prepare('UPDATE mpc_items SET pinned = 1, cloud_only = 0, updated_at = ? WHERE owner_id = ? AND gdrive_file_id = ?')
+      .run(now(), uid, String(gdriveFileId));
   } else {
-    db.prepare('UPDATE mpc_items SET pinned = 0, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
-      .run(now(), Number(userId), String(gdriveFileId));
+    db.prepare('UPDATE mpc_items SET pinned = 0, updated_at = ? WHERE owner_id = ? AND gdrive_file_id = ?')
+      .run(now(), uid, String(gdriveFileId));
   }
-  return getItem(userId, gdriveFileId);
+  return getItem(uid, gdriveFileId);
 }
 
-export function markItemTrashed(userId, gdriveFileId) {
-  db.prepare('UPDATE mpc_items SET trashed = 1, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
-    .run(now(), Number(userId), String(gdriveFileId));
+export function markItemTrashed(ownerId, gdriveFileId) {
+  const uid = requireOwnerId(ownerId);
+  db.prepare('UPDATE mpc_items SET trashed = 1, updated_at = ? WHERE owner_id = ? AND gdrive_file_id = ?')
+    .run(now(), uid, String(gdriveFileId));
 }
 
-export function markItemUntrashed(userId, gdriveFileId) {
-  db.prepare('UPDATE mpc_items SET trashed = 0, updated_at = ? WHERE user_id = ? AND gdrive_file_id = ?')
-    .run(now(), Number(userId), String(gdriveFileId));
-  return getItem(userId, gdriveFileId);
+export function markItemUntrashed(ownerId, gdriveFileId) {
+  const uid = requireOwnerId(ownerId);
+  db.prepare('UPDATE mpc_items SET trashed = 0, updated_at = ? WHERE owner_id = ? AND gdrive_file_id = ?')
+    .run(now(), uid, String(gdriveFileId));
+  return getItem(uid, gdriveFileId);
 }
 
-export function listTrashedItems(userId) {
+export function listTrashedItems(ownerId) {
+  const uid = requireOwnerId(ownerId);
   return db.prepare(`SELECT * FROM mpc_items
-    WHERE user_id = ? AND trashed = 1
-    ORDER BY updated_at DESC LIMIT 200`).all(Number(userId));
+    WHERE owner_id = ? AND trashed = 1
+    ORDER BY updated_at DESC LIMIT 200`).all(uid);
 }
 
-export function findDuplicateItem(userId, { md5 = '', name = '', size = 0 } = {}) {
+export function findDuplicateItem(ownerId, { md5 = '', name = '', size = 0 } = {}) {
+  const uid = requireOwnerId(ownerId);
   if (md5) {
     const byMd5 = db.prepare(`SELECT * FROM mpc_items
-      WHERE user_id = ? AND is_folder = 0 AND trashed = 0 AND md5 = ? LIMIT 1`)
-      .get(Number(userId), String(md5));
+      WHERE owner_id = ? AND is_folder = 0 AND trashed = 0 AND md5 = ? LIMIT 1`)
+      .get(uid, String(md5));
     if (byMd5) return byMd5;
   }
   if (name && Number(size) > 0) {
     const byNS = db.prepare(`SELECT * FROM mpc_items
-      WHERE user_id = ? AND is_folder = 0 AND trashed = 0 AND LOWER(name) = LOWER(?) AND size = ? LIMIT 1`)
-      .get(Number(userId), String(name), Number(size));
+      WHERE owner_id = ? AND is_folder = 0 AND trashed = 0 AND LOWER(name) = LOWER(?) AND size = ? LIMIT 1`)
+      .get(uid, String(name), Number(size));
     if (byNS) return byNS;
   }
   return null;
 }
 
-export function deleteItemRow(userId, gdriveFileId) {
-  db.prepare('DELETE FROM mpc_items WHERE user_id = ? AND gdrive_file_id = ?')
-    .run(Number(userId), String(gdriveFileId));
+export function deleteItemRow(ownerId, gdriveFileId) {
+  const uid = requireOwnerId(ownerId);
+  db.prepare('DELETE FROM mpc_items WHERE owner_id = ? AND gdrive_file_id = ?')
+    .run(uid, String(gdriveFileId));
 }
 
 /** Replace the live index for a user while preserving cloud_only / has_thumb / pinned / trashed flags. */
-export function reconcileUserItems(userId, liveItems) {
-  const existing = db.prepare('SELECT gdrive_file_id, cloud_only, has_thumb, pinned, trashed FROM mpc_items WHERE user_id = ?')
-    .all(Number(userId));
+export function reconcileUserItems(ownerId, liveItems) {
+  const uid = requireOwnerId(ownerId);
+  const existing = db.prepare('SELECT gdrive_file_id, cloud_only, has_thumb, pinned, trashed FROM mpc_items WHERE owner_id = ?')
+    .all(uid);
   const flags = new Map(existing.map((r) => [r.gdrive_file_id, r]));
   const seen = new Set();
 
@@ -346,7 +553,8 @@ export function reconcileUserItems(userId, liveItems) {
     const prev = flags.get(it.gdrive_file_id);
     upsertItem({
       ...it,
-      user_id: userId,
+      owner_id: uid,
+      user_id: uid,
       cloud_only: prev ? prev.cloud_only : (it.cloud_only || 0),
       has_thumb: prev ? prev.has_thumb : (it.has_thumb || 0),
       trashed: 0
@@ -355,45 +563,46 @@ export function reconcileUserItems(userId, liveItems) {
 
   for (const prev of existing) {
     if (!seen.has(prev.gdrive_file_id) && !prev.trashed) {
-      db.prepare('DELETE FROM mpc_items WHERE user_id = ? AND gdrive_file_id = ?')
-        .run(Number(userId), prev.gdrive_file_id);
+      db.prepare('DELETE FROM mpc_items WHERE owner_id = ? AND gdrive_file_id = ?')
+        .run(uid, prev.gdrive_file_id);
     }
   }
 
-  return recomputeUserStats(userId);
+  return recomputeUserStats(uid);
 }
 
-export function recomputeUserStats(userId) {
+export function recomputeUserStats(ownerId) {
+  const uid = requireOwnerId(ownerId);
   const stats = db.prepare(`SELECT
     SUM(CASE WHEN is_folder = 0 THEN 1 ELSE 0 END) AS files_count,
     SUM(CASE WHEN is_folder = 1 THEN 1 ELSE 0 END) AS folders_count,
     COALESCE(SUM(CASE WHEN is_folder = 0 THEN size ELSE 0 END), 0) AS bytes_used
-    FROM mpc_items WHERE user_id = ? AND trashed = 0`).get(Number(userId)) || {};
+    FROM mpc_items WHERE owner_id = ? AND trashed = 0`).get(uid) || {};
   const fc = Number(stats.files_count) || 0;
   const dc = Number(stats.folders_count) || 0;
   const bu = Number(stats.bytes_used) || 0;
-  updateUser(userId, { files_count: fc, folders_count: dc, bytes_used: bu });
+  updateUser(uid, { files_count: fc, folders_count: dc, bytes_used: bu });
   return { files_count: fc, folders_count: dc, bytes_used: bu };
 }
 
 /**
- * Rolling local cache retention:
- * Keep the newest `keepCount` unpinned files (plus ALL pinned files) as Local + Cloud (cloud_only = 0),
- * and mark all older unpinned files as Cloud Only (cloud_only = 1, thumbnail only on device).
- * Folders are never affected.
+ * Rolling local cache retention — strictly scoped to `owner_id`:
+ * Keep the newest `keepCount` unpinned files (plus ALL pinned files) as Local + Cloud,
+ * mark older unpinned files as Cloud Only. Never counts or modifies another user's files.
  */
-export function enforceKeepLocalLimit(userId, keepCount) {
+export function enforceKeepLocalLimit(ownerId, keepCount) {
+  const uid = requireOwnerId(ownerId);
   const limit = Math.max(0, Math.min(Math.round(Number(keepCount) || 0), 50000));
   const files = db.prepare(`SELECT id, cloud_only, pinned FROM mpc_items
-    WHERE user_id = ? AND is_folder = 0 AND trashed = 0
-    ORDER BY modified_time DESC, id DESC`).all(Number(userId));
+    WHERE owner_id = ? AND is_folder = 0 AND trashed = 0
+    ORDER BY modified_time DESC, id DESC`).all(uid);
 
   let kept = 0;
   let unpinnedSeen = 0;
   let dehydrated = 0;
   let changed = 0;
   const t = now();
-  const stmt = db.prepare('UPDATE mpc_items SET cloud_only = ?, updated_at = ? WHERE id = ?');
+  const stmt = db.prepare('UPDATE mpc_items SET cloud_only = ?, updated_at = ? WHERE id = ? AND owner_id = ?');
 
   for (let i = 0; i < files.length; i++) {
     const isPinned = Number(files[i].pinned) === 1;
@@ -408,14 +617,15 @@ export function enforceKeepLocalLimit(userId, keepCount) {
       else kept += 1;
     }
     if (Number(files[i].cloud_only) !== shouldCloudOnly) {
-      stmt.run(shouldCloudOnly, t, files[i].id);
+      stmt.run(shouldCloudOnly, t, files[i].id, uid);
       changed += 1;
     }
   }
   return { total_files: files.length, keep_local_count: limit, kept, dehydrated, changed };
 }
 
-export function getUserStorageBreakdown(userId) {
+export function getUserStorageBreakdown(ownerId) {
+  const uid = requireOwnerId(ownerId);
   const row = db.prepare(`SELECT
     SUM(CASE WHEN is_folder = 0 THEN 1 ELSE 0 END) AS total_files,
     SUM(CASE WHEN is_folder = 0 AND cloud_only = 0 THEN 1 ELSE 0 END) AS local_files,
@@ -423,7 +633,7 @@ export function getUserStorageBreakdown(userId) {
     COALESCE(SUM(CASE WHEN is_folder = 0 AND cloud_only = 0 THEN size ELSE 0 END), 0) AS local_bytes,
     COALESCE(SUM(CASE WHEN is_folder = 0 AND cloud_only = 1 THEN size ELSE 0 END), 0) AS saved_bytes,
     COALESCE(SUM(CASE WHEN is_folder = 0 THEN size ELSE 0 END), 0) AS total_bytes
-    FROM mpc_items WHERE user_id = ? AND trashed = 0`).get(Number(userId)) || {};
+    FROM mpc_items WHERE owner_id = ? AND trashed = 0`).get(uid) || {};
   return {
     total_files: Number(row.total_files) || 0,
     local_files: Number(row.local_files) || 0,
@@ -434,17 +644,55 @@ export function getUserStorageBreakdown(userId) {
   };
 }
 
-// ── sync log ────────────────────────────────────────────────────────────────
-export function logSync(userId, action, detail = '', source = 'web') {
+// ── sync log (scoped by owner_id) ───────────────────────────────────────────
+export function logSync(ownerId, action, detail = '', source = 'web') {
   try {
-    db.prepare('INSERT INTO mpc_sync_log (user_id, action, detail, source, at) VALUES (?,?,?,?,?)')
-      .run(userId ? Number(userId) : null, String(action).slice(0, 60), String(detail || '').slice(0, 500), String(source || 'web').slice(0, 20), now());
+    const uid = Number(ownerId) > 0 ? Number(ownerId) : 0;
+    db.prepare('INSERT INTO mpc_sync_log (owner_id, user_id, action, detail, source, at) VALUES (?,?,?,?,?,?)')
+      .run(uid, uid || null, String(action).slice(0, 60), String(detail || '').slice(0, 500), String(source || 'web').slice(0, 20), now());
   } catch (e) { /* never break request */ }
 }
 
-export function listSyncLog(userId, limit = 60) {
-  return db.prepare('SELECT * FROM mpc_sync_log WHERE user_id = ? ORDER BY at DESC LIMIT ?')
-    .all(Number(userId), Math.max(1, Math.min(Number(limit) || 60, 200)));
+export function listSyncLog(ownerId, limit = 60) {
+  const uid = requireOwnerId(ownerId);
+  return db.prepare('SELECT * FROM mpc_sync_log WHERE owner_id = ? ORDER BY at DESC LIMIT ?')
+    .all(uid, Math.max(1, Math.min(Number(limit) || 60, 200)));
+}
+
+// ── immutable security & cross-user audit log ───────────────────────────────
+export function writeAuditLog({
+  ownerId = 0,
+  actorRole = 'unknown',
+  actorName = 'unknown',
+  targetFileId = '',
+  action = '',
+  reason = '',
+  ip = ''
+} = {}) {
+  try {
+    const oid = Number(ownerId) > 0 ? Number(ownerId) : 0;
+    db.prepare(`INSERT INTO mpc_audit_log
+      (owner_id, actor_role, actor_name, target_file_id, action, reason, ip, at)
+      VALUES (?,?,?,?,?,?,?,?)`).run(
+      oid,
+      String(actorRole || 'unknown').slice(0, 40),
+      String(actorName || 'unknown').slice(0, 80),
+      String(targetFileId || '').slice(0, 120),
+      String(action || '').slice(0, 80),
+      String(reason || '').slice(0, 300),
+      String(ip || '').slice(0, 64),
+      now()
+    );
+  } catch (e) { /* never crash caller */ }
+}
+
+export function listAuditLog({ ownerId = null, limit = 100 } = {}) {
+  const lim = Math.max(1, Math.min(Number(limit) || 100, 500));
+  if (ownerId !== null && ownerId !== undefined && Number(ownerId) > 0) {
+    return db.prepare('SELECT * FROM mpc_audit_log WHERE owner_id = ? ORDER BY at DESC LIMIT ?')
+      .all(Number(ownerId), lim);
+  }
+  return db.prepare('SELECT * FROM mpc_audit_log ORDER BY at DESC LIMIT ?').all(lim);
 }
 
 export default db;
