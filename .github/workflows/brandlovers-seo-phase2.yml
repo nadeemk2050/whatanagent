@@ -1,0 +1,43 @@
+name: Brand Lovers SEO Phase 2
+
+# Aligns conflicting policy pages (/pages/shipping-policy & /pages/return-exchange-policy),
+# creates & publishes missing brand hubs (/collections/k18, /collections/acretin, /collections/celimax),
+# and publishes 4 Pakistan-focused SEO blog articles to /blogs/news.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Write changes live to Shopify (true = apply, false = dry run)'
+        required: false
+        default: 'true'
+
+concurrency:
+  group: brandlovers-seo-phase2
+  cancel-in-progress: false
+
+jobs:
+  phase2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run SEO Phase 2 updater
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          APPLY_FLAG: ${{ github.event.inputs.apply }}
+        run: |
+          if [ "$APPLY_FLAG" = "true" ]; then
+            node scripts/brandlovers-seo-phase2.mjs --apply
+          else
+            node scripts/brandlovers-seo-phase2.mjs
+          fi
