@@ -1,0 +1,41 @@
+name: Brand Lovers URL Redirects
+
+# Creates the 16 exact, verified Class A Shopify URL redirects (no duplicates, no chains).
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Create redirects in Shopify (true = apply, false = dry run)'
+        required: false
+        default: 'true'
+
+concurrency:
+  group: brandlovers-redirects
+  cancel-in-progress: false
+
+jobs:
+  redirects:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run URL redirects script
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          APPLY_FLAG: ${{ github.event.inputs.apply }}
+        run: |
+          if [ "$APPLY_FLAG" = "true" ]; then
+            node scripts/brandlovers-redirects.mjs --apply
+          else
+            node scripts/brandlovers-redirects.mjs
+          fi
