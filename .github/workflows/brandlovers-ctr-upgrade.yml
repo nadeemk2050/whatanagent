@@ -1,0 +1,44 @@
+name: Brand Lovers CTR Upgrade
+
+# Updates ONLY seo.title and seo.description on 14 Page-1 Pakistan products
+# (Maybelline Vinyl Ink 45, Rhode Espresso & Ribbon, Dior Lip Maximizer 004,
+# MAC NC30, Becca 24H, Milani Setting Sprays, and 6 e.l.f. Halo Glow shades).
+# Zero handle, URL, title, price, or status changes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Write SEO meta live to Shopify (true = apply, false = dry run)'
+        required: false
+        default: 'true'
+
+concurrency:
+  group: brandlovers-ctr-upgrade
+  cancel-in-progress: false
+
+jobs:
+  ctr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run CTR upgrade
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          APPLY_FLAG: ${{ github.event.inputs.apply }}
+        run: |
+          if [ "$APPLY_FLAG" = "true" ]; then
+            node scripts/brandlovers-ctr-upgrade.mjs --apply
+          else
+            node scripts/brandlovers-ctr-upgrade.mjs
+          fi
