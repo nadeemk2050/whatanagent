@@ -1,0 +1,42 @@
+name: Brand Lovers Push Schema Live
+
+# Updates snippets/brandlovers-seo-schema.liquid on the LIVE (main) Shopify theme
+# using the BRANDLOVERS_* secrets stored in GitHub Actions.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Push schema live to main theme (true = apply, false = dry run)'
+        required: false
+        default: 'true'
+
+concurrency:
+  group: brandlovers-push-schema-live
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Push schema snippet to live theme
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          APPLY_FLAG: ${{ github.event.inputs.apply }}
+        run: |
+          if [ "$APPLY_FLAG" = "true" ]; then
+            node scripts/brandlovers-push-schema-live.mjs --apply
+          else
+            node scripts/brandlovers-push-schema-live.mjs
+          fi
