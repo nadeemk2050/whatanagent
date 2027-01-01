@@ -41,8 +41,9 @@ async function rest(p, method = 'GET', body) {
 console.log(`Task: ${TASK} | Mode: ${APPLY ? 'APPLY' : 'DRY RUN'}`);
 
 // ── redirects ───────────────────────────────────────────────────────────────
-if (TASK === 'redirects') {
-  const rows = fs.readFileSync(path.join(ROOT, 'docs', 'brandlovers-404-redirects.csv'), 'utf8')
+if (TASK === 'redirects' || TASK === 'redirects-collections') {
+  const file = TASK === 'redirects-collections' ? 'brandlovers-404-collection-redirects.csv' : 'brandlovers-404-redirects.csv';
+  const rows = fs.readFileSync(path.join(ROOT, 'docs', file), 'utf8')
     .split(/\r?\n/).slice(1).filter(Boolean)
     .map((l) => l.split('","').map((s) => s.replace(/^"|"$/g, '')));
   let created = 0, exists = 0, failed = 0;
@@ -55,7 +56,7 @@ if (TASK === 'redirects') {
     else { failed++; console.log(`  [ERR ${r.status}] ${from}: ${JSON.stringify(r.json).slice(0, 150)}`); }
     await sleep(350);
   }
-  console.log(`Redirects: total=${rows.length} created=${created} alreadyExisted=${exists} failed=${failed}`);
+  console.log(`${TASK}: total=${rows.length} created=${created} alreadyExisted=${exists} failed=${failed}`);
 }
 
 // ── draft Rs 0 products with no image ───────────────────────────────────────

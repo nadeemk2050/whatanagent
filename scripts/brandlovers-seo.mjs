@@ -364,6 +364,8 @@ runTask(['phase-a'], 'scripts/brandlovers-phase-a.mjs', ['blog']);
 runTask(['phase-a-apply'], 'scripts/brandlovers-phase-a.mjs', ['redirects'], { APPLY: '1' });
 runTask(['phase-a-apply'], 'scripts/brandlovers-phase-a.mjs', ['draft-zero'], { APPLY: '1' });
 runTask(['phase-a-apply'], 'scripts/brandlovers-phase-a.mjs', ['blog'], { APPLY: '1' });
+runTask(['phase-b-apply'], 'scripts/brandlovers-phase-a.mjs', ['redirects-collections'], { APPLY: '1' });
+runTask(['phase-b-apply'], 'scripts/brandlovers-phase-a.mjs', ['blog'], { APPLY: '1' });
 
 // ── optional repair ─────────────────────────────────────────────────────────
 if (!FIX) {
