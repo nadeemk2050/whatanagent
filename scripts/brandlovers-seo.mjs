@@ -358,6 +358,12 @@ runTask(['h1'], 'scripts/brandlovers-push-theme.mjs', ['--h1']);
 runTask(['header'], 'scripts/brandlovers-push-theme.mjs', ['--header-search']);
 runTask(['images'], 'scripts/brandlovers-fix-images.mjs');
 runTask(['images-apply'], 'scripts/brandlovers-fix-images.mjs', [], { APPLY: '1' });
+runTask(['phase-a'], 'scripts/brandlovers-phase-a.mjs', ['redirects']);
+runTask(['phase-a'], 'scripts/brandlovers-phase-a.mjs', ['draft-zero']);
+runTask(['phase-a'], 'scripts/brandlovers-phase-a.mjs', ['blog']);
+runTask(['phase-a-apply'], 'scripts/brandlovers-phase-a.mjs', ['redirects'], { APPLY: '1' });
+runTask(['phase-a-apply'], 'scripts/brandlovers-phase-a.mjs', ['draft-zero'], { APPLY: '1' });
+runTask(['phase-a-apply'], 'scripts/brandlovers-phase-a.mjs', ['blog'], { APPLY: '1' });
 
 // ── optional repair ─────────────────────────────────────────────────────────
 if (!FIX) {
