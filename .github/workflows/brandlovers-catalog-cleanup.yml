@@ -1,0 +1,42 @@
+name: Brand Lovers Catalog Cleanup
+
+# Safely standardizes split vendor names, fixes title typos/repeats (preserving all URL handles),
+# and moves Rs. 0 / missing-image / duplicate Too Faced listings to DRAFT (reversible).
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Write changes live to Shopify (true = apply, false = dry run)'
+        required: false
+        default: 'true'
+
+concurrency:
+  group: brandlovers-catalog-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run catalog cleanup
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          APPLY_FLAG: ${{ github.event.inputs.apply }}
+        run: |
+          if [ "$APPLY_FLAG" = "true" ]; then
+            node scripts/brandlovers-catalog-cleanup.mjs --apply
+          else
+            node scripts/brandlovers-catalog-cleanup.mjs
+          fi
