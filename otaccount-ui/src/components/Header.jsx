@@ -6,7 +6,7 @@ import { useData } from "../context/DataContext";
 import { APP_ID, describeBackup, normalizeBackup, safeLocalCache } from "../connectivity/backupFormat";
 
 import { FiMenu, FiLogOut, FiLogIn, FiDownload, FiUpload, FiSearch, FiX } from "react-icons/fi";
-import { FaBoxOpen, FaBook, FaFileInvoice, FaDatabase, FaChartBar, FaFilePdf, FaFileExcel, FaArrowLeft, FaSortAmountDown, FaUsers, FaHistory, FaUserCircle, FaLink, FaUserShield } from "react-icons/fa";
+import { FaBoxOpen, FaBook, FaFileInvoice, FaDatabase, FaChartBar, FaFilePdf, FaFileExcel, FaArrowLeft, FaSortAmountDown, FaUsers, FaHistory, FaUserCircle, FaLink, FaUserShield, FaStar } from "react-icons/fa";
 
 export default function Header({
     activeView,
@@ -14,6 +14,7 @@ export default function Header({
     onOpenAuth,
     onOpenProfile,
     onOpenManageProducts,
+    onOpenSpecialPriorityProducts,
     onOpenProductLedger,
     onOpenManageTeam,
     onOpenRolePowers,
@@ -278,6 +279,11 @@ export default function Header({
                                 <FaBoxOpen className="menu-icon" /> Manage Products
                             </button>
                         )}
+                        {showProducts && (
+                            <button onClick={() => { if (currentUser) onOpenSpecialPriorityProducts(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
+                                <FaStar className="menu-icon" style={{ color: '#f59e0b' }} /> Special Priority Products
+                            </button>
+                        )}
                         {can("reports.ledger") && (
                             <button onClick={() => { if (currentUser) onOpenProductLedger(); else showMessageBox("Auth Required", "Please login."); setIsDropdownOpen(false); }}>
                                 <FaBook className="menu-icon" /> Product Ledgers
@@ -512,7 +518,8 @@ export default function Header({
                         </button>
                         <span style={{ fontSize: '1.2em', fontWeight: 'bold', color: '#333' }}>
                             {activeView === 'invoices' ? 'All Invoices' :
-                                activeView === 'sales-on-demand' ? 'Sales on Demand' : 'Details'}
+                                activeView === 'sales-on-demand' ? 'Sales on Demand' :
+                                    activeView === 'special-priority-products' ? 'Special Priority Products' : 'Details'}
                         </span>
                     </div>
                 )}

@@ -70,6 +70,9 @@ export async function pushProduct(product, changes = {}, options = {}) {
   if (changes.status !== undefined && changes.status !== null && changes.status !== "") body.status = String(changes.status).toLowerCase();
   if (changes.price !== undefined && changes.price !== null && changes.price !== "") body.price = Number(changes.price).toFixed(2);
   if (changes.stock !== undefined && changes.stock !== null) body.quantity = Number(changes.stock);
+  if (changes.inventoryPolicy === "continue" || changes.inventoryPolicy === "deny") {
+    body.inventoryPolicy = changes.inventoryPolicy;
+  }
   if (Object.keys(body).length <= 2) return { status: "skipped" };
 
   await window.OT.connectivity.updateProduct(body);
@@ -78,7 +81,7 @@ export async function pushProduct(product, changes = {}, options = {}) {
 
 /**
  * Reads each local product after the write and pushes it to the website.
- * `fields` chooses what to send: stock, name, price, status.
+ * `fields` chooses what to send: stock, name, price, status, inventoryPolicy.
  * `deps.readProduct` / `deps.cacheVariant` exist for tests only.
  */
 export async function pushLocalProducts({ appId, scope, productIds = [], fields = ["stock"], deps = {} }) {
@@ -102,6 +105,9 @@ export async function pushLocalProducts({ appId, scope, productIds = [], fields 
       if (fields.includes("name")) changes.name = product.name;
       if (fields.includes("price")) changes.price = product.price;
       if (fields.includes("status") && product.status) changes.status = product.status;
+      if (fields.includes("inventoryPolicy")) {
+        changes.inventoryPolicy = product.specialPriority ? "continue" : (product.inventoryPolicy || "deny");
+      }
 
       const outcome = await pushProduct(product, changes, { appId, scope, deps });
       if (outcome.status === "updated") results.updated.push(outcome.name);

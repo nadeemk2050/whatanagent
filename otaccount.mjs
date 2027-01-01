@@ -1270,6 +1270,7 @@ export function registerOtAccountRoutes(app) {
         variantId: p.variants?.[0]?.id ? String(p.variants[0].id) : null,
         sku: p.variants?.[0]?.sku || '',
         quantity: Number(p.variants?.[0]?.inventory_quantity || 0),
+        inventoryPolicy: p.variants?.[0]?.inventory_policy || '',
         price: p.variants?.[0]?.price || '',
         compareAtPrice: p.variants?.[0]?.compare_at_price || '',
         inventoryItemId: p.variants?.[0]?.inventory_item_id ? String(p.variants[0].inventory_item_id) : null,
@@ -1300,11 +1301,18 @@ export function registerOtAccountRoutes(app) {
       const hasQuantity = body.quantity !== undefined && body.quantity !== null && body.quantity !== '';
       const hasPrice = body.price !== undefined && body.price !== null && body.price !== '';
       const hasCompare = body.compareAtPrice !== undefined && body.compareAtPrice !== null && body.compareAtPrice !== '';
+      const rawPolicy = typeof (body.inventoryPolicy ?? body.inventory_policy) === 'string'
+        ? String(body.inventoryPolicy ?? body.inventory_policy).trim().toLowerCase()
+        : '';
+      const validPolicy = (rawPolicy === 'continue' || rawPolicy === 'deny') ? rawPolicy : '';
       if (rawStatus && !validStatus) {
         return res.status(400).json({ ok: false, error: 'Status must be active, draft or archived.' });
       }
-      if (!title && !validStatus && !hasQuantity && !hasPrice && !hasCompare) {
-        return res.status(400).json({ ok: false, error: 'Send a title, a status, a quantity, a price or a compare-at price.' });
+      if (rawPolicy && !validPolicy) {
+        return res.status(400).json({ ok: false, error: 'inventoryPolicy must be continue or deny.' });
+      }
+      if (!title && !validStatus && !hasQuantity && !hasPrice && !hasCompare && !validPolicy) {
+        return res.status(400).json({ ok: false, error: 'Send a title, a status, a quantity, a price, a compare-at price or an inventory policy.' });
       }
       if (hasQuantity && (!Number.isInteger(Number(body.quantity)) || Number(body.quantity) < 0)) {
         return res.status(400).json({ ok: false, error: 'Quantity must be a non-negative whole number.' });
@@ -1319,13 +1327,35 @@ export function registerOtAccountRoutes(app) {
         if (title) applied.push('title');
         if (validStatus) applied.push('status');
       }
-      if (hasPrice || hasCompare) {
+      if (hasPrice || hasCompare || validPolicy) {
         const variant = {};
         if (hasPrice) variant.price = String(body.price).trim();
         if (hasCompare) variant.compare_at_price = String(body.compareAtPrice).trim();
+        if (validPolicy) variant.inventory_policy = validPolicy;
         await ecommerceCall(`/store/variants/${encodeURIComponent(variantId)}`, { site: ctx.site, method: 'PUT', body: variant });
         if (hasPrice) applied.push('price');
         if (hasCompare) applied.push('compareAtPrice');
+        if (validPolicy) {
+          applied.push('inventoryPolicy');
+          const state = load(ctx.site);
+          let changed = false;
+          const nowIso = new Date().toISOString();
+          for (const entry of Object.values(state.docs || {})) {
+            const data = entry.data || {};
+            if (String(data.websiteVariantId || '') !== variantId) continue;
+            const nextPriority = validPolicy === 'continue';
+            if (data.inventoryPolicy === validPolicy && Boolean(data.specialPriority) === nextPriority) continue;
+            entry.data = {
+              ...data,
+              inventoryPolicy: validPolicy,
+              specialPriority: nextPriority,
+              specialPrioritySyncedAt: nowIso,
+              websiteSyncedAt: nowIso,
+            };
+            changed = true;
+          }
+          if (changed) touch(ctx.site);
+        }
       }
       let level = null;
       if (hasQuantity) {
@@ -1511,6 +1541,9 @@ export function registerOtAccountRoutes(app) {
               websiteProductId: websiteId,
               ...(variant.id ? { websiteVariantId: String(variant.id) } : {}),
               ...(variant.inventory_item_id ? { websiteInventoryItemId: String(variant.inventory_item_id) } : {}),
+              ...(variant.inventory_policy === 'continue' || variant.inventory_policy === 'deny'
+                ? { inventoryPolicy: variant.inventory_policy, specialPriority: variant.inventory_policy === 'continue' }
+                : {}),
               ...(handle ? { websiteHandle: handle, websiteUrl: `https://${site}/products/${encodeURIComponent(handle)}` } : {}),
               source: 'website',
               importedAt: nowIso,
@@ -1550,6 +1583,13 @@ export function registerOtAccountRoutes(app) {
           }
           if (variant.inventory_item_id && String(data.websiteInventoryItemId || '') !== String(variant.inventory_item_id)) {
             patch.websiteInventoryItemId = String(variant.inventory_item_id);
+          }
+          const remotePolicy = String(variant.inventory_policy || '').toLowerCase();
+          if (remotePolicy === 'continue') {
+            if (data.inventoryPolicy !== 'continue') patch.inventoryPolicy = 'continue';
+            if (!data.specialPriority) patch.specialPriority = true;
+          } else if (remotePolicy === 'deny' && !data.specialPriority && data.inventoryPolicy !== 'deny') {
+            patch.inventoryPolicy = 'deny';
           }
         }
         if (data.websiteMissing) patch.websiteMissing = false;

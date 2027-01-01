@@ -4,6 +4,7 @@ import Header from "./components/Header";
 import InventoryView from "./components/views/InventoryView";
 import InvoicesView from "./components/views/InvoicesView";
 import SalesOnDemandView from "./components/views/SalesOnDemandView";
+import SpecialPriorityProductsView from "./components/views/SpecialPriorityProductsView";
 import AuthModal from "./components/modals/AuthModal";
 import ProfileModal from "./components/modals/ProfileModal";
 import ManageProductsModal from "./components/modals/ManageProductsModal";
@@ -210,6 +211,14 @@ export default function App() {
         onOpenAuth={() => setActiveModal('auth')}
         onOpenProfile={() => handleOpenModal('profile')}
         onOpenManageProducts={() => handleOpenModal('manage-products')}
+        onOpenSpecialPriorityProducts={() => {
+          if (!currentUser) {
+            showMessageBox("Authentication Required", "Please log in globally to access this feature.");
+            setActiveModal('auth');
+            return;
+          }
+          setActiveView('special-priority-products');
+        }}
         onOpenProductLedger={() => handleOpenModal('ledger')}
         onOpenAllInvoices={() => setActiveView('invoices')}
         onOpenPurchaseRegister={() => handleOpenModal('purchase-register')}
@@ -497,6 +506,13 @@ export default function App() {
             onBack={() => setActiveView('inventory')}
             onOpenSalesOrder={() => { setSelectedOrder(null); handleOpenModal('sales-order'); }}
             onEditOrder={(order) => { setSelectedOrder(order); handleOpenModal('sales-order'); }}
+          />
+        )}
+
+        {activeView === 'special-priority-products' && (
+          <SpecialPriorityProductsView
+            isActive={true}
+            onBack={() => setActiveView('inventory')}
           />
         )}
       </div>
