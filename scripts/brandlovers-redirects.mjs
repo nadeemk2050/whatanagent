@@ -166,13 +166,46 @@ while (true) {
 console.log(`Existing Shopify redirects loaded: ${existing.size}`);
 
 let created = 0;
+let updated = 0;
 let skipped = 0;
 let failed = 0;
 
 for (const r of REDIRECTS) {
   const ex = existing.get(r.from);
   if (ex) {
-    console.log(`  [EXISTS] ${r.from} -> ${ex.target} (${ex.target === r.to ? 'EXACT MATCH' : 'DIFFERENT TARGET'})`);
+    if (ex.target === r.to) {
+      console.log(`  [EXISTS OK] ${r.from} -> ${ex.target}`);
+      skipped++;
+      continue;
+    }
+    if (ex.target === '/collections/all') {
+      try {
+        const upRes = await gql(
+          token,
+          `mutation UpdateRedirect($id: ID!, $urlRedirect: UrlRedirectInput!) {
+            urlRedirectUpdate(id: $id, urlRedirect: $urlRedirect) {
+              urlRedirect { id path target }
+              userErrors { field message }
+            }
+          }`,
+          { id: ex.id, urlRedirect: { path: r.from, target: r.to } }
+        );
+        const uErrs = upRes?.urlRedirectUpdate?.userErrors || [];
+        if (uErrs.length) {
+          console.error(`  [UPDATE ERR] ${r.from}:`, JSON.stringify(uErrs));
+          failed++;
+        } else {
+          console.log(`  [UPDATED] ${r.from}: /collections/all -> ${r.to}`);
+          updated++;
+        }
+        await sleep(300);
+      } catch (e) {
+        console.error(`  [UPDATE FAIL] ${r.from}:`, e.message);
+        failed++;
+      }
+      continue;
+    }
+    console.log(`  [EXISTS SKIP] ${r.from} -> ${ex.target} (DIFFERENT TARGET, left untouched)`);
     skipped++;
     continue;
   }
@@ -203,5 +236,5 @@ for (const r of REDIRECTS) {
 }
 
 console.log(`\n=== Redirect Summary ===`);
-console.log(`Created: ${created} | Already existed: ${skipped} | Failed: ${failed}`);
+console.log(`Created: ${created} | Updated: ${updated} | Already OK/Skipped: ${skipped} | Failed: ${failed}`);
 if (failed) process.exit(1);
