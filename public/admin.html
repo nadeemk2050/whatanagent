@@ -54,7 +54,14 @@
         /* Main App */
         #appContainer { display: none; }
         .topbar { background: var(--card-bg); padding: 15px 20px; display: flex; align-items: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
-        .menu-btn { background: none; border: none; font-size: 24px; cursor: pointer; margin-right: 20px; }
+        .menu-btn { background: none; border: none; font-size: 24px; cursor: pointer; margin-right: 12px; }
+        .top-ws-tabs { display: none; align-items: center; gap: 5px; margin: 0 12px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+        .top-ws-tabs::-webkit-scrollbar { display: none; }
+        body.ws-in-workshop .top-ws-tabs { display: flex; }
+        .top-ws-tabs .ws-tab { padding: 6px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; border-radius: 9px; border: 1px solid #e2e8f0; background: #fff; color: #334155; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+        .top-ws-tabs .ws-tab:hover { background: #f8fafc; }
+        .top-ws-tabs .ws-tab.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+        .top-ws-tabs .ws-soon { font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 999px; background: #fef3c7; color: #92400e; margin-left: 2px; }
 
         /* Sidebar */
         .sidebar { position: fixed; top: 0; left: -250px; width: var(--sidebar-width); height: 100%; background: var(--card-bg); box-shadow: 2px 0 5px rgba(0,0,0,0.1); transition: 0.3s; z-index: 3500; padding: 10px 0 34px 0; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: rgba(0,0,0,0.20) transparent; }
@@ -834,15 +841,21 @@
     <div id="appContainer">
 
         <!-- Topbar -->
-        <div class="topbar" style="display: flex; justify-content: space-between; width: 100%; box-sizing: border-box;">
-            <div style="display: flex; align-items: center;">
+        <div class="topbar" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 16px; width: 100%; box-sizing: border-box;">
+            <div style="display: flex; align-items: center; flex-shrink: 0;">
                 <button class="menu-btn" onclick="toggleSidebar()">☰</button>
-                <h2 style="margin: 0; font-size: 1.2rem;">AI Admin Dashboard</h2>
+                <h2 id="mainTopTitle" style="margin: 0; font-size: 1.08rem; white-space: nowrap;">Websites Workshop</h2>
             </div>
-            <div style="display: flex; align-items: center; gap: 12px;">
-                <span id="serverMonitorPill" style="font-size: 12px; font-weight: 600; color: #37474f; background: #f0f2f5; border: 1px solid var(--border); padding: 6px 12px; border-radius: 16px; white-space: nowrap; cursor: pointer; display: flex; gap: 8px; align-items: center;">🖥️ loading…</span>
-                <span style="font-size: 13px; font-weight: bold; color: #546e7a; background: #f0f2f5; border: 1px solid var(--border); padding: 6px 12px; border-radius: 16px; white-space: nowrap;">WhatAnAgent v1.3</span>
-                <button class="btn-pwa-install" onclick="installPWA()">📲 Install App</button>
+            <div id="topWsTabs" class="top-ws-tabs">
+                <button class="ws-tab active" id="wsTabBtn-add" onclick="wshopTab('add')">➕ Add Site</button>
+                <button class="ws-tab" id="wsTabBtn-office" onclick="wshopTab('office')">🏢 Office</button>
+                <button class="ws-tab" id="wsTabBtn-sites" onclick="wshopTab('sites')">🌐 Register</button>
+                <button class="ws-tab" id="wsTabBtn-posts" onclick="wshopTab('posts')">🛒 Market Ads</button>
+                <button class="ws-tab" id="wsTabBtn-meeting" onclick="wshopTab('meeting')">🚪 Meeting <span class="ws-soon">SOON</span></button>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                <span id="serverMonitorPill" style="font-size: 11px; font-weight: 600; color: #37474f; background: #f0f2f5; border: 1px solid var(--border); padding: 5px 10px; border-radius: 16px; white-space: nowrap; cursor: pointer; display: flex; gap: 6px; align-items: center;">🖥️ loading…</span>
+                <button class="btn-pwa-install" style="padding: 6px 10px; font-size: 12px; white-space: nowrap;" onclick="installPWA()">📲 Install App</button>
             </div>
         </div>
 
@@ -3622,26 +3635,13 @@
                  ============================================================ -->
             <div id="workshopSection" class="app-section">
                 <div class="ws">
-                    <div class="ws-head">
-                        <div>
-                            <h2 class="ws-h2">🏗️ Websites Workshop</h2>
-                            <p class="ws-sub">One manager, a team of engineers, and every website they run. Add a site, the workshop inspects it and tells you exactly what access it needs — then a manager and engineers take it from there.</p>
-                        </div>
+                    <div class="ws-head" style="justify-content: flex-end; margin-bottom: 10px; padding: 0;">
                         <div class="ws-chips" id="wsStats">
                             <span class="ws-chip">Sites <b>—</b></span>
                             <span class="ws-chip">Engineers <b>—</b></span>
                             <span class="ws-chip">Healthy <b>—</b></span>
                             <span class="ws-chip">Unassigned <b>—</b></span>
                         </div>
-                    </div>
-
-                    <div class="ws-tabs">
-                        <button class="ws-tab active" id="wsTabBtn-add" onclick="wshopTab('add')">➕ Add New Website</button>
-                        <button class="ws-tab" id="wsTabBtn-office" onclick="wshopTab('office')">🏢 Workshop Office</button>
-                        <button class="ws-tab" id="wsTabBtn-sites" onclick="wshopTab('sites')">🌐 Websites Register</button>
-                        <button class="ws-tab" id="wsTabBtn-posts" onclick="wshopTab('posts')">🛒 Control Market Place Ads</button>
-                        <button class="ws-tab" id="wsTabBtn-blogs" onclick="wshopTab('blogs')">✍️ Blog Agent</button>
-                        <button class="ws-tab" id="wsTabBtn-meeting" onclick="wshopTab('meeting')">🚪 Meeting Room <span class="ws-soon">SOON</span></button>
                     </div>
 
                     <!-- ---------------- TAB 1 : ADD NEW WEBSITE ---------------- -->
@@ -3962,8 +3962,9 @@
                         </div>
                     </div>
 
-                    <!-- ---------------- TAB : BLOG AGENT (GOOGLE-SAFE DRIP) ---------------- -->
-                    <div class="ws-pane" id="wsPane-blogs">
+                    <!-- ---------------- TAB : BLOG AGENT (MOUNTED INSIDE E-COMMERCE SITE WORKSHOPS) ---------------- -->
+                    <div id="wsBlogStorage" style="display:none;">
+                    <div class="ws-pane active" id="wsPane-blogs" style="display:block;">
                         <div class="ws-card">
                             <div class="ws-row" style="justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                                 <div>
@@ -4031,6 +4032,7 @@
                             <h3 class="ws-h3" style="margin:0 0 10px 0;">📋 Upcoming Topic Queue</h3>
                             <div id="wsBlogTopics" class="ws-hint">No topics loaded yet.</div>
                         </div>
+                    </div>
                     </div>
 
                     <!-- ---------------- TAB 4 : MEETING ROOM ---------------- -->
@@ -4560,6 +4562,7 @@
             const sec = document.getElementById(id + 'Section');
             if (sec) sec.classList.add('active');
             document.body.classList.toggle('ws-bleed', id === 'workshop' || id === 'appproc' || id === 'antigravity');
+            document.body.classList.toggle('ws-in-workshop', id === 'workshop');
 
             const container = document.querySelector('.container');
             if (container) {
@@ -14151,7 +14154,12 @@
 
     /* ---------------- tabs ---------------- */
     function tab(name) {
-        ['add', 'office', 'sites', 'site', 'posts', 'blogs', 'meeting'].forEach(function (n) {
+        if (name === 'blogs') name = 'sites';
+        if (name !== 'site') {
+            var bp = $('wsPane-blogs'), bst = $('wsBlogStorage');
+            if (bp && bst && bp.parentNode !== bst) bst.appendChild(bp);
+        }
+        ['add', 'office', 'sites', 'site', 'posts', 'meeting'].forEach(function (n) {
             var b = $('wsTabBtn-' + n), p = $('wsPane-' + n);
             if (b) b.classList.toggle('active', n === name);
             if (p) p.classList.toggle('active', n === name);
@@ -14159,7 +14167,6 @@
         if (name === 'office' || name === 'sites') load(false);
         if (name === 'sites') WS.siteKey = '';
         if (name === 'posts') { load(true).then(postsInit); }
-        if (name === 'blogs') { blogLoad(); }
     }
 
     /* ---------------- managerial add posts ---------------- */
@@ -16328,6 +16335,7 @@
         { id: 'ads', label: '\ud83d\udce2 Google Ads' },
         { id: 'workspace', label: '\ud83d\uddc2 Workspace' },
         { id: 'ecommerce', label: '\ud83d\uded2 E-commerce AI' },
+        { id: 'blogs', label: '\u270d\ufe0f Blog Agent', ecomOnly: true },
         { id: 'otaccount', label: '\ud83d\udce6 OT Account' },
         { id: 'gbp', label: '\ud83d\udccd GBP' },
         { id: 'marketplace', label: '\ud83d\uded2 Control Market Place Ads' },
@@ -16415,13 +16423,32 @@
         if (agentInput && document.activeElement !== agentInput) agentInput.value = s.agentName || '';
         var otInput = $('wsOtName');
         if (otInput && document.activeElement !== otInput) otInput.value = s.otName || '';
+        var isEcom = !!ecomType(s);
+        if (WS.siteView === 'blogs' && !isEcom) WS.siteView = 'process';
+        var blogPaneEl = $('wsPane-blogs'), blogStoreEl = $('wsBlogStorage');
+        if (blogPaneEl && blogStoreEl && WS.siteView !== 'blogs' && blogPaneEl.parentNode !== blogStoreEl) {
+            blogStoreEl.appendChild(blogPaneEl);
+        }
         if ($('wsSiteViewChips')) {
-            $('wsSiteViewChips').innerHTML = SITE_VIEWS.map(function (v) {
+            $('wsSiteViewChips').innerHTML = SITE_VIEWS.filter(function (v) {
+                return !v.ecomOnly || isEcom;
+            }).map(function (v) {
                 var label = v.label;
                 if (v.id === 'ecommerce') label = '🤖 ' + esc(s.agentName || 'E-commerce AI');
                 if (v.id === 'otaccount') label = '📦 ' + esc(s.otName || 'OT Account');
                 return '<button class="ws-vchip' + (WS.siteView === v.id ? ' on' : '') + '" onclick="wshopSiteSwitch(\'' + v.id + '\')">' + label + '</button>';
             }).join('');
+        }
+        if (WS.siteView === 'blogs' && isEcom) {
+            $('wsSiteBody').innerHTML = '<div id="wsSiteBlogMount"></div>';
+            var mountEl = $('wsSiteBlogMount');
+            if (blogPaneEl && mountEl) {
+                mountEl.appendChild(blogPaneEl);
+                var cleanSite = String(s.key || '').replace(/^www\./i, '').toLowerCase();
+                if ($('wsBlogSite') && cleanSite) $('wsBlogSite').value = cleanSite;
+                blogLoad();
+            }
+            return;
         }
         $('wsSiteBody').innerHTML = WS.siteView === 'workspace' ? workspaceHtml(s)
             : WS.siteView === 'prices' ? pricesWorkshopHtml(s.key)
