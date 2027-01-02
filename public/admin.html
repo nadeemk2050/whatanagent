@@ -4029,6 +4029,26 @@
                         </div>
 
                         <div class="ws-card">
+                            <div class="ws-row" style="justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                                <h3 class="ws-h3" style="margin:0;">📅 Future Schedule Timetable (90-Day Drip)</h3>
+                                <div class="ws-row" style="gap:8px; flex-wrap:wrap;">
+                                    <select id="wsBlogSchedFilter" class="ws-input" style="min-width:130px;" onchange="wshopBlogSchedFilter()">
+                                        <option value="all">All Upcoming</option>
+                                        <option value="scheduled">Scheduled Only</option>
+                                        <option value="paused">Paused Only</option>
+                                    </select>
+                                    <button type="button" class="ws-btn" id="wsBlogSchedPauseBtn" onclick="wshopBlogSchedPauseAll()">⏸ Pause Schedule</button>
+                                </div>
+                            </div>
+                            <div id="wsBlogSchedule" class="ws-hint">Click Refresh to load the 90-day future schedule.</div>
+                        </div>
+
+                        <div class="ws-card">
+                            <h3 class="ws-h3" style="margin:0 0 10px 0;">🕒 Published Blog History (Live &amp; Created)</h3>
+                            <div id="wsBlogHistory" class="ws-hint">Click Refresh to load published blog history.</div>
+                        </div>
+
+                        <div class="ws-card">
                             <h3 class="ws-h3" style="margin:0 0 10px 0;">📝 Draft Review Queue</h3>
                             <div id="wsBlogDrafts" class="ws-hint">Click Refresh to load the Blog Agent state.</div>
                         </div>
@@ -19373,7 +19393,7 @@
     }
 
     /* ---------------- blog agent (google-safe drip) ---------------- */
-    var BLOG_STATE = { drafts: [], topics: [], config: {} };
+    var BLOG_STATE = { drafts: [], topics: [], config: {}, schedule: [], history: [], schedulePaused: false };
 
     function blogSite() {
         var el = $('wsBlogSite');
@@ -19387,19 +19407,90 @@
         el.style.color = isErr ? '#dc2626' : '#475569';
     }
 
+    function blogRenderSchedule() {
+        var sEl = $('wsBlogSchedule');
+        if (!sEl) return;
+        var filter = ($('wsBlogSchedFilter') && $('wsBlogSchedFilter').value) || 'all';
+        var all = BLOG_STATE.schedule || [];
+        var rows = all.filter(function (x) {
+            if (filter === 'scheduled') return x.status === 'scheduled' || x.status === 'scheduled-to-generate';
+            if (filter === 'paused') return x.status === 'paused';
+            return true;
+        });
+        if (!rows.length) {
+            sEl.innerHTML = '<div class="ws-hint">No upcoming scheduled blogs match this filter.</div>';
+            return;
+        }
+        var sh = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr>' +
+            '<th>Date / Slot</th><th>Blog Title</th><th>Post To</th><th>Status</th><th>Actions</th>' +
+            '</tr></thead><tbody>';
+        rows.slice(0, 80).forEach(function (item) {
+            var isPaused = item.status === 'paused';
+            var stColor = isPaused ? '#92400e' : (item.status === 'scheduled' ? '#15803d' : '#475569');
+            var stLabel = isPaused ? 'Paused' : (item.status === 'scheduled' ? 'Ready' : 'Queued');
+            sh += '<tr>' +
+                '<td style="white-space:nowrap;"><b>' + esc(item.date || '') + '</b><div class="ws-hint" style="font-size:11px;">Slot #' + esc(String(item.slot || 1)) + '</div></td>' +
+                '<td><b>' + esc(item.title || '') + '</b><div class="ws-hint" style="font-size:11px;">' + esc(item.intent || '') + (item.brand ? ' · ' + esc(item.brand) : '') + '</div></td>' +
+                '<td style="font-size:11.5px;white-space:nowrap;">' + esc(item.destination || '/blogs/news') + '<div class="ws-hint" style="font-size:11px;">→ ' + esc(item.targetUrl || '') + '</div></td>' +
+                '<td style="font-weight:700;color:' + stColor + ';font-size:12px;">' + esc(stLabel) + '</td>' +
+                '<td style="white-space:nowrap;">' +
+                    '<button type="button" class="ws-btn" style="padding:3px 8px;font-size:11.5px;" onclick="wshopBlogSchedToggleItem(\'' + esc(item.id) + '\', \'' + (isPaused ? 'resume' : 'pause') + '\')">' + (isPaused ? '▶ Resume' : '⏸ Pause') + '</button> ' +
+                    '<button type="button" class="ws-btn" style="padding:3px 8px;font-size:11.5px;color:#b91c1c;" onclick="wshopBlogSchedDeleteItem(\'' + esc(item.id) + '\')">🗑 Delete</button>' +
+                '</td>' +
+                '</tr>';
+        });
+        sh += '</tbody></table></div>';
+        if (rows.length > 80) sh += '<div class="ws-hint" style="margin-top:6px;">Showing first 80 of ' + rows.length + ' upcoming scheduled slots.</div>';
+        sEl.innerHTML = sh;
+    }
+
+    function blogRenderHistory() {
+        var hEl = $('wsBlogHistory');
+        if (!hEl) return;
+        var hist = BLOG_STATE.history || [];
+        if (!hist.length) {
+            hEl.innerHTML = '<div class="ws-hint">No published blogs found yet.</div>';
+            return;
+        }
+        var hh = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr>' +
+            '<th>Published Date</th><th>Blog Title</th><th>Posted To</th><th>Source</th><th>Live</th>' +
+            '</tr></thead><tbody>';
+        hist.forEach(function (h) {
+            var dt = h.publishedAt ? String(h.publishedAt).slice(0, 16).replace('T', ' ') : '—';
+            var link = h.url ? ('<a href="' + esc(h.url) + '" target="_blank" rel="noopener">Open ↗</a>') : '—';
+            hh += '<tr>' +
+                '<td style="white-space:nowrap;font-size:12px;">' + esc(dt) + '</td>' +
+                '<td><b>' + esc(h.title || '') + '</b><div class="ws-hint" style="font-size:11px;">/' + esc(h.handle || '') + '</div></td>' +
+                '<td style="font-size:12px;">' + esc(h.destination || '/blogs/news') + '</td>' +
+                '<td style="font-size:11.5px;">' + esc(h.source || 'live') + '</td>' +
+                '<td style="white-space:nowrap;font-size:12px;">' + link + '</td>' +
+                '</tr>';
+        });
+        hh += '</tbody></table></div>';
+        hEl.innerHTML = hh;
+    }
+
     function blogRender(data) {
         var cfg = data.config || {};
         var st = data.stats || {};
-        BLOG_STATE = { drafts: data.drafts || [], topics: data.topics || [], config: cfg };
+        BLOG_STATE = {
+            drafts: data.drafts || [],
+            topics: data.topics || [],
+            config: cfg,
+            schedule: data.schedule || [],
+            history: data.history || [],
+            schedulePaused: !!data.schedulePaused
+        };
 
         var kpis = $('wsBlogKpis');
         if (kpis) {
             var cards = [
                 { label: 'Published Today', val: (st.publishedToday || 0) + ' / ' + (cfg.dailyCap || 3) },
-                { label: 'Queued Topics', val: st.queuedCount || 0 },
+                { label: 'Live History', val: st.historyCount !== undefined ? st.historyCount : (st.totalPublished || 0) },
+                { label: 'Future Scheduled', val: st.scheduledCount || 0 },
+                { label: 'Paused Slots', val: st.pausedScheduleCount || 0 },
                 { label: 'Drafts Ready', val: st.draftCount || 0 },
-                { label: 'Blocked (Gate)', val: st.blockedCount || 0 },
-                { label: 'Total Published', val: st.totalPublished || 0 }
+                { label: 'Blocked (Gate)', val: st.blockedCount || 0 }
             ];
             kpis.innerHTML = cards.map(function (c) {
                 return '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">' +
@@ -19416,6 +19507,11 @@
         if ($('wsBlogPauseBtn')) {
             $('wsBlogPauseBtn').textContent = cfg.paused ? '▶ Resume' : '⏸ Pause';
         }
+        if ($('wsBlogSchedPauseBtn')) {
+            $('wsBlogSchedPauseBtn').textContent = BLOG_STATE.schedulePaused ? '▶ Resume Schedule' : '⏸ Pause Schedule';
+        }
+        blogRenderSchedule();
+        blogRenderHistory();
 
         var dEl = $('wsBlogDrafts');
         if (dEl) {
@@ -19643,6 +19739,44 @@
         });
     }
 
+    function blogSchedFilter() {
+        blogRenderSchedule();
+    }
+
+    async function blogSchedPauseAll() {
+        try {
+            var nextPaused = !BLOG_STATE.schedulePaused;
+            await api('/blogs/schedule/pause', { method: 'POST', body: { site: blogSite(), paused: nextPaused } });
+            toastMsg(nextPaused ? '⏸ Future schedule paused' : '▶ Future schedule resumed');
+            await blogLoad();
+        } catch (e) {
+            toastMsg('⚠️ ' + e.message);
+        }
+    }
+
+    async function blogSchedToggleItem(id, action) {
+        try {
+            await api('/blogs/schedule/item/' + encodeURIComponent(id), {
+                method: 'POST',
+                body: { site: blogSite(), action: action }
+            });
+            toastMsg(action === 'pause' ? '⏸ Scheduled blog paused' : '▶ Scheduled blog resumed');
+            await blogLoad();
+        } catch (e) {
+            toastMsg('⚠️ ' + e.message);
+        }
+    }
+
+    async function blogSchedDeleteItem(id) {
+        try {
+            await api('/blogs/schedule/item/' + encodeURIComponent(id) + '?site=' + encodeURIComponent(blogSite()), { method: 'DELETE' });
+            toastMsg('🗑 Removed from future schedule');
+            await blogLoad();
+        } catch (e) {
+            toastMsg('⚠️ ' + e.message);
+        }
+    }
+
     window.wshopTab = tab;
     window.wshopBlogLoad = blogLoad;
     window.wshopBlogSaveCfg = blogSaveCfg;
@@ -19654,6 +19788,10 @@
     window.wshopBlogPublish = blogPublish;
     window.wshopBlogDelete = blogDelete;
     window.wshopBlogPreview = blogPreview;
+    window.wshopBlogSchedFilter = blogSchedFilter;
+    window.wshopBlogSchedPauseAll = blogSchedPauseAll;
+    window.wshopBlogSchedToggleItem = blogSchedToggleItem;
+    window.wshopBlogSchedDeleteItem = blogSchedDeleteItem;
     window.wshopPostsInit = postsInit;
     window.wshopPostSiteChanged = postSiteChanged;
     window.wshopPostMarketChanged = postMarketChanged;

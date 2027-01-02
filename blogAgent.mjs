@@ -502,6 +502,99 @@ async function fetchExistingBlogHandles(site, blogHandle = 'news') {
   }
 }
 
+async function fetchLiveBlogHistory(site, blogHandle = 'news') {
+  try {
+    const res = await fetch(`https://${normSite(site)}/blogs/${blogHandle}.atom?v=${Date.now()}`);
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/gi)];
+    const out = [];
+    for (const m of entries) {
+      const block = m[1];
+      const titleMatch = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const pubMatch = block.match(/<published>([\s\S]*?)<\/published>/i);
+      const updMatch = block.match(/<updated>([\s\S]*?)<\/updated>/i);
+      const linkMatch = block.match(/<link[^>]+href=["']([^"']*\/blogs\/[^"']+)["']/i);
+      const rawTitle = titleMatch ? titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').trim() : '';
+      const url = linkMatch ? linkMatch[1].trim() : '';
+      const handle = url ? url.split('/').pop().toLowerCase() : '';
+      const date = (pubMatch?.[1] || updMatch?.[1] || '').trim();
+      if (handle || rawTitle) {
+        out.push({ handle, title: rawTitle || handle, url, publishedAt: date, destination: `/blogs/${blogHandle}`, source: 'live-shopify' });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+// Seeds the pre-built 90-day timetable (360 slots) and Batch 1 drafts for Brand Lovers
+// ONLY once (when state.schedule is empty), preserving any later owner pauses/deletes.
+function seedBrandLoversIfNeeded(state) {
+  if (normSite(state.site) !== DEFAULT_SITE) return false;
+  let changed = false;
+  const dest = `/blogs/${state.config?.targetBlogHandle || 'news'}`;
+  if (!Array.isArray(state.schedule) || state.schedule.length === 0) {
+    try {
+      const schedPath = path.join(__dirname, 'scripts', 'brandlovers-90day-schedule.json');
+      if (fs.existsSync(schedPath)) {
+        const sJson = JSON.parse(fs.readFileSync(schedPath, 'utf8'));
+        state.schedule = (sJson.schedule || []).map((item, idx) => ({
+          id: 'sc_' + crypto.createHash('sha1').update(`${item.date}|${item.slot}|${item.handle}|${idx}`).digest('hex').slice(0, 10),
+          date: item.date,
+          slot: item.slot || 1,
+          priority: item.priority || 1,
+          intent: item.intent || 'product-guide',
+          handle: item.handle,
+          title: item.title,
+          targetUrl: item.targetUrl || '/collections/all',
+          destination: dest,
+          brand: item.brand || '',
+          status: item.status === 'drafted-ready' ? 'scheduled' : 'scheduled-to-generate'
+        }));
+        changed = true;
+      }
+    } catch (e) {
+      console.warn('[blogAgent] Schedule seed skipped:', e.message);
+    }
+  }
+  if (!Array.isArray(state.drafts) || state.drafts.length === 0) {
+    try {
+      const batchPath = path.join(__dirname, 'scripts', 'brandlovers-batch1-blogs.json');
+      if (fs.existsSync(batchPath)) {
+        const bJson = JSON.parse(fs.readFileSync(batchPath, 'utf8'));
+        state.drafts = (bJson.drafts || []).slice(0, 55).map((d) => ({
+          id: 'd_' + crypto.createHash('sha1').update(String(d.handle || '')).digest('hex').slice(0, 10),
+          topicId: d.handle,
+          intent: d.intent,
+          handle: d.handle,
+          title: d.title,
+          seoTitle: d.seoTitle,
+          seoDescription: d.seoDescription,
+          summaryHtml: d.summaryHtml,
+          bodyHtml: d.bodyHtml,
+          tags: d.tags || [],
+          imageAlt: d.imageAlt || d.title,
+          imageUrl: d.imageUrl || '',
+          quality: d.quality || { pass: true, seoScore: 100 },
+          status: 'draft',
+          createdAt: bJson.generatedAt || new Date().toISOString(),
+          publishedAt: null
+        }));
+        changed = true;
+      }
+    } catch (e) {
+      console.warn('[blogAgent] Batch 1 draft seed skipped:', e.message);
+    }
+  }
+  if (typeof state.schedulePaused !== 'boolean') {
+    state.schedulePaused = false;
+    changed = true;
+  }
+  return changed;
+}
+
 // ── AI Writer (QWEN_TEXT_MODEL + prefix cache + recordAiCall) ────────────────
 async function generateArticleWithAi(topic, site) {
   const apiKey = String(process.env.QWEN_API_KEY || process.env.DASHSCOPE_API_KEY || '').trim();
@@ -654,24 +747,113 @@ export function registerBlogAgentRoutes(app, db, { getStoreCredentials, adminOk 
     try {
       const site = normSite(req.query.site);
       const state = await loadSiteState(db, site);
+      const seeded = seedBrandLoversIfNeeded(state);
+      const blogHandle = state.config.targetBlogHandle || 'news';
+      const liveHistory = await fetchLiveBlogHistory(site, blogHandle);
+      const liveHandles = new Set(liveHistory.map((x) => x.handle).filter(Boolean));
+
+      // Sync any already-live Shopify posts into schedule status + merged history
+      let schedChanged = seeded;
+      for (const item of state.schedule || []) {
+        if (item.status !== 'published' && item.status !== 'deleted' && liveHandles.has(String(item.handle || '').toLowerCase())) {
+          item.status = 'published';
+          schedChanged = true;
+        }
+      }
+      if (schedChanged) await saveSiteState(db, state);
+
+      const histByHandle = new Map();
+      for (const h of liveHistory) {
+        histByHandle.set(h.handle || h.title, h);
+      }
+      for (const p of state.publishedLog || []) {
+        const k = String(p.handle || p.title || '').toLowerCase();
+        if (!histByHandle.has(k)) {
+          histByHandle.set(k, {
+            handle: p.handle || '',
+            title: p.title || p.handle || '',
+            url: p.url || `https://${site}/blogs/${blogHandle}/${p.handle}`,
+            publishedAt: p.date || '',
+            destination: `/blogs/${blogHandle}`,
+            source: 'workshop-drip'
+          });
+        }
+      }
+      const history = [...histByHandle.values()].sort((a, b) => String(b.publishedAt || '').localeCompare(String(a.publishedAt || '')));
+
+      const scheduleVisible = (state.schedule || []).filter((x) => x.status !== 'deleted');
+      const futureSchedule = scheduleVisible.filter((x) => x.status !== 'published').slice(0, 160);
       const today = todayKey();
-      const publishedToday = (state.publishedLog || []).filter((x) => String(x.date || '').startsWith(today)).length;
+      const publishedToday = history.filter((x) => String(x.publishedAt || '').startsWith(today)).length;
       const queuedCount = (state.topics || []).filter((t) => t.status === 'queued').length;
+      const scheduledActiveCount = scheduleVisible.filter((x) => x.status === 'scheduled' || x.status === 'scheduled-to-generate').length;
+      const pausedScheduleCount = scheduleVisible.filter((x) => x.status === 'paused').length;
+
       res.json({
         ok: true,
         site: state.site,
         config: state.config,
+        schedulePaused: !!state.schedulePaused,
         stats: {
           ...state.stats,
           publishedToday,
           queuedCount,
           draftCount: (state.drafts || []).filter((d) => d.status === 'draft' || d.status === 'approved').length,
-          blockedCount: (state.drafts || []).filter((d) => d.status === 'blocked').length
+          blockedCount: (state.drafts || []).filter((d) => d.status === 'blocked').length,
+          historyCount: history.length,
+          scheduledCount: scheduledActiveCount,
+          pausedScheduleCount
         },
         topics: (state.topics || []).slice(0, 80),
-        drafts: (state.drafts || []).slice(0, 50),
-        recentPublished: (state.publishedLog || []).slice(-15).reverse()
+        drafts: (state.drafts || []).slice(0, 60),
+        history,
+        schedule: futureSchedule,
+        recentPublished: history.slice(0, 15)
       });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/workshop/blogs/schedule/pause', guard, async (req, res) => {
+    try {
+      const site = normSite(req.body?.site);
+      const state = await loadSiteState(db, site);
+      seedBrandLoversIfNeeded(state);
+      state.schedulePaused = !!req.body?.paused;
+      await saveSiteState(db, state);
+      res.json({ ok: true, schedulePaused: state.schedulePaused });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/workshop/blogs/schedule/item/:id', guard, async (req, res) => {
+    try {
+      const site = normSite(req.body?.site);
+      const action = req.body?.action === 'resume' ? 'resume' : 'pause';
+      const state = await loadSiteState(db, site);
+      seedBrandLoversIfNeeded(state);
+      const item = (state.schedule || []).find((x) => x.id === req.params.id);
+      if (!item) return res.status(404).json({ ok: false, error: 'Schedule item not found' });
+      item.status = action === 'pause' ? 'paused' : 'scheduled';
+      await saveSiteState(db, state);
+      res.json({ ok: true, item });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.delete('/api/workshop/blogs/schedule/item/:id', guard, async (req, res) => {
+    try {
+      const site = normSite(req.query.site || req.body?.site);
+      const state = await loadSiteState(db, site);
+      seedBrandLoversIfNeeded(state);
+      const item = (state.schedule || []).find((x) => x.id === req.params.id);
+      if (!item) return res.status(404).json({ ok: false, error: 'Schedule item not found' });
+      item.status = 'deleted';
+      await saveSiteState(db, state);
+      res.json({ ok: true });
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message });
     }
