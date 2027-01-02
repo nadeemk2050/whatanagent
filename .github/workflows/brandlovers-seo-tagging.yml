@@ -1,0 +1,43 @@
+name: Brand Lovers SEO Tagging
+
+# Adds clean, product-specific structured tags (brand:*, type:*, dept:*, skin:*,
+# ingredient:*, finish:*, origin:k-beauty, plus brand+type search phrase) to every
+# active product without removing existing tags or changing URLs/prices/titles.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Write tags live to Shopify (true = apply, false = dry run)'
+        required: false
+        default: 'true'
+
+concurrency:
+  group: brandlovers-seo-tagging
+  cancel-in-progress: false
+
+jobs:
+  tagging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run SEO tagging
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          APPLY_FLAG: ${{ github.event.inputs.apply }}
+        run: |
+          if [ "$APPLY_FLAG" = "true" ]; then
+            node scripts/brandlovers-seo-tagging.mjs --apply
+          else
+            node scripts/brandlovers-seo-tagging.mjs
+          fi
