@@ -229,7 +229,7 @@ async function getToken() {
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`token exchange failed ${res.status}: ${text.slice(0, 200)}`);
-  const json = await res.json();
+  const json = JSON.parse(text);
   if (!json.access_token) throw new Error('no access_token');
   return json.access_token;
 }
