@@ -30,6 +30,7 @@ import { registerContactIntelRoutes } from './contactIntel.mjs';
 import { initContactStore, listContacts, getContact, setContact, deleteContact, bulkSetContacts, contactPhones, getContactStoreInfo } from './contactStore.mjs';
 import { registerOfficeRoutes, maybeStaffDailyReport } from './officeApi.mjs';
 import { registerWorkshopRoutes, hydrateAppNames } from './workshopApi.mjs';
+import { registerBlogAgentRoutes } from './blogAgent.mjs';
 import { registerAppProcessRoutes } from './appProcessApi.mjs';
 import { registerPricesRoutes } from './pricesApi.mjs';
 import { registerStorefrontSearchRoutes } from './storefrontSearch.mjs';
@@ -255,6 +256,13 @@ registerContactIntelRoutes(app, db);
 registerOfficeRoutes(app, db);
 // Ã°Å¸Ââ€”Ã¯Â¸Â Websites Workshop (site takeover inspection, manager + engineers, health checks)
 registerWorkshopRoutes(app, db, {
+  getStoreCredentials: (siteKey) => brandspointModule && typeof brandspointModule.getStoreCredentials === 'function'
+    ? brandspointModule.getStoreCredentials(siteKey)
+    : null
+});
+// ✍️ Websites Workshop — Automated Blogging Agent (Google-safe drip + quality gate)
+registerBlogAgentRoutes(app, db, {
+  adminOk,
   getStoreCredentials: (siteKey) => brandspointModule && typeof brandspointModule.getStoreCredentials === 'function'
     ? brandspointModule.getStoreCredentials(siteKey)
     : null

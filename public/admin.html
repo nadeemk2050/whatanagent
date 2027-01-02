@@ -3640,6 +3640,7 @@
                         <button class="ws-tab" id="wsTabBtn-office" onclick="wshopTab('office')">🏢 Workshop Office</button>
                         <button class="ws-tab" id="wsTabBtn-sites" onclick="wshopTab('sites')">🌐 Websites Register</button>
                         <button class="ws-tab" id="wsTabBtn-posts" onclick="wshopTab('posts')">🛒 Control Market Place Ads</button>
+                        <button class="ws-tab" id="wsTabBtn-blogs" onclick="wshopTab('blogs')">✍️ Blog Agent</button>
                         <button class="ws-tab" id="wsTabBtn-meeting" onclick="wshopTab('meeting')">🚪 Meeting Room <span class="ws-soon">SOON</span></button>
                     </div>
 
@@ -3958,6 +3959,77 @@
                                     <div id="wsBulkResult" style="margin-top:14px;"></div>
                                 </div>
                             </div>
+                        </div>
+                    </div>
+
+                    <!-- ---------------- TAB : BLOG AGENT (GOOGLE-SAFE DRIP) ---------------- -->
+                    <div class="ws-pane" id="wsPane-blogs">
+                        <div class="ws-card">
+                            <div class="ws-row" style="justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                                <div>
+                                    <h3 class="ws-h3" style="margin:0;">✍️ Automated Blogging Agent (Google-Safe Drip)</h3>
+                                    <p class="ws-hint" style="margin:4px 0 0 0;">Generates unique, product-grounded blogs across 4 intents with a hard quality &amp; similarity gate before publishing.</p>
+                                </div>
+                                <div class="ws-row" style="gap:8px; flex-wrap:wrap;">
+                                    <input id="wsBlogSite" class="ws-input" style="min-width:220px;" value="brandloversofficialpk.com" placeholder="brandloversofficialpk.com">
+                                    <button type="button" class="ws-btn" onclick="wshopBlogLoad()">🔄 Refresh</button>
+                                </div>
+                            </div>
+                            <div id="wsBlogKpis" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-top:14px;"></div>
+                        </div>
+
+                        <div class="ws-card">
+                            <h3 class="ws-h3" style="margin:0 0 10px 0;">⚙️ Drip Safety Controls</h3>
+                            <div class="ws-row" style="flex-wrap:wrap; gap:10px; align-items:flex-end;">
+                                <div>
+                                    <label class="ws-hint" style="display:block; margin-bottom:4px;">Daily Drip Cap (1–20)</label>
+                                    <input id="wsBlogCap" type="number" min="1" max="20" value="3" class="ws-input" style="width:110px;">
+                                </div>
+                                <div>
+                                    <label class="ws-hint" style="display:block; margin-bottom:4px;">Publish Mode</label>
+                                    <select id="wsBlogMode" class="ws-input" style="min-width:160px;">
+                                        <option value="draft">Draft-First (Safe)</option>
+                                        <option value="auto">Auto Drip Live</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="ws-hint" style="display:block; margin-bottom:4px;">Min Words</label>
+                                    <input id="wsBlogMinWords" type="number" min="300" max="2500" value="650" class="ws-input" style="width:110px;">
+                                </div>
+                                <div>
+                                    <label class="ws-hint" style="display:block; margin-bottom:4px;">Max Similarity %</label>
+                                    <input id="wsBlogMaxSim" type="number" min="10" max="70" value="35" class="ws-input" style="width:110px;">
+                                </div>
+                                <button type="button" class="ws-btn primary" onclick="wshopBlogSaveCfg()">💾 Save Settings</button>
+                                <button type="button" class="ws-btn" id="wsBlogPauseBtn" onclick="wshopBlogTogglePause()">⏸ Pause</button>
+                            </div>
+                        </div>
+
+                        <div class="ws-card">
+                            <h3 class="ws-h3" style="margin:0 0 10px 0;">🧩 4-Intent Queue &amp; Batch Runner</h3>
+                            <div class="ws-row" style="flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+                                <label class="ws-hint"><input type="checkbox" id="wsBlogIntProduct" checked> Product Guides</label>
+                                <label class="ws-hint"><input type="checkbox" id="wsBlogIntComp" checked> Comparisons (A vs B)</label>
+                                <label class="ws-hint"><input type="checkbox" id="wsBlogIntRoutine" checked> Routines / Climate</label>
+                                <label class="ws-hint"><input type="checkbox" id="wsBlogIntAuth" checked> Authenticity Checks</label>
+                                <input id="wsBlogQueueLimit" type="number" min="1" max="1500" value="100" class="ws-input" style="width:95px;" title="Max topics to add">
+                            </div>
+                            <div class="ws-row" style="flex-wrap:wrap; gap:8px;">
+                                <button type="button" class="ws-btn primary" id="wsBlogBuildBtn" onclick="wshopBlogBuildQueue()">📥 Build Topic Queue</button>
+                                <button type="button" class="ws-btn" id="wsBlogGenBtn" onclick="wshopBlogGenerate(2)">✨ Generate 2 Drafts</button>
+                                <button type="button" class="ws-btn" id="wsBlogDripBtn" onclick="wshopBlogRunDrip()">🚀 Run Drip Step</button>
+                            </div>
+                            <div id="wsBlogMsg" class="ws-hint" style="margin-top:10px;"></div>
+                        </div>
+
+                        <div class="ws-card">
+                            <h3 class="ws-h3" style="margin:0 0 10px 0;">📝 Draft Review Queue</h3>
+                            <div id="wsBlogDrafts" class="ws-hint">Click Refresh to load the Blog Agent state.</div>
+                        </div>
+
+                        <div class="ws-card">
+                            <h3 class="ws-h3" style="margin:0 0 10px 0;">📋 Upcoming Topic Queue</h3>
+                            <div id="wsBlogTopics" class="ws-hint">No topics loaded yet.</div>
                         </div>
                     </div>
 
@@ -14079,7 +14151,7 @@
 
     /* ---------------- tabs ---------------- */
     function tab(name) {
-        ['add', 'office', 'sites', 'site', 'posts', 'meeting'].forEach(function (n) {
+        ['add', 'office', 'sites', 'site', 'posts', 'blogs', 'meeting'].forEach(function (n) {
             var b = $('wsTabBtn-' + n), p = $('wsPane-' + n);
             if (b) b.classList.toggle('active', n === name);
             if (p) p.classList.toggle('active', n === name);
@@ -14087,6 +14159,7 @@
         if (name === 'office' || name === 'sites') load(false);
         if (name === 'sites') WS.siteKey = '';
         if (name === 'posts') { load(true).then(postsInit); }
+        if (name === 'blogs') { blogLoad(); }
     }
 
     /* ---------------- managerial add posts ---------------- */
@@ -19267,7 +19340,280 @@
         load(true).then(renderSitePage).catch(function () { });
     }
 
+    /* ---------------- blog agent (google-safe drip) ---------------- */
+    var BLOG_STATE = { drafts: [], topics: [], config: {} };
+
+    function blogSite() {
+        var el = $('wsBlogSite');
+        return ((el && el.value) || 'brandloversofficialpk.com').trim().toLowerCase();
+    }
+
+    function blogSetMsg(txt, isErr) {
+        var el = $('wsBlogMsg');
+        if (!el) return;
+        el.textContent = txt || '';
+        el.style.color = isErr ? '#dc2626' : '#475569';
+    }
+
+    function blogRender(data) {
+        var cfg = data.config || {};
+        var st = data.stats || {};
+        BLOG_STATE = { drafts: data.drafts || [], topics: data.topics || [], config: cfg };
+
+        var kpis = $('wsBlogKpis');
+        if (kpis) {
+            var cards = [
+                { label: 'Published Today', val: (st.publishedToday || 0) + ' / ' + (cfg.dailyCap || 3) },
+                { label: 'Queued Topics', val: st.queuedCount || 0 },
+                { label: 'Drafts Ready', val: st.draftCount || 0 },
+                { label: 'Blocked (Gate)', val: st.blockedCount || 0 },
+                { label: 'Total Published', val: st.totalPublished || 0 }
+            ];
+            kpis.innerHTML = cards.map(function (c) {
+                return '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">' +
+                    '<div class="ws-hint" style="font-size:11.5px;">' + esc(c.label) + '</div>' +
+                    '<div style="font-size:18px;font-weight:700;margin-top:2px;color:#0f172a;">' + esc(String(c.val)) + '</div>' +
+                    '</div>';
+            }).join('');
+        }
+
+        if ($('wsBlogCap')) $('wsBlogCap').value = cfg.dailyCap || 3;
+        if ($('wsBlogMode')) $('wsBlogMode').value = cfg.mode || 'draft';
+        if ($('wsBlogMinWords')) $('wsBlogMinWords').value = cfg.minWords || 650;
+        if ($('wsBlogMaxSim')) $('wsBlogMaxSim').value = cfg.maxSimilarityPct || 35;
+        if ($('wsBlogPauseBtn')) {
+            $('wsBlogPauseBtn').textContent = cfg.paused ? '▶ Resume' : '⏸ Pause';
+        }
+
+        var dEl = $('wsBlogDrafts');
+        if (dEl) {
+            var drafts = BLOG_STATE.drafts;
+            if (!drafts.length) {
+                dEl.innerHTML = '<div class="ws-hint">No drafts generated yet. Build the topic queue, then click Generate 2 Drafts.</div>';
+            } else {
+                var dh = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr>' +
+                    '<th>Title &amp; Handle</th><th>Intent</th><th>Quality Gate</th><th>Status</th><th>Actions</th>' +
+                    '</tr></thead><tbody>';
+                drafts.forEach(function (d) {
+                    var q = d.quality || {};
+                    var qBadge = q.pass
+                        ? '<span style="color:#15803d;font-weight:600;">PASS</span> (' + esc(String(q.wordCount || 0)) + 'w, ' + esc(String(q.similarityPct || 0)) + '% sim)'
+                        : '<span style="color:#b91c1c;font-weight:600;">BLOCKED</span> (' + esc((q.issues || []).join('; ') || 'failed') + ')';
+                    var btns = '<button type="button" class="ws-btn" style="padding:4px 8px;font-size:12px;" onclick="wshopBlogPreview(\'' + esc(d.id) + '\')">Preview</button> ';
+                    if (d.status === 'draft') {
+                        btns += '<button type="button" class="ws-btn primary" style="padding:4px 8px;font-size:12px;" onclick="wshopBlogApprove(\'' + esc(d.id) + '\')">Approve</button> ';
+                    }
+                    if (d.status === 'draft' || d.status === 'approved') {
+                        btns += '<button type="button" class="ws-btn" style="padding:4px 8px;font-size:12px;" onclick="wshopBlogPublish(\'' + esc(d.id) + '\', true)">Shopify Draft</button> ';
+                    }
+                    if (d.status === 'approved' || d.status === 'shopify-draft') {
+                        btns += '<button type="button" class="ws-btn" style="padding:4px 8px;font-size:12px;" onclick="wshopBlogPublish(\'' + esc(d.id) + '\', false)">Publish Live</button> ';
+                    }
+                    if (d.status !== 'published') {
+                        btns += '<button type="button" class="ws-btn" style="padding:4px 8px;font-size:12px;color:#b91c1c;" onclick="wshopBlogDelete(\'' + esc(d.id) + '\')">Delete</button>';
+                    }
+                    dh += '<tr>' +
+                        '<td><b>' + esc(d.title || '') + '</b><div class="ws-hint" style="font-size:11.5px;">/' + esc(d.handle || '') + '</div></td>' +
+                        '<td>' + esc(d.intent || '') + '</td>' +
+                        '<td style="font-size:12px;">' + qBadge + '</td>' +
+                        '<td>' + esc(d.status || '') + '</td>' +
+                        '<td style="white-space:nowrap;">' + btns + '</td>' +
+                        '</tr>';
+                });
+                dh += '</tbody></table></div>';
+                dEl.innerHTML = dh;
+            }
+        }
+
+        var tEl = $('wsBlogTopics');
+        if (tEl) {
+            var topics = BLOG_STATE.topics.filter(function (t) { return t.status === 'queued'; });
+            if (!topics.length) {
+                tEl.innerHTML = '<div class="ws-hint">No queued topics waiting. Click Build Topic Queue to scan live products.</div>';
+            } else {
+                var th = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr>' +
+                    '<th>Intent</th><th>Topic Title</th><th>Primary Link</th><th>Status</th>' +
+                    '</tr></thead><tbody>';
+                topics.slice(0, 50).forEach(function (t) {
+                    th += '<tr>' +
+                        '<td>' + esc(t.intent || '') + '</td>' +
+                        '<td>' + esc(t.title || '') + '</td>' +
+                        '<td style="font-size:12px;">' + esc(t.targetUrl || '') + '</td>' +
+                        '<td>' + esc(t.status || '') + '</td>' +
+                        '</tr>';
+                });
+                th += '</tbody></table></div>';
+                if (topics.length > 50) th += '<div class="ws-hint" style="margin-top:6px;">Showing first 50 of ' + topics.length + ' queued topics.</div>';
+                tEl.innerHTML = th;
+            }
+        }
+    }
+
+    async function blogLoad() {
+        try {
+            blogSetMsg('Loading Blog Agent state…');
+            var data = await api('/blogs/state?site=' + encodeURIComponent(blogSite()));
+            blogRender(data);
+            blogSetMsg('Loaded ' + (data.stats?.queuedCount || 0) + ' queued topics and ' + (data.drafts?.length || 0) + ' drafts.');
+        } catch (e) {
+            blogSetMsg('⚠️ ' + e.message, true);
+        }
+    }
+
+    async function blogSaveCfg() {
+        try {
+            var body = {
+                site: blogSite(),
+                dailyCap: Number(($('wsBlogCap') && $('wsBlogCap').value) || 3),
+                mode: ($('wsBlogMode') && $('wsBlogMode').value) || 'draft',
+                minWords: Number(($('wsBlogMinWords') && $('wsBlogMinWords').value) || 650),
+                maxSimilarityPct: Number(($('wsBlogMaxSim') && $('wsBlogMaxSim').value) || 35)
+            };
+            await api('/blogs/config', { method: 'POST', body: body });
+            toastMsg('✅ Blog Agent settings saved');
+            await blogLoad();
+        } catch (e) {
+            blogSetMsg('⚠️ ' + e.message, true);
+            toastMsg('⚠️ ' + e.message);
+        }
+    }
+
+    async function blogTogglePause() {
+        try {
+            var nextPaused = !(BLOG_STATE.config && BLOG_STATE.config.paused);
+            await api('/blogs/config', { method: 'POST', body: { site: blogSite(), paused: nextPaused } });
+            toastMsg(nextPaused ? '⏸ Blog Agent paused' : '▶ Blog Agent resumed');
+            await blogLoad();
+        } catch (e) {
+            toastMsg('⚠️ ' + e.message);
+        }
+    }
+
+    async function blogBuildQueue() {
+        var btn = $('wsBlogBuildBtn');
+        if (btn) { btn.disabled = true; btn.textContent = '⏳ Scanning live products…'; }
+        try {
+            var intents = [];
+            if ($('wsBlogIntProduct') && $('wsBlogIntProduct').checked) intents.push('product');
+            if ($('wsBlogIntComp') && $('wsBlogIntComp').checked) intents.push('comparison');
+            if ($('wsBlogIntRoutine') && $('wsBlogIntRoutine').checked) intents.push('routine');
+            if ($('wsBlogIntAuth') && $('wsBlogIntAuth').checked) intents.push('authenticity');
+            var limit = Number(($('wsBlogQueueLimit') && $('wsBlogQueueLimit').value) || 100);
+            var r = await api('/blogs/queue/build', {
+                method: 'POST',
+                body: { site: blogSite(), intents: intents, limit: limit }
+            });
+            blogSetMsg('✅ Added ' + r.added + ' topics (scanned ' + r.liveProductsScanned + ' live products, skipped ' + r.existingBlogPosts + ' existing posts).');
+            toastMsg('✅ Added ' + r.added + ' topics');
+            await blogLoad();
+        } catch (e) {
+            blogSetMsg('⚠️ ' + e.message, true);
+            toastMsg('⚠️ ' + e.message);
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '📥 Build Topic Queue'; }
+        }
+    }
+
+    async function blogGenerate(n) {
+        var btn = $('wsBlogGenBtn');
+        if (btn) { btn.disabled = true; btn.textContent = '⏳ Generating drafts…'; }
+        try {
+            var count = Math.max(1, Math.min(5, Number(n) || 2));
+            var r = await api('/blogs/generate', { method: 'POST', body: { site: blogSite(), count: count } });
+            var passed = (r.drafts || []).filter(function (d) { return d.quality && d.quality.pass; }).length;
+            blogSetMsg('✅ Generated ' + r.generated + ' draft(s); ' + passed + ' passed the quality gate.');
+            toastMsg('✅ Generated ' + r.generated + ' draft(s)');
+            await blogLoad();
+        } catch (e) {
+            blogSetMsg('⚠️ ' + e.message, true);
+            toastMsg('⚠️ ' + e.message);
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '✨ Generate 2 Drafts'; }
+        }
+    }
+
+    async function blogRunDrip() {
+        var btn = $('wsBlogDripBtn');
+        if (btn) { btn.disabled = true; btn.textContent = '⏳ Running drip step…'; }
+        try {
+            var r = await api('/blogs/drip/run', { method: 'POST', body: { site: blogSite() } });
+            if (r.skipped) {
+                blogSetMsg('ℹ️ Drip skipped: ' + (r.reason || 'Nothing eligible.'));
+            } else {
+                blogSetMsg('✅ Drip processed: ' + ((r.draft && r.draft.title) || 'draft') + (r.shopifyDraft ? ' (saved as Shopify draft)' : ' (published live)'));
+            }
+            await blogLoad();
+        } catch (e) {
+            blogSetMsg('⚠️ ' + e.message, true);
+            toastMsg('⚠️ ' + e.message);
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '🚀 Run Drip Step'; }
+        }
+    }
+
+    async function blogApprove(id) {
+        try {
+            await api('/blogs/draft/' + encodeURIComponent(id) + '/approve', { method: 'POST', body: { site: blogSite() } });
+            toastMsg('✅ Draft approved');
+            await blogLoad();
+        } catch (e) {
+            toastMsg('⚠️ ' + e.message);
+        }
+    }
+
+    async function blogPublish(id, asDraft) {
+        try {
+            var r = await api('/blogs/draft/' + encodeURIComponent(id) + '/publish', {
+                method: 'POST',
+                body: { site: blogSite(), asDraft: !!asDraft }
+            });
+            toastMsg(r.shopifyDraft ? '✅ Saved to Shopify as draft' : '✅ Published live');
+            await blogLoad();
+        } catch (e) {
+            blogSetMsg('⚠️ ' + e.message, true);
+            toastMsg('⚠️ ' + e.message);
+        }
+    }
+
+    async function blogDelete(id) {
+        try {
+            await api('/blogs/draft/' + encodeURIComponent(id) + '?site=' + encodeURIComponent(blogSite()), { method: 'DELETE' });
+            toastMsg('🗑 Draft deleted');
+            await blogLoad();
+        } catch (e) {
+            toastMsg('⚠️ ' + e.message);
+        }
+    }
+
+    function blogPreview(id) {
+        var d = (BLOG_STATE.drafts || []).find(function (x) { return x.id === id; });
+        if (!d) return;
+        var q = d.quality || {};
+        var body = '<div class="ws-hint" style="margin-bottom:8px;"><b>SEO Title:</b> ' + esc(d.seoTitle || '') +
+            '<br><b>Meta Desc:</b> ' + esc(d.seoDescription || '') +
+            '<br><b>Handle:</b> /blogs/news/' + esc(d.handle || '') +
+            '<br><b>Quality Gate:</b> ' + (q.pass ? 'PASS' : 'BLOCKED') + ' — ' + esc(String(q.wordCount || 0)) + ' words, ' + esc(String(q.similarityPct || 0)) + '% similarity' +
+            ((q.issues && q.issues.length) ? ('<br><b>Issues:</b> ' + esc(q.issues.join('; '))) : '') +
+            '</div><div style="border-top:1px solid #e2e8f0;padding-top:10px;max-height:55vh;overflow:auto;font-size:13.5px;line-height:1.6;">' +
+            (d.bodyHtml || '') + '</div>';
+        openModal({
+            title: d.title || 'Draft Preview',
+            hint: 'Review content, internal links, and PKR pricing accuracy before approving.',
+            body: body
+        });
+    }
+
     window.wshopTab = tab;
+    window.wshopBlogLoad = blogLoad;
+    window.wshopBlogSaveCfg = blogSaveCfg;
+    window.wshopBlogTogglePause = blogTogglePause;
+    window.wshopBlogBuildQueue = blogBuildQueue;
+    window.wshopBlogGenerate = blogGenerate;
+    window.wshopBlogRunDrip = blogRunDrip;
+    window.wshopBlogApprove = blogApprove;
+    window.wshopBlogPublish = blogPublish;
+    window.wshopBlogDelete = blogDelete;
+    window.wshopBlogPreview = blogPreview;
     window.wshopPostsInit = postsInit;
     window.wshopPostSiteChanged = postSiteChanged;
     window.wshopPostMarketChanged = postMarketChanged;
