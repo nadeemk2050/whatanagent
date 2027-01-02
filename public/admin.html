@@ -62,6 +62,14 @@
         .top-ws-tabs .ws-tab:hover { background: #f8fafc; }
         .top-ws-tabs .ws-tab.active { background: #0f172a; color: #fff; border-color: #0f172a; }
         .top-ws-tabs .ws-soon { font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 999px; background: #fef3c7; color: #92400e; margin-left: 2px; }
+        .top-ws-stats { display: none; align-items: center; gap: 4px; flex-shrink: 0; }
+        body.ws-in-workshop .top-ws-stats { display: flex; }
+        .top-ws-stats .ws-chip { font-size: 10.5px; font-weight: 600; color: #334155; background: #f1f5f9; border: 1px solid #e2e8f0; padding: 3px 7px; border-radius: 999px; white-space: nowrap; line-height: 1.2; }
+        .top-ws-stats .ws-chip b { color: #0f172a; font-weight: 800; margin-left: 2px; }
+        .top-ws-stats .ws-chip.ok { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+        .top-ws-stats .ws-chip.ok b { color: #065f46; }
+        .top-ws-stats .ws-chip.warn { background: #fef3c7; border-color: #fde68a; color: #92400e; }
+        .top-ws-stats .ws-chip.warn b { color: #92400e; }
 
         /* Sidebar */
         .sidebar { position: fixed; top: 0; left: -250px; width: var(--sidebar-width); height: 100%; background: var(--card-bg); box-shadow: 2px 0 5px rgba(0,0,0,0.1); transition: 0.3s; z-index: 3500; padding: 10px 0 34px 0; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: rgba(0,0,0,0.20) transparent; }
@@ -852,6 +860,12 @@
                 <button class="ws-tab" id="wsTabBtn-sites" onclick="wshopTab('sites')">🌐 Register</button>
                 <button class="ws-tab" id="wsTabBtn-posts" onclick="wshopTab('posts')">🛒 Market Ads</button>
                 <button class="ws-tab" id="wsTabBtn-meeting" onclick="wshopTab('meeting')">🚪 Meeting <span class="ws-soon">SOON</span></button>
+            </div>
+            <div class="top-ws-stats" id="wsStats">
+                <span class="ws-chip" title="Sites">S <b>—</b></span>
+                <span class="ws-chip" title="Engineers">Eng <b>—</b></span>
+                <span class="ws-chip ok" title="Healthy">OK <b>—</b></span>
+                <span class="ws-chip warn" title="Unassigned">Un <b>—</b></span>
             </div>
             <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
                 <span id="serverMonitorPill" style="font-size: 11px; font-weight: 600; color: #37474f; background: #f0f2f5; border: 1px solid var(--border); padding: 5px 10px; border-radius: 16px; white-space: nowrap; cursor: pointer; display: flex; gap: 6px; align-items: center;">🖥️ loading…</span>
@@ -3635,15 +3649,6 @@
                  ============================================================ -->
             <div id="workshopSection" class="app-section">
                 <div class="ws">
-                    <div class="ws-head" style="justify-content: flex-end; margin-bottom: 10px; padding: 0;">
-                        <div class="ws-chips" id="wsStats">
-                            <span class="ws-chip">Sites <b>—</b></span>
-                            <span class="ws-chip">Engineers <b>—</b></span>
-                            <span class="ws-chip">Healthy <b>—</b></span>
-                            <span class="ws-chip">Unassigned <b>—</b></span>
-                        </div>
-                    </div>
-
                     <!-- ---------------- TAB 1 : ADD NEW WEBSITE ---------------- -->
                     <div class="ws-pane active" id="wsPane-add">
                         <div class="ws-card">
@@ -15715,10 +15720,10 @@
         var box = $('wsStats');
         if (!box) return;
         box.innerHTML =
-            '<span class="ws-chip">Sites <b>' + s.sites + '</b></span>' +
-            '<span class="ws-chip">Engineers <b>' + s.engineers + '</b></span>' +
-            '<span class="ws-chip">Healthy <b>' + s.healthy + '</b></span>' +
-            '<span class="ws-chip">Unassigned <b>' + s.unassigned + '</b></span>';
+            '<span class="ws-chip" title="Sites">S <b>' + s.sites + '</b></span>' +
+            '<span class="ws-chip" title="Engineers">Eng <b>' + s.engineers + '</b></span>' +
+            '<span class="ws-chip ok" title="Healthy">OK <b>' + s.healthy + '</b></span>' +
+            '<span class="ws-chip warn" title="Unassigned">Un <b>' + s.unassigned + '</b></span>';
     }
 
     function renderManager() {
