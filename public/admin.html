@@ -3968,7 +3968,7 @@
                             <div class="ws-row" style="justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                                 <div>
                                     <h3 class="ws-h3" style="margin:0;">✍️ Automated Blogging Agent (Google-Safe Drip)</h3>
-                                    <p class="ws-hint" style="margin:4px 0 0 0;">Generates unique, product-grounded blogs across 4 intents with a hard quality &amp; similarity gate before publishing.</p>
+                                    <p class="ws-hint" style="margin:4px 0 0 0;">Generates unique, product-grounded blogs across 4 intents with mandatory Top-5 Pakistan SEO rules (Quick Answer, Table, FAQs, Authenticity Check, PKR price, 3+ internal links) before publishing.</p>
                                 </div>
                                 <div class="ws-row" style="gap:8px; flex-wrap:wrap;">
                                     <input id="wsBlogSite" class="ws-input" style="min-width:220px;" value="brandloversofficialpk.com" placeholder="brandloversofficialpk.com">
@@ -3994,7 +3994,7 @@
                                 </div>
                                 <div>
                                     <label class="ws-hint" style="display:block; margin-bottom:4px;">Min Words</label>
-                                    <input id="wsBlogMinWords" type="number" min="300" max="2500" value="650" class="ws-input" style="width:110px;">
+                                    <input id="wsBlogMinWords" type="number" min="300" max="2500" value="750" class="ws-input" style="width:110px;">
                                 </div>
                                 <div>
                                     <label class="ws-hint" style="display:block; margin-bottom:4px;">Max Similarity %</label>
@@ -19379,7 +19379,7 @@
 
         if ($('wsBlogCap')) $('wsBlogCap').value = cfg.dailyCap || 3;
         if ($('wsBlogMode')) $('wsBlogMode').value = cfg.mode || 'draft';
-        if ($('wsBlogMinWords')) $('wsBlogMinWords').value = cfg.minWords || 650;
+        if ($('wsBlogMinWords')) $('wsBlogMinWords').value = cfg.minWords || 750;
         if ($('wsBlogMaxSim')) $('wsBlogMaxSim').value = cfg.maxSimilarityPct || 35;
         if ($('wsBlogPauseBtn')) {
             $('wsBlogPauseBtn').textContent = cfg.paused ? '▶ Resume' : '⏸ Pause';
@@ -19392,13 +19392,21 @@
                 dEl.innerHTML = '<div class="ws-hint">No drafts generated yet. Build the topic queue, then click Generate 2 Drafts.</div>';
             } else {
                 var dh = '<div class="ws-tblwrap"><table class="ws-tbl"><thead><tr>' +
-                    '<th>Title &amp; Handle</th><th>Intent</th><th>Quality Gate</th><th>Status</th><th>Actions</th>' +
+                    '<th>Title &amp; Handle</th><th>Intent</th><th>Quality &amp; SEO Score</th><th>Status</th><th>Actions</th>' +
                     '</tr></thead><tbody>';
                 drafts.forEach(function (d) {
                     var q = d.quality || {};
+                    var ck = q.checks || {};
+                    var scoreTxt = (q.seoScore !== undefined) ? (' · <b>' + esc(String(q.seoScore)) + '/100</b>') : '';
+                    var chips = [];
+                    if (ck.quickAnswer) chips.push('QA✓');
+                    if (ck.table) chips.push('Table✓');
+                    if (ck.faq) chips.push('FAQ✓');
+                    if (ck.authenticity) chips.push('Orig✓');
+                    if (ck.pkrPrice) chips.push('PKR✓');
                     var qBadge = q.pass
-                        ? '<span style="color:#15803d;font-weight:600;">PASS</span> (' + esc(String(q.wordCount || 0)) + 'w, ' + esc(String(q.similarityPct || 0)) + '% sim)'
-                        : '<span style="color:#b91c1c;font-weight:600;">BLOCKED</span> (' + esc((q.issues || []).join('; ') || 'failed') + ')';
+                        ? '<span style="color:#15803d;font-weight:600;">PASS</span>' + scoreTxt + ' <span class="ws-hint">(' + esc(String(q.wordCount || 0)) + 'w, ' + esc(String(q.internalLinksCount || 0)) + ' links, ' + esc(String(q.similarityPct || 0)) + '% sim)</span>' + (chips.length ? '<div style="font-size:11px;color:#0f766e;margin-top:2px;">' + esc(chips.join(' · ')) + '</div>' : '')
+                        : '<span style="color:#b91c1c;font-weight:600;">BLOCKED</span>' + scoreTxt + ' <div class="ws-hint" style="font-size:11px;">' + esc((q.issues || []).join('; ') || 'failed') + '</div>';
                     var btns = '<button type="button" class="ws-btn" style="padding:4px 8px;font-size:12px;" onclick="wshopBlogPreview(\'' + esc(d.id) + '\')">Preview</button> ';
                     if (d.status === 'draft') {
                         btns += '<button type="button" class="ws-btn primary" style="padding:4px 8px;font-size:12px;" onclick="wshopBlogApprove(\'' + esc(d.id) + '\')">Approve</button> ';

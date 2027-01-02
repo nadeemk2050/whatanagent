@@ -52,22 +52,28 @@ const BANNED_HEDGED_PHRASES = [
 
 // Byte-stable system rules placed strictly in `stable` for prefix caching.
 const BLOG_STABLE_RULES = [
-  'You are a senior e-commerce beauty & skincare SEO editor writing for real Pakistani shoppers.',
+  'You are a senior e-commerce beauty & skincare SEO editor writing for real Pakistani shoppers, built to outrank Cozmetica, Highfy, Makeup City, and Allure Beauty.',
   'Output STRICTLY valid JSON (no markdown fences) with keys:',
-  '  "title": string (50-85 chars, natural, high-CTR, includes brand/product & Pakistan context),',
+  '  "title": string (50-85 chars, high-CTR, includes brand/product, "100% Original" or intent, and Pakistan context),',
   '  "handle": string (lowercase kebab-case URL slug, max 72 chars),',
-  '  "seoTitle": string (<=60 chars, includes PKR price or Pakistan intent),',
-  '  "seoDescription": string (120-155 chars, authentic, clear value, flat Rs. 299 shipping & COD in Karachi),',
+  '  "seoTitle": string (<=60 chars, includes PKR price or "Original" + Pakistan intent),',
+  '  "seoDescription": string (120-155 chars, clear benefit, 100% Original, flat Rs. 299 nationwide shipping & COD in Karachi),',
   '  "summaryHtml": string (1 concise <p> answer summary),',
   '  "tags": string[] (3-5 concise tags),',
   '  "imageAlt": string (<=125 chars, natural product-keyword alt text),',
-  '  "bodyHtml": string (at least 700 words of rich, genuinely helpful HTML using <h2>, <h3>, <p>, <ul>, <ol>, <table> where helpful).',
-  'Hard SEO & Quality Rules:',
+  '  "bodyHtml": string (750-1400 words of rich, genuinely helpful HTML using <h2>, <h3>, <p>, <ul>, <ol>, <table>).',
+  'Mandatory Top-5 Competitor SEO Structure (EVERY blog MUST include all 6):',
+  'A. Start with a highlighted Quick Answer box (40-60 words) under <h2>Quick Answer</h2> targeting Google Featured Snippets.',
+  'B. Include at least 4 descriptive <h2> headings total.',
+  'C. Include at least 1 clean HTML <table> (key facts, comparison, shade/skin-type match, or PKR price summary).',
+  'D. Include an Authenticity Check section (e.g., <h2>How to Check Original [Brand/Product] in Pakistan</h2>) addressing counterfeit concerns without inventing fake barcode numbers.',
+  'E. Include a Frequently Asked Questions section (<h2>Frequently Asked Questions</h2>) with at least 3 real Pakistan buyer Q&As in <h3> tags (covering price in Pakistan, authenticity, skin/hair suitability, and delivery).',
+  'F. Include at least 3 exact relative internal links (<a href="/products/..."> and <a href="/collections/...">) using ONLY the exact URLs supplied in context (product + brand hub + type/need collection).',
+  'Hard Accuracy & Anti-Spam Rules:',
   '1. ONLY state verified facts provided in the PRODUCT DATA block. Never invent fake barcodes, fake clinical studies, or fake ingredients.',
   '2. NEVER use hedged AI filler phrases such as "likely made with", "typically for", "refer to packaging", "may vary", or "exact brush types are not specified".',
-  '3. Include at least 2-3 exact relative internal links (<a href="/products/..."> or <a href="/collections/...">) using ONLY the exact URLs given in the context.',
-  '4. Write directly for Pakistani buyers: PKR pricing, Karachi humidity vs Lahore/Islamabad dry winter when relevant, flat Rs. 299 nationwide shipping, Cash on Delivery in Karachi, 7-day return policy for damaged/wrong/expired/unopened items, WhatsApp +92 315 2504604.',
-  '5. Vary structure, headings, and opening hook based on the intent type (product guide, comparison, routine, or authenticity checklist) so no two posts look templated.'
+  '3. Write directly for Pakistani buyers: PKR pricing, Karachi humidity vs Lahore/Islamabad dry winter when relevant, flat Rs. 299 nationwide shipping, Cash on Delivery in Karachi, 7-day return policy for damaged/wrong/expired/unopened items, WhatsApp +92 315 2504604.',
+  '4. Vary structure, headings, and opening hook based on the intent type (product guide, comparison, routine, or authenticity checklist) so no two posts look templated.'
 ].join('\n');
 
 const BLOG_STABLE_FP = stableFingerprint(BLOG_STABLE_RULES);
@@ -76,7 +82,7 @@ const DEFAULT_CONFIG = () => ({
   dailyCap: 3,          // Safe ramp: 3-5/day Weeks 1-4, max 20/day later
   mode: 'draft',        // 'draft' (safe default) | 'auto'
   paused: false,
-  minWords: 650,
+  minWords: 750,
   maxSimilarityPct: 35,
   targetBlogHandle: 'news'
 });
@@ -139,7 +145,7 @@ export function maxSimilarityPct(bodyHtml, otherBodies = []) {
   return worst;
 }
 
-export function evaluateDraftQuality(draft, { minWords = 650, maxSimilarity = 35, existingBodies = [] } = {}) {
+export function evaluateDraftQuality(draft, { minWords = 750, maxSimilarity = 35, existingBodies = [] } = {}) {
   const body = String(draft?.bodyHtml || '');
   const plain = stripHtml(body).toLowerCase();
   const wordCount = countWords(body);
@@ -147,10 +153,23 @@ export function evaluateDraftQuality(draft, { minWords = 650, maxSimilarity = 35
   const internalLinks = [...new Set(linkMatches)];
   const bannedHits = BANNED_HEDGED_PHRASES.filter((p) => plain.includes(p));
   const similarityPct = maxSimilarityPct(body, existingBodies);
+  const h2Count = (body.match(/<h2\b/gi) || []).length;
+  const h3Count = (body.match(/<h3\b/gi) || []).length;
+  const hasQuickAnswer = /\b(quick answer|short answer|at a glance)\b/i.test(plain);
+  const hasTable = /<table\b/i.test(body);
+  const hasFaq = /\b(frequently asked questions|\bfaqs?\b)\b/i.test(plain) && h3Count >= 2;
+  const hasAuthenticity = /\b(original|authentic)\b/i.test(plain) && /\b(check|verify|fake|counterfeit|real)\b/i.test(plain);
+  const hasPkr = /\b(rs\.?\s*\d|pkr\s*\d|\d\s*pkr)\b/i.test(plain);
 
   const issues = [];
   if (wordCount < minWords) issues.push(`Too short: ${wordCount} words (min ${minWords})`);
-  if (internalLinks.length < 2) issues.push(`Only ${internalLinks.length} internal product/collection links (min 2)`);
+  if (internalLinks.length < 3) issues.push(`Only ${internalLinks.length} internal product/collection links (min 3)`);
+  if (h2Count < 4) issues.push(`Only ${h2Count} H2 headings (min 4)`);
+  if (!hasQuickAnswer) issues.push('Missing Quick Answer box for Featured Snippets');
+  if (!hasTable) issues.push('Missing comparison / key-facts HTML <table>');
+  if (!hasFaq) issues.push('Missing FAQ section (min 2-3 Q&As with <h3>)');
+  if (!hasAuthenticity) issues.push('Missing Original vs Fake authenticity check section');
+  if (!hasPkr) issues.push('Missing PKR / Rs. price signal');
   if (bannedHits.length) issues.push(`Banned filler phrases found: ${bannedHits.join(', ')}`);
   if (similarityPct >= maxSimilarity) issues.push(`Too similar to existing post: ${similarityPct}% (max ${maxSimilarity}%)`);
   if (!draft?.seoTitle || draft.seoTitle.length > 65) issues.push(`SEO title length issue (${draft?.seoTitle?.length || 0} chars)`);
@@ -158,11 +177,36 @@ export function evaluateDraftQuality(draft, { minWords = 650, maxSimilarity = 35
     issues.push(`SEO description length issue (${draft?.seoDescription?.length || 0} chars)`);
   }
 
+  // Transparent 0-100 competitor-parity SEO score
+  let seoScore = 0;
+  if (wordCount >= minWords) seoScore += 15;
+  if (internalLinks.length >= 3) seoScore += 15;
+  if (h2Count >= 4) seoScore += 10;
+  if (hasQuickAnswer) seoScore += 10;
+  if (hasTable) seoScore += 10;
+  if (hasFaq) seoScore += 10;
+  if (hasAuthenticity) seoScore += 10;
+  if (hasPkr) seoScore += 5;
+  if (!bannedHits.length) seoScore += 5;
+  if (similarityPct < maxSimilarity) seoScore += 5;
+  if (draft?.seoTitle && draft.seoTitle.length <= 65 && draft?.seoDescription && draft.seoDescription.length >= 90 && draft.seoDescription.length <= 165) {
+    seoScore += 5;
+  }
+
   return {
     pass: issues.length === 0,
+    seoScore,
     wordCount,
+    h2Count,
     internalLinksCount: internalLinks.length,
     internalLinks,
+    checks: {
+      quickAnswer: hasQuickAnswer,
+      table: hasTable,
+      faq: hasFaq,
+      authenticity: hasAuthenticity,
+      pkrPrice: hasPkr
+    },
     bannedHits,
     similarityPct,
     issues
@@ -270,28 +314,74 @@ export function buildTopicQueue({ products = [], existingHandles = [], intents =
     byBrand.get(brand).push(p);
   }
 
+  const TYPE_COLLECTION_MAP = {
+    'foundation': '/collections/foundations',
+    'concealer': '/collections/concealers',
+    'blush': '/collections/blush',
+    'lipstick': '/collections/lipsticks',
+    'lip gloss & oil': '/collections/lip-gloss-and-oil',
+    'lip care': '/collections/lip-care',
+    'setting spray': '/collections/setting-sprays',
+    'primer': '/collections/primers',
+    'face powder': '/collections/face-powders',
+    'eyeshadow': '/collections/eyeshadow-palettes',
+    'mascara & lashes': '/collections/mascara-and-lashes',
+    'serum & treatment': '/collections/serums-and-treatments',
+    'moisturizer': '/collections/moisturizers',
+    'cleanser': '/collections/cleansers',
+    'sunscreen': '/collections/sunscreens',
+    'hair oil & serum': '/collections/hair-oils-and-serums',
+    'hair mask & treatment': '/collections/hair-masks-and-treatments',
+    'brushes & tools': '/collections/makeup-brushes-and-tools'
+  };
+
+  const NEED_COLLECTION_MAP = {
+    'need:oily-skin': '/collections/oily-skin',
+    'need:dry-skin': '/collections/dry-skin',
+    'need:acne-prone': '/collections/acne-prone',
+    'need:dark-spots': '/collections/dark-spots-and-pigmentation',
+    'need:anti-aging': '/collections/anti-aging',
+    'need:sensitive-skin': '/collections/sensitive-skin',
+    'need:hair-repair': '/collections/damaged-hair-repair',
+    'need:hair-growth': '/collections/hair-growth-and-scalp',
+    'need:long-wear': '/collections/long-wear-makeup'
+  };
+
   // 1. Product Buying & Price Guides (1 per active product)
   if (intents.includes('product')) {
     for (const p of validProducts) {
       const price = Number(p.variants?.[0]?.price || p.price || 0);
       const brand = String(p.vendor || '').trim();
       const brandSlug = slugify(brand);
+      const pType = String(p.product_type || '').trim();
+      const typeCol = TYPE_COLLECTION_MAP[pType.toLowerCase()] || '';
+      const rawTags = Array.isArray(p.tags)
+        ? p.tags.map((t) => String(t).trim().toLowerCase())
+        : String(p.tags || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+      const needCol = rawTags.map((t) => NEED_COLLECTION_MAP[t]).find(Boolean) || '';
+      const secondaryUrls = [...new Set([
+        brandSlug ? `/collections/${brandSlug}` : '',
+        typeCol,
+        needCol
+      ].filter(Boolean))];
       const imgUrl = p.images?.[0]?.src || p.image?.src || '';
       const ok = pushTopic({
         intent: 'product',
         title: `${p.title} — Price & Complete Guide in Pakistan`,
         handle: `${slugify(p.title)}-price-guide-pakistan`,
         targetUrl: `/products/${p.handle}`,
-        secondaryUrls: brandSlug ? [`/collections/${brandSlug}`] : [],
+        secondaryUrls,
         imageUrl: imgUrl,
         context: {
           brand,
           productTitle: p.title,
           pricePkr: price,
-          productType: p.product_type || '',
+          productType: pType,
           available: p.variants?.[0]?.available !== false,
           url: `/products/${p.handle}`,
           brandHubUrl: brandSlug ? `/collections/${brandSlug}` : '',
+          typeCollectionUrl: typeCol,
+          needCollectionUrl: needCol,
           excerpt: stripHtml(p.body_html || '').slice(0, 700)
         }
       });
