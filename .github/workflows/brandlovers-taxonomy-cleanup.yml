@@ -1,0 +1,43 @@
+name: Brand Lovers Taxonomy Cleanup
+
+# Unifies split/typo brand names, standardizes all product_type values (fills 75 blanks),
+# adds structured need:* tags (preserving existing tags), and creates missing Type & Need
+# smart collections. Never changes URL handles, titles, prices, or deletes any collection.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Write changes live to Shopify (true = apply, false = dry run)'
+        required: false
+        default: 'true'
+
+concurrency:
+  group: brandlovers-taxonomy-cleanup
+  cancel-in-progress: false
+
+jobs:
+  taxonomy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run taxonomy cleanup
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          APPLY_FLAG: ${{ github.event.inputs.apply }}
+        run: |
+          if [ "$APPLY_FLAG" = "true" ]; then
+            node scripts/brandlovers-taxonomy-cleanup.mjs --apply
+          else
+            node scripts/brandlovers-taxonomy-cleanup.mjs
+          fi
