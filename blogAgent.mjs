@@ -159,7 +159,7 @@ export function evaluateDraftQuality(draft, { minWords = 750, maxSimilarity = 35
   const hasTable = /<table\b/i.test(body);
   const hasFaq = /\b(frequently asked questions|\bfaqs?\b)\b/i.test(plain) && h3Count >= 2;
   const hasAuthenticity = /\b(original|authentic)\b/i.test(plain) && /\b(check|verify|fake|counterfeit|real)\b/i.test(plain);
-  const hasPkr = /\b(rs\.?\s*\d|pkr\s*\d|\d\s*pkr)\b/i.test(plain);
+  const hasPkr = /\b(rs\.?\s*\d[\d,]*|pkr\s*\d[\d,]*|\d[\d,]*\s*pkr)\b/i.test(plain);
 
   const issues = [];
   if (wordCount < minWords) issues.push(`Too short: ${wordCount} words (min ${minWords})`);

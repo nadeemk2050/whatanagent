@@ -1,0 +1,45 @@
+name: Brand Lovers Daily Blog Drip
+
+# Google-safe automated daily drip publisher: publishes 4 verified SEO articles/day
+# from scripts/brandlovers-batch1-blogs.json at 06:00 UTC (11:00 AM PKT).
+# Skips already-published handles automatically (idempotent, zero duplicates).
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'Number of articles to process in this run (1-10)'
+        required: false
+        default: '4'
+      as_draft:
+        description: 'Save as Shopify Draft instead of publishing live (true/false)'
+        required: false
+        default: 'false'
+
+concurrency:
+  group: brandlovers-blog-drip
+  cancel-in-progress: false
+
+jobs:
+  drip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run daily drip publisher
+        env:
+          BRANDLOVERS_CLIENT_ID: ${{ secrets.BRANDLOVERS_CLIENT_ID }}
+          BRANDLOVERS_CLIENT_SECRET: ${{ secrets.BRANDLOVERS_CLIENT_SECRET }}
+          BRANDLOVERS_STORE_URL: ${{ secrets.BRANDLOVERS_STORE_URL }}
+          DRIP_COUNT: ${{ github.event.inputs.count || '4' }}
+          AS_DRAFT: ${{ github.event.inputs.as_draft || 'false' }}
+        run: node scripts/brandlovers-blog-drip.mjs
